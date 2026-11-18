@@ -375,6 +375,7 @@ public class RemoteInstallWizard {
 
                             systeminfoTask.setOnFailed(e1 -> {
                                 backgroundHBox.setVisible(false);
+                                log.error("Remote install system info failed", systeminfoTask.getException());
                                 String error = systeminfoTask.getException().getMessage();
                                 AlertUtil.CustomAlert(I18n.t("common.error", "错误"), error);
                             });
@@ -398,6 +399,7 @@ public class RemoteInstallWizard {
 
                         runningTask.setOnFailed(e -> {
                             backgroundHBox.setVisible(false);
+                            log.error("Remote install connect failed", runningTask.getException());
                             String error = runningTask.getException().getMessage();
                             AlertUtil.CustomAlert(I18n.t("common.error", "错误"), error);
                         });
@@ -486,6 +488,7 @@ public class RemoteInstallWizard {
                                     throw new RuntimeException(ex);
                                 }
                                 backgroundHBox.setVisible(false);
+                                log.error("Remote install upload failed", runningTask.getException());
                                 String error = runningTask.getException().getMessage();
                                 AlertUtil.CustomAlert(I18n.t("common.error", "错误"), error);
                             });
@@ -595,6 +598,7 @@ public class RemoteInstallWizard {
                         hideAllInstallStepIcons();
                         restoreInstallStepDisabledState();
 
+                        log.error("Remote install failed", installTask.getException());
                         String error = installTask.getException().getMessage();
                         AlertUtil.CustomAlert(I18n.t("common.error", "错误"), error);
                     });

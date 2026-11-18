@@ -3,6 +3,8 @@ package com.dbboys.infra.ssh;
 import com.dbboys.infra.i18n.I18n;
 import com.dbboys.model.Connect;
 import com.dbboys.model.SshConnect;
+import org.apache.logging.log4j.LogManager;
+import org.apache.logging.log4j.Logger;
 import org.apache.sshd.client.SshClient;
 import org.apache.sshd.client.channel.ChannelExec;
 import org.apache.sshd.client.channel.ClientChannelEvent;
@@ -31,6 +33,7 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 public class SshUtil {
+    private static final Logger log = LogManager.getLogger(SshUtil.class);
     private static final long DEFAULT_TIMEOUT_MS = 5000;
     private static volatile SshClient client;
 
@@ -233,8 +236,26 @@ public class SshUtil {
             channelExec.open().verify(DEFAULT_TIMEOUT_MS);
             channelExec.waitFor(EnumSet.of(ClientChannelEvent.CLOSED), 0);
             Integer exitStatus = channelExec.getExitStatus();
-            return exitStatus != null ? exitStatus : -1;
+            int status = exitStatus != null ? exitStatus : -1;
+            // 失败时记录远端输出，便于定位是哪个子命令报错；
+            // 不记录命令本身，安装命令中可能包含明文密码
+            if (status != 0) {
+                log.error("Remote command failed, exit={}\nstdout(tail):\n{}\nstderr(tail):\n{}",
+                        status,
+                        tail(out.toString(StandardCharsets.UTF_8), 2000),
+                        tail(err.toString(StandardCharsets.UTF_8), 2000));
+            }
+            return status;
         }
+    }
+
+    /** 截取字符串末尾 maxLen 个字符，避免大输出（如 tar -xvf 文件列表）刷屏日志 */
+    private static String tail(String s, int maxLen) {
+        if (s == null || s.isBlank()) {
+            return "";
+        }
+        String trimmed = s.trim();
+        return trimmed.length() <= maxLen ? trimmed : "..." + trimmed.substring(trimmed.length() - maxLen);
     }
 
     private static ClientSession openSession(String user, String host, int port, String password,

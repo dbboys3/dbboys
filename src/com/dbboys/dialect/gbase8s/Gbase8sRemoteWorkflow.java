@@ -332,8 +332,8 @@ public final class Gbase8sRemoteWorkflow {
                         "chown gbasedbt:gbasedbt $GBASEDBTDIR/etc/sysadmin/stop &&" +
                         "mkdir -p /etc/gbasedbt &&" +
                         "echo \"USER:daemon\" > /etc/gbasedbt/allowed.surrogates &&" +
-                        "onmode -ky &&" +
-                        "su - gbasedbt -c \"oninit\" &&" +
+                        "onmode -ky && oninit &&" +
+                        //"su - gbasedbt -c \"oninit\" &&" +  //部分系统默认环境变量文件不是.bash_profile,切换用户执行可能失败
                         "echo \"CREATE DEFAULT USER WITH PROPERTIES USER 'daemon'\" |dbaccess sysuser -";
         if (ctx.executeCommandWithExitStatus(paramsCmd) != 0) {
             throw new Exception(I18n.t("remote.install.error.tune_params_failed", "优化配置参数失败！"));

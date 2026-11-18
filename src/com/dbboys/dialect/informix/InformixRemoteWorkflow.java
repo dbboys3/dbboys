@@ -340,8 +340,8 @@ public final class InformixRemoteWorkflow {
                         "chown informix:informix $INFORMIXDIR/etc/sysadmin/stop &&" +
                         "mkdir -p /etc/informix &&" +
                         "echo \"USER:daemon\" > /etc/informix/allowed.surrogates &&" +
-                        "onmode -ky &&" +
-                        "su - informix -c \"oninit\" &&" +
+                        "onmode -ky && oninit &&" +
+                     //   "su - informix -c \"oninit\" &&" +
                         "(echo \"CREATE DEFAULT USER WITH PROPERTIES USER 'daemon'\" |dbaccess sysuser - || true)";
         if (ctx.executeCommandWithExitStatus(paramsCmd) != 0) {
             throw new Exception(I18n.t("remote.install.error.tune_params_failed", "优化配置参数失败！"));
