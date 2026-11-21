@@ -166,6 +166,12 @@ public class MainController {
     @FXML
     private CustomShortcutMenuItem menuConfigUninstallPostgresql;
     @FXML
+    private Menu menuConfigKingbase;
+    @FXML
+    private CustomShortcutMenuItem menuConfigInstallKingbase;
+    @FXML
+    private CustomShortcutMenuItem menuConfigUninstallKingbase;
+    @FXML
     private Menu menuSettings;
     @FXML
     private Menu menuSettingsLanguage;
@@ -327,6 +333,9 @@ public class MainController {
         menuConfigPostgresql.setGraphic(IconFactory.group(IconPaths.POSTGRESQL_LOGO, 0.55));
         menuConfigInstallPostgresql.setGraphic(null);
         menuConfigUninstallPostgresql.setGraphic(null);
+        menuConfigKingbase.setGraphic(IconFactory.group(IconPaths.KINGBASE_LOGO, 0.55));
+        menuConfigInstallKingbase.setGraphic(null);
+        menuConfigUninstallKingbase.setGraphic(null);
         menuSettingsLanguage.setGraphic(IconFactory.group(IconPaths.MAIN_MENU_LANGUAGE, 0.68));
         menuSettingsTheme.setGraphic(IconFactory.group(IconPaths.MAIN_MENU_THEME, 0.68));
         menuSettingsReset.setGraphic(IconFactory.group(IconPaths.MAIN_MENU_RESET, 0.6));
@@ -818,6 +827,9 @@ public class MainController {
         bindText(menuConfigPostgresql, "main.menu.config.postgresql");
         bindText(menuConfigInstallPostgresql, "main.menu.config.install_postgresql");
         bindText(menuConfigUninstallPostgresql, "main.menu.config.uninstall_postgresql");
+        bindText(menuConfigKingbase, "main.menu.config.kingbase");
+        bindText(menuConfigInstallKingbase, "main.menu.config.install_kingbase");
+        bindText(menuConfigUninstallKingbase, "main.menu.config.uninstall_kingbase");
 
         bindText(menuSettings, "main.menu.settings");
         bindText(menuSettingsLanguage, "main.menu.settings.language");
@@ -2459,6 +2471,14 @@ public class MainController {
 
     public void unInstallPostgresql(){
         RemoteDatabaseProviders.postgresql().startUninstallWizard((Stage) AppState.getWindow());
+    }
+
+    public void installKingbase(){
+        RemoteDatabaseProviders.kingbase().startInstallWizard((Stage) AppState.getWindow());
+    }
+
+    public void unInstallKingbase(){
+        RemoteDatabaseProviders.kingbase().startUninstallWizard((Stage) AppState.getWindow());
     }
 
     public void setLanguageZh() {

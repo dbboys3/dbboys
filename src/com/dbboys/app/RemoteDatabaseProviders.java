@@ -9,6 +9,7 @@ public final class RemoteDatabaseProviders {
     private static final RemoteDatabaseProvider ORACLE = new com.dbboys.dialect.oracle.OracleRemoteProvider();
     private static final RemoteDatabaseProvider DAMENG = new com.dbboys.dialect.dameng.DamengRemoteProvider();
     private static final RemoteDatabaseProvider POSTGRESQL = new com.dbboys.dialect.postgresql.PostgresqlRemoteProvider();
+    private static final RemoteDatabaseProvider KINGBASE = new com.dbboys.dialect.kingbase.KingbaseRemoteProvider();
 
     private RemoteDatabaseProviders() {
     }
@@ -35,5 +36,9 @@ public final class RemoteDatabaseProviders {
 
     public static RemoteDatabaseProvider postgresql() {
         return POSTGRESQL;
+    }
+
+    public static RemoteDatabaseProvider kingbase() {
+        return KINGBASE;
     }
 }

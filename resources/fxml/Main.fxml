@@ -97,6 +97,15 @@
                                     </CustomShortcutMenuItem>
                                 </items>
                             </CustomMenu>
+
+                            <CustomMenu fx:id="menuConfigKingbase" mnemonicParsing="false">
+                                <items>
+                                    <CustomShortcutMenuItem fx:id="menuConfigInstallKingbase" mnemonicParsing="false" onAction="#installKingbase">
+                                    </CustomShortcutMenuItem>
+                                    <CustomShortcutMenuItem fx:id="menuConfigUninstallKingbase" mnemonicParsing="false" onAction="#unInstallKingbase">
+                                    </CustomShortcutMenuItem>
+                                </items>
+                            </CustomMenu>
                         </items>
                     </Menu>
                     <Menu fx:id="menuSettings" mnemonicParsing="false" >

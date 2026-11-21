@@ -1519,6 +1519,7 @@ public class CreateConnectController {
             case "MYSQL" -> "jdbc:mysql://localhost:3306/mysql";
             case "ORACLE" -> "jdbc:oracle:thin:@localhost:1521/XEPDB1";
             case "POSTGRESQL" -> "jdbc:postgresql://localhost:5432/postgres";
+            case "KINGBASE" -> "jdbc:kingbase8://localhost:54321/test";
             case "SQLITE" -> "jdbc:sqlite::memory:";
             case "SQLSERVER" -> "jdbc:sqlserver://localhost:1433;databaseName=master";
             case "DB2" -> "jdbc:db2://localhost:50000/sample";
@@ -1532,6 +1533,7 @@ public class CreateConnectController {
             case "MYSQL" -> "com.mysql.cj.jdbc.Driver";
             case "ORACLE" -> "oracle.jdbc.OracleDriver";
             case "POSTGRESQL" -> "org.postgresql.Driver";
+            case "KINGBASE" -> "com.kingbase8.Driver";
             case "SQLITE" -> "org.sqlite.JDBC";
             case "SQLSERVER" -> "com.microsoft.sqlserver.jdbc.SQLServerDriver";
             case "DB2" -> "com.ibm.db2.jcc.DB2Driver";

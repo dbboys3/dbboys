@@ -944,7 +944,8 @@ public class CustomInstanceTab extends CustomTab {
     }
 
     private boolean isPostgresqlConnect() {
-        return connect != null && "POSTGRESQL".equalsIgnoreCase(connect.getDbtype());
+        return connect != null && ("POSTGRESQL".equalsIgnoreCase(connect.getDbtype())
+                || "KINGBASE".equalsIgnoreCase(connect.getDbtype()));
     }
 
     private String resolveNamedServerPropertyName() {

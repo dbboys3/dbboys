@@ -50,6 +50,11 @@ public final class TypeMapper {
         return is(dbType, "ORACLE") || is(dbType, "DAMENG");
     }
 
+    /** PostgreSQL 系：POSTGRESQL / KINGBASE（类型语义一致，KingbaseES 兼容 PG）。 */
+    private static boolean isPostgresFamily(String dbType) {
+        return is(dbType, "POSTGRESQL") || is(dbType, "KINGBASE");
+    }
+
     /** Informix 系：GBASE 8S / INFORMIX（LVARCHAR、DATETIME 限定词、BYTE/TEXT 一致）。 */
     private static boolean isGbaseFamily(String dbType) {
         return is(dbType, "GBASE 8S") || is(dbType, "INFORMIX");
@@ -455,7 +460,7 @@ public final class TypeMapper {
             }
         }
 
-        if (is(targetDbType, "POSTGRESQL")) {
+        if (isPostgresFamily(targetDbType)) {
             switch (type) {
                 case TINYINT: // PG 无 TINYINT，SMALLINT 完全覆盖其范围
                 case SMALLINT:
@@ -498,7 +503,8 @@ public final class TypeMapper {
                 case JSON:
                     return "JSON";
                 default:
-                    warnings.add("列 " + col + " 的源类型无法映射到 POSTGRESQL，已兜底为 TEXT");
+                    warnings.add("列 " + col + " 的源类型无法映射到 "
+                            + targetDbType.toUpperCase(Locale.ROOT) + "，已兜底为 TEXT");
                     return "TEXT";
             }
         }
@@ -740,7 +746,7 @@ public final class TypeMapper {
             case "TRUE":
             case "FALSE":
                 // 仅 PostgreSQL 原生支持布尔字面量，其余目标映射为 1/0
-                if (is(targetDbType, "POSTGRESQL")) {
+                if (isPostgresFamily(targetDbType)) {
                     return upper;
                 }
                 return "TRUE".equals(upper) ? "1" : "0";
@@ -834,7 +840,7 @@ public final class TypeMapper {
             String tableComment, List<String> warnings, TableMapping mapping,
             Map<String, String> globalTypeOverrides, boolean mysqlQuoteIdentifiers) {
         boolean mysql = is(targetDbType, "MYSQL");
-        boolean pg = is(targetDbType, "POSTGRESQL");
+        boolean pg = isPostgresFamily(targetDbType);
         boolean oracleFamily = isOracleFamily(targetDbType);
         boolean gbaseFamily = isGbaseFamily(targetDbType);
         boolean sqlite = is(targetDbType, "SQLITE");
@@ -919,7 +925,7 @@ public final class TypeMapper {
                     autoHandledByType = true;
                 } else {
                     warnings.add("列 " + col + " 标记为自增但不是整型，"
-                            + (pg ? "POSTGRESQL" : targetDbType.toUpperCase(Locale.ROOT))
+                            + targetDbType.toUpperCase(Locale.ROOT)
                             + " 仅整型支持 SERIAL，已按普通列处理");
                     typeSql = toTargetType(targetDbType, gt, column, warnings);
                 }
