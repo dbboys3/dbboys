@@ -172,6 +172,12 @@ public class MainController {
     @FXML
     private CustomShortcutMenuItem menuConfigUninstallKingbase;
     @FXML
+    private Menu menuConfigGbase8c;
+    @FXML
+    private CustomShortcutMenuItem menuConfigInstallGbase8c;
+    @FXML
+    private CustomShortcutMenuItem menuConfigUninstallGbase8c;
+    @FXML
     private Menu menuSettings;
     @FXML
     private Menu menuSettingsLanguage;
@@ -336,6 +342,9 @@ public class MainController {
         menuConfigKingbase.setGraphic(IconFactory.group(IconPaths.KINGBASE_LOGO, 0.55));
         menuConfigInstallKingbase.setGraphic(null);
         menuConfigUninstallKingbase.setGraphic(null);
+        menuConfigGbase8c.setGraphic(IconFactory.group(IconPaths.GBASE_LOGO, 0.22));
+        menuConfigInstallGbase8c.setGraphic(null);
+        menuConfigUninstallGbase8c.setGraphic(null);
         menuSettingsLanguage.setGraphic(IconFactory.group(IconPaths.MAIN_MENU_LANGUAGE, 0.68));
         menuSettingsTheme.setGraphic(IconFactory.group(IconPaths.MAIN_MENU_THEME, 0.68));
         menuSettingsReset.setGraphic(IconFactory.group(IconPaths.MAIN_MENU_RESET, 0.6));
@@ -830,6 +839,9 @@ public class MainController {
         bindText(menuConfigKingbase, "main.menu.config.kingbase");
         bindText(menuConfigInstallKingbase, "main.menu.config.install_kingbase");
         bindText(menuConfigUninstallKingbase, "main.menu.config.uninstall_kingbase");
+        bindText(menuConfigGbase8c, "main.menu.config.gbase8c");
+        bindText(menuConfigInstallGbase8c, "main.menu.config.install_gbase8c");
+        bindText(menuConfigUninstallGbase8c, "main.menu.config.uninstall_gbase8c");
 
         bindText(menuSettings, "main.menu.settings");
         bindText(menuSettingsLanguage, "main.menu.settings.language");
@@ -2479,6 +2491,14 @@ public class MainController {
 
     public void unInstallKingbase(){
         RemoteDatabaseProviders.kingbase().startUninstallWizard((Stage) AppState.getWindow());
+    }
+
+    public void installGbase8c(){
+        RemoteDatabaseProviders.gbase8c().startInstallWizard((Stage) AppState.getWindow());
+    }
+
+    public void unInstallGbase8c(){
+        RemoteDatabaseProviders.gbase8c().startUninstallWizard((Stage) AppState.getWindow());
     }
 
     public void setLanguageZh() {

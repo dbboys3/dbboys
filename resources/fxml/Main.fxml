@@ -106,6 +106,15 @@
                                     </CustomShortcutMenuItem>
                                 </items>
                             </CustomMenu>
+
+                            <CustomMenu fx:id="menuConfigGbase8c" mnemonicParsing="false">
+                                <items>
+                                    <CustomShortcutMenuItem fx:id="menuConfigInstallGbase8c" mnemonicParsing="false" onAction="#installGbase8c">
+                                    </CustomShortcutMenuItem>
+                                    <CustomShortcutMenuItem fx:id="menuConfigUninstallGbase8c" mnemonicParsing="false" onAction="#unInstallGbase8c">
+                                    </CustomShortcutMenuItem>
+                                </items>
+                            </CustomMenu>
                         </items>
                     </Menu>
                     <Menu fx:id="menuSettings" mnemonicParsing="false" >

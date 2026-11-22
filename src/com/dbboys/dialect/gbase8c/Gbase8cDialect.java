@@ -60,7 +60,7 @@ public final class Gbase8cDialect implements DatabasePlatform, ConnectionSupport
 
     @Override
     public IconInfo iconInfo() {
-        return new IconInfo(IconPaths.GBASE_LOGO, 0.55, 0.55);
+        return new IconInfo(IconPaths.GBASE_LOGO, 0.22, 0.22);
     }
 
     @Override
