@@ -55,20 +55,28 @@ public final class KingbaseRemoteProvider implements RemoteDatabaseProvider {
         if (packagePath == null || packagePath.isBlank()) {
             return true;
         }
+        String info = systemInfoText == null ? "" : systemInfoText.toLowerCase();
+        Boolean hostIsArm = info.contains("aarch64") || info.contains("arm64") ? Boolean.TRUE
+                : info.contains("x86_64") || info.contains("amd64") ? Boolean.FALSE : null;
         for (String path : packagePath.trim().split("\\s+")) {
             String lower = path.toLowerCase();
             if (!lower.endsWith(".iso")) {
                 return false;
             }
-            if (systemInfoText != null && systemInfoText.contains("x86_64")) {
-                if (lower.contains("aarch64") || lower.contains("arm64")) {
-                    return false;
-                }
+            if (hostIsArm == null) {
+                continue;
             }
-            if (systemInfoText != null && systemInfoText.contains("aarch64")) {
-                if (lower.contains("x86_64") || lower.contains("amd64") || lower.contains("lin64")) {
-                    return false;
-                }
+            // ARM 标记优先：ARM 安装包命名形如 KingbaseES_..._Lin64_aarch64_install.iso，
+            // 同时带有 lin64 与 aarch64；若先看 lin64 会把合法的 ARM 包误判为 x86。
+            boolean armPackage = lower.contains("aarch64") || lower.contains("arm64")
+                    || lower.contains("linuxarm");
+            boolean x86Package = !armPackage && (lower.contains("x86_64") || lower.contains("amd64")
+                    || lower.contains("lin64"));
+            if (hostIsArm && x86Package) {
+                return false;
+            }
+            if (!hostIsArm && armPackage) {
+                return false;
             }
         }
         return true;
