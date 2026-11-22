@@ -4,6 +4,7 @@ import com.dbboys.core.DatabasePlatforms;
 import com.dbboys.dialect.db2.Db2Dialect;
 import com.dbboys.dialect.postgresql.PostgresqlDialect;
 import com.dbboys.dialect.dameng.DamengDialect;
+import com.dbboys.dialect.gbase8c.Gbase8cDialect;
 import com.dbboys.dialect.gbase8s.Gbase8sDialect;
 import com.dbboys.dialect.genericjdbc.GeneralJdbcDialect;
 import com.dbboys.dialect.informix.InformixDialect;
@@ -31,6 +32,7 @@ public final class PlatformBootstrap {
         platforms.register(new OracleDialect());
         platforms.register(new PostgresqlDialect());
         platforms.register(new KingbaseDialect());
+        platforms.register(new Gbase8cDialect());
         platforms.register(new DamengDialect());
         platforms.register(new SqliteDialect());
         platforms.register(new Db2Dialect());
