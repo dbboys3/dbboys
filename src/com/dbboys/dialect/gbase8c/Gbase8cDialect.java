@@ -9,6 +9,7 @@ import com.dbboys.core.MetadataRepository;
 import com.dbboys.core.ReconnectFallbackCapability;
 import com.dbboys.core.SqlParser;
 import com.dbboys.core.SqlexeRepository;
+import com.dbboys.dialect.common.OpenGaussCompatModes;
 import com.dbboys.dialect.common.PostgreSqlFamilyDialectSql;
 import com.dbboys.ui.icon.IconPaths;
 import com.dbboys.model.Connect;
@@ -317,6 +318,23 @@ public final class Gbase8cDialect implements DatabasePlatform, ConnectionSupport
     @Override
     public String createDatabaseSql(String databaseName, String charsetOption, String storageSpace) {
         return PostgreSqlFamilyDialectSql.createDatabaseSql(databaseName, charsetOption);
+    }
+
+    @Override
+    public boolean supportsCreateDatabaseCompatMode() {
+        return true;
+    }
+
+    /** DBCOMPATIBILITY 建库选项与 openGauss 一致，统一定义在 {@link OpenGaussCompatModes}。 */
+    @Override
+    public List<String> createDatabaseCompatModeOptions() {
+        return OpenGaussCompatModes.createDatabaseOptions();
+    }
+
+    @Override
+    public String createDatabaseSql(String databaseName, String charsetOption, String storageSpace, String compatMode) {
+        return OpenGaussCompatModes.appendCompatMode(
+                createDatabaseSql(databaseName, charsetOption, storageSpace), compatMode);
     }
 
     @Override

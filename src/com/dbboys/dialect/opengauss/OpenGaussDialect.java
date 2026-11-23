@@ -9,6 +9,7 @@ import com.dbboys.core.MetadataRepository;
 import com.dbboys.core.ReconnectFallbackCapability;
 import com.dbboys.core.SqlParser;
 import com.dbboys.core.SqlexeRepository;
+import com.dbboys.dialect.common.OpenGaussCompatModes;
 import com.dbboys.dialect.common.PostgreSqlFamilyDialectSql;
 import com.dbboys.ui.icon.IconPaths;
 import com.dbboys.model.Connect;
@@ -324,28 +325,16 @@ public final class OpenGaussDialect implements DatabasePlatform, ConnectionSuppo
         return true;
     }
 
-    /**
-     * openGauss DBCOMPATIBILITY 取值：A（Oracle，服务端默认）、PG（POSTGRES）、
-     * B（MySQL）、C（Teradata，已废弃）。建库后不可修改。
-     */
+    /** DBCOMPATIBILITY 建库选项与 GBase 8c 一致，统一定义在 {@link OpenGaussCompatModes}。 */
     @Override
     public List<String> createDatabaseCompatModeOptions() {
-        return List.of(
-                "A(兼容Oracle)",
-                "PG(兼容POSTGRES)",
-                "B(兼容MySQL)",
-                "C(兼容Teradata)"
-        );
+        return OpenGaussCompatModes.createDatabaseOptions();
     }
 
     @Override
     public String createDatabaseSql(String databaseName, String charsetOption, String storageSpace, String compatMode) {
-        String sql = createDatabaseSql(databaseName, charsetOption, storageSpace);
-        String mode = compatMode == null ? "" : compatMode.replaceAll("\\([^()]*\\)", "").trim();
-        if (!mode.isEmpty()) {
-            sql += " DBCOMPATIBILITY = '" + mode + "'";
-        }
-        return sql;
+        return OpenGaussCompatModes.appendCompatMode(
+                createDatabaseSql(databaseName, charsetOption, storageSpace), compatMode);
     }
 
     @Override
