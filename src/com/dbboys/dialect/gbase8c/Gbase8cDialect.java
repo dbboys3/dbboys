@@ -156,7 +156,9 @@ public final class Gbase8cDialect implements DatabasePlatform, ConnectionSupport
 
     @Override
     public String defaultUsername() {
-        return "gbase";
+        // 初始用户 gbase 禁止远程连接（Forbid remote connection with initial user），
+        // 默认用安装流程创建的远程 SYSADMIN 用户 dbadmin
+        return "dbadmin";
     }
 
     @Override
