@@ -333,7 +333,8 @@ public class MainController {
         menuConfigMysql.setGraphic(IconFactory.group(IconPaths.MYSQL_LOGO, 0.58));
         menuConfigInstallMysql.setGraphic(null);
         menuConfigUninstallMysql.setGraphic(null);
-        menuConfigGbase.setGraphic(IconFactory.group(IconPaths.GBASE_LOGO, 0.22));
+        menuConfigGbase.setGraphic(IconFactory.group(
+                IconPaths.GBASE_8S_LOGO, IconPaths.GBASE_8_LOGO_SCALE));
         menuConfigInstallGbase.setGraphic(null);
         menuConfigUninstallGbase.setGraphic(null);
         menuConfigOracle.setGraphic(IconFactory.group(IconPaths.ORACLE_LOGO, 0.5));
@@ -348,7 +349,8 @@ public class MainController {
         menuConfigKingbase.setGraphic(IconFactory.group(IconPaths.KINGBASE_LOGO, 0.55));
         menuConfigInstallKingbase.setGraphic(null);
         menuConfigUninstallKingbase.setGraphic(null);
-        menuConfigGbase8c.setGraphic(IconFactory.group(IconPaths.GBASE_LOGO, 0.22));
+        menuConfigGbase8c.setGraphic(IconFactory.group(
+                IconPaths.GBASE_8C_LOGO, IconPaths.GBASE_8_LOGO_SCALE));
         menuConfigInstallGbase8c.setGraphic(null);
         menuConfigUninstallGbase8c.setGraphic(null);
         menuConfigOpengauss.setGraphic(IconFactory.group(IconPaths.POSTGRESQL_LOGO, 0.55));
