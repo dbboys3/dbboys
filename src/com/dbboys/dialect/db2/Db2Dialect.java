@@ -9,6 +9,7 @@ import com.dbboys.core.InstanceAdminRepository;
 import com.dbboys.core.MetadataRepository;
 import com.dbboys.core.SqlParser;
 import com.dbboys.core.SqlexeRepository;
+import com.dbboys.ui.icon.IconPaths;
 import com.dbboys.model.Connect;
 
 import java.sql.Connection;
@@ -37,7 +38,7 @@ public final class Db2Dialect implements DatabasePlatform, ConnectionSupport {
 
     @Override
     public IconInfo iconInfo() {
-        return new IconInfo(com.dbboys.ui.icon.IconPaths.DATABASE_CONNECT, 0.48, 0.48);
+        return new IconInfo(IconPaths.DB2_LOGO, IconPaths.DB2_LOGO_SCALE, IconPaths.DB2_LOGO_SCALE);
     }
 
     @Override
