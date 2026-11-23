@@ -248,6 +248,21 @@ public interface DatabasePlatform {
         return true;
     }
 
+    /** 建库时是否提供兼容模式选项（如 openGauss 的 DBCOMPATIBILITY；建库后不可修改）。 */
+    default boolean supportsCreateDatabaseCompatMode() {
+        return false;
+    }
+
+    /** 建库兼容模式选项（仅 {@link #supportsCreateDatabaseCompatMode()} 为 true 时有意义）。 */
+    default List<String> createDatabaseCompatModeOptions() {
+        return List.of();
+    }
+
+    default String defaultCreateDatabaseCompatModeOption() {
+        List<String> options = createDatabaseCompatModeOptions();
+        return options.isEmpty() ? "" : options.get(0);
+    }
+
     default String createDatabaseSql(String databaseName, String charsetOption, String storageSpace) {
         String name = databaseName == null ? "" : databaseName.trim();
         String dbspace = storageSpace == null ? "" : storageSpace.replaceAll("\\([^()]*\\)", "").trim();
@@ -257,6 +272,11 @@ public interface DatabasePlatform {
         }
         sql.append(" with log");
         return sql.toString();
+    }
+
+    /** 带兼容模式的建库 SQL；默认忽略兼容模式，委托三参版本（不支持兼容模式的平台行为不变）。 */
+    default String createDatabaseSql(String databaseName, String charsetOption, String storageSpace, String compatMode) {
+        return createDatabaseSql(databaseName, charsetOption, storageSpace);
     }
 
     default String getSystemTableFolderI18nKey() {

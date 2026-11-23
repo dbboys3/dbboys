@@ -39,10 +39,12 @@ class TreeCreateDialogs {
         Label nameLabel = new Label(I18n.t("metadata.dialog.create_database.name", "数据库名称 "));
         Label charsetLabel = new Label(I18n.t("metadata.dialog.create_database.charset", "选择字符集 "));
         Label dbspaceLabel = new Label(I18n.t("metadata.dialog.create_database.dbspace", "选存储空间 "));
+        Label compatModeLabel = new Label(I18n.t("metadata.dialog.create_database.compat_mode", "兼容模式 "));
 
         nameLabel.setMinWidth(80);
         charsetLabel.setMinWidth(80);
         dbspaceLabel.setMinWidth(80);
+        compatModeLabel.setMinWidth(80);
 
         CustomUserTextField textField = new CustomUserTextField();
         UnaryOperator<TextFormatter.Change> filter = change -> {
@@ -77,6 +79,14 @@ class TreeCreateDialogs {
 
         boolean showCharset = platform == null || platform.supportsCreateDatabaseCharset();
         boolean showStorageSpace = platform == null || platform.supportsCreateDatabaseStorageSpace();
+        boolean showCompatMode = platform != null && platform.supportsCreateDatabaseCompatMode();
+        ChoiceBox<String> comboBoxCompatMode = new ChoiceBox<>();
+        comboBoxCompatMode.setId("createDatabaseCompatMode");
+        comboBoxCompatMode.setPrefWidth(240);
+        if (showCompatMode) {
+            comboBoxCompatMode.getItems().setAll(platform.createDatabaseCompatModeOptions());
+            comboBoxCompatMode.setValue(platform.defaultCreateDatabaseCompatModeOption());
+        }
         ObservableList<String> dbspaceList = FXCollections.observableArrayList();
         if (showStorageSpace) {
             try {
@@ -111,6 +121,11 @@ class TreeCreateDialogs {
         if (showStorageSpace) {
             grid.add(dbspaceLabel, 0, row);
             grid.add(comboBox1, 1, row);
+            row++;
+        }
+        if (showCompatMode) {
+            grid.add(compatModeLabel, 0, row);
+            grid.add(comboBoxCompatMode, 1, row);
             row++;
         }
 
@@ -153,7 +168,8 @@ class TreeCreateDialogs {
             String sql = createPlatform.createDatabaseSql(
                     textField.getText(),
                     dbLocale,
-                    comboBox1.getValue()
+                    comboBox1.getValue(),
+                    showCompatMode ? comboBoxCompatMode.getValue() : ""
             );
             TreeViewUtil.databaseService.executeObjectSql(connect, sql, () -> {
                 NotificationUtil.showMainNotification(

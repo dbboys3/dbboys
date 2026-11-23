@@ -69,6 +69,13 @@ public final class OpenGaussDialect implements DatabasePlatform, ConnectionSuppo
     }
 
     @Override
+    public List<TooltipFieldDef> databaseTooltipFields() {
+        List<TooltipFieldDef> fields = new java.util.ArrayList<>(DatabasePlatform.super.databaseTooltipFields());
+        fields.add(new TooltipFieldDef("SQLMODE", "dbSqlmode"));
+        return fields;
+    }
+
+    @Override
     public ConnectionSupport connection() {
         return this;
     }
@@ -310,6 +317,35 @@ public final class OpenGaussDialect implements DatabasePlatform, ConnectionSuppo
     @Override
     public String createDatabaseSql(String databaseName, String charsetOption, String storageSpace) {
         return PostgreSqlFamilyDialectSql.createDatabaseSql(databaseName, charsetOption);
+    }
+
+    @Override
+    public boolean supportsCreateDatabaseCompatMode() {
+        return true;
+    }
+
+    /**
+     * openGauss DBCOMPATIBILITY 取值：A（Oracle，服务端默认）、PG（POSTGRES）、
+     * B（MySQL）、C（Teradata，已废弃）。建库后不可修改。
+     */
+    @Override
+    public List<String> createDatabaseCompatModeOptions() {
+        return List.of(
+                "A(兼容Oracle)",
+                "PG(兼容POSTGRES)",
+                "B(兼容MySQL)",
+                "C(兼容Teradata)"
+        );
+    }
+
+    @Override
+    public String createDatabaseSql(String databaseName, String charsetOption, String storageSpace, String compatMode) {
+        String sql = createDatabaseSql(databaseName, charsetOption, storageSpace);
+        String mode = compatMode == null ? "" : compatMode.replaceAll("\\([^()]*\\)", "").trim();
+        if (!mode.isEmpty()) {
+            sql += " DBCOMPATIBILITY = '" + mode + "'";
+        }
+        return sql;
     }
 
     @Override

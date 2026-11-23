@@ -10,7 +10,7 @@ import java.util.List;
 
 /**
  * 迁移界面展示用：连接的数据库类型 + sqlmode 探测。
- * 仅实现了 {@link SqlModeCapability} 的平台（GBase 8S）能探测到 sqlmode；
+ * 仅实现了 {@link SqlModeCapability} 的平台（GBase 8S、openGauss 系 openGauss/GBase 8c）能探测到 sqlmode；
  * 探测打开一个不做会话初始化的临时连接，取支持清单首项（与 SQL 页"当前模式"同口径）。
  */
 public final class MigrationConnectInfo {
@@ -42,7 +42,8 @@ public final class MigrationConnectInfo {
 
     /**
      * 将 sqlmode 映射为类型映射用的方言字面量：oracle→ORACLE、mysql→MYSQL、
-     * gbase→GBASE 8S；无 sqlmode 或不识别时回退 fallbackDbType。
+     * gbase→GBASE 8S；openGauss 兼容模式显示为具体兼容库（oracle/mysql/postgres/teradata），
+     * 前两者分别映射 ORACLE/MYSQL，postgres/teradata 回退 fallbackDbType；无 sqlmode 或不识别时回退 fallbackDbType。
      */
     public static String resolveDbTypeFromSqlMode(String sqlMode, String fallbackDbType) {
         if (sqlMode == null || sqlMode.isBlank()) {

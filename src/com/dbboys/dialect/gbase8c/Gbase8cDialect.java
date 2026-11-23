@@ -68,6 +68,13 @@ public final class Gbase8cDialect implements DatabasePlatform, ConnectionSupport
     }
 
     @Override
+    public List<TooltipFieldDef> databaseTooltipFields() {
+        List<TooltipFieldDef> fields = new java.util.ArrayList<>(DatabasePlatform.super.databaseTooltipFields());
+        fields.add(new TooltipFieldDef("SQLMODE", "dbSqlmode"));
+        return fields;
+    }
+
+    @Override
     public ConnectionSupport connection() {
         return this;
     }

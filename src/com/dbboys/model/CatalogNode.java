@@ -19,6 +19,7 @@ public abstract class CatalogNode extends TreeData {
     private StringProperty dbUseGLU = new SimpleStringProperty();
     private StringProperty dbSpace = new SimpleStringProperty();
     private StringProperty dbSize = new SimpleStringProperty();
+    private StringProperty dbSqlmode = new SimpleStringProperty();
 
     public CatalogNode() {}
 
@@ -55,4 +56,8 @@ public abstract class CatalogNode extends TreeData {
     public String getDbSize() { return dbSize.get(); }
     public StringProperty dbSizeProperty() { return dbSize; }
     public void setDbSize(String dbSize) { this.dbSize.set(dbSize); }
+
+    public String getDbSqlmode() { return dbSqlmode.get(); }
+    public StringProperty dbSqlmodeProperty() { return dbSqlmode; }
+    public void setDbSqlmode(String dbSqlmode) { this.dbSqlmode.set(dbSqlmode); }
 }

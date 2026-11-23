@@ -10,7 +10,9 @@ import com.dbboys.ui.component.*;
 import com.dbboys.core.DatabasePlatformResolver;
 import com.dbboys.core.DefaultSqlParser;
 import com.dbboys.core.ConnectionService;
+import com.dbboys.core.SqlModeCapability;
 import com.dbboys.core.SqlParser;
+import com.dbboys.core.SqlexeRepository;
 import com.dbboys.dialect.gbase8s.Gbase8sSqlParser;
 import com.dbboys.dialect.mysql.MysqlSqlParser;
 import com.dbboys.dialect.oracle.OracleSqlParser;
@@ -373,6 +375,7 @@ public class SqlTabController {
         }
         List<String> distinctModes = new ArrayList<>(new LinkedHashSet<>(sqlmodes));
         String currentMode = sqlmodes.get(0);
+        boolean readOnly = isSqlModeReadOnly();
         Platform.runLater(() -> {
             sqlSqlModeChoiceBox.setVisible(true);
             sqlSqlModeChoiceBox.getItems().clear();
@@ -383,7 +386,28 @@ public class SqlTabController {
                     break;
                 }
             }
+            applySqlModeReadOnlyState(readOnly);
         });
+    }
+
+    /** 当前连接的 sqlmode 是否只读（如 openGauss 建库时固定的 DBCOMPATIBILITY）。 */
+    private boolean isSqlModeReadOnly() {
+        try {
+            SqlexeRepository repo = DatabasePlatformResolver.getInstance().sqlexe(sqlConnect);
+            return repo instanceof SqlModeCapability capability && !capability.supportsSqlModeChange();
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
+    /** 只读 sqlmode 时禁用选择框；可切换时恢复原有的禁用绑定（跟随连接选择框）。 */
+    private void applySqlModeReadOnlyState(boolean readOnly) {
+        sqlSqlModeChoiceBox.disableProperty().unbind();
+        if (readOnly) {
+            sqlSqlModeChoiceBox.setDisable(true);
+        } else {
+            sqlSqlModeChoiceBox.disableProperty().bind(sqlConnectChoiceBox.disableProperty());
+        }
     }
 
     private void configureSqlExecuteProcessLabel(Label label) {

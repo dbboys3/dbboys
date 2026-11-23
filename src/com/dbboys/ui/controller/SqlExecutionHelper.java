@@ -733,6 +733,9 @@ public class SqlExecutionHelper {
                     Platform.runLater(() -> AlertUtil.CustomAlert(I18n.t("common.error"), I18n.t("sql.explain.not_supported")));
                     throw new Exception("ERROR");
                 }
+                if (!capability.supportsSqlModeChange()) {
+                    return null;
+                }
                 try {
                     capability.changeSqlMode(sqlConnect.getConn(), sqlmode);
                 } catch (UnsupportedOperationException e) {

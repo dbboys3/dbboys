@@ -785,7 +785,8 @@ public final class TableCopyPasteHandler {
         return sb.toString();
     }
 
-    /** 粘贴转换用的源方言：GBase 表 sqlmode 仅 mysql 时用 MYSQL，oracle 等其他 sqlmode 忽略、按源连接 dbtype。 */
+    /** 粘贴转换用的源方言：mysql sqlmode 统一用 MYSQL；oracle sqlmode 仅 openGauss 用 ORACLE
+     *  （GBase oracle 等其他 sqlmode 忽略、按源连接 dbtype）。 */
     private static String sourceMappingType(Connect src, String tableName, Connection conn) {
         String sqlMode = null;
         try {
@@ -796,15 +797,23 @@ public final class TableCopyPasteHandler {
         if (sqlMode != null && "mysql".equalsIgnoreCase(sqlMode)) {
             return "MYSQL";
         }
+        if (sqlMode != null && "oracle".equalsIgnoreCase(sqlMode)
+                && src != null && "OPENGAUSS".equalsIgnoreCase(src.getDbtype())) {
+            return "ORACLE";
+        }
         return src == null ? null : src.getDbtype();
     }
 
-    /** 粘贴目标方言：GBase 会话 sqlmode 仅 mysql 时用 MYSQL，oracle 等其他 sqlmode 忽略、按目标连接 dbtype。 */
+    /** 粘贴目标方言：mysql sqlmode 统一用 MYSQL；openGauss 按库兼容模式走统一映射
+     *  （GBase oracle 等其他 sqlmode 忽略、按目标连接 dbtype）。 */
     private static String targetMappingType(Connect dst) {
         if (dst == null) {
             return null;
         }
         String sqlMode = MigrationConnectInfo.probeSqlMode(dst);
+        if (sqlMode != null && "OPENGAUSS".equalsIgnoreCase(dst.getDbtype())) {
+            return MigrationConnectInfo.resolveDbTypeFromSqlMode(sqlMode, dst.getDbtype());
+        }
         if (sqlMode != null && "mysql".equalsIgnoreCase(sqlMode.replace("sqlmode=", "").trim())) {
             return "MYSQL";
         }

@@ -198,7 +198,8 @@ public interface MetadataRepository {
         return lookupPrimaryKeyColumns(metaData, conn, qualifiedName);
     }
 
-    /** 表级 sqlmode（仅 Informix 族有，"Oracle"/"MySQL"/"GBase"；其余平台返回 null）。
+    /** 表级 sqlmode（Informix 族按表取 flags 得 "Oracle"/"MySQL"/"GBase"；
+     *  openGauss 系（openGauss、GBase 8c）取建库时固定的 DBCOMPATIBILITY，A→"Oracle"、B/M→"MySQL"；其余平台返回 null）。
      *  迁移的类型映射以它优先，再看连接的数据库类型。 */
     default String getTableSqlMode(Connection conn, String tableName) throws SQLException {
         return null;

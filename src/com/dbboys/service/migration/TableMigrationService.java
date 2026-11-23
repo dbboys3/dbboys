@@ -1044,7 +1044,8 @@ public class TableMigrationService {
     }
 
     /** 目标端类型映射基准：目标库支持 sqlmode 时以探测到的当前 sqlmode 为准
-     *  （mysql→MYSQL、oracle→ORACLE、gbase→GBASE 8S），探测不到/失败用连接的数据库类型。 */
+     *  （mysql→MYSQL、oracle→ORACLE、gbase→GBASE 8S；openGauss 兼容模式显示为具体兼容库，
+     *  oracle→ORACLE、mysql→MYSQL、postgres/teradata 回退 OPENGAUSS），探测不到/失败用连接的数据库类型。 */
     private static String resolveTargetMappingType(MigrationContext ctx, Connect targetSessionConnect,
                                                    Connection targetConn) {
         String dbtype = ctx.request.target().getDbtype();
@@ -1054,16 +1055,7 @@ public class TableMigrationService {
                 List<String> modes = capability.getSqlModes(targetConn);
                 if (modes != null && !modes.isEmpty()) {
                     // "sqlmode=mysql" 形式，取首项（与 SQL 页当前模式同口径）
-                    String mode = modes.get(0) == null ? "" : modes.get(0).replace("sqlmode=", "").trim();
-                    if ("mysql".equalsIgnoreCase(mode)) {
-                        return "MYSQL";
-                    }
-                    if ("oracle".equalsIgnoreCase(mode)) {
-                        return "ORACLE";
-                    }
-                    if ("gbase".equalsIgnoreCase(mode)) {
-                        return "GBASE 8S";
-                    }
+                    return MigrationConnectInfo.resolveDbTypeFromSqlMode(modes.get(0), dbtype);
                 }
             }
         } catch (Exception e) {

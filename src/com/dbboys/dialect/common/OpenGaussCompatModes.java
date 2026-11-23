@@ -1,0 +1,38 @@
+package com.dbboys.dialect.common;
+
+import java.util.Locale;
+
+/**
+ * openGauss 系（openGauss、GBase 8c）建库兼容模式（DBCOMPATIBILITY）的换算：
+ * 界面展示名（oracle/mysql/postgres/teradata）与迁移类型映射名（"Oracle"/"MySQL"）。
+ * 兼容模式是建库属性，创建后不可修改。
+ */
+public final class OpenGaussCompatModes {
+
+    private OpenGaussCompatModes() {}
+
+    /** datcompatibility 原值 → 界面展示名：A→oracle、B/M→mysql、PG→postgres、C→teradata。 */
+    public static String displayName(String rawMode) {
+        if (rawMode == null || rawMode.isBlank()) {
+            return "postgres";
+        }
+        return switch (rawMode.trim().toUpperCase(Locale.ROOT)) {
+            case "A" -> "oracle";
+            case "B", "M" -> "mysql";
+            case "C" -> "teradata";
+            default -> "postgres";
+        };
+    }
+
+    /** datcompatibility 原值 → 迁移/粘贴类型映射名：A→"Oracle"、B/M→"MySQL"，其余 null（按 PG 系）。 */
+    public static String mappingSqlMode(String rawMode) {
+        if (rawMode == null || rawMode.isBlank()) {
+            return null;
+        }
+        return switch (rawMode.trim().toUpperCase(Locale.ROOT)) {
+            case "A" -> "Oracle";
+            case "B", "M" -> "MySQL";
+            default -> null;
+        };
+    }
+}
