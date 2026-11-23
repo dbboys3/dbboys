@@ -835,6 +835,7 @@ public class SqlParserUtil {
         if ("POSTGRESQL".equalsIgnoreCase(upper)) return "POSTGRESQL";
         if ("KINGBASE".equalsIgnoreCase(upper)) return "POSTGRESQL";
         if ("GBASE 8C".equalsIgnoreCase(upper)) return "POSTGRESQL";
+        if ("OPENGAUSS".equalsIgnoreCase(upper)) return "POSTGRESQL";
         if ("INFORMIX".equalsIgnoreCase(upper)) return "INFORMIX";
         if ("SQLITE".equalsIgnoreCase(upper)) return "SQLITE";
         return upper;

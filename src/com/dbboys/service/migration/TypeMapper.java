@@ -50,9 +50,10 @@ public final class TypeMapper {
         return is(dbType, "ORACLE") || is(dbType, "DAMENG");
     }
 
-    /** PostgreSQL 系：POSTGRESQL / KINGBASE / GBASE 8C（类型语义一致，均兼容 PG）。 */
+    /** PostgreSQL 系：POSTGRESQL / KINGBASE / GBASE 8C / OPENGAUSS（类型语义一致，均兼容 PG）。 */
     private static boolean isPostgresFamily(String dbType) {
-        return is(dbType, "POSTGRESQL") || is(dbType, "KINGBASE") || is(dbType, "GBASE 8C");
+        return is(dbType, "POSTGRESQL") || is(dbType, "KINGBASE") || is(dbType, "GBASE 8C")
+                || is(dbType, "OPENGAUSS");
     }
 
     /** Informix 系：GBASE 8S / INFORMIX（LVARCHAR、DATETIME 限定词、BYTE/TEXT 一致）。 */

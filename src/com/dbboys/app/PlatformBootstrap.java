@@ -11,6 +11,7 @@ import com.dbboys.dialect.informix.InformixDialect;
 import com.dbboys.dialect.kingbase.KingbaseDialect;
 import com.dbboys.dialect.mysql.MysqlDialect;
 import com.dbboys.dialect.oracle.OracleDialect;
+import com.dbboys.dialect.opengauss.OpenGaussDialect;
 import com.dbboys.dialect.sqlite.SqliteDialect;
 import com.dbboys.dialect.sqlserver.SqlserverDialect;
 
@@ -33,6 +34,7 @@ public final class PlatformBootstrap {
         platforms.register(new PostgresqlDialect());
         platforms.register(new KingbaseDialect());
         platforms.register(new Gbase8cDialect());
+        platforms.register(new OpenGaussDialect());
         platforms.register(new DamengDialect());
         platforms.register(new SqliteDialect());
         platforms.register(new Db2Dialect());

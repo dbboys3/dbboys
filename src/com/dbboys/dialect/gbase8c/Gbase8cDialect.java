@@ -21,9 +21,11 @@ import java.util.Set;
 /**
  * GBase 8c database platform dialect.
  * GBase 8c is based on openGauss (PostgreSQL-compatible), so metadata/DDL/
- * instance-admin/parser all inherit the PostgreSqlFamily base classes; this
- * class carries the GBase 8c-specific connection parameters. The JDBC driver
- * is gsjdbc4 (org.postgresql.Driver with the jdbc:postgresql:// URL prefix).
+ * instance-admin/parser/sqlexe all inherit the OpenGaussFamily base classes
+ * (which in turn extend the PostgreSqlFamily base classes); this class carries
+ * the GBase 8c-specific connection parameters. The JDBC driver class is read
+ * from the jar's META-INF/services declaration (official V6 driver:
+ * com.gbase8c.Driver with the jdbc:gbase8c:// URL prefix).
  */
 public final class Gbase8cDialect implements DatabasePlatform, ConnectionSupport,
         ReconnectFallbackCapability {
@@ -97,38 +99,8 @@ public final class Gbase8cDialect implements DatabasePlatform, ConnectionSupport
 
     /** 从驱动 jar 的 services 声明解析驱动类；jar 缺失/不可读时按官方 V6 驱动兜底。 */
     static String resolveDriverClassName(String driverJarName) {
-        if (driverJarName == null || driverJarName.isBlank()) {
-            return DEFAULT_DRIVER_CLASS;
-        }
-        java.nio.file.Path jarPath = java.nio.file.Path.of("extlib", DB_TYPE, driverJarName.trim());
-        try (java.util.jar.JarFile jarFile = new java.util.jar.JarFile(jarPath.toFile())) {
-            var serviceEntry = jarFile.getJarEntry("META-INF/services/java.sql.Driver");
-            if (serviceEntry != null) {
-                try (java.io.BufferedReader reader = new java.io.BufferedReader(new java.io.InputStreamReader(
-                        jarFile.getInputStream(serviceEntry), java.nio.charset.StandardCharsets.UTF_8))) {
-                    String line;
-                    while ((line = reader.readLine()) != null) {
-                        String className = line.strip();
-                        int comment = className.indexOf('#');
-                        if (comment >= 0) {
-                            className = className.substring(0, comment).strip();
-                        }
-                        if (!className.isEmpty()) {
-                            return className;
-                        }
-                    }
-                }
-            }
-            // 无 services 声明时按已知类名探测
-            for (String candidate : java.util.List.of(DEFAULT_DRIVER_CLASS, "org.postgresql.Driver")) {
-                if (jarFile.getJarEntry(candidate.replace('.', '/') + ".class") != null) {
-                    return candidate;
-                }
-            }
-        } catch (Exception ignored) {
-            // 驱动文件缺失/不可读：按默认类名返回，加载阶段的报错信息更准确
-        }
-        return DEFAULT_DRIVER_CLASS;
+        return com.dbboys.dialect.common.OpenGaussFamilyDriverResolver.resolveDriverClassName(
+                DB_TYPE, DEFAULT_DRIVER_CLASS, driverJarName, "org.postgresql.Driver");
     }
 
     @Override
