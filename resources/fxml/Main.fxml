@@ -115,6 +115,15 @@
                                     </CustomShortcutMenuItem>
                                 </items>
                             </CustomMenu>
+
+                            <CustomMenu fx:id="menuConfigOpengauss" mnemonicParsing="false">
+                                <items>
+                                    <CustomShortcutMenuItem fx:id="menuConfigInstallOpengauss" mnemonicParsing="false" onAction="#installOpengauss">
+                                    </CustomShortcutMenuItem>
+                                    <CustomShortcutMenuItem fx:id="menuConfigUninstallOpengauss" mnemonicParsing="false" onAction="#unInstallOpengauss">
+                                    </CustomShortcutMenuItem>
+                                </items>
+                            </CustomMenu>
                         </items>
                     </Menu>
                     <Menu fx:id="menuSettings" mnemonicParsing="false" >

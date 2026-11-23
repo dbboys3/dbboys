@@ -178,6 +178,12 @@ public class MainController {
     @FXML
     private CustomShortcutMenuItem menuConfigUninstallGbase8c;
     @FXML
+    private Menu menuConfigOpengauss;
+    @FXML
+    private CustomShortcutMenuItem menuConfigInstallOpengauss;
+    @FXML
+    private CustomShortcutMenuItem menuConfigUninstallOpengauss;
+    @FXML
     private Menu menuSettings;
     @FXML
     private Menu menuSettingsLanguage;
@@ -345,6 +351,9 @@ public class MainController {
         menuConfigGbase8c.setGraphic(IconFactory.group(IconPaths.GBASE_LOGO, 0.22));
         menuConfigInstallGbase8c.setGraphic(null);
         menuConfigUninstallGbase8c.setGraphic(null);
+        menuConfigOpengauss.setGraphic(IconFactory.group(IconPaths.POSTGRESQL_LOGO, 0.55));
+        menuConfigInstallOpengauss.setGraphic(null);
+        menuConfigUninstallOpengauss.setGraphic(null);
         menuSettingsLanguage.setGraphic(IconFactory.group(IconPaths.MAIN_MENU_LANGUAGE, 0.68));
         menuSettingsTheme.setGraphic(IconFactory.group(IconPaths.MAIN_MENU_THEME, 0.68));
         menuSettingsReset.setGraphic(IconFactory.group(IconPaths.MAIN_MENU_RESET, 0.6));
@@ -842,6 +851,9 @@ public class MainController {
         bindText(menuConfigGbase8c, "main.menu.config.gbase8c");
         bindText(menuConfigInstallGbase8c, "main.menu.config.install_gbase8c");
         bindText(menuConfigUninstallGbase8c, "main.menu.config.uninstall_gbase8c");
+        bindText(menuConfigOpengauss, "main.menu.config.opengauss");
+        bindText(menuConfigInstallOpengauss, "main.menu.config.install_opengauss");
+        bindText(menuConfigUninstallOpengauss, "main.menu.config.uninstall_opengauss");
 
         bindText(menuSettings, "main.menu.settings");
         bindText(menuSettingsLanguage, "main.menu.settings.language");
@@ -2499,6 +2511,14 @@ public class MainController {
 
     public void unInstallGbase8c(){
         RemoteDatabaseProviders.gbase8c().startUninstallWizard((Stage) AppState.getWindow());
+    }
+
+    public void installOpengauss(){
+        RemoteDatabaseProviders.opengauss().startInstallWizard((Stage) AppState.getWindow());
+    }
+
+    public void unInstallOpengauss(){
+        RemoteDatabaseProviders.opengauss().startUninstallWizard((Stage) AppState.getWindow());
     }
 
     public void setLanguageZh() {

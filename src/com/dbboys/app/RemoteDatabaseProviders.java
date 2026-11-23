@@ -11,6 +11,7 @@ public final class RemoteDatabaseProviders {
     private static final RemoteDatabaseProvider POSTGRESQL = new com.dbboys.dialect.postgresql.PostgresqlRemoteProvider();
     private static final RemoteDatabaseProvider KINGBASE = new com.dbboys.dialect.kingbase.KingbaseRemoteProvider();
     private static final RemoteDatabaseProvider GBASE_8C = new com.dbboys.dialect.gbase8c.Gbase8cRemoteProvider();
+    private static final RemoteDatabaseProvider OPENGAUSS = new com.dbboys.dialect.opengauss.OpenGaussRemoteProvider();
 
     private RemoteDatabaseProviders() {
     }
@@ -45,5 +46,9 @@ public final class RemoteDatabaseProviders {
 
     public static RemoteDatabaseProvider gbase8c() {
         return GBASE_8C;
+    }
+
+    public static RemoteDatabaseProvider opengauss() {
+        return OPENGAUSS;
     }
 }
