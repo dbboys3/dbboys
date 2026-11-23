@@ -242,6 +242,12 @@ public class RemoteInstallWizard {
         // 初始化StackPane
         contentStack = new StackPane();
         contentStack.getChildren().addAll(step1Pane, step2Pane, step3Pane, step4Pane, step5Pane, backgroundHBox);
+        // 步骤内容可能超出 contentStack 区域（StackPane 不裁剪子节点，超出部分居中溢出），
+        // 导致执行中的覆盖面板遮不住底下的文字；按 contentStack 边界裁剪子内容
+        javafx.scene.shape.Rectangle contentClip = new javafx.scene.shape.Rectangle();
+        contentClip.widthProperty().bind(contentStack.widthProperty());
+        contentClip.heightProperty().bind(contentStack.heightProperty());
+        contentStack.setClip(contentClip);
 
 
         // 显示初始步骤

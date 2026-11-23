@@ -29,7 +29,8 @@ public final class Gbase8cDialect implements DatabasePlatform, ConnectionSupport
         ReconnectFallbackCapability {
 
     private static final String DB_TYPE = "GBASE 8C";
-    private static final String DRIVER_CLASS = "org.postgresql.Driver";
+    /** 官方 V6 驱动（gbase8c-jdbc）的驱动类；兜底默认值，实际以 jar 内声明为准。 */
+    private static final String DEFAULT_DRIVER_CLASS = "com.gbase8c.Driver";
 
     private static final String DEFAULT_CONNECTION_PROPS = """
             [
@@ -84,9 +85,50 @@ public final class Gbase8cDialect implements DatabasePlatform, ConnectionSupport
         }
         String host = connect.getIp() == null || connect.getIp().isBlank() ? "127.0.0.1" : connect.getIp();
         String port = connect.getPort() == null || connect.getPort().isBlank() ? defaultPort() : connect.getPort();
-        String url = "jdbc:postgresql://" + host + ":" + port + "/" + database;
+        // 官方 V6 驱动（gbase8c-jdbc）：com.gbase8c.Driver + jdbc:gbase8c://；
+        // openGauss 系驱动（gsjdbc4）：org.postgresql.Driver + jdbc:postgresql://。
+        // 以 jar 内 META-INF/services/java.sql.Driver 的声明为准。
+        String driverClass = resolveDriverClassName(connect.getDriver());
+        String urlPrefix = driverClass.startsWith("com.gbase8c.") ? "jdbc:gbase8c://" : "jdbc:postgresql://";
+        String url = urlPrefix + host + ":" + port + "/" + database;
         String jarFilePath = "file:extlib/" + DB_TYPE + "/" + connect.getDriver();
-        return new ConnectionParams(url, DRIVER_CLASS, jarFilePath);
+        return new ConnectionParams(url, driverClass, jarFilePath);
+    }
+
+    /** 从驱动 jar 的 services 声明解析驱动类；jar 缺失/不可读时按官方 V6 驱动兜底。 */
+    static String resolveDriverClassName(String driverJarName) {
+        if (driverJarName == null || driverJarName.isBlank()) {
+            return DEFAULT_DRIVER_CLASS;
+        }
+        java.nio.file.Path jarPath = java.nio.file.Path.of("extlib", DB_TYPE, driverJarName.trim());
+        try (java.util.jar.JarFile jarFile = new java.util.jar.JarFile(jarPath.toFile())) {
+            var serviceEntry = jarFile.getJarEntry("META-INF/services/java.sql.Driver");
+            if (serviceEntry != null) {
+                try (java.io.BufferedReader reader = new java.io.BufferedReader(new java.io.InputStreamReader(
+                        jarFile.getInputStream(serviceEntry), java.nio.charset.StandardCharsets.UTF_8))) {
+                    String line;
+                    while ((line = reader.readLine()) != null) {
+                        String className = line.strip();
+                        int comment = className.indexOf('#');
+                        if (comment >= 0) {
+                            className = className.substring(0, comment).strip();
+                        }
+                        if (!className.isEmpty()) {
+                            return className;
+                        }
+                    }
+                }
+            }
+            // 无 services 声明时按已知类名探测
+            for (String candidate : java.util.List.of(DEFAULT_DRIVER_CLASS, "org.postgresql.Driver")) {
+                if (jarFile.getJarEntry(candidate.replace('.', '/') + ".class") != null) {
+                    return candidate;
+                }
+            }
+        } catch (Exception ignored) {
+            // 驱动文件缺失/不可读：按默认类名返回，加载阶段的报错信息更准确
+        }
+        return DEFAULT_DRIVER_CLASS;
     }
 
     @Override

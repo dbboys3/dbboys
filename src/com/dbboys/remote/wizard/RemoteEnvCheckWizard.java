@@ -121,6 +121,11 @@ public class RemoteEnvCheckWizard {
 
         contentStack = new StackPane();
         contentStack.getChildren().addAll(step1Pane, step2Pane, backgroundHBox);
+        // 同安装向导：按 contentStack 边界裁剪，避免步骤文字溢出到覆盖面板之外
+        javafx.scene.shape.Rectangle contentClip = new javafx.scene.shape.Rectangle();
+        contentClip.widthProperty().bind(contentStack.widthProperty());
+        contentClip.heightProperty().bind(contentStack.heightProperty());
+        contentStack.setClip(contentClip);
 
         showCurrentStep();
 

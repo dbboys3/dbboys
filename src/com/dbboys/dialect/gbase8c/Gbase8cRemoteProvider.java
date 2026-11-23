@@ -32,7 +32,7 @@ public final class Gbase8cRemoteProvider implements RemoteDatabaseProvider {
         return List.of(
                 I18n.t("remote.install.gbase8c.desc.item1", "1. Remote install supports Linux/Unix only, not Windows."),
                 I18n.t("remote.install.gbase8c.desc.item2", "2. Prepare the GBase 8c V6 single-node install package (e.g. GBase8cV6_S6.0.0B26_CentOS_x86_64.tar.gz); upload it from local or fill in its remote path."),
-                I18n.t("remote.install.gbase8c.desc.item3", "3. The wizard extracts the package (outer .tar.gz plus the inner .tar.bz2) and runs the bundled simpleInstall/install.sh as the gbase user with the configured port and database password."),
+                I18n.t("remote.install.gbase8c.desc.item3", "3. The wizard follows the official GBase 8c V6 deployment guide: as the gbase user, extract the package under /home/gbase/gbase_package and run install.sh single; then generate cluster_config.xml (single node, one DN), run gs_preinstall as root and gs_install as the gbase user."),
                 I18n.t("remote.install.gbase8c.desc.item4", "4. Afterwards the wizard configures postgresql.conf/pg_hba.conf, creates a systemd service, starts GBase 8c, and verifies the connection.")
         );
     }
@@ -82,8 +82,8 @@ public final class Gbase8cRemoteProvider implements RemoteDatabaseProvider {
     @Override
     public List<RemoteInstallField> buildDefaultInstallFields(RemoteHostProfile hostProfile) {
         List<RemoteInstallField> fields = new ArrayList<>();
-        fields.add(new RemoteInstallField(Gbase8cRemoteFields.GC_PASSWORD, I18n.t("remote.install.gbase8c.cfg.password.name", "database password"), RemotePasswordUtil.generateComplexPassword(), I18n.t("remote.install.gbase8c.cfg.password.desc", "Initial database password (-w of install.sh). Must be 8+ chars with upper/lowercase letters, digits, and symbols.")));
-        fields.add(new RemoteInstallField(Gbase8cRemoteFields.GC_INSTALL_PATH, I18n.t("remote.install.gbase8c.cfg.install_path.name", "Install path"), "/opt/gbase8c", I18n.t("remote.install.gbase8c.cfg.install_path.desc", "Directory the package is extracted into; bin/ and data/single_node are created inside it.")));
+        fields.add(new RemoteInstallField(Gbase8cRemoteFields.GC_PASSWORD, I18n.t("remote.install.gbase8c.cfg.password.name", "database password"), RemotePasswordUtil.generateComplexPassword(), I18n.t("remote.install.gbase8c.cfg.password.desc", "Initial database password for gs_install. 8-16 chars, at least 3 of: uppercase, lowercase, digits, symbols.")));
+        fields.add(new RemoteInstallField(Gbase8cRemoteFields.GC_INSTALL_PATH, I18n.t("remote.install.gbase8c.cfg.install_path.name", "Install path"), "/opt/gbase8c", I18n.t("remote.install.gbase8c.cfg.install_path.desc", "Cluster install root; app/log/om/tmp/corefile/data subdirectories are created inside it (gaussdbAppPath/gaussdbLogPath/gaussdbToolPath/dataNode1 in cluster_config.xml).")));
         fields.add(new RemoteInstallField(Gbase8cRemoteFields.GC_PORT, I18n.t("remote.install.gbase8c.cfg.port.name", "Port"), "15400", I18n.t("remote.install.gbase8c.cfg.port.desc", "GBase 8c listen port (-p of install.sh).")));
         fields.add(new RemoteInstallField(Gbase8cRemoteFields.GC_LISTEN_ADDRESSES, I18n.t("remote.install.gbase8c.cfg.listen_addresses.name", "Listen addresses"), "*", I18n.t("remote.install.gbase8c.cfg.listen_addresses.desc", "Use * to listen on all interfaces.")));
         return fields;
@@ -92,12 +92,13 @@ public final class Gbase8cRemoteProvider implements RemoteDatabaseProvider {
     @Override
     public List<RemoteInstallStepSpec> buildInstallStepSpecs() {
         return List.of(
-                new RemoteInstallStepSpec("remote.install.gbase8c.step1.name", "Remove Existing GBase 8c", "remote.install.gbase8c.step1.desc", "Stop GBase 8c and remove the previous service, install/data directories, and the gbase user.", true, true),
-                new RemoteInstallStepSpec("remote.install.gbase8c.step2.name", "Check Dependencies", "remote.install.gbase8c.step2.desc", "Check the install package and the tar tool.", true, true),
-                new RemoteInstallStepSpec("remote.install.gbase8c.step3.name", "Extract And Install", "remote.install.gbase8c.step3.desc", "Create the gbase user, tune kernel.sem, extract the package, and run simpleInstall/install.sh with the configured port/password.", true, true),
-                new RemoteInstallStepSpec("remote.install.gbase8c.step4.name", "Configure Instance", "remote.install.gbase8c.step4.desc", "Write listen_addresses to postgresql.conf and allow remote password login in pg_hba.conf.", true, true),
-                new RemoteInstallStepSpec("remote.install.gbase8c.step5.name", "Start And Verify", "remote.install.gbase8c.step5.desc", "Create the systemd service, start GBase 8c, and verify the connection.", true, true),
-                new RemoteInstallStepSpec("remote.install.gbase8c.step6.name", "Enable Autostart", "remote.install.gbase8c.step6.desc", "Enable the systemd service for automatic startup.", true, false)
+                new RemoteInstallStepSpec("remote.install.gbase8c.step1.name", "Remove Existing GBase 8c", "remote.install.gbase8c.step1.desc", "Stop GBase 8c and remove the previous service, install/package directories, and the gbase user/group.", true, true),
+                new RemoteInstallStepSpec("remote.install.gbase8c.step2.name", "Check Dependencies", "remote.install.gbase8c.step2.desc", "Check the install package, the tar tool, the port, the hostname, and the password complexity.", true, true),
+                new RemoteInstallStepSpec("remote.install.gbase8c.step3.name", "Extract And Generate Cluster Config", "remote.install.gbase8c.step3.desc", "Create the gbase user, tune kernel.sem, extract the package as gbase under /home/gbase/gbase_package, run install.sh single, and generate cluster_config.xml (single node, one DN).", true, true),
+                new RemoteInstallStepSpec("remote.install.gbase8c.step4.name", "Preinstall (gs_preinstall)", "remote.install.gbase8c.step4.desc", "Run gs_preinstall as root from the script/ directory to prepare the OS environment and om tooling.", true, true),
+                new RemoteInstallStepSpec("remote.install.gbase8c.step5.name", "Install And Configure (gs_install)", "remote.install.gbase8c.step5.desc", "Run gs_install as the gbase user, then write listen_addresses to postgresql.conf and allow remote password login in pg_hba.conf.", true, true),
+                new RemoteInstallStepSpec("remote.install.gbase8c.step6.name", "Start And Verify", "remote.install.gbase8c.step6.desc", "Create the systemd service, start GBase 8c, and verify the connection.", true, true),
+                new RemoteInstallStepSpec("remote.install.gbase8c.step7.name", "Enable Autostart", "remote.install.gbase8c.step7.desc", "Enable the systemd service for automatic startup.", true, false)
         );
     }
 
