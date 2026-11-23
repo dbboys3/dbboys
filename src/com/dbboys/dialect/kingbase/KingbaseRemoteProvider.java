@@ -32,8 +32,8 @@ public final class KingbaseRemoteProvider implements RemoteDatabaseProvider {
         return List.of(
                 I18n.t("remote.install.kingbase.desc.item1", "1. Remote install supports Linux/Unix only, not Windows."),
                 I18n.t("remote.install.kingbase.desc.item2", "2. Prepare the KingbaseES V9 install ISO (e.g. KingbaseES_V009R001C010_Lin64_install.iso); upload it from local or fill in its remote path."),
-                I18n.t("remote.install.kingbase.desc.item3", "3. The wizard mounts the ISO and runs the official installer in silent mode (setup.sh -i silent -f silent.cfg). Without a license file the built-in trial license is used; fill in the remote license path in the configuration step if you have one."),
-                I18n.t("remote.install.kingbase.desc.item4", "4. After the silent install, initdb initializes the data directory with the configured port/system password; afterwards the wizard configures kingbase.conf/sys_hba.conf, starts KingbaseES, and verifies the connection.")
+                I18n.t("remote.install.kingbase.desc.item3", "3. The wizard mounts the ISO and runs the official installer in silent mode; without a license file the built-in trial license is used."),
+                I18n.t("remote.install.kingbase.desc.item4", "4. Afterwards the wizard initializes the data directory, configures remote access (kingbase.conf/sys_hba.conf), starts KingbaseES, and verifies the connection.")
         );
     }
 
@@ -100,7 +100,7 @@ public final class KingbaseRemoteProvider implements RemoteDatabaseProvider {
         return List.of(
                 new RemoteInstallStepSpec("remote.install.kingbase.step1.name", "Remove Existing KingbaseES", "remote.install.kingbase.step1.desc", "Stop KingbaseES and remove the previous service, install/data directories, and the kingbase user.", true, true),
                 new RemoteInstallStepSpec("remote.install.kingbase.step2.name", "Check Dependencies", "remote.install.kingbase.step2.desc", "Check the install ISO, the optional license file, and the mount/umount tools.", true, true),
-                new RemoteInstallStepSpec("remote.install.kingbase.step3.name", "Mount ISO And Silent Install", "remote.install.kingbase.step3.desc", "Create the kingbase user, mount the ISO, and run the official installer in silent mode (setup.sh -i silent -f silent.cfg); initdb then initializes the data directory with the configured port/user/password.", true, true),
+                new RemoteInstallStepSpec("remote.install.kingbase.step3.name", "Mount ISO And Silent Install", "remote.install.kingbase.step3.desc", "Create the kingbase user, mount the ISO, run the silent install, then initdb initializes the data directory.", true, true),
                 new RemoteInstallStepSpec("remote.install.kingbase.step4.name", "Configure Instance", "remote.install.kingbase.step4.desc", "Write listen_addresses/port to kingbase.conf and allow remote password login in sys_hba.conf.", true, true),
                 new RemoteInstallStepSpec("remote.install.kingbase.step5.name", "Start And Verify", "remote.install.kingbase.step5.desc", "Create the systemd service, start KingbaseES, and verify the connection.", true, true),
                 new RemoteInstallStepSpec("remote.install.kingbase.step6.name", "Enable Autostart", "remote.install.kingbase.step6.desc", "Enable the systemd service for automatic startup.", true, false)

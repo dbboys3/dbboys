@@ -32,7 +32,7 @@ public final class OpenGaussRemoteProvider implements RemoteDatabaseProvider {
         return List.of(
                 I18n.t("remote.install.opengauss.desc.item1", "1. Remote install supports Linux/Unix only, not Windows."),
                 I18n.t("remote.install.opengauss.desc.item2", "2. Prepare the openGauss-All single-node install package (e.g. openGauss-All-7.0.0-CentOS7-x86_64.tar.gz); upload it from local or fill in its remote path."),
-                I18n.t("remote.install.opengauss.desc.item3", "3. The wizard follows the official openGauss deployment guide: create the omm user, extract the All/OM packages under /home/omm/opengauss_package, generate cluster_config.xml (single node, one DN), run gs_preinstall as root and gs_install as the omm user."),
+                I18n.t("remote.install.opengauss.desc.item3", "3. The wizard follows the official deployment guide: create the omm user, extract the All/OM packages, generate the single-node cluster_config.xml, then run gs_preinstall (root) and gs_install (omm)."),
                 I18n.t("remote.install.opengauss.desc.item4", "4. Afterwards the wizard configures postgresql.conf/pg_hba.conf, creates a systemd service, starts openGauss, and verifies the connection.")
         );
     }
@@ -83,7 +83,7 @@ public final class OpenGaussRemoteProvider implements RemoteDatabaseProvider {
     public List<RemoteInstallField> buildDefaultInstallFields(RemoteHostProfile hostProfile) {
         List<RemoteInstallField> fields = new ArrayList<>();
         fields.add(new RemoteInstallField(OpenGaussRemoteFields.OG_PASSWORD, I18n.t("remote.install.opengauss.cfg.password.name", "database password"), RemotePasswordUtil.generateComplexPassword(), I18n.t("remote.install.opengauss.cfg.password.desc", "Initial database password for gs_install. 8-16 chars, at least 3 of: uppercase, lowercase, digits, symbols.")));
-        fields.add(new RemoteInstallField(OpenGaussRemoteFields.OG_INSTALL_PATH, I18n.t("remote.install.opengauss.cfg.install_path.name", "Install path"), "/opt/opengauss", I18n.t("remote.install.opengauss.cfg.install_path.desc", "Cluster install root; app/log/om/tmp/corefile/data subdirectories are created inside it (gaussdbAppPath/gaussdbLogPath/gaussdbToolPath/dataNode1 in cluster_config.xml).")));
+        fields.add(new RemoteInstallField(OpenGaussRemoteFields.OG_INSTALL_PATH, I18n.t("remote.install.opengauss.cfg.install_path.name", "Install path"), "/opt/opengauss", I18n.t("remote.install.opengauss.cfg.install_path.desc", "Cluster install root (app/log/om/data subdirectories are created inside it).")));
         fields.add(new RemoteInstallField(OpenGaussRemoteFields.OG_PORT, I18n.t("remote.install.opengauss.cfg.port.name", "Port"), "5432", I18n.t("remote.install.opengauss.cfg.port.desc", "openGauss listen port (dataPortBase in cluster_config.xml).")));
         fields.add(new RemoteInstallField(OpenGaussRemoteFields.OG_LISTEN_ADDRESSES, I18n.t("remote.install.opengauss.cfg.listen_addresses.name", "Listen addresses"), "*", I18n.t("remote.install.opengauss.cfg.listen_addresses.desc", "Use * to listen on all interfaces.")));
         return fields;
@@ -94,9 +94,9 @@ public final class OpenGaussRemoteProvider implements RemoteDatabaseProvider {
         return List.of(
                 new RemoteInstallStepSpec("remote.install.opengauss.step1.name", "Remove Existing openGauss", "remote.install.opengauss.step1.desc", "Stop openGauss and remove the previous service, install/package directories, and the omm user/dbgrp group.", true, true),
                 new RemoteInstallStepSpec("remote.install.opengauss.step2.name", "Check Dependencies", "remote.install.opengauss.step2.desc", "Check the install package, the tar/bzip2 tools, python3 (required by gs_preinstall/gs_install), the port, the hostname, and the password complexity.", true, true),
-                new RemoteInstallStepSpec("remote.install.opengauss.step3.name", "Extract And Generate Cluster Config", "remote.install.opengauss.step3.desc", "Create the omm user, tune kernel.sem, extract the All/OM packages as omm under /home/omm/opengauss_package, and generate cluster_config.xml (single node, one DN).", true, true),
+                new RemoteInstallStepSpec("remote.install.opengauss.step3.name", "Extract And Generate Cluster Config", "remote.install.opengauss.step3.desc", "Create the omm user, tune kernel.sem, extract the All/OM packages, and generate cluster_config.xml (single node, one DN).", true, true),
                 new RemoteInstallStepSpec("remote.install.opengauss.step4.name", "Preinstall (gs_preinstall)", "remote.install.opengauss.step4.desc", "Run gs_preinstall as root from the script/ directory to prepare the OS environment and om tooling.", true, true),
-                new RemoteInstallStepSpec("remote.install.opengauss.step5.name", "Install And Configure (gs_install)", "remote.install.opengauss.step5.desc", "Run gs_install as the omm user, then write listen_addresses to postgresql.conf and allow remote password login in pg_hba.conf.", true, true),
+                new RemoteInstallStepSpec("remote.install.opengauss.step5.name", "Install And Configure (gs_install)", "remote.install.opengauss.step5.desc", "Run gs_install as the omm user, then configure listen_addresses and remote password login.", true, true),
                 new RemoteInstallStepSpec("remote.install.opengauss.step6.name", "Start And Verify", "remote.install.opengauss.step6.desc", "Create the systemd service, start openGauss, and verify the connection.", true, true),
                 new RemoteInstallStepSpec("remote.install.opengauss.step7.name", "Enable Autostart", "remote.install.opengauss.step7.desc", "Enable the systemd service for automatic startup.", true, false)
         );
