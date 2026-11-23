@@ -64,7 +64,8 @@ public final class OpenGaussDialect implements DatabasePlatform, ConnectionSuppo
 
     @Override
     public IconInfo iconInfo() {
-        return new IconInfo(IconPaths.POSTGRESQL_LOGO, 0.55, 0.55);
+        return new IconInfo(IconPaths.OPENGAUSS_LOGO,
+                IconPaths.OPENGAUSS_LOGO_SCALE, IconPaths.OPENGAUSS_LOGO_SCALE);
     }
 
     @Override

@@ -353,7 +353,8 @@ public class MainController {
                 IconPaths.GBASE_8C_LOGO, IconPaths.GBASE_8_LOGO_SCALE));
         menuConfigInstallGbase8c.setGraphic(null);
         menuConfigUninstallGbase8c.setGraphic(null);
-        menuConfigOpengauss.setGraphic(IconFactory.group(IconPaths.POSTGRESQL_LOGO, 0.55));
+        menuConfigOpengauss.setGraphic(IconFactory.group(
+                IconPaths.OPENGAUSS_LOGO, IconPaths.OPENGAUSS_LOGO_SCALE));
         menuConfigInstallOpengauss.setGraphic(null);
         menuConfigUninstallOpengauss.setGraphic(null);
         menuSettingsLanguage.setGraphic(IconFactory.group(IconPaths.MAIN_MENU_LANGUAGE, 0.68));
