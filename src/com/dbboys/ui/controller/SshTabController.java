@@ -354,6 +354,7 @@ public class SshTabController {
         SshUtil.disconnectSession(session);
         session = null;
         shellChannel = null;
+        closeSftpDialog();
         // Leave the alternate screen if a full-screen app (nmon, vi) was running:
         // the user should land back on the shell buffer with its scrollback and scrollbar
         termBuffer.exitAltScreen();
@@ -519,6 +520,7 @@ public class SshTabController {
         SshUtil.disconnectSession(session);
         session = null;
         shellChannel = null;
+        closeSftpDialog();
         // Leave the alternate screen first so the disconnect notice lands in the
         // restored main buffer (with scrollback/scrollbar), not the dead alt frame
         termBuffer.exitAltScreen();
@@ -628,6 +630,15 @@ public class SshTabController {
         if (session == null || !session.isOpen()) {
             return;
         }
+        // One transfer window per connection: shared by all SSH tabs of this
+        // connection. If it is already open (even minimized, from any tab),
+        // just bring it back to the front instead of opening another.
+        com.dbboys.ui.controller.SftpDialogController openDialog =
+                com.dbboys.ui.controller.SftpDialogController.getOpenDialog(sshConnect);
+        if (openDialog != null) {
+            openDialog.bringToFront();
+            return;
+        }
         try {
             org.apache.sshd.sftp.client.SftpClient sftpClient = SshUtil.createSftpClient(session);
             com.dbboys.ui.controller.SftpDialogController.showDialog(
@@ -636,6 +647,15 @@ public class SshTabController {
             log.error("Failed to open SFTP dialog", ex);
             com.dbboys.ui.notification.NotificationUtil.showMainNotification(
                     "SFTP: " + ex.getMessage());
+        }
+    }
+
+    /** Close the connection's SFTP window if one is open (its SFTP client dies with the session). */
+    private void closeSftpDialog() {
+        com.dbboys.ui.controller.SftpDialogController openDialog =
+                com.dbboys.ui.controller.SftpDialogController.getOpenDialog(sshConnect);
+        if (openDialog != null) {
+            openDialog.closeWindow();
         }
     }
 

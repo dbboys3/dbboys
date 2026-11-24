@@ -44,6 +44,11 @@ public class SftpDialogController {
     private static final String TIME_FMT = "yyyy-MM-dd HH:mm:ss";
     private static final int BUF = 262144; // 256 KB — only the counter-update granularity; throughput comes from sshd's own 1MB buffers + pipelined window
 
+    /** Open transfer windows keyed by SSH connection id (t_ssh.c_id): one window per
+     *  connection, shared by every SSH tab of that connection. */
+    private static final java.util.Map<Integer, SftpDialogController> OPEN_DIALOGS =
+            new java.util.concurrent.ConcurrentHashMap<>();
+
     // =========================== Models ===========================
 
     static class FileEntry {
@@ -225,8 +230,45 @@ public class SftpDialogController {
         this.sftp = sftp; this.ssh = ssh;
     }
 
-    public static void showDialog(javafx.stage.Window owner, SftpClient sftp, SshConnect ssh) {
-        new SftpDialogController(sftp, ssh).buildAndShow(owner);
+    public static SftpDialogController showDialog(javafx.stage.Window owner, SftpClient sftp, SshConnect ssh) {
+        SftpDialogController controller = new SftpDialogController(sftp, ssh);
+        controller.buildAndShow(owner);
+        return controller;
+    }
+
+    /** The transfer window already open for this connection, or null. Minimized still counts as open. */
+    public static SftpDialogController getOpenDialog(SshConnect ssh) {
+        if (ssh == null) {
+            return null;
+        }
+        SftpDialogController dialog = OPEN_DIALOGS.get(ssh.getId());
+        return dialog != null && dialog.isShowing() ? dialog : null;
+    }
+
+    /** Whether the transfer window is currently open (minimized still counts as open). */
+    public boolean isShowing() {
+        return stage.isShowing();
+    }
+
+    /** Re-show the window: restore from minimized and raise it above other windows. */
+    public void bringToFront() {
+        if (!stage.isShowing()) {
+            stage.show();
+        }
+        stage.setIconified(false);
+        stage.toFront();
+    }
+
+    /** Close the window (cancels unfinished transfers via the hidden handler). */
+    public void closeWindow() {
+        close();
+    }
+
+    /** Pop an error dialog owned by this window; safe to call from any thread. */
+    private void showError(String message) {
+        String msg = (message == null || message.isBlank())
+                ? I18n.t("sftp.status.error", "Error") : message;
+        Platform.runLater(() -> AlertUtil.showAlert(I18n.t("sftp.error.title", "Error"), msg, stage));
     }
 
     // =========================== Build ===========================
@@ -272,7 +314,9 @@ public class SftpDialogController {
         outer.setDividerPositions(0.72);
 
         // --- window ---
-        CustomWindowFrameUtil.createModalPopup(stage, title, outer, 955, 520, true, owner);
+        // Non-modal, ownerless window: does not block the main window and can be
+        // minimized to / restored from the taskbar like the install wizard.
+        CustomWindowFrameUtil.createPopup(stage, title, outer, 955, 520, true, owner);
         stage.setOnCloseRequest(e -> close());
         // The custom frame's ✕ button calls Stage.close(), which does NOT fire onCloseRequest —
         // run cleanup on hidden so transfers are cancelled on every close path.
@@ -285,6 +329,7 @@ public class SftpDialogController {
         stage.setX((bounds.getWidth() - 955) / 2 + bounds.getMinX());
         stage.setY((bounds.getHeight() - 520) / 2 + bounds.getMinY());
         xferTicker.scheduleAtFixedRate(this::refreshActiveRows, 500, 500, TimeUnit.MILLISECONDS);
+        OPEN_DIALOGS.put(ssh.getId(), this);
         stage.show();
 
         // Move focus away from text fields so they don't appear selected
@@ -305,6 +350,8 @@ public class SftpDialogController {
         if (cleanedUp) return;
         cleanedUp = true;
         xferTicker.shutdownNow();
+        // remove(key, value): don't evict a newer dialog registered for the same connection
+        OPEN_DIALOGS.remove(ssh.getId(), this);
         for (XferRow r : xferRows) {
             if (r.endMs == 0) r.cancelled = true; // still running or queued: stop at next check
         }
@@ -695,7 +742,12 @@ public class SftpDialogController {
                                 de.getAttributes().isDirectory(), de.getAttributes().isSymbolicLink(), modTime));
                     }
                 } finally { sftp.close(h); }
-            } catch (Exception e) { log.error("Remote list: {}", p, e); Platform.runLater(() -> remoteFiles.clear()); return; }
+            } catch (Exception e) {
+                log.error("Remote list: {}", p, e);
+                Platform.runLater(() -> remoteFiles.clear());
+                showError(p + ": " + e.getMessage());
+                return;
+            }
             entries.sort((a,b) -> a.isDir != b.isDir ? (a.isDir?-1:1) : a.name.compareToIgnoreCase(b.name));
             Platform.runLater(() -> remoteFiles.setAll(entries));
         });
@@ -710,7 +762,11 @@ public class SftpDialogController {
         }
         updateLocalPathField();
         File[] kids = d.listFiles();
-        if (kids == null) { localFiles.clear(); return; }
+        if (kids == null) {
+            localFiles.clear();
+            showError(I18n.t("sftp.status.error", "Error") + ": " + d.getAbsolutePath());
+            return;
+        }
         List<FileEntry> entries = new ArrayList<>();
         for (File f : kids) {
             String mod = "";
@@ -753,6 +809,8 @@ public class SftpDialogController {
                             upDir(srcDir, rp, r, cumulative);
                             if (r.cancelled) r.cancel();
                             else if (!r.failed) r.done(r.transferred);
+                            else showError(I18n.t("sftp.status.upload_failed", "Upload failed") + ": " + srcDir.getName()
+                                    + (r.failReason != null ? " - " + r.failReason : ""));
                             Platform.runLater(() -> loadRemote(remotePath));
                         });
                     });
@@ -810,7 +868,13 @@ public class SftpDialogController {
             Platform.runLater(() -> loadRemote(remotePath));
         } catch (Exception ex) {
             if (r.cancelled) { r.cancel(); removeRemoteQuiet(tmp); }
-            else { log.error("Upload: {}", src.getName(), ex); removeRemoteQuiet(tmp); r.fail(ex.getMessage()); }
+            else {
+                log.error("Upload: {}", src.getName(), ex);
+                removeRemoteQuiet(tmp);
+                r.fail(ex.getMessage());
+                showError(I18n.t("sftp.status.upload_failed", "Upload failed")
+                        + ": " + src.getName() + " - " + ex.getMessage());
+            }
         }
     }
 
@@ -887,6 +951,8 @@ public class SftpDialogController {
                     dnDir(rp, lp, r, cumulative);
                     if (r.cancelled) r.cancel();
                     else if (!r.failed) r.done(r.transferred);
+                    else showError(I18n.t("sftp.status.download_failed", "Download failed") + ": " + fe.name
+                            + (r.failReason != null ? " - " + r.failReason : ""));
                     Platform.runLater(SftpDialogController.this::loadLocal);
                 });
             } else {
@@ -925,7 +991,13 @@ public class SftpDialogController {
             }
         } catch (Exception ex) {
             if (r.cancelled) { r.cancel(); deleteLocalQuiet(tmp); }
-            else { log.error("Download: {}", rp, ex); deleteLocalQuiet(tmp); r.fail(ex.getMessage()); }
+            else {
+                log.error("Download: {}", rp, ex);
+                deleteLocalQuiet(tmp);
+                r.fail(ex.getMessage());
+                showError(I18n.t("sftp.status.download_failed", "Download failed")
+                        + ": " + r.fileName + " - " + ex.getMessage());
+            }
         }
     }
 
@@ -1037,11 +1109,35 @@ public class SftpDialogController {
         }
         if (remoteSide) {
             AppExecutor.runAsync(() -> {
-                for (FileEntry fe : sel) { try { String p = joinRemote(fe.name); if (fe.isDir) delRemoteRec(p); else sftp.remove(p); } catch (Exception ex) { log.error("del",ex); } }
+                StringBuilder failures = new StringBuilder();
+                for (FileEntry fe : sel) {
+                    try { String p = joinRemote(fe.name); if (fe.isDir) delRemoteRec(p); else sftp.remove(p); }
+                    catch (Exception ex) { log.error("del", ex); failures.append(fe.name).append(": ").append(ex.getMessage()).append('\n'); }
+                }
+                if (failures.length() > 0) {
+                    showError(I18n.t("sftp.status.delete_failed", "Delete failed") + "\n" + failures);
+                }
                 Platform.runLater(() -> loadRemote(remotePath));
             });
         } else {
-            for (FileEntry fe : sel) { File f = new File(localDir, fe.name); delRec(f); }
+            StringBuilder failures = new StringBuilder();
+            for (FileEntry fe : sel) {
+                File f = new File(localDir, fe.name);
+                try {
+                    delRec(f);
+                    if (f.exists()) {
+                        failures.append(fe.name).append('\n');
+                    }
+                } catch (Exception ex) {
+                    // Catch everything per item: an unchecked throw (e.g. InvalidPathException)
+                    // must not abort the loop and swallow the whole error report
+                    log.error("Local delete failed: {}", f, ex);
+                    failures.append(fe.name).append(": ").append(ex.getMessage()).append('\n');
+                }
+            }
+            if (failures.length() > 0) {
+                showError(I18n.t("sftp.status.delete_failed", "Delete failed") + "\n" + failures);
+            }
             loadLocal();
         }
     }
@@ -1158,16 +1254,18 @@ public class SftpDialogController {
     private String joinRemote(String n) { return "/".equals(remotePath) ? "/" + n : remotePath + "/" + n; }
     private static String parentOf(String p) { if ("/".equals(p)) return "/"; int i = p.lastIndexOf('/'); return i <= 0 ? "/" : p.substring(0, i); }
     private File parentLocal() { File p = localDir.getParentFile(); return p != null && p.isDirectory() ? p : localDir; }
-    private static void delRec(File f) {
+    private static void delRec(File f) throws IOException {
         if (f.isDirectory()) {
             File[] ks = f.listFiles();
             if (ks != null) for (File c : ks) delRec(c);
         }
-        try { Files.delete(f.toPath()); }
-        catch (IOException e) {
-            // On Windows, read-only files can't be deleted — make writable and retry
+        try {
+            Files.delete(f.toPath());
+        } catch (IOException e) {
+            // On Windows, read-only files can't be deleted — make writable and retry;
+            // a second failure propagates so the caller can report the real reason
             if (!f.canWrite()) f.setWritable(true);
-            try { Files.delete(f.toPath()); } catch (IOException ignored) {}
+            Files.delete(f.toPath());
         }
     }
 
