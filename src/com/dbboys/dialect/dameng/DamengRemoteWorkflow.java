@@ -330,8 +330,6 @@ public final class DamengRemoteWorkflow {
                 " PAGE_SIZE=" + pageSize +
                 " CASE_SENSITIVE=" + caseSensitive +
                 " CHARSET=" + charset +
-                (compatibleMode != null && !compatibleMode.isBlank() && !"0".equals(compatibleMode)
-                        ? " COMPATIBLE_MODE=" + compatibleMode : "") +
                 " EXTENT_SIZE=" + extentSize +
                 " BLANK_PAD_MODE=" + blankPadMode +
                 " LOG_SIZE=" + logSize +
@@ -365,6 +363,20 @@ public final class DamengRemoteWorkflow {
             String diagLog = ctx.executeCommand("cat /tmp/dm_init_diag.log 2>/dev/null || echo '<no diag log>'");
             throw new Exception(I18n.t("remote.install.dameng.error.init_failed",
                     "Database instance initialization failed. Check /tmp/dm_init_diag.log on remote server.\n") + diagLog);
+        }
+
+        // dminit rejects COMPATIBLE_MODE on recent DM8 builds; set it statically in dm.ini
+        // instead (takes effect on first service start).
+        if (compatibleMode != null && !compatibleMode.isBlank() && !"0".equals(compatibleMode)) {
+            String dmIni = dataPath + "/" + instanceName + "/dm.ini";
+            String setCompatCmd =
+                    "if grep -q '^COMPATIBLE_MODE' " + ctx.shellQuote(dmIni) + "; then " +
+                    "sed -i 's/^COMPATIBLE_MODE.*/COMPATIBLE_MODE            = " + compatibleMode + "/' " + ctx.shellQuote(dmIni) + "; " +
+                    "else echo 'COMPATIBLE_MODE            = " + compatibleMode + "' >> " + ctx.shellQuote(dmIni) + "; fi";
+            if (ctx.executeCommandWithExitStatus(setCompatCmd) != 0) {
+                throw new Exception(I18n.t("remote.install.dameng.error.set_compatible_mode_failed",
+                        "Failed to set COMPATIBLE_MODE in dm.ini: ") + dmIni);
+            }
         }
     }
 
