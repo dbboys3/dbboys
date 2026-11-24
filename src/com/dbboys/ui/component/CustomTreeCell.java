@@ -455,8 +455,13 @@ public class CustomTreeCell extends TreeCell<TreeData> {
         String connectDbType = connect.getDbtype();
         if (connectDbType != null) {
             javafx.beans.binding.StringBinding sqlmodeSuffix = Bindings.createStringBinding(
-                    () -> connect.getSqlmode() == null || connect.getSqlmode().isBlank()
-                            ? "" : "\nSQLMODE: " + connect.getSqlmode(),
+                    () -> {
+                        String sqlmode = connect.getSqlmode();
+                        if (sqlmode == null || sqlmode.isBlank()) {
+                            return "";
+                        }
+                        return "\nSQLMODE: " + sqlmode.replace("sqlmode=", "");
+                    },
                     connect.sqlmodeProperty());
             DatabasePlatform cp = resolvePlatformResolver().getPlatform(connectDbType);
             if (cp != null && cp.connection().connectionAddressType() != com.dbboys.core.ConnectionAddressType.HOST_PORT) {
