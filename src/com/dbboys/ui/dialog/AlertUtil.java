@@ -34,13 +34,22 @@ public final class AlertUtil {
 
     public static void showAlert(String title, String message) {
         ButtonType confirmButton = new ButtonType(I18n.t("common.confirm", "确认"), ButtonBar.ButtonData.OK_DONE);
-        showDialog(title, message, confirmButton);
+        showDialog(title, message, null, confirmButton);
+    }
+
+    public static void showAlert(String title, String message, Window owner) {
+        ButtonType confirmButton = new ButtonType(I18n.t("common.confirm", "确认"), ButtonBar.ButtonData.OK_DONE);
+        showDialog(title, message, owner, confirmButton);
     }
 
     public static boolean showConfirm(String title, String message) {
+        return showConfirm(title, message, null);
+    }
+
+    public static boolean showConfirm(String title, String message, Window owner) {
         ButtonType confirmButton = new ButtonType(I18n.t("common.confirm", "确认"), ButtonBar.ButtonData.OK_DONE);
         ButtonType cancelButton = new ButtonType(I18n.t("common.cancel", "取消"), ButtonBar.ButtonData.CANCEL_CLOSE);
-        return showDialog(title, message, confirmButton, cancelButton) == confirmButton;
+        return showDialog(title, message, owner, confirmButton, cancelButton) == confirmButton;
     }
 
     public static void showAlertI18n(String titleKey, String titleFallback, String messageKey, String messageFallback, Object... args) {
@@ -59,25 +68,37 @@ public final class AlertUtil {
         showAlert(title, alertText);
     }
 
+    public static void CustomAlert(String title, String alertText, Window owner) {
+        showAlert(title, alertText, owner);
+    }
+
     public static boolean CustomAlertConfirm(String title, String contentText) {
         return showConfirm(title, contentText);
     }
 
-    private static ButtonType showDialog(String title, String message, ButtonType... buttonTypes) {
+    public static boolean CustomAlertConfirm(String title, String contentText, Window owner) {
+        return showConfirm(title, contentText, owner);
+    }
+
+    private static ButtonType showDialog(String title, String message, Window owner, ButtonType... buttonTypes) {
         Label label = new Label(message == null ? "" : message);
         label.setWrapText(true);
         double textWidth = getTextContentWidth(DIALOG_WIDTH);
         label.setPrefWidth(textWidth);
         label.setMaxWidth(textWidth);
         label.getStyleClass().add("alert-message-label");
-        return createContentDialog(title, label, DIALOG_WIDTH, Region.USE_COMPUTED_SIZE, buttonTypes).showAndWait();
+        return createContentDialog(title, label, DIALOG_WIDTH, Region.USE_COMPUTED_SIZE, owner, buttonTypes).showAndWait();
     }
 
     public static ContentDialog createContentDialog(String title, Node content, ButtonType... buttonTypes) {
-        return createContentDialog(title, content, DIALOG_WIDTH, Region.USE_COMPUTED_SIZE, buttonTypes);
+        return createContentDialog(title, content, DIALOG_WIDTH, Region.USE_COMPUTED_SIZE, null, buttonTypes);
     }
 
     public static ContentDialog createContentDialog(String title, Node content, double width, double height, ButtonType... buttonTypes) {
+        return createContentDialog(title, content, width, height, null, buttonTypes);
+    }
+
+    public static ContentDialog createContentDialog(String title, Node content, double width, double height, Window owner, ButtonType... buttonTypes) {
         boolean autoHeight = height <= 0 || height == Region.USE_COMPUTED_SIZE;
         Stage stage = new Stage();
         stage.setTitle(title == null ? "" : title);
@@ -124,7 +145,7 @@ public final class AlertUtil {
                 width,
                 autoHeight ? DIALOG_MIN_HEIGHT : height,
                 false,
-                null
+                owner != null ? owner : resolveDialogOwner()
         );
 
         frame.root.setMinWidth(width);
@@ -272,6 +293,20 @@ public final class AlertUtil {
                 body.layout();
             }
         });
+    }
+
+    /**
+     * 弹窗 owner 优先取当前聚焦的本应用 Stage（如安装/卸载向导），
+     * 关闭弹窗后焦点与层叠关系回到该窗口；无聚焦 Stage 时返回 null，
+     * 由 createModalPopup 回落到主窗口。
+     */
+    private static Window resolveDialogOwner() {
+        for (Window window : Window.getWindows()) {
+            if (window instanceof Stage && window.isShowing() && window.isFocused()) {
+                return window;
+            }
+        }
+        return null;
     }
 
     private static void centerStageToOwner(Stage stage) {

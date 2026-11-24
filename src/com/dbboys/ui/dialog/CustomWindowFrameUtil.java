@@ -63,11 +63,37 @@ public final class CustomWindowFrameUtil {
                                          double height,
                                          boolean resizable,
                                          Window owner) {
+        return createFramedPopup(stage, titleBinding, content, width, height, resizable, owner,
+                Modality.APPLICATION_MODAL);
+    }
+
+    /** Same as createModalPopup but non-modal: the popup does not block the main window. */
+    public static Frame createPopup(Stage stage,
+                                    ObservableValue<String> titleBinding,
+                                    Node content,
+                                    double width,
+                                    double height,
+                                    boolean resizable,
+                                    Window owner) {
+        return createFramedPopup(stage, titleBinding, content, width, height, resizable, owner,
+                Modality.NONE);
+    }
+
+    private static Frame createFramedPopup(Stage stage,
+                                           ObservableValue<String> titleBinding,
+                                           Node content,
+                                           double width,
+                                           double height,
+                                           boolean resizable,
+                                           Window owner,
+                                           Modality modality) {
         stage.initStyle(StageStyle.UNDECORATED);
         stage.setResizable(resizable);
-        stage.initModality(Modality.APPLICATION_MODAL);
+        stage.initModality(modality);
 
-        Window resolvedOwner = owner != null ? owner : AppState.getWindow();
+        // 非模态面板不设 owner：Windows 上 owned 窗口没有独立任务栏按钮；
+        // 独立窗口才能最小化到任务栏并点击恢复
+        Window resolvedOwner = modality == Modality.NONE ? null : (owner != null ? owner : AppState.getWindow());
         if (resolvedOwner != null) {
             stage.initOwner(resolvedOwner);
         }
@@ -75,7 +101,8 @@ public final class CustomWindowFrameUtil {
             stage.getIcons().add(new Image(IconPaths.MAIN_LOGO));
         }
 
-        Frame frame = create(stage, titleBinding, content, width, height, null, resizable, resizable, resizable);
+        Frame frame = create(stage, titleBinding, content, width, height, null, resizable,
+                modality == Modality.NONE || resizable, resizable);
         stage.setScene(frame.scene);
         return frame;
     }

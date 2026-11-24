@@ -170,12 +170,25 @@ public class RemoteInstallWizard {
     }
 
     public static void startWizard(Stage parent, RemoteDatabaseProvider provider) {
-        activeProvider = provider == null ? RemoteDatabaseProviders.gbase8s() : provider;
-        initMainDialog(parent);
-        currentStep.set(1);
-        updateWizardState();
-        mainDialog.showAndWait();
-        saveInstallResultToDesktop();
+        if (!RemoteWizardGuard.tryAcquire()) {
+            AlertUtil.CustomAlert(I18n.t("common.error", "错误"),
+                    I18n.t("remote.wizard.error.task_running", "已有安装/卸载任务正在进行，请先完成或关闭该面板后再试。"), wizardOwner());
+            return;
+        }
+        try {
+            activeProvider = provider == null ? RemoteDatabaseProviders.gbase8s() : provider;
+            initMainDialog(parent);
+            currentStep.set(1);
+            updateWizardState();
+            mainDialog.setOnHidden(e -> {
+                saveInstallResultToDesktop();
+                RemoteWizardGuard.release();
+            });
+            mainDialog.show();
+        } catch (RuntimeException e) {
+            RemoteWizardGuard.release();
+            throw e;
+        }
     }
 
     // 初始化主对话框
@@ -258,7 +271,7 @@ public class RemoteInstallWizard {
 
         // 设置对话框内容
         mainDialogPane.setContent(contentStack);
-        CustomWindowFrameUtil.Frame frame = CustomWindowFrameUtil.createModalPopup(
+        CustomWindowFrameUtil.Frame frame = CustomWindowFrameUtil.createPopup(
                 mainDialog,
                 mainDialogTitle,
                 mainDialogPane,
@@ -384,7 +397,7 @@ public class RemoteInstallWizard {
                                 backgroundHBox.setVisible(false);
                                 log.error("Remote install system info failed", systeminfoTask.getException());
                                 String error = systeminfoTask.getException().getMessage();
-                                AlertUtil.CustomAlert(I18n.t("common.error", "错误"), error);
+                                AlertUtil.CustomAlert(I18n.t("common.error", "错误"), error, wizardOwner());
                             });
 
                             AppExecutor.runTask(systeminfoTask);
@@ -408,7 +421,7 @@ public class RemoteInstallWizard {
                             backgroundHBox.setVisible(false);
                             log.error("Remote install connect failed", runningTask.getException());
                             String error = runningTask.getException().getMessage();
-                            AlertUtil.CustomAlert(I18n.t("common.error", "错误"), error);
+                            AlertUtil.CustomAlert(I18n.t("common.error", "错误"), error, wizardOwner());
                         });
 
 
@@ -437,11 +450,11 @@ public class RemoteInstallWizard {
                 case 3:
                     if(notUploadedRadioButton.isSelected()) {
                         if(installFilePathField.getText().isEmpty()){
-                            AlertUtil.CustomAlert(I18n.t("common.error", "错误"), I18n.t("remote.install.error.local_package_empty", "需上传的安装包文件路径不能为空！"));
+                            AlertUtil.CustomAlert(I18n.t("common.error", "错误"), I18n.t("remote.install.error.local_package_empty", "需上传的安装包文件路径不能为空！"), wizardOwner());
                         }else if(!new File(installFilePathField.getText()).exists()){
-                            AlertUtil.CustomAlert(I18n.t("common.error", "错误"), I18n.t("remote.install.error.local_package_missing", "需上传的安装包文件不存在！"));
+                            AlertUtil.CustomAlert(I18n.t("common.error", "错误"), I18n.t("remote.install.error.local_package_missing", "需上传的安装包文件不存在！"), wizardOwner());
                         }else if(!activeProvider.isPackageCompatible(systemInfoArea.getText(), installFilePathField.getText())){
-                            AlertUtil.CustomAlert(I18n.t("common.error", "错误"), I18n.t("remote.install.error.cpu_mismatch_local", "需上传的安装包文件与远程服务器CPU不匹配！"));
+                            AlertUtil.CustomAlert(I18n.t("common.error", "错误"), I18n.t("remote.install.error.cpu_mismatch_local", "需上传的安装包文件与远程服务器CPU不匹配！"), wizardOwner());
                         }else{
                             selectedFile=new File(installFilePathField.getText());
                             remoteFilePath=remotePathField.getText();
@@ -497,7 +510,7 @@ public class RemoteInstallWizard {
                                 backgroundHBox.setVisible(false);
                                 log.error("Remote install upload failed", runningTask.getException());
                                 String error = runningTask.getException().getMessage();
-                                AlertUtil.CustomAlert(I18n.t("common.error", "错误"), error);
+                                AlertUtil.CustomAlert(I18n.t("common.error", "错误"), error, wizardOwner());
                             });
                             stopButton.setOnAction(event1->{
                                 runningTask.cancel();
@@ -541,14 +554,14 @@ public class RemoteInstallWizard {
                         }
                     }else{
                         if(remotePathField.getText().isEmpty()){
-                            AlertUtil.CustomAlert(I18n.t("common.error", "错误"), I18n.t("remote.install.error.remote_path_empty", "远程服务器上安装包路径不能为空！"));
+                            AlertUtil.CustomAlert(I18n.t("common.error", "错误"), I18n.t("remote.install.error.remote_path_empty", "远程服务器上安装包路径不能为空！"), wizardOwner());
                         }else {
                             remoteFilePath=remotePathField.getText();
                             try {
                                 if(!remoteFileExists(remoteFilePath)) {
-                                    AlertUtil.CustomAlert(I18n.t("common.error", "错误"), I18n.t("remote.install.error.remote_package_missing", "远程服务器上安装包文件不存在！"));
+                                    AlertUtil.CustomAlert(I18n.t("common.error", "错误"), I18n.t("remote.install.error.remote_package_missing", "远程服务器上安装包文件不存在！"), wizardOwner());
                                 }else if(!activeProvider.isPackageCompatible(systemInfoArea.getText(), remoteFilePath)){
-                                    AlertUtil.CustomAlert(I18n.t("common.error", "错误"), I18n.t("remote.install.error.cpu_mismatch_remote", "服务器上的安装包文件与CPU不匹配！"));
+                                    AlertUtil.CustomAlert(I18n.t("common.error", "错误"), I18n.t("remote.install.error.cpu_mismatch_remote", "服务器上的安装包文件与CPU不匹配！"), wizardOwner());
                                 }else{
                                     initConfigList();
                                     currentStep.set(currentStep.get() + 1);
@@ -602,7 +615,7 @@ public class RemoteInstallWizard {
                             activeProvider.populateInstallResult(buildInstallExecutionContext(), databaseInfoArea);
                         } catch (Exception e) {
                             log.error("Load install result failed", e);
-                            AlertUtil.CustomAlert(I18n.t("common.error", "错误"), e.getMessage());
+                            AlertUtil.CustomAlert(I18n.t("common.error", "错误"), e.getMessage(), wizardOwner());
                         }
 
                     });
@@ -620,7 +633,7 @@ public class RemoteInstallWizard {
                         } else {
                             error = exception.getMessage();
                         }
-                        AlertUtil.CustomAlert(I18n.t("common.error", "错误"), error);
+                        AlertUtil.CustomAlert(I18n.t("common.error", "错误"), error, wizardOwner());
                     });
                     installTask.setOnCancelled(event1 -> {
                         backgroundHBox.setVisible(false);
@@ -724,7 +737,9 @@ public class RemoteInstallWizard {
         keyBrowseButton.setFocusTraversable(false);
         keyBrowseButton.getStyleClass().addAll("custom-button-with-radius", "small");
         keyBrowseButton.setMaxSize(14, 14);
-        keyBrowseButton.setOnAction(e -> SshConnectionPicker.browseKeyFile(parent, keyPathField));
+        // 文件选择框以向导窗口为 owner：若以主窗口为 owner，对话框关闭后焦点回到
+        // 主窗口，无 owner 的向导会被挡到主窗口后面（看起来像被最小化）
+        keyBrowseButton.setOnAction(e -> SshConnectionPicker.browseKeyFile(mainDialog, keyPathField));
 
         // 已有SSH连接下拉框：选中后填充主机/端口/用户名/认证信息
         sshConnectionChoiceBox = new ChoiceBox<>();
@@ -896,7 +911,7 @@ public class RemoteInstallWizard {
             if (desktopDir != null && desktopDir.isDirectory()) {
                 fileChooser.setInitialDirectory(desktopDir);
             }
-            selectedFile = fileChooser.showOpenDialog(parent);
+            selectedFile = fileChooser.showOpenDialog(mainDialog);
             if (selectedFile != null) {
                 String localPath = selectedFile.getAbsolutePath();
                 installFilePathField.setText(localPath);
@@ -907,7 +922,7 @@ public class RemoteInstallWizard {
         StackPane downloadStackPane=new StackPane();
         downloadButton.setOnAction(event -> {
             if (!activeProvider.supportsPackageDownload()) {
-                AlertUtil.CustomAlert(I18n.t("common.error", "错误"), activeProvider.unsupportedPlatformMessage());
+                AlertUtil.CustomAlert(I18n.t("common.error", "错误"), activeProvider.unsupportedPlatformMessage(), wizardOwner());
                 return;
             }
             File desktopDir = FileSystemView.getFileSystemView().getHomeDirectory();
@@ -915,7 +930,7 @@ public class RemoteInstallWizard {
             String url = activeProvider.resolveDownloadUrl(systemInfoArea.getText());
             if(url == null || url.isEmpty()){
                 AlertUtil.CustomAlert(I18n.t("common.error", "错误"),
-                        activeProvider.unsupportedPlatformMessage());
+                        activeProvider.unsupportedPlatformMessage(), wizardOwner());
                 return;
             }
             try {
@@ -938,7 +953,7 @@ public class RemoteInstallWizard {
                 fileName=SqlExportManager.getRealFileNameFromRedirect(url);
             } catch (Exception e) {
                 log.error(e.getMessage(), e);
-                AlertUtil.CustomAlert(I18n.t("common.download_failed", "下载失败"), e.getMessage());
+                AlertUtil.CustomAlert(I18n.t("common.download_failed", "下载失败"), e.getMessage(), wizardOwner());
                 return;
             }
 
@@ -1196,6 +1211,11 @@ public class RemoteInstallWizard {
         return activeProvider == null ? I18n.t("remote.provider.default.name", "数据库") : activeProvider.displayName();
     }
 
+    /** 向导内所有弹窗的 owner：向导面板显示中时归向导所有，否则回落（AlertUtil 内部按聚焦窗口/主窗口处理）。 */
+    private static Stage wizardOwner() {
+        return mainDialog != null && mainDialog.isShowing() ? mainDialog : null;
+    }
+
     private static CustomInstallStepHbox installStepBox(int stepNo) {
         return installStepBoxes.get(stepNo - 1);
     }
@@ -1414,6 +1434,7 @@ public class RemoteInstallWizard {
                 contentBox,
                 760,
                 600,
+                wizardOwner(),
                 buttonTypeReset,
                 buttonTypeOk,
                 buttonTypeCancel
@@ -1435,7 +1456,8 @@ public class RemoteInstallWizard {
                 log.error("Reset install config failed", e);
                 AlertUtil.showAlert(
                         I18n.t("remote.install.modifyenv.title", "自定义配置"),
-                        I18n.t("remote.install.modifyenv.reset.failed", "恢复默认值失败，请检查远程环境后重试")
+                        I18n.t("remote.install.modifyenv.reset.failed", "恢复默认值失败，请检查远程环境后重试"),
+                        wizardOwner()
                 );
             }
         });
@@ -1497,7 +1519,8 @@ public class RemoteInstallWizard {
             log.error("Failed to save install result to desktop", e);
             Platform.runLater(() -> AlertUtil.showAlert(
                     I18n.t("common.error", "Error"),
-                    I18n.t("remote.install.result.save_failed", "Failed to save install info to desktop: %s").formatted(e.getMessage())
+                    I18n.t("remote.install.result.save_failed", "Failed to save install info to desktop: %s").formatted(e.getMessage()),
+                    wizardOwner()
             ));
             return;
         }
@@ -1604,7 +1627,7 @@ public class RemoteInstallWizard {
                     Platform.runLater(() -> { browseItems.setAll(finalEntries); setBrowsePathText(browsePath, p); });
                 } catch (Exception ex) {
                     Platform.runLater(() -> AlertUtil.showAlert(I18n.t("sftp.error.title", "Error"),
-                            I18n.t("sftp.error.dir_not_exist", "Directory does not exist") + ": " + p));
+                            I18n.t("sftp.error.dir_not_exist", "Directory does not exist") + ": " + p, wizardOwner()));
                 } finally {
                     if (sftpClient != null && sftpClient.isOpen()) {
                         try { sftpClient.close(); } catch (Exception ignored) {}
@@ -1632,7 +1655,7 @@ public class RemoteInstallWizard {
         ButtonType cancelBtnType = ButtonType.CANCEL;
         final AlertUtil.ContentDialog[] browseDialogHolder = new AlertUtil.ContentDialog[1];
         AlertUtil.ContentDialog browseDialog = AlertUtil.createContentDialog(
-                I18n.t("remote.install.browse_remote.title", "浏览远程目录"), browseBox, 560, 450, okBtnType, cancelBtnType);
+                I18n.t("remote.install.browse_remote.title", "浏览远程目录"), browseBox, 560, 450, wizardOwner(), okBtnType, cancelBtnType);
         browseDialogHolder[0] = browseDialog;
 
         browseTbl.setOnMouseClicked(ev -> {

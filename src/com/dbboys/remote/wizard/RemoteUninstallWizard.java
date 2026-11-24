@@ -94,11 +94,22 @@ public class RemoteUninstallWizard {
     }
 
     public static void startWizard(Stage parent, RemoteDatabaseProvider provider) {
-        activeProvider = provider == null ? RemoteDatabaseProviders.gbase8s() : provider;
-        initMainDialog(parent);
-        currentStep.set(1);
-        updateWizardState();
-        mainDialog.showAndWait();
+        if (!RemoteWizardGuard.tryAcquire()) {
+            AlertUtil.CustomAlert(I18n.t("common.error", "错误"),
+                    I18n.t("remote.wizard.error.task_running", "已有安装/卸载任务正在进行，请先完成或关闭该面板后再试。"), wizardOwner());
+            return;
+        }
+        try {
+            activeProvider = provider == null ? RemoteDatabaseProviders.gbase8s() : provider;
+            initMainDialog(parent);
+            currentStep.set(1);
+            updateWizardState();
+            mainDialog.setOnHidden(e -> RemoteWizardGuard.release());
+            mainDialog.show();
+        } catch (RuntimeException e) {
+            RemoteWizardGuard.release();
+            throw e;
+        }
     }
 
     // 初始化主对话框
@@ -177,7 +188,7 @@ public class RemoteUninstallWizard {
 
         // 设置对话框内容
         mainDialogPane.setContent(contentStack);
-        CustomWindowFrameUtil.Frame frame = CustomWindowFrameUtil.createModalPopup(
+        CustomWindowFrameUtil.Frame frame = CustomWindowFrameUtil.createPopup(
                 mainDialog,
                 mainDialog.titleProperty(),
                 mainDialogPane,
@@ -265,7 +276,7 @@ public class RemoteUninstallWizard {
                         runningTask.setOnFailed(e -> {
                             backgroundHBox.setVisible(false);
                             String error = runningTask.getException().getMessage();
-                            AlertUtil.CustomAlert(I18n.t("common.error", "错误"), error);
+                            AlertUtil.CustomAlert(I18n.t("common.error", "错误"), error, wizardOwner());
                         });
 
 
@@ -335,7 +346,7 @@ public class RemoteUninstallWizard {
                         } else {
                             error = exception.getMessage();
                         }
-                        AlertUtil.CustomAlert(I18n.t("common.error", "错误"), error);
+                        AlertUtil.CustomAlert(I18n.t("common.error", "错误"), error, wizardOwner());
                     });
 
                     AppExecutor.runTask(installTask);
@@ -418,7 +429,8 @@ public class RemoteUninstallWizard {
         keyBrowseButton.setFocusTraversable(false);
         keyBrowseButton.getStyleClass().addAll("custom-button-with-radius", "small");
         keyBrowseButton.setMaxSize(14, 14);
-        keyBrowseButton.setOnAction(e -> SshConnectionPicker.browseKeyFile(parent, keyPathField));
+        // 文件选择框以向导窗口为 owner，避免对话框关闭后向导被主窗口遮挡
+        keyBrowseButton.setOnAction(e -> SshConnectionPicker.browseKeyFile(mainDialog, keyPathField));
 
         // 已有SSH连接下拉框：选中后填充主机/端口/用户名/认证信息
         sshConnectionChoiceBox = new ChoiceBox<>();
@@ -651,6 +663,11 @@ public class RemoteUninstallWizard {
 
     private static String activeProviderName() {
         return activeProvider == null ? I18n.t("remote.provider.default.name", "数据库") : activeProvider.displayName();
+    }
+
+    /** 向导内所有弹窗的 owner：向导面板显示中时归向导所有，否则回落（AlertUtil 内部按聚焦窗口/主窗口处理）。 */
+    private static Stage wizardOwner() {
+        return mainDialog != null && mainDialog.isShowing() ? mainDialog : null;
     }
 
     private static CustomInstallStepHbox uninstallStepBox(int stepNo) {
