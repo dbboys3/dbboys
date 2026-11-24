@@ -140,7 +140,7 @@ public final class DamengRemoteProvider implements RemoteDatabaseProvider {
         fields.add(new RemoteInstallField(DamengRemoteFields.COMPATIBLE_MODE,
                 I18n.t("remote.install.dameng.cfg.compatible_mode.name", "兼容模式"),
                 "0",
-                I18n.t("remote.install.dameng.cfg.compatible_mode.desc", "0=不兼容, 1=SQL92, 2=Oracle, 3=MySQL, 4=DM6, 5=TERADATA, 6=POSTGRES。初始化后不可更改。")));
+                I18n.t("remote.install.dameng.cfg.compatible_mode.desc", "0=不兼容, 1=SQL92, 2=Oracle, 3=MS SQL Server, 4=MySQL, 5=DM6, 6=OceanBase, 7=PostgreSQL。初始化后不可更改。")));
 
         fields.add(new RemoteInstallField(DamengRemoteFields.EXTENT_SIZE,
                 I18n.t("remote.install.dameng.cfg.extent_size.name", "簇大小"),
