@@ -180,9 +180,10 @@ public class RemoteInstallWizard {
             initMainDialog(parent);
             currentStep.set(1);
             updateWizardState();
+            RemoteWizardGuard.activate(mainDialog);
             mainDialog.setOnHidden(e -> {
                 saveInstallResultToDesktop();
-                RemoteWizardGuard.release();
+                RemoteWizardGuard.release(mainDialog);
             });
             mainDialog.show();
         } catch (RuntimeException e) {

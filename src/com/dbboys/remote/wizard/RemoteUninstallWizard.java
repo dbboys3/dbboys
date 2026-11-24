@@ -104,7 +104,8 @@ public class RemoteUninstallWizard {
             initMainDialog(parent);
             currentStep.set(1);
             updateWizardState();
-            mainDialog.setOnHidden(e -> RemoteWizardGuard.release());
+            RemoteWizardGuard.activate(mainDialog);
+            mainDialog.setOnHidden(e -> RemoteWizardGuard.release(mainDialog));
             mainDialog.show();
         } catch (RuntimeException e) {
             RemoteWizardGuard.release();
