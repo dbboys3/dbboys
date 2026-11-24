@@ -443,7 +443,26 @@ public class ConnectionServiceImpl implements ConnectionService {
     public String refreshRuntimeConnectInfo(Connect connect) throws Exception {
         String primaryInstance = setConnectInfo(connect);
         populateNamedServerAddressInfo(connect, primaryInstance);
+        probeSqlMode(connect);
         return primaryInstance;
+    }
+
+    /** 探测支持兼容模式平台的当前 sqlmode，写入连接的运行时属性供界面展示；不支持/失败置空。 */
+    private void probeSqlMode(Connect connect) {
+        String sqlmode = "";
+        try {
+            if (connect.getConn() != null && !connect.getConn().isClosed()
+                    && platformResolver.sqlexe(connect) instanceof SqlModeCapability capability) {
+                java.util.List<String> modes = capability.getSqlModes(connect.getConn());
+                if (modes != null && !modes.isEmpty()
+                        && modes.get(0) != null && !"sqlmode=none".equals(modes.get(0))) {
+                    sqlmode = modes.get(0);
+                }
+            }
+        } catch (Exception e) {
+            log.debug("sqlmode probe skipped", e);
+        }
+        connect.setSqlmode(sqlmode);
     }
 
     private void populateNamedServerAddressInfo(Connect connect, String primaryInstance) {

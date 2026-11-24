@@ -37,21 +37,24 @@ public final class KingbaseRemoteWorkflow {
                 checkSystemDependencies(ctx);
                 return;
             case 3:
-                mountIsoAndSilentInstall(ctx);
+                mountIso(ctx);
                 return;
             case 4:
-                tuneKernelParameters(ctx);
+                silentInstall(ctx);
                 return;
             case 5:
-                initializeInstance(ctx);
+                tuneKernelParameters(ctx);
                 return;
             case 6:
-                configureInstance(ctx);
+                initializeInstance(ctx);
                 return;
             case 7:
-                startAndVerify(ctx);
+                configureInstance(ctx);
                 return;
             case 8:
+                startAndVerify(ctx);
+                return;
+            case 9:
                 enableAutostart(ctx);
                 return;
             default:
@@ -189,17 +192,38 @@ public final class KingbaseRemoteWorkflow {
         }
     }
 
-    /**
-     * Mount the ISO and run the official installer in silent mode
-     * ({@code setup.sh -i silent -f silent.cfg}). This installer (kInstaller,
-     * see the ISO's setup/silent.cfg template) only installs binaries — its
-     * silent.cfg has no DB_* cluster parameters; the data directory is
-     * initialized in the separate "Initialize Instance" step.
-     */
-    private static void mountIsoAndSilentInstall(RemoteInstallExecutionContext ctx) throws Exception {
+    /** Create the kingbase user/group, prepare the install/data directories, and mount the install ISO. */
+    private static void mountIso(RemoteInstallExecutionContext ctx) throws Exception {
         String packagePath = ctx.remotePackagePath().trim();
         String installPath = ctx.fieldValue(KingbaseRemoteFields.KB_INSTALL_PATH);
         String datadir = ctx.fieldValue(KingbaseRemoteFields.KB_DATADIR);
+        String userName = KingbaseRemoteFields.OS_USER_NAME;
+        String groupName = KingbaseRemoteFields.OS_GROUP_NAME;
+
+        String script = "set -e;"
+                + "getent group " + groupName + " >/dev/null || groupadd " + groupName + ";"
+                + "id " + userName + " >/dev/null 2>&1 || useradd -r -g " + groupName + " -m -d /home/" + userName + " -s /bin/bash " + userName + ";"
+                + "rm -rf " + ctx.shellQuote(installPath) + " " + ctx.shellQuote(datadir) + ";"
+                + "mkdir -p " + ctx.shellQuote(installPath) + " " + ctx.shellQuote(datadir) + ";"
+                + "chown -R " + userName + ":" + groupName + " " + ctx.shellQuote(installPath) + " " + ctx.shellQuote(datadir) + ";"
+                + "umount " + MOUNT_POINT + " 2>/dev/null || true;"
+                + "rm -rf " + MOUNT_POINT + "; mkdir -p " + MOUNT_POINT + ";"
+                + "mount -o loop " + ctx.shellQuote(packagePath) + " " + MOUNT_POINT;
+        if (ctx.executeCommandWithExitStatus(script) != 0) {
+            ctx.executeCommandWithExitStatus("umount " + MOUNT_POINT + " 2>/dev/null || true; rm -rf " + MOUNT_POINT);
+            throw new Exception(I18n.t("remote.install.kingbase.error.mount_failed",
+                    "Failed to mount the KingbaseES install ISO."));
+        }
+    }
+
+    /**
+     * Run the official installer in silent mode ({@code setup.sh -i silent -f silent.cfg}),
+     * then unmount the ISO. This installer (kInstaller, see the ISO's setup/silent.cfg
+     * template) only installs binaries — its silent.cfg has no DB_* cluster parameters;
+     * the data directory is initialized in the separate "Initialize Instance" step.
+     */
+    private static void silentInstall(RemoteInstallExecutionContext ctx) throws Exception {
+        String installPath = ctx.fieldValue(KingbaseRemoteFields.KB_INSTALL_PATH);
         String licensePath = ctx.fieldValue(KingbaseRemoteFields.KB_LICENSE_PATH);
         String userName = KingbaseRemoteFields.OS_USER_NAME;
         String groupName = KingbaseRemoteFields.OS_GROUP_NAME;
@@ -215,14 +239,6 @@ public final class KingbaseRemoteWorkflow {
         cfg.append("SHORTCUT_GROUP_NAME=KingbaseESV009R001\n");
 
         String script = "set -e;"
-                + "getent group " + groupName + " >/dev/null || groupadd " + groupName + ";"
-                + "id " + userName + " >/dev/null 2>&1 || useradd -r -g " + groupName + " -m -d /home/" + userName + " -s /bin/bash " + userName + ";"
-                + "rm -rf " + ctx.shellQuote(installPath) + " " + ctx.shellQuote(datadir) + ";"
-                + "mkdir -p " + ctx.shellQuote(installPath) + " " + ctx.shellQuote(datadir) + ";"
-                + "chown -R " + userName + ":" + groupName + " " + ctx.shellQuote(installPath) + " " + ctx.shellQuote(datadir) + ";"
-                + "umount " + MOUNT_POINT + " 2>/dev/null || true;"
-                + "rm -rf " + MOUNT_POINT + "; mkdir -p " + MOUNT_POINT + ";"
-                + "mount -o loop " + ctx.shellQuote(packagePath) + " " + MOUNT_POINT + ";"
                 + "cat > " + SILENT_CFG + " <<'EOF'\n" + cfg + "EOF\n"
                 + "chown " + userName + ":" + groupName + " " + SILENT_CFG + ";"
                 + "{ su -s /bin/bash " + userName + " -c "

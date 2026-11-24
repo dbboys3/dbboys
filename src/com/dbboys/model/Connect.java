@@ -49,6 +49,8 @@ public class Connect extends TreeData{
     private StringProperty  info=new SimpleStringProperty();
     private StringProperty  drivermd5=new SimpleStringProperty();
     private StringProperty  dbversion=new SimpleStringProperty();
+    /** 连接建立后探测到的兼容模式（如 "sqlmode=oracle"），仅运行时展示用，不持久化。 */
+    private StringProperty  sqlmode=new SimpleStringProperty("");
     private BooleanProperty readonly=new SimpleBooleanProperty();
     private StringProperty  sshHost=new SimpleStringProperty();
     private StringProperty  sshPort=new SimpleStringProperty();
@@ -342,6 +344,18 @@ public class Connect extends TreeData{
 
     public void setDbversion(String dbversion) {
         this.dbversion.set(dbversion);
+    }
+
+    public String getSqlmode() {
+        return sqlmode.get();
+    }
+
+    public StringProperty sqlmodeProperty() {
+        return sqlmode;
+    }
+
+    public void setSqlmode(String sqlmode) {
+        this.sqlmode.set(sqlmode == null ? "" : sqlmode);
     }
 
     public Boolean getReadonly() {

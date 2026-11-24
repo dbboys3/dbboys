@@ -454,13 +454,17 @@ public class CustomTreeCell extends TreeCell<TreeData> {
         setGraphic(graphicHbox);
         String connectDbType = connect.getDbtype();
         if (connectDbType != null) {
+            javafx.beans.binding.StringBinding sqlmodeSuffix = Bindings.createStringBinding(
+                    () -> connect.getSqlmode() == null || connect.getSqlmode().isBlank()
+                            ? "" : "\nSQLMODE: " + connect.getSqlmode(),
+                    connect.sqlmodeProperty());
             DatabasePlatform cp = resolvePlatformResolver().getPlatform(connectDbType);
             if (cp != null && cp.connection().connectionAddressType() != com.dbboys.core.ConnectionAddressType.HOST_PORT) {
                 bindTooltip("DB TYPE: ", connect.dbtypeProperty(), "\nURL    : ", connect.ipProperty(),
-                        "\nUSER   : ", connect.usernameProperty(), "\nSTATUS : ", status);
+                        "\nUSER   : ", connect.usernameProperty(), sqlmodeSuffix, "\nSTATUS : ", status);
             } else {
                 bindTooltip("DB TYPE: ", connect.dbtypeProperty(), "\nIP ADDR: ", connect.ipProperty(),
-                        "\nPORT   : ", connect.portProperty(), "\nUSER   : ", connect.usernameProperty(), "\nSTATUS : ", status);
+                        "\nPORT   : ", connect.portProperty(), "\nUSER   : ", connect.usernameProperty(), sqlmodeSuffix, "\nSTATUS : ", status);
             }
         }
     }
