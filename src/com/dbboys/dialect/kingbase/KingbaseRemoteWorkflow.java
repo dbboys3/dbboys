@@ -13,7 +13,7 @@ import java.io.File;
  * KingbaseES remote install workflow, modeled on the official ISO console install
  * (KES V9R1C10 quick start): mount the ISO, run {@code setup.sh -i silent -f silent.cfg},
  * then initialize the cluster with
- * {@code <install>/KESRealPro/V009R001/Server/bin/initdb -U system -x <password> -E UTF8 -D <data>}.
+ * {@code <install>/KESRealPro/V009R001/Server/bin/initdb -U system -x <password> -E UTF8 --dbmode=<mode> -D <data>}.
  */
 public final class KingbaseRemoteWorkflow {
     private static final String RESULT_TITLE_STYLE = "-fx-fill: -color-accent-fg;-fx-font-weight: bold;-fx-font-family:system;";
@@ -39,12 +39,15 @@ public final class KingbaseRemoteWorkflow {
                 mountIsoAndSilentInstall(ctx);
                 return;
             case 4:
-                configureInstance(ctx);
+                initializeInstance(ctx);
                 return;
             case 5:
-                startAndVerify(ctx);
+                configureInstance(ctx);
                 return;
             case 6:
+                startAndVerify(ctx);
+                return;
+            case 7:
                 enableAutostart(ctx);
                 return;
             default:
@@ -112,7 +115,10 @@ public final class KingbaseRemoteWorkflow {
         databaseInfoArea.append(I18n.t("remote.install.result.user_password", "User/password") + ": "
                 + KingbaseRemoteFields.LOGIN_USERNAME + "/" + password + "\n", RESULT_BODY_STYLE);
         databaseInfoArea.append(I18n.t("remote.install.kingbase.result.encoding", "Encoding") + ": "
-                + ctx.fieldValue(KingbaseRemoteFields.KB_ENCODING) + "\n\n", RESULT_BODY_STYLE);
+                + ctx.fieldValue(KingbaseRemoteFields.KB_ENCODING) + "\n", RESULT_BODY_STYLE);
+        String dbmode = dbmode(ctx);
+        databaseInfoArea.append(I18n.t("remote.install.kingbase.result.dbmode", "Compatibility mode") + ": "
+                + (dbmode.isEmpty() ? "oracle" : dbmode) + "\n\n", RESULT_BODY_STYLE);
 
         // System info goes through the unified renderer (same interface and
         // title/text styles as the wizard's step-2 system-info panel)
@@ -181,10 +187,10 @@ public final class KingbaseRemoteWorkflow {
 
     /**
      * Mount the ISO and run the official installer in silent mode
-     * ({@code setup.sh -i silent -f silent.cfg}), then initialize the data
-     * directory with initdb. This installer (kInstaller, see the ISO's
-     * setup/silent.cfg template) only installs binaries — its silent.cfg has
-     * no DB_* cluster parameters.
+     * ({@code setup.sh -i silent -f silent.cfg}). This installer (kInstaller,
+     * see the ISO's setup/silent.cfg template) only installs binaries — its
+     * silent.cfg has no DB_* cluster parameters; the data directory is
+     * initialized in the separate "Initialize Instance" step.
      */
     private static void mountIsoAndSilentInstall(RemoteInstallExecutionContext ctx) throws Exception {
         String packagePath = ctx.remotePackagePath().trim();
@@ -235,21 +241,22 @@ public final class KingbaseRemoteWorkflow {
         }
         String binDir = detectBinDir(ctx);
         ctx.setFieldValue(KingbaseRemoteFields.KB_BINDIR, binDir);
-        initializeCluster(ctx, binDir);
     }
 
     /** The silent install only deploys binaries; create the cluster with initdb as the kingbase OS user. */
-    private static void initializeCluster(RemoteInstallExecutionContext ctx, String binDir) throws Exception {
+    private static void initializeInstance(RemoteInstallExecutionContext ctx) throws Exception {
         String installPath = ctx.fieldValue(KingbaseRemoteFields.KB_INSTALL_PATH);
         String datadir = ctx.fieldValue(KingbaseRemoteFields.KB_DATADIR);
         String password = ctx.fieldValue(KingbaseRemoteFields.KB_PASSWORD);
         String userName = KingbaseRemoteFields.OS_USER_NAME;
         String groupName = KingbaseRemoteFields.OS_GROUP_NAME;
-        String initdb = ctx.shellQuote(binDir + "/initdb")
+        String dbmode = dbmode(ctx);
+        String initdb = ctx.shellQuote(binDir(ctx) + "/initdb")
                 + " -U " + KingbaseRemoteFields.LOGIN_USERNAME
                 + " -x " + ctx.shellQuote(password)
                 + " -A scram-sha-256"
                 + " -E " + ctx.shellQuote(ctx.fieldValue(KingbaseRemoteFields.KB_ENCODING).trim())
+                + (dbmode.isEmpty() ? "" : " --dbmode=" + dbmode)
                 + " -D " + ctx.shellQuote(datadir);
         if (ctx.executeCommandWithExitStatus("su -s /bin/bash " + userName + " -c "
                 + ctx.shellQuote(initdb) + " >>" + INSTALL_LOG + " 2>&1") != 0) {
@@ -344,6 +351,20 @@ public final class KingbaseRemoteWorkflow {
         String p = password == null ? "" : password.replace("\\", "\\\\").replace("'", "\\'");
         return "host=127.0.0.1 port=" + port + " user=" + KingbaseRemoteFields.LOGIN_USERNAME
                 + " password='" + p + "' dbname=" + KingbaseRemoteFields.DEFAULT_DATABASE;
+    }
+
+    /**
+     * Compatibility mode for initdb {@code --dbmode}; lowercased and stripped to
+     * alphanumerics. Blank means "omit the flag" (initdb defaults to oracle).
+     */
+    private static String dbmode(RemoteInstallExecutionContext ctx) {
+        String value;
+        try {
+            value = ctx.fieldValue(KingbaseRemoteFields.KB_DBMODE);
+        } catch (IllegalStateException e) {
+            value = "";
+        }
+        return value == null ? "" : value.trim().toLowerCase(java.util.Locale.ROOT).replaceAll("[^a-z0-9]", "");
     }
 
     /** Detected KingbaseES bin directory; falls back to detection when not cached by step 3. */

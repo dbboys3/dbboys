@@ -91,6 +91,7 @@ public final class KingbaseRemoteProvider implements RemoteDatabaseProvider {
         fields.add(new RemoteInstallField(KingbaseRemoteFields.KB_PORT, I18n.t("remote.install.kingbase.cfg.port.name", "Port"), "54321", I18n.t("remote.install.kingbase.cfg.port.desc", "KingbaseES listen port.")));
         fields.add(new RemoteInstallField(KingbaseRemoteFields.KB_LISTEN_ADDRESSES, I18n.t("remote.install.kingbase.cfg.listen_addresses.name", "Listen addresses"), "*", I18n.t("remote.install.kingbase.cfg.listen_addresses.desc", "Use * to listen on all interfaces.")));
         fields.add(new RemoteInstallField(KingbaseRemoteFields.KB_ENCODING, I18n.t("remote.install.kingbase.cfg.encoding.name", "Encoding"), "UTF8", I18n.t("remote.install.kingbase.cfg.encoding.desc", "Default database cluster encoding, e.g. UTF8.")));
+        fields.add(new RemoteInstallField(KingbaseRemoteFields.KB_DBMODE, I18n.t("remote.install.kingbase.cfg.dbmode.name", "Compatibility mode"), "oracle", I18n.t("remote.install.kingbase.cfg.dbmode.desc", "Default compatibility mode for the initialized instance (initdb --dbmode), e.g. oracle, mysql or pg. Leave empty for the initdb default (oracle).")));
         fields.add(new RemoteInstallField(KingbaseRemoteFields.KB_LICENSE_PATH, I18n.t("remote.install.kingbase.cfg.license.name", "License path (remote)"), "", I18n.t("remote.install.kingbase.cfg.license.desc", "Optional remote path of the KingbaseES license file. Leave empty to use the built-in trial license.")));
         return fields;
     }
@@ -100,10 +101,11 @@ public final class KingbaseRemoteProvider implements RemoteDatabaseProvider {
         return List.of(
                 new RemoteInstallStepSpec("remote.install.kingbase.step1.name", "Remove Existing KingbaseES", "remote.install.kingbase.step1.desc", "Stop KingbaseES and remove the previous service, install/data directories, and the kingbase user.", true, true),
                 new RemoteInstallStepSpec("remote.install.kingbase.step2.name", "Check Dependencies", "remote.install.kingbase.step2.desc", "Check the install ISO, the optional license file, and the mount/umount tools.", true, true),
-                new RemoteInstallStepSpec("remote.install.kingbase.step3.name", "Mount ISO And Silent Install", "remote.install.kingbase.step3.desc", "Create the kingbase user, mount the ISO, run the silent install, then initdb initializes the data directory.", true, true),
-                new RemoteInstallStepSpec("remote.install.kingbase.step4.name", "Configure Instance", "remote.install.kingbase.step4.desc", "Write listen_addresses/port to kingbase.conf and allow remote password login in sys_hba.conf.", true, true),
-                new RemoteInstallStepSpec("remote.install.kingbase.step5.name", "Start And Verify", "remote.install.kingbase.step5.desc", "Create the systemd service, start KingbaseES, and verify the connection.", true, true),
-                new RemoteInstallStepSpec("remote.install.kingbase.step6.name", "Enable Autostart", "remote.install.kingbase.step6.desc", "Enable the systemd service for automatic startup.", true, false)
+                new RemoteInstallStepSpec("remote.install.kingbase.step3.name", "Mount ISO And Silent Install", "remote.install.kingbase.step3.desc", "Create the kingbase user, mount the ISO, and run the silent install to deploy the server binaries.", true, true),
+                new RemoteInstallStepSpec("remote.install.kingbase.step4.name", "Initialize Instance", "remote.install.kingbase.step4.desc", "Run initdb as the kingbase user to create the data directory with the configured encoding and compatibility mode (--dbmode).", true, true),
+                new RemoteInstallStepSpec("remote.install.kingbase.step5.name", "Configure Instance", "remote.install.kingbase.step5.desc", "Write listen_addresses/port to kingbase.conf and allow remote password login in sys_hba.conf.", true, true),
+                new RemoteInstallStepSpec("remote.install.kingbase.step6.name", "Start And Verify", "remote.install.kingbase.step6.desc", "Create the systemd service, start KingbaseES, and verify the connection.", true, true),
+                new RemoteInstallStepSpec("remote.install.kingbase.step7.name", "Enable Autostart", "remote.install.kingbase.step7.desc", "Enable the systemd service for automatic startup.", true, false)
         );
     }
 
