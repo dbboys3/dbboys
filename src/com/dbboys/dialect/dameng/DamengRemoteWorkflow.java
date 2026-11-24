@@ -4,6 +4,7 @@ import com.dbboys.ui.component.CustomInlineCssTextArea;
 import com.dbboys.infra.i18n.I18n;
 import com.dbboys.model.Connect;
 import com.dbboys.remote.RemoteInstallExecutionContext;
+import com.dbboys.remote.RemoteKernelTuner;
 import com.dbboys.remote.RemoteSystemInfoCollector;
 import com.dbboys.remote.RemoteUninstallExecutionContext;
 
@@ -27,18 +28,21 @@ public final class DamengRemoteWorkflow {
                 createUserAndDirectories(ctx);
                 return;
             case 4:
-                extractAndMountIso(ctx);
+                tuneKernelParameters(ctx);
                 return;
             case 5:
-                silentInstall(ctx);
+                extractAndMountIso(ctx);
                 return;
             case 6:
-                initializeInstance(ctx);
+                silentInstall(ctx);
                 return;
             case 7:
-                registerService(ctx);
+                initializeInstance(ctx);
                 return;
             case 8:
+                registerService(ctx);
+                return;
+            case 9:
                 startService(ctx);
                 return;
             default:
@@ -147,17 +151,15 @@ public final class DamengRemoteWorkflow {
             throw new Exception(I18n.t("remote.install.dameng.error.create_user_dirs_failed",
                     "Failed to create dinstall group, dmdba user, or directories."));
         }
+    }
 
-        // Set file descriptor and process limits
-        String limitsConf = "/etc/security/limits.d/dameng.conf";
-        String setLimits =
-                "cat > " + limitsConf + " <<'LIMITS_EOF'\n" +
-                userName + " soft nofile 65536\n" +
-                userName + " hard nofile 65536\n" +
-                userName + " soft nproc 20480\n" +
-                userName + " hard nproc 20480\n" +
-                "LIMITS_EOF";
-        ctx.executeCommandWithExitStatus(setLimits);
+    private static void tuneKernelParameters(RemoteInstallExecutionContext ctx) throws Exception {
+        RemoteKernelTuner.apply(ctx, DamengRemoteFields.USER_NAME, null,
+                java.util.List.of(
+                        "soft nofile 65536",
+                        "hard nofile 65536",
+                        "soft nproc 20480",
+                        "hard nproc 20480"));
     }
 
     /**

@@ -10,7 +10,7 @@ import java.io.File;
 
 public final class InformixRemoteWorkflow {
     private static final String RESULT_TITLE_STYLE = "-fx-fill: -color-accent-fg;-fx-font-weight: bold;-fx-font-family:system;";
-    private static final int CREATE_DEFAULT_DATABASE_STEP_NO = 12;
+    private static final int CREATE_DEFAULT_DATABASE_STEP_NO = 13;
 
     private InformixRemoteWorkflow() {
     }
@@ -27,36 +27,39 @@ public final class InformixRemoteWorkflow {
                 createUserAndProfile(ctx);
                 return;
             case 4:
-                installDatabaseBinary(ctx);
+                tuneKernelParameters(ctx);
                 return;
             case 5:
-                initializeInstance(ctx);
+                installDatabaseBinary(ctx);
                 return;
             case 6:
-                tuneParameters(ctx);
+                initializeInstance(ctx);
                 return;
             case 7:
-                optimizePhysicalLog(ctx);
+                tuneParameters(ctx);
                 return;
             case 8:
-                optimizeLogicalLog(ctx);
+                optimizePhysicalLog(ctx);
                 return;
             case 9:
-                optimizeTempDbspaces(ctx);
+                optimizeLogicalLog(ctx);
                 return;
             case 10:
-                createSbspace(ctx);
+                optimizeTempDbspaces(ctx);
                 return;
             case 11:
-                createUserDbspace(ctx);
+                createSbspace(ctx);
                 return;
             case 12:
-                createDefaultDatabase(ctx);
+                createUserDbspace(ctx);
                 return;
             case 13:
-                enableAutostart(ctx);
+                createDefaultDatabase(ctx);
                 return;
             case 14:
+                enableAutostart(ctx);
+                return;
+            case 15:
                 configureBackup(ctx);
                 return;
             default:
@@ -227,32 +230,25 @@ public final class InformixRemoteWorkflow {
         if (ctx.executeCommandWithExitStatus("command -v unzip") != 0) {
             throw new Exception(I18n.t("remote.install.error.unzip_missing", "系统缺失unzip！"));
         }
-        if (ctx.executeCommandWithExitStatus("systemctl stop firewalld.service") != 0) {
-            ctx.executeCommandWithExitStatus("service iptables stop");
-        }
-        if (ctx.executeCommandWithExitStatus("systemctl disable firewalld.service") != 0) {
-            ctx.executeCommandWithExitStatus("chkconfig iptables off");
-        }
         ctx.executeCommandWithExitStatus("sed -i \"s#^hosts.*#hosts:      files#g\" /etc/nsswitch.conf");
         ctx.executeCommandWithExitStatus("sed -i \"s#^SELINUX=.*#SELINUX=disabled#g\" /etc/selinux/config");
         ctx.executeCommandWithExitStatus("sed -i \"s/^#RemoveIPC.*/RemoveIPC=no/g\" /etc/systemd/logind.conf");
         ctx.executeCommandWithExitStatus("systemctl daemon-reload");
         ctx.executeCommandWithExitStatus("systemctl restart systemd-logind");
-        ctx.executeCommandWithExitStatus("sed -i '/^[[:space:]]*\\*[[:space:]]\\+\\(soft\\|hard\\)[[:space:]]/d' /etc/security/limits.conf");
-        ctx.executeCommandWithExitStatus("sed -i '/^[[:space:]]*\\*[[:space:]]\\+\\(soft\\|hard\\)[[:space:]]/d' /etc/security/limits.d/20-nproc.conf");
-        ctx.executeCommandWithExitStatus("echo \"* soft nproc 65536\">> /etc/security/limits.conf");
-        ctx.executeCommandWithExitStatus("echo \"* hard nproc 65536\">> /etc/security/limits.conf");
-        ctx.executeCommandWithExitStatus("echo \"* soft nofile 65536\">> /etc/security/limits.conf");
-        ctx.executeCommandWithExitStatus("echo \"* hard nofile 65536\">> /etc/security/limits.conf");
-        ctx.executeCommandWithExitStatus("sed -i \"/^kernel.shmmni.*/d\" /etc/sysctl.conf");
-        ctx.executeCommandWithExitStatus("sed -i \"/^kernel.shmmax.*/d\" /etc/sysctl.conf");
-        ctx.executeCommandWithExitStatus("sed -i \"/^kernel.shmall.*/d\" /etc/sysctl.conf");
-        ctx.executeCommandWithExitStatus("sed -i \"/^kernel.sem.*/d\" /etc/sysctl.conf");
-        ctx.executeCommandWithExitStatus("echo \"kernel.shmmni=4096\">> /etc/sysctl.conf");
-        ctx.executeCommandWithExitStatus("echo \"kernel.shmmax=18446744073709547520\">> /etc/sysctl.conf");
-        ctx.executeCommandWithExitStatus("echo \"kernel.shmall=18446744073709547520\">> /etc/sysctl.conf");
-        ctx.executeCommandWithExitStatus("echo \"kernel.sem=32000 1024000000  500 32000\" >>/etc/sysctl.conf");
-        ctx.executeCommandWithExitStatus("sysctl -p");
+    }
+
+    private static void tuneKernelParameters(RemoteInstallExecutionContext ctx) throws Exception {
+        RemoteKernelTuner.apply(ctx, "*",
+                java.util.List.of(
+                        "kernel.shmmni=4096",
+                        "kernel.shmmax=18446744073709547520",
+                        "kernel.shmall=18446744073709547520",
+                        "kernel.sem=32000 1024000000 500 32000"),
+                java.util.List.of(
+                        "soft nproc 65536",
+                        "hard nproc 65536",
+                        "soft nofile 65536",
+                        "hard nofile 65536"));
     }
 
     private static void createUserAndProfile(RemoteInstallExecutionContext ctx) throws Exception {

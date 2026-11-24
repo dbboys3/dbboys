@@ -3,6 +3,7 @@ package com.dbboys.dialect.kingbase;
 import com.dbboys.infra.i18n.I18n;
 import com.dbboys.model.Connect;
 import com.dbboys.remote.RemoteInstallExecutionContext;
+import com.dbboys.remote.RemoteKernelTuner;
 import com.dbboys.remote.RemoteSystemInfoCollector;
 import com.dbboys.remote.RemoteUninstallExecutionContext;
 import com.dbboys.ui.component.CustomInlineCssTextArea;
@@ -39,15 +40,18 @@ public final class KingbaseRemoteWorkflow {
                 mountIsoAndSilentInstall(ctx);
                 return;
             case 4:
-                initializeInstance(ctx);
+                tuneKernelParameters(ctx);
                 return;
             case 5:
-                configureInstance(ctx);
+                initializeInstance(ctx);
                 return;
             case 6:
-                startAndVerify(ctx);
+                configureInstance(ctx);
                 return;
             case 7:
+                startAndVerify(ctx);
+                return;
+            case 8:
                 enableAutostart(ctx);
                 return;
             default:
@@ -241,6 +245,14 @@ public final class KingbaseRemoteWorkflow {
         }
         String binDir = detectBinDir(ctx);
         ctx.setFieldValue(KingbaseRemoteFields.KB_BINDIR, binDir);
+    }
+
+    /** Resource limits for the kingbase OS user (created by the silent-install step). */
+    private static void tuneKernelParameters(RemoteInstallExecutionContext ctx) throws Exception {
+        RemoteKernelTuner.apply(ctx, KingbaseRemoteFields.OS_USER_NAME, null,
+                java.util.List.of(
+                        "soft nofile 65536",
+                        "hard nofile 65536"));
     }
 
     /** The silent install only deploys binaries; create the cluster with initdb as the kingbase OS user. */

@@ -36,12 +36,15 @@ public final class PostgresqlRemoteWorkflow {
                 initializeCluster(ctx);
                 return;
             case 5:
-                configureInstance(ctx);
+                tuneKernelParameters(ctx);
                 return;
             case 6:
-                startAndVerify(ctx);
+                configureInstance(ctx);
                 return;
             case 7:
+                startAndVerify(ctx);
+                return;
+            case 8:
                 enableAutostart(ctx);
                 return;
             default:
@@ -276,6 +279,14 @@ public final class PostgresqlRemoteWorkflow {
             }
             throw new Exception(message);
         }
+    }
+
+    /** Resource limits for the postgres OS user (created in the initialize-cluster step). */
+    private static void tuneKernelParameters(RemoteInstallExecutionContext ctx) throws Exception {
+        RemoteKernelTuner.apply(ctx, "postgres", null,
+                java.util.List.of(
+                        "soft nofile 65536",
+                        "hard nofile 65536"));
     }
 
     private static void configureInstance(RemoteInstallExecutionContext ctx) throws Exception {

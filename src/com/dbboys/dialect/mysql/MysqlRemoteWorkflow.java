@@ -25,15 +25,18 @@ public final class MysqlRemoteWorkflow {
                 createUserAndDirectories(ctx);
                 return;
             case 4:
-                extractMysqlPackage(ctx);
+                tuneKernelParameters(ctx);
                 return;
             case 5:
-                initializeInstance(ctx);
+                extractMysqlPackage(ctx);
                 return;
             case 6:
-                startAndSecureInstance(ctx);
+                initializeInstance(ctx);
                 return;
             case 7:
+                startAndSecureInstance(ctx);
+                return;
+            case 8:
                 enableAutostart(ctx);
                 return;
             default:
@@ -159,6 +162,13 @@ public final class MysqlRemoteWorkflow {
         if (ctx.executeCommandWithExitStatus(script) != 0) {
             throw new Exception(I18n.t("remote.install.mysql.error.create_user_dirs_failed", "Failed to create mysql user or directories."));
         }
+    }
+
+    private static void tuneKernelParameters(RemoteInstallExecutionContext ctx) throws Exception {
+        RemoteKernelTuner.apply(ctx, "mysql", null,
+                java.util.List.of(
+                        "soft nofile 65536",
+                        "hard nofile 65536"));
     }
 
     private static void extractMysqlPackage(RemoteInstallExecutionContext ctx) throws Exception {

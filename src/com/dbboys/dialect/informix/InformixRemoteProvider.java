@@ -161,6 +161,7 @@ public final class InformixRemoteProvider implements RemoteDatabaseProvider {
                 new RemoteInstallStepSpec("remote.install.informix.step4.step1.name", "卸载现有安装", "remote.install.informix.step4.step1.desc", "kill所有informix用户进程，删除所有安装路径，删除informix数据文件，删除informix用户及组。", true, true),
                 new RemoteInstallStepSpec("remote.install.informix.step4.step2.name", "检查系统依赖", "remote.install.informix.step4.step2.desc", "检查/opt不小于8G，权限755，/tmp不小于1G，内存不小于1G，检查所需unzip等依赖包并关闭防火墙等。", true, true),
                 new RemoteInstallStepSpec("remote.install.informix.step4.step3.name", "创建用户组及用户", "remote.install.informix.step4.step3.desc", "创建informix用户组和informix用户，配置环境变量INFORMIXDIR、INFORMIXSERVER等。", true, true),
+                new RemoteInstallStepSpec("remote.install.kernel_tuning.name", "调整内核参数", "remote.install.kernel_tuning.desc", "关闭防火墙，调整sysctl内核参数及数据库用户的资源限制（/etc/security/limits.conf）。", true, true),
                 new RemoteInstallStepSpec("remote.install.informix.step4.step4.name", "安装数据库软件", "remote.install.informix.step4.step4.desc", "安装软件到informix用户默认环境变量$INFORMIXDIR指定路径。", true, true),
                 new RemoteInstallStepSpec("remote.install.informix.step4.step5.name", "初始化数据库实例", "remote.install.informix.step4.step5.desc", "初始化数据库实例，数据文件路径$INFORMIXDIR/dbs，监听IP 0.0.0.0，端口 9088。", true, true),
                 new RemoteInstallStepSpec("remote.install.informix.step4.step6.name", "优化配置参数", "remote.install.informix.step4.step6.desc", "优化CPU内存等关键参数，启用数据库用户，关闭sysadmin，重启数据库实例。", true, false),

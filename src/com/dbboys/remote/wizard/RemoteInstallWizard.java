@@ -6,6 +6,7 @@ import com.dbboys.remote.RemoteInstallExecutionContext;
 import com.dbboys.remote.RemoteInstallField;
 import com.dbboys.remote.RemoteInstallStepSpec;
 import com.dbboys.remote.RemoteSessionClient;
+import com.dbboys.remote.RemoteStepException;
 import com.dbboys.remote.RemoteSystemInfoCollector;
 import com.dbboys.remote.RemoteSystemInfoSnapshot;
 
@@ -574,11 +575,17 @@ public class RemoteInstallWizard {
                                     return null;
                                 }
                                 final int currentStepNo = stepNo;
+                                final String stepName = installStepBox(stepNo).nameLabel.getText();
                                 Platform.runLater(() -> {
                                     setInstallStepIconVisible(currentStepNo, true);
                                     runningLabel.setText(" " + I18n.t("remote.install.status.installing", "正在安装..."));
                                 });
-                                activeProvider.executeInstallStep(stepNo, installContext);
+                                log.info("Remote install step {} ({}) started", stepNo, stepName);
+                                try {
+                                    activeProvider.executeInstallStep(stepNo, installContext);
+                                } catch (Exception e) {
+                                    throw new RemoteStepException(stepNo, stepName, e);
+                                }
                                 Platform.runLater(() -> setInstallStepIconVisible(currentStepNo, false));
                             }
                             activeProvider.afterInstallSteps(installContext);
@@ -605,7 +612,14 @@ public class RemoteInstallWizard {
                         restoreInstallStepDisabledState();
 
                         log.error("Remote install failed", installTask.getException());
-                        String error = installTask.getException().getMessage();
+                        Throwable exception = installTask.getException();
+                        String error;
+                        if (exception instanceof RemoteStepException stepError) {
+                            error = I18n.t("remote.install.error.step_failed",
+                                    "安装步骤【%s】执行失败，详细信息请检查运行日志 logs/dbboys.log").formatted(stepError.stepName());
+                        } else {
+                            error = exception.getMessage();
+                        }
                         AlertUtil.CustomAlert(I18n.t("common.error", "错误"), error);
                     });
                     installTask.setOnCancelled(event1 -> {

@@ -3,6 +3,7 @@ package com.dbboys.dialect.gbase8c;
 import com.dbboys.infra.i18n.I18n;
 import com.dbboys.model.Connect;
 import com.dbboys.remote.RemoteInstallExecutionContext;
+import com.dbboys.remote.RemoteKernelTuner;
 import com.dbboys.remote.RemoteSystemInfoCollector;
 import com.dbboys.remote.RemoteUninstallExecutionContext;
 import com.dbboys.ui.component.CustomInlineCssTextArea;
@@ -49,15 +50,18 @@ public final class Gbase8cRemoteWorkflow {
                 extractAndGenerateClusterConfig(ctx);
                 return;
             case 4:
-                preinstall(ctx);
+                tuneKernelParameters(ctx);
                 return;
             case 5:
-                installAndConfigure(ctx);
+                preinstall(ctx);
                 return;
             case 6:
-                startAndVerify(ctx);
+                installAndConfigure(ctx);
                 return;
             case 7:
+                startAndVerify(ctx);
+                return;
+            case 8:
                 enableAutostart(ctx);
                 return;
             default:
@@ -254,8 +258,6 @@ public final class Gbase8cRemoteWorkflow {
         String prepare = "set -e;"
                 + "getent group " + groupName + " >/dev/null || groupadd " + groupName + ";"
                 + "id " + userName + " >/dev/null 2>&1 || useradd -g " + groupName + " -m -d /home/" + userName + " -s /bin/bash " + userName + ";"
-                // 官方文档要求：kernel.sem 的 SEMMNI 不小于 321，否则安装检查失败
-                + "sysctl -w kernel.sem=\"250 85000 250 330\" >/dev/null 2>&1 || true;"
                 + "rm -rf " + PACKAGE_DIR + ";"
                 + "mkdir -p " + PACKAGE_DIR + " " + ctx.shellQuote(installPath) + ";"
                 // 解包以 gbase 身份执行，而安装包可能在 gbase 不可读的目录（如 /root）：
@@ -290,6 +292,15 @@ public final class Gbase8cRemoteWorkflow {
                     "Failed to generate cluster_config.xml."));
         }
         ctx.setFieldValue(Gbase8cRemoteFields.GC_DATADIR, installPath + "/data/dn");
+    }
+
+    /** 官方文档要求：kernel.sem 的 SEMMNI 不小于 321，否则安装检查失败。 */
+    private static void tuneKernelParameters(RemoteInstallExecutionContext ctx) throws Exception {
+        RemoteKernelTuner.apply(ctx, Gbase8cRemoteFields.OS_USER_NAME,
+                java.util.List.of("kernel.sem=250 85000 250 330"),
+                java.util.List.of(
+                        "soft nofile 65536",
+                        "hard nofile 65536"));
     }
 
     /**

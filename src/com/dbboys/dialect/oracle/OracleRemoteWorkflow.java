@@ -188,7 +188,29 @@ public final class OracleRemoteWorkflow {
 
     // ============ Step 5: Configure kernel parameters ============
     private static void configureKernel(RemoteInstallExecutionContext ctx) throws Exception {
-        check(ctx.executeCommand(kernelParams(ctx)), "Failed to set kernel parameters");
+        long mem;
+        try { mem = Long.parseLong(ctx.fieldValue(OracleRemoteFields.ORACLE_MEMORY_MB)) * 1024L * 1024L; }
+        catch (NumberFormatException e) { mem = 2L * 1024 * 1024 * 1024; }
+        RemoteKernelTuner.apply(ctx, "oracle",
+                java.util.List.of(
+                        "fs.aio-max-nr=1048576",
+                        "fs.file-max=6815744",
+                        "kernel.shmall=" + (mem / 4096),
+                        "kernel.shmmax=" + mem,
+                        "kernel.shmmni=4096",
+                        "kernel.sem=250 32000 100 128",
+                        "net.ipv4.ip_local_port_range=9000 65500",
+                        "net.core.rmem_default=262144",
+                        "net.core.rmem_max=4194304",
+                        "net.core.wmem_default=262144",
+                        "net.core.wmem_max=1048576"),
+                java.util.List.of(
+                        "soft nproc 2047",
+                        "hard nproc 16384",
+                        "soft nofile 1024",
+                        "hard nofile 65536",
+                        "soft stack 10240",
+                        "hard stack 32768"));
     }
 
     // ============ Step 6: Unpack ============
@@ -529,24 +551,6 @@ public final class OracleRemoteWorkflow {
 
     private static String ensureOraInstLoc(String ob) {
         return "mkdir -p " + q(ob + "/oraInventory") + " && echo 'inventory_loc=" + ob + "/oraInventory" + "' > /etc/oraInst.loc && echo 'inst_group=oinstall' >> /etc/oraInst.loc && chmod 644 /etc/oraInst.loc && echo OK";
-    }
-
-    private static String kernelParams(RemoteInstallExecutionContext ctx) {
-        long mem;
-        try { mem = Long.parseLong(ctx.fieldValue(OracleRemoteFields.ORACLE_MEMORY_MB)) * 1024L * 1024L; }
-        catch (NumberFormatException e) { mem = 2L * 1024 * 1024 * 1024; }
-        return "cat >> /etc/sysctl.conf <<'SYSCTLEOF'\n" +
-            "fs.aio-max-nr = 1048576\nfs.file-max = 6815744\n" +
-            "kernel.shmall = " + (mem / 4096) + "\nkernel.shmmax = " + mem + "\nkernel.shmmni = 4096\n" +
-            "kernel.sem = 250 32000 100 128\nnet.ipv4.ip_local_port_range = 9000 65500\n" +
-            "net.core.rmem_default = 262144\nnet.core.rmem_max = 4194304\n" +
-            "net.core.wmem_default = 262144\nnet.core.wmem_max = 1048576\n" +
-            "SYSCTLEOF\nsysctl -p /etc/sysctl.conf 2>/dev/null \n" +
-            "cat >> /etc/security/limits.conf <<'LIMITSEOF'\n" +
-            "oracle soft nproc 2047\noracle hard nproc 16384\n" +
-            "oracle soft nofile 1024\noracle hard nofile 65536\n" +
-            "oracle soft stack 10240\noracle hard stack 32768\n" +
-            "LIMITSEOF\necho OK";
     }
 
     private static String q(String s) { return s == null ? "''" : "'" + s.replace("'", "'\"'\"'") + "'"; }

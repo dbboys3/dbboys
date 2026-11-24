@@ -3,6 +3,7 @@ import com.dbboys.remote.RemoteDatabaseProvider;
 import com.dbboys.app.RemoteDatabaseProviders;
 import com.dbboys.remote.RemoteInstallStepSpec;
 import com.dbboys.remote.RemoteSessionClient;
+import com.dbboys.remote.RemoteStepException;
 import com.dbboys.remote.RemoteUninstallExecutionContext;
 
 import com.dbboys.app.AppExecutor;
@@ -33,12 +34,15 @@ import javafx.scene.layout.VBox;
 import javafx.scene.paint.Color;
 import javafx.scene.shape.SVGPath;
 import javafx.stage.Stage;
+import org.apache.logging.log4j.LogManager;
+import org.apache.logging.log4j.Logger;
 
 import java.io.IOException;
 import java.util.ArrayList;
 import java.util.Properties;
 
 public class RemoteUninstallWizard {
+    private static final Logger log = LogManager.getLogger(RemoteUninstallWizard.class);
     // 存储用户输入信息
     private static String hostname;
     private static int port = 22;
@@ -296,11 +300,17 @@ public class RemoteUninstallWizard {
                                     return null;
                                 }
                                 final int currentStepNo = stepNo;
+                                final String stepName = uninstallStepBox(stepNo).nameLabel.getText();
                                 Platform.runLater(() -> {
                                     setUninstallStepIconVisible(currentStepNo, true);
                                     runningLabel.setText(" " + I18n.t("remote.uninstall.status.uninstalling", "正在卸载..."));
                                 });
-                                activeProvider.executeUninstallStep(stepNo, uninstallContext);
+                                log.info("Remote uninstall step {} ({}) started", stepNo, stepName);
+                                try {
+                                    activeProvider.executeUninstallStep(stepNo, uninstallContext);
+                                } catch (Exception e) {
+                                    throw new RemoteStepException(stepNo, stepName, e);
+                                }
                                 Platform.runLater(() -> setUninstallStepIconVisible(currentStepNo, false));
                             }
                             return null;
@@ -316,7 +326,15 @@ public class RemoteUninstallWizard {
                     installTask.setOnFailed(event1 -> {
                         backgroundHBox.setVisible(false);
                         hideAllUninstallStepIcons();
-                        String error = installTask.getException().getMessage();
+                        log.error("Remote uninstall failed", installTask.getException());
+                        Throwable exception = installTask.getException();
+                        String error;
+                        if (exception instanceof RemoteStepException stepError) {
+                            error = I18n.t("remote.uninstall.error.step_failed",
+                                    "卸载步骤【%s】执行失败，详细信息请检查运行日志 logs/dbboys.log").formatted(stepError.stepName());
+                        } else {
+                            error = exception.getMessage();
+                        }
                         AlertUtil.CustomAlert(I18n.t("common.error", "错误"), error);
                     });
 
