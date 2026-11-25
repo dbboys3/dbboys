@@ -238,6 +238,10 @@ public class MainController {
     @FXML
     public TreeView<File> scriptsTreeView;
     @FXML
+    public StackPane scriptsTreeStackPane;
+    @FXML
+    public Button scriptsRefreshButton;
+    @FXML
     private Label scriptsTitleLabel;
     @FXML
     public Button scriptsToggleButton;
@@ -935,6 +939,7 @@ public class MainController {
         bindPrompt(aiInputField, "main.prompt.ai_input");
         bindTooltip(aiSettingsButton, "ai.button.api_key");
         bindText(scriptsTitleLabel, "scripts.title");
+        bindTooltip(scriptsRefreshButton, "scripts.tooltip.refresh");
     }
 
     private void bindText(Labeled labeled, String key) {
@@ -1031,23 +1036,26 @@ public class MainController {
         scriptsTreeView.setShowRoot(false);
         scriptsTreeView.setCellFactory(treeView -> new CustomScriptTreeCell());
         refreshScriptsTreeView();
+        //右下角悬浮刷新按钮
+        scriptsRefreshButton.setGraphic(IconFactory.group(IconPaths.METADATA_REFRESH_ITEM, 0.5));
+        scriptsRefreshButton.setOnAction(event -> refreshScriptsTreeView());
         //标题栏按钮：展开面板到0.7，收起面板拉到最下1.0（仅保留标题栏）
         //分隔符位置接近底部说明上次退出时是收起状态，按收起初始化
         boolean scriptsCollapsed = AppState.getSplit3Pos() >= 0.95;
-        scriptsTreeView.setVisible(!scriptsCollapsed);
-        scriptsTreeView.setManaged(!scriptsCollapsed);
+        scriptsTreeStackPane.setVisible(!scriptsCollapsed);
+        scriptsTreeStackPane.setManaged(!scriptsCollapsed);
         scriptsToggleButton.setGraphic(IconFactory.group(scriptsCollapsed
                 ? IconPaths.SEARCH_REPLACE_TOGGLE_UP
                 : IconPaths.SEARCH_REPLACE_TOGGLE_DOWN, 0.5));
         scriptsToggleButton.setOnAction(event -> {
-            if (scriptsTreeView.isVisible()) {
-                scriptsTreeView.setVisible(false);
-                scriptsTreeView.setManaged(false);
+            if (scriptsTreeStackPane.isVisible()) {
+                scriptsTreeStackPane.setVisible(false);
+                scriptsTreeStackPane.setManaged(false);
                 connectSplitPane.setDividerPositions(1.0);
                 scriptsToggleButton.setGraphic(IconFactory.group(IconPaths.SEARCH_REPLACE_TOGGLE_UP, 0.5));
             } else {
-                scriptsTreeView.setVisible(true);
-                scriptsTreeView.setManaged(true);
+                scriptsTreeStackPane.setVisible(true);
+                scriptsTreeStackPane.setManaged(true);
                 connectSplitPane.setDividerPositions(0.7);
                 scriptsToggleButton.setGraphic(IconFactory.group(IconPaths.SEARCH_REPLACE_TOGGLE_DOWN, 0.5));
             }
@@ -1067,13 +1075,18 @@ public class MainController {
         CustomShortcutMenuItem openItem = MenuItemUtil.createMenuItemI18n("scripts.menu.open",
                 IconFactory.group(IconPaths.MAIN_MENU_OPEN_SQL, 0.62));
         openItem.setOnAction(event -> {
-            TreeItem<File> selected = scriptsTreeView.getSelectionModel().getSelectedItem();
-            if (selected != null && selected.getValue() != null) {
-                openScriptFile(selected.getValue());
+            //多选时打开所有选中的脚本
+            for (TreeItem<File> item : new ArrayList<>(scriptsTreeView.getSelectionModel().getSelectedItems())) {
+                if (item.getValue() != null) {
+                    openScriptFile(item.getValue());
+                }
             }
         });
         CustomShortcutMenuItem renameItem = MenuItemUtil.createMenuItemI18n("scripts.menu.rename",
                 IconFactory.group(IconPaths.METADATA_RENAME_ITEM, 0.7, 0.7));
+        //多选时重命名不可用
+        renameItem.disableProperty().bind(
+                Bindings.size(scriptsTreeView.getSelectionModel().getSelectedItems()).isNotEqualTo(1));
         renameItem.setOnAction(event -> {
             TreeItem<File> selected = scriptsTreeView.getSelectionModel().getSelectedItem();
             if (selected != null && selected.getValue() != null) {

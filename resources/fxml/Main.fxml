@@ -198,7 +198,15 @@
                                         <Button fx:id="scriptsToggleButton" focusTraversable="false" styleClass="small"></Button>
                                         <Label fx:id="scriptsTitleLabel"></Label>
                                     </HBox>
-                                    <TreeView fx:id="scriptsTreeView" styleClass="markdown-tree-view"></TreeView>
+                                    <StackPane fx:id="scriptsTreeStackPane">
+                                        <TreeView fx:id="scriptsTreeView" styleClass="markdown-tree-view"></TreeView>
+                                        <Button fx:id="scriptsRefreshButton" focusTraversable="false" styleClass="small"
+                                                StackPane.alignment="BOTTOM_RIGHT" translateX="-6.0" translateY="-6.0">
+                                            <tooltip>
+                                                <Tooltip/>
+                                            </tooltip>
+                                        </Button>
+                                    </StackPane>
                                 </VBox>
                             </SplitPane>
                         </CustomTreeviewTab>
