@@ -29,78 +29,39 @@ public class Gbase8sSqlexeRepository implements SqlexeRepository, SqlModeCapabil
 
     public List<String> getSqlModes(Connection conn) throws SQLException {
         // 能力探测会切换会话模式，先记录只读特征（GROUP BY 序号在 oracle 模式不可用；
-        // LIMIT 是 mysql 模式特有的兼容语法），探测完成后按服务器支持情况解释
+        // LIMIT 是 mysql 模式特有的兼容语法），用于判定进入时的模式
         boolean groupByOrdinalOk = tryQuery(conn, SQL_TABNAMES_GROUP);
         boolean limitOk = groupByOrdinalOk && tryQuery(conn, SQL_LIMIT_PROBE);
-        List<String> sqlmodes = new ArrayList<>();
-        boolean gbaseSupported = false;
-        ResultSet rs = null;
-        java.sql.Statement stmt = null;
-        try {
-            rs = conn.createStatement().executeQuery(SQL_SYS_DUAL);
-            stmt = conn.createStatement();
-            stmt.execute(SQLMODE_GBASE);
-            gbaseSupported = true;
-            sqlmodes.add("sqlmode=gbase");
-            try {
-                conn.createStatement().executeUpdate(SQLMODE_MYSQL);
-                conn.createStatement().executeUpdate(SQLMODE_GBASE);
-                sqlmodes.add("sqlmode=oracle");
-                sqlmodes.add("sqlmode=mysql");
-            } catch (SQLException e1) {
-                sqlmodes.add("sqlmode=oracle");
-            }
-        } catch (SQLException e) {
-            if (e.getErrorCode() == -201) {
-                // gbase 语法不支持：再探测 mysql；mysql 同样 -201 说明该版本无 sqlmode 能力
-                try {
-                    conn.createStatement().executeUpdate(SQLMODE_MYSQL);
-                    sqlmodes.add("sqlmode=mysql");
-                    sqlmodes.add("sqlmode=oracle");
-                } catch (SQLException eMysql) {
-                    if (eMysql.getErrorCode() == -201) {
-                        sqlmodes.add("sqlmode=none");
-                    } else {
-                        throw eMysql;
-                    }
-                }
-            } else if (e.getErrorCode() == -19840) {
-                sqlmodes.add("sqlmode=none");
-            } else {
-                throw e;
-            }
-        } finally {
-            if (rs != null) {
-                try {
-                    rs.close();
-                } catch (SQLException e1) {
-                    // ignore
-                }
-            }
-            if (stmt != null) {
-                try {
-                    stmt.close();
-                } catch (SQLException e1) {
-                    // ignore
-                }
-            }
+        // 三个模式逐个独立探测，互不因某个探测失败而漏判
+        boolean gbaseSupported = trySetMode(conn, SQLMODE_GBASE);
+        boolean oracleSupported = trySetMode(conn, SQLMODE_ORACLE);
+        boolean mysqlSupported = trySetMode(conn, SQLMODE_MYSQL);
+        if (!gbaseSupported && !oracleSupported && !mysqlSupported) {
+            // 旧版本不支持 sqlmode(-201)或模式被锁定(-19840)：界面隐藏选择框
+            return List.of("sqlmode=none");
         }
-        // 无 sqlmode 能力的版本：直接返回 none（界面隐藏选择框），不恢复、不重排
-        if (sqlmodes.size() == 1 && "sqlmode=none".equals(sqlmodes.get(0))) {
-            return sqlmodes;
+        // 解释进入时的模式：oracle 模式 GROUP BY 序号不可用；mysql 模式 LIMIT 可用
+        String currentMode = !groupByOrdinalOk ? "oracle" : limitOk ? "mysql" : "gbase";
+        // 判定结果不受支持时兜底为受支持的模式（只读特征与实际能力不一致的异常情况）
+        if (!("gbase".equals(currentMode) && gbaseSupported)
+                && !("oracle".equals(currentMode) && oracleSupported)
+                && !("mysql".equals(currentMode) && mysqlSupported)) {
+            currentMode = gbaseSupported ? "gbase" : oracleSupported ? "oracle" : "mysql";
         }
-        // 解释当前模式：oracle 模式 GROUP BY 序号不可用；gbase 模式 LIMIT 不可用；其余为 mysql
-        String currentMode = !groupByOrdinalOk ? "oracle"
-                : (gbaseSupported && !limitOk) ? "gbase" : "mysql";
-        // 恢复会话到进入时的模式（能力探测过程切到了 gbase/mysql）
+        // 恢复会话到进入时的模式（能力探测过程切到了其他模式）
         restoreCurrentMode(conn, currentMode);
-        if (gbaseSupported && !sqlmodes.contains("sqlmode=gbase")) {
+        // 当前模式放首位，其余按 gbase/oracle/mysql 顺序
+        List<String> sqlmodes = new ArrayList<>();
+        sqlmodes.add("sqlmode=" + currentMode);
+        if (gbaseSupported && !"gbase".equals(currentMode)) {
             sqlmodes.add("sqlmode=gbase");
         }
-        // 当前模式放首位
-        String first = "sqlmode=" + currentMode;
-        sqlmodes.remove(first);
-        sqlmodes.add(0, first);
+        if (oracleSupported && !"oracle".equals(currentMode)) {
+            sqlmodes.add("sqlmode=oracle");
+        }
+        if (mysqlSupported && !"mysql".equals(currentMode)) {
+            sqlmodes.add("sqlmode=mysql");
+        }
         return sqlmodes;
     }
 
@@ -111,6 +72,19 @@ public class Gbase8sSqlexeRepository implements SqlexeRepository, SqlModeCapabil
             return true;
         } catch (SQLException e) {
             return false;
+        }
+    }
+
+    /** 试探切换模式：-201 语法不支持 / -19840 被禁用返回 false；其他异常向上抛。 */
+    private boolean trySetMode(Connection conn, String sql) throws SQLException {
+        try (java.sql.Statement stmt = conn.createStatement()) {
+            stmt.execute(sql);
+            return true;
+        } catch (SQLException e) {
+            if (e.getErrorCode() == -201 || e.getErrorCode() == -19840) {
+                return false;
+            }
+            throw e;
         }
     }
 
