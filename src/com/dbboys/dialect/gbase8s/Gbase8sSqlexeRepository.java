@@ -19,6 +19,7 @@ public class Gbase8sSqlexeRepository implements SqlexeRepository, SqlModeCapabil
     public static final String SQLMODE_MYSQL = "set environment sqlmode 'mysql'";
     public static final String SQLMODE_ORACLE = "set environment sqlmode 'oracle'";
     public static final String SQL_TABNAMES_GROUP = "select tabid,tabname from systables group by 1";
+    public static final String SQL_LIMIT_PROBE = "select tabid from systables limit 1";
     public static final String SQL_EXPLAIN = "execute function ifx_explain(?)";
 
     public void setDatabase(Connection conn, String databaseName) throws SQLException {
@@ -27,20 +28,22 @@ public class Gbase8sSqlexeRepository implements SqlexeRepository, SqlModeCapabil
 
 
     public List<String> getSqlModes(Connection conn) throws SQLException {
-        // 探测前先只读判定当前模式（GROUP BY 序号在 oracle 模式下不可用，沿用 -201 分支判别经验）；
-        // 探测过程会切换会话模式，结束后恢复，避免污染连接
-        String currentMode = probeCurrentMode(conn);
+        // 能力探测会切换会话模式，先记录只读特征（GROUP BY 序号在 oracle 模式不可用；
+        // LIMIT 是 mysql 模式特有的兼容语法），探测完成后按服务器支持情况解释
+        boolean groupByOrdinalOk = tryQuery(conn, SQL_TABNAMES_GROUP);
+        boolean limitOk = groupByOrdinalOk && tryQuery(conn, SQL_LIMIT_PROBE);
         List<String> sqlmodes = new ArrayList<>();
+        boolean gbaseSupported = false;
         ResultSet rs = null;
         java.sql.Statement stmt = null;
         try {
             rs = conn.createStatement().executeQuery(SQL_SYS_DUAL);
             stmt = conn.createStatement();
             stmt.execute(SQLMODE_GBASE);
+            gbaseSupported = true;
             sqlmodes.add("sqlmode=gbase");
             try {
                 conn.createStatement().executeUpdate(SQLMODE_MYSQL);
-                rs = conn.createStatement().executeQuery(SQL_TABNAMES_GROUP);
                 conn.createStatement().executeUpdate(SQLMODE_GBASE);
                 sqlmodes.add("sqlmode=oracle");
                 sqlmodes.add("sqlmode=mysql");
@@ -49,25 +52,16 @@ public class Gbase8sSqlexeRepository implements SqlexeRepository, SqlModeCapabil
             }
         } catch (SQLException e) {
             if (e.getErrorCode() == -201) {
-                // 服务器不支持 gbase 模式：GROUP BY 序号可用即 mysql，不可用即 oracle
-                if (currentMode == null) {
-                    currentMode = "mysql";
-                }
+                // gbase 语法不支持：再探测 mysql；mysql 同样 -201 说明该版本无 sqlmode 能力
                 try {
-                    rs = conn.createStatement().executeQuery(SQL_TABNAMES_GROUP);
+                    conn.createStatement().executeUpdate(SQLMODE_MYSQL);
                     sqlmodes.add("sqlmode=mysql");
                     sqlmodes.add("sqlmode=oracle");
-                    sqlmodes.add("sqlmode=mysql");
-                } catch (SQLException e1) {
-                    sqlmodes.add("sqlmode=oracle");
-                    sqlmodes.add("sqlmode=oracle");
-                    try {
-                        conn.createStatement().executeUpdate(SQLMODE_MYSQL);
-                        rs = conn.createStatement().executeQuery(SQL_TABNAMES_GROUP);
-                        sqlmodes.add("sqlmode=mysql");
-                        conn.createStatement().executeUpdate(SQLMODE_ORACLE);
-                    } catch (SQLException e2) {
-                        // ignore
+                } catch (SQLException eMysql) {
+                    if (eMysql.getErrorCode() == -201) {
+                        sqlmodes.add("sqlmode=none");
+                    } else {
+                        throw eMysql;
                     }
                 }
             } else if (e.getErrorCode() == -19840) {
@@ -90,33 +84,33 @@ public class Gbase8sSqlexeRepository implements SqlexeRepository, SqlModeCapabil
                     // ignore
                 }
             }
-            restoreCurrentMode(conn, currentMode);
         }
-        if (!sqlmodes.isEmpty()
-                && !"sqlmode=none".equals(sqlmodes.get(0))
-                && !sqlmodes.contains("sqlmode=gbase")) {
+        // 无 sqlmode 能力的版本：直接返回 none（界面隐藏选择框），不恢复、不重排
+        if (sqlmodes.size() == 1 && "sqlmode=none".equals(sqlmodes.get(0))) {
+            return sqlmodes;
+        }
+        // 解释当前模式：oracle 模式 GROUP BY 序号不可用；gbase 模式 LIMIT 不可用；其余为 mysql
+        String currentMode = !groupByOrdinalOk ? "oracle"
+                : (gbaseSupported && !limitOk) ? "gbase" : "mysql";
+        // 恢复会话到进入时的模式（能力探测过程切到了 gbase/mysql）
+        restoreCurrentMode(conn, currentMode);
+        if (gbaseSupported && !sqlmodes.contains("sqlmode=gbase")) {
             sqlmodes.add("sqlmode=gbase");
         }
-        // 当前模式放首位（只读判定成功时）；否则维持原顺序
-        if (currentMode != null) {
-            String first = "sqlmode=" + currentMode;
-            sqlmodes.remove(first);
-            sqlmodes.add(0, first);
-        }
+        // 当前模式放首位
+        String first = "sqlmode=" + currentMode;
+        sqlmodes.remove(first);
+        sqlmodes.add(0, first);
         return sqlmodes;
     }
 
-    /** 只读判定当前会话模式：oracle 模式返回 "oracle"；gbase/mysql 无法只读区分返回 null（由调用方按默认处理）。 */
-    private String probeCurrentMode(Connection conn) {
+    /** 只读执行探测查询，成功返回 true（不区分报错原因，仅用于模式特征判别）。 */
+    private boolean tryQuery(Connection conn, String sql) {
         try {
-            ResultSet probe = conn.createStatement().executeQuery(SQL_TABNAMES_GROUP);
-            try {
-                return null; // GROUP BY 序号可用：gbase 或 mysql
-            } finally {
-                probe.close();
-            }
+            conn.createStatement().executeQuery(sql).close();
+            return true;
         } catch (SQLException e) {
-            return "oracle";
+            return false;
         }
     }
 
