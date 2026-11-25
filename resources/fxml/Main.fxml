@@ -172,26 +172,35 @@
                 <StackPane prefHeight="2000">
                     <TabPane fx:id="treeviewTabPane" side="LEFT" minWidth="35" tabClosingPolicy="UNAVAILABLE">
                         <CustomTreeviewTab fx:id="connectTab" closable="false">
-                            <VBox>
-                                <HBox minHeight="30" alignment="CENTER_LEFT">
-                                    <Button fx:id="create_connect"  focusTraversable="false"  onAction="#createConnectLeaf">
-                                        <tooltip>
-                                            <Tooltip/>
-                                        </tooltip>
-                                    </Button>
-                                    <CustomUserTextField fx:id="connectSearchTextField" prefWidth="2000">
-                                        <tooltip>
-                                            <Tooltip/>
-                                        </tooltip>
-                                    </CustomUserTextField>
-                                    <Button fx:id="connectSearchButton"  focusTraversable="false" styleClass="small" disable="true">
-                                        <tooltip>
-                                            <Tooltip/>
-                                        </tooltip>
-                                    </Button>
-                                </HBox>
-                                <TreeView fx:id="databaseMetaTreeView" prefHeight="2000"></TreeView>
-                            </VBox>
+                            <SplitPane fx:id="connectSplitPane" orientation="VERTICAL">
+                                <VBox>
+                                    <HBox minHeight="30" alignment="CENTER_LEFT">
+                                        <Button fx:id="create_connect"  focusTraversable="false"  onAction="#createConnectLeaf">
+                                            <tooltip>
+                                                <Tooltip/>
+                                            </tooltip>
+                                        </Button>
+                                        <CustomUserTextField fx:id="connectSearchTextField" prefWidth="2000">
+                                            <tooltip>
+                                                <Tooltip/>
+                                            </tooltip>
+                                        </CustomUserTextField>
+                                        <Button fx:id="connectSearchButton"  focusTraversable="false" styleClass="small" disable="true">
+                                            <tooltip>
+                                                <Tooltip/>
+                                            </tooltip>
+                                        </Button>
+                                    </HBox>
+                                    <TreeView fx:id="databaseMetaTreeView" prefHeight="2000"></TreeView>
+                                </VBox>
+                                <VBox>
+                                    <HBox minHeight="21" alignment="CENTER">
+                                        <Button fx:id="scriptsToggleButton" focusTraversable="false" styleClass="small"></Button>
+                                        <Label fx:id="scriptsTitleLabel"></Label>
+                                    </HBox>
+                                    <TreeView fx:id="scriptsTreeView" styleClass="markdown-tree-view"></TreeView>
+                                </VBox>
+                            </SplitPane>
                         </CustomTreeviewTab>
                         <CustomTreeviewTab fx:id="sshTab" closable="false">
                             <VBox>

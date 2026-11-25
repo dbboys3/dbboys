@@ -249,6 +249,11 @@ public class Main extends Application {
                             });
                         });
 
+                        //左侧连接列表与脚本列表之间的分隔符，恢复上次位置并跟踪拖动
+                        mainController.connectSplitPane.setDividerPositions(AppState.getSplit3Pos());
+                        mainController.connectSplitPane.getDividers().get(0).positionProperty().addListener((obs, oldPos, newPos) ->
+                                AppState.setSplit3Pos(newPos.doubleValue()));
+
                         /*双击空白区域增加tab*/
                         if (mainController.sqlTabPane.lookup(".tab-header-area") != null) {
                             mainController.sqlTabPane.lookup(".tab-header-area").addEventHandler(MouseEvent.MOUSE_CLICKED, event -> {

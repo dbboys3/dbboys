@@ -234,6 +234,14 @@ public class MainController {
     @FXML
     public TreeView<TreeData> databaseMetaTreeView;
     @FXML
+    public SplitPane connectSplitPane;
+    @FXML
+    public TreeView<File> scriptsTreeView;
+    @FXML
+    private Label scriptsTitleLabel;
+    @FXML
+    public Button scriptsToggleButton;
+    @FXML
     public VBox markdownTreeViewVBox;
     @FXML
     public CustomShortcutMenuItem newSqlFileMenuItem;
@@ -288,6 +296,7 @@ public class MainController {
         Main.loadProgressBar.setProgress(0.7);
         initSplitPaneResizeBehavior();
         initTreeView();
+        initScriptsTreeView();
         initSshTreeView();
         initMigrationTreeView();
         initStatusBar();
@@ -925,6 +934,7 @@ public class MainController {
         bindTooltip(snapshotRootButton, "main.tooltip.snapshot_to_clipboard");
         bindPrompt(aiInputField, "main.prompt.ai_input");
         bindTooltip(aiSettingsButton, "ai.button.api_key");
+        bindText(scriptsTitleLabel, "scripts.title");
     }
 
     private void bindText(Labeled labeled, String key) {
@@ -1012,6 +1022,214 @@ public class MainController {
             TreeViewUtil.initDatabaseObjectsTreeview(databaseMetaTreeView);
         }catch (Exception e){
         }
+    }
+
+    /** 数据库列表下方的脚本分区：显示scripts目录下所有脚本，双击打开，右键删除。 */
+    private void initScriptsTreeView() {
+        scriptsTreeView.getSelectionModel().setSelectionMode(SelectionMode.MULTIPLE);
+        scriptsTreeView.setRoot(new TreeItem<>());
+        scriptsTreeView.setShowRoot(false);
+        scriptsTreeView.setCellFactory(treeView -> new CustomScriptTreeCell());
+        refreshScriptsTreeView();
+        //标题栏按钮：展开面板到0.7，收起面板拉到最下1.0（仅保留标题栏）
+        //分隔符位置接近底部说明上次退出时是收起状态，按收起初始化
+        boolean scriptsCollapsed = AppState.getSplit3Pos() >= 0.95;
+        scriptsTreeView.setVisible(!scriptsCollapsed);
+        scriptsTreeView.setManaged(!scriptsCollapsed);
+        scriptsToggleButton.setGraphic(IconFactory.group(scriptsCollapsed
+                ? IconPaths.SEARCH_REPLACE_TOGGLE_UP
+                : IconPaths.SEARCH_REPLACE_TOGGLE_DOWN, 0.5));
+        scriptsToggleButton.setOnAction(event -> {
+            if (scriptsTreeView.isVisible()) {
+                scriptsTreeView.setVisible(false);
+                scriptsTreeView.setManaged(false);
+                connectSplitPane.setDividerPositions(1.0);
+                scriptsToggleButton.setGraphic(IconFactory.group(IconPaths.SEARCH_REPLACE_TOGGLE_UP, 0.5));
+            } else {
+                scriptsTreeView.setVisible(true);
+                scriptsTreeView.setManaged(true);
+                connectSplitPane.setDividerPositions(0.7);
+                scriptsToggleButton.setGraphic(IconFactory.group(IconPaths.SEARCH_REPLACE_TOGGLE_DOWN, 0.5));
+            }
+        });
+        //鼠标移入时若scripts目录有变化则刷新（新建/保存/外部修改）
+        scriptsTreeView.setOnMouseEntered(event -> refreshScriptsTreeViewIfChanged());
+        //双击在新sql界面打开脚本
+        scriptsTreeView.setOnMouseClicked(event -> {
+            if (event.getButton() == MouseButton.PRIMARY && event.getClickCount() == 2) {
+                TreeItem<File> selected = scriptsTreeView.getSelectionModel().getSelectedItem();
+                if (selected != null && selected.getValue() != null) {
+                    openScriptFile(selected.getValue());
+                }
+            }
+        });
+
+        CustomShortcutMenuItem openItem = MenuItemUtil.createMenuItemI18n("scripts.menu.open",
+                IconFactory.group(IconPaths.MAIN_MENU_OPEN_SQL, 0.62));
+        openItem.setOnAction(event -> {
+            TreeItem<File> selected = scriptsTreeView.getSelectionModel().getSelectedItem();
+            if (selected != null && selected.getValue() != null) {
+                openScriptFile(selected.getValue());
+            }
+        });
+        CustomShortcutMenuItem renameItem = MenuItemUtil.createMenuItemI18n("scripts.menu.rename",
+                IconFactory.group(IconPaths.METADATA_RENAME_ITEM, 0.7, 0.7));
+        renameItem.setOnAction(event -> {
+            TreeItem<File> selected = scriptsTreeView.getSelectionModel().getSelectedItem();
+            if (selected != null && selected.getValue() != null) {
+                renameScriptFile(selected.getValue());
+            }
+        });
+        CustomShortcutMenuItem deleteItem = MenuItemUtil.createMenuItemI18n("scripts.menu.delete", "Delete",
+                IconFactory.group(IconPaths.METADATA_DELETE_ITEM, 0.7, 0.7, IconFactory.dangerColor()));
+        deleteItem.setOnAction(event -> deleteSelectedScripts());
+
+        ContextMenu contextMenu = new ContextMenu(openItem, renameItem, deleteItem);
+        scriptsTreeView.setOnContextMenuRequested(event -> {
+            if (scriptsTreeView.getSelectionModel().getSelectedItems().isEmpty()) {
+                contextMenu.hide();
+            } else {
+                contextMenu.show(scriptsTreeView, event.getScreenX(), event.getScreenY());
+            }
+        });
+    }
+
+    private List<File> listScriptFiles() {
+        File[] files = new File("scripts").listFiles(File::isFile);
+        if (files == null) {
+            return List.of();
+        }
+        List<File> sorted = new ArrayList<>(List.of(files));
+        sorted.sort((a, b) -> a.getName().compareToIgnoreCase(b.getName()));
+        return sorted;
+    }
+
+    private void refreshScriptsTreeView() {
+        List<TreeItem<File>> items = new ArrayList<>();
+        for (File file : listScriptFiles()) {
+            items.add(new TreeItem<>(file));
+        }
+        scriptsTreeView.getRoot().getChildren().setAll(items);
+    }
+
+    private void refreshScriptsTreeViewIfChanged() {
+        List<File> files = listScriptFiles();
+        List<TreeItem<File>> current = scriptsTreeView.getRoot().getChildren();
+        if (files.size() == current.size()) {
+            boolean same = true;
+            for (int i = 0; i < files.size(); i++) {
+                if (!files.get(i).getName().equals(current.get(i).getValue().getName())
+                        || files.get(i).lastModified() != current.get(i).getValue().lastModified()) {
+                    same = false;
+                    break;
+                }
+            }
+            if (same) {
+                return;
+            }
+        }
+        refreshScriptsTreeView();
+    }
+
+    /** 在新sql界面打开脚本文件；已经打开过的直接选中对应tab。 */
+    public void openScriptFile(File file) {
+        String filePath = file.getPath();
+        for (Tab tab : sqlTabPane.getTabs()) {
+            if (tab instanceof CustomSqlTab customSqlTab
+                    && customSqlTab.filePath.equals(filePath)) {
+                sqlTabPane.getSelectionModel().select(tab);
+                return;
+            }
+        }
+        CustomSqlTab newtab = new CustomSqlTab(file.getName());
+        newtab.filePath = filePath;
+        newtab.openSqlFile();
+        sqlTabPane.getTabs().add(newtab);
+        sqlTabPane.getSelectionModel().select(newtab);
+    }
+
+    /** 重命名脚本文件；文件已在sql页签中打开时不允许重命名，避免tab内路径失效。 */
+    private void renameScriptFile(File file) {
+        for (Tab tab : sqlTabPane.getTabs()) {
+            if (tab instanceof CustomSqlTab customSqlTab
+                    && customSqlTab.filePath.equals(file.getPath())) {
+                AlertUtil.CustomAlert(
+                        I18n.t("common.error", "错误"),
+                        String.format(I18n.t("scripts.rename.error.file_opened", "文件【%s】正在被打开，请关闭文件后重试!"), file.getName())
+                );
+                return;
+            }
+        }
+        HBox hbox = new HBox();
+        hbox.getChildren().add(new Label(I18n.t("scripts.rename.input_label", "请输入重命名名称  ")));
+        hbox.setAlignment(Pos.CENTER_LEFT);
+        CustomUserTextField textField = new CustomUserTextField();
+        textField.setPrefWidth(200);
+        textField.setText(file.getName());
+        textField.positionCaret(textField.getText().length());
+        hbox.getChildren().add(textField);
+
+        ButtonType buttonTypeOk = new ButtonType(I18n.t("common.confirm", "确认"), ButtonBar.ButtonData.OK_DONE);
+        ButtonType buttonTypeCancel = new ButtonType(I18n.t("common.cancel", "取消"), ButtonBar.ButtonData.CANCEL_CLOSE);
+        AlertUtil.ContentDialog dialog = AlertUtil.createContentDialog(
+                I18n.t("scripts.rename.title", "重命名"),
+                hbox,
+                430,
+                180,
+                buttonTypeOk,
+                buttonTypeCancel
+        );
+        Button button = dialog.getButton(buttonTypeOk);
+        button.requestFocus();
+        textField.requestFocus();
+        ButtonType result = dialog.showAndWait();
+        if (result != buttonTypeOk) {
+            return;
+        }
+        String newName = textField.getText();
+        if (newName.equals(file.getName()) || newName.isBlank()) {
+            return;
+        }
+        Path newPath = file.toPath().resolveSibling(newName);
+        if (Files.exists(newPath)) {
+            AlertUtil.CustomAlert(I18n.t("common.error", "错误"),
+                    I18n.t("scripts.rename.error.same_name_exists", "已存在同名文件!"));
+            return;
+        }
+        try {
+            Files.move(file.toPath(), newPath);
+            refreshScriptsTreeView();
+        } catch (IOException e) {
+            log.error("重命名脚本失败: " + file, e);
+            AlertUtil.CustomAlert(I18n.t("common.error", "错误"), e.getMessage());
+        }
+    }
+
+    private void deleteSelectedScripts() {
+        List<File> selected = new ArrayList<>();
+        for (TreeItem<File> item : scriptsTreeView.getSelectionModel().getSelectedItems()) {
+            if (item.getValue() != null) {
+                selected.add(item.getValue());
+            }
+        }
+        if (selected.isEmpty()) {
+            return;
+        }
+        String message = selected.size() == 1
+                ? String.format(I18n.t("scripts.confirm.delete.single", "确定要删除脚本【%s】吗？"), selected.get(0).getName())
+                : String.format(I18n.t("scripts.confirm.delete.multi", "确定要删除选中的【%d】个脚本吗？"), selected.size());
+        if (!AlertUtil.CustomAlertConfirm(I18n.t("scripts.confirm.delete.title", "删除脚本"), message)) {
+            return;
+        }
+        for (File file : selected) {
+            try {
+                Files.deleteIfExists(file.toPath());
+            } catch (IOException e) {
+                log.error("删除脚本失败: " + file, e);
+                AlertUtil.CustomAlert(I18n.t("common.error", "错误"), e.getMessage());
+            }
+        }
+        refreshScriptsTreeView();
     }
 
     private void initSshTreeView() {
