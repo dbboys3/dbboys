@@ -19,7 +19,8 @@ public class Gbase8sSqlexeRepository implements SqlexeRepository, SqlModeCapabil
     public static final String SQLMODE_MYSQL = "set environment sqlmode 'mysql'";
     public static final String SQLMODE_ORACLE = "set environment sqlmode 'oracle'";
     public static final String SQL_TABNAMES_GROUP = "select tabid,tabname from systables group by 1";
-    public static final String SQL_LIMIT_PROBE = "select tabid from systables limit 1";
+    /** mysql 模式特有语法探测：DISTINCTROW（gbase/oracle 模式均不识别）。 */
+    public static final String SQL_DISTINCTROW_PROBE = "select DISTINCTROW dummy from dual";
     public static final String SQL_EXPLAIN = "execute function ifx_explain(?)";
 
     public void setDatabase(Connection conn, String databaseName) throws SQLException {
@@ -29,9 +30,9 @@ public class Gbase8sSqlexeRepository implements SqlexeRepository, SqlModeCapabil
 
     public List<String> getSqlModes(Connection conn) throws SQLException {
         // 能力探测会切换会话模式，先记录只读特征（GROUP BY 序号在 oracle 模式不可用；
-        // LIMIT 是 mysql 模式特有的兼容语法），用于判定进入时的模式
+        // DISTINCTROW 是 mysql 模式特有的兼容语法），用于判定进入时的模式
         boolean groupByOrdinalOk = tryQuery(conn, SQL_TABNAMES_GROUP);
-        boolean limitOk = groupByOrdinalOk && tryQuery(conn, SQL_LIMIT_PROBE);
+        boolean distinctRowOk = groupByOrdinalOk && tryQuery(conn, SQL_DISTINCTROW_PROBE);
         // 三个模式逐个独立探测，互不因某个探测失败而漏判
         boolean gbaseSupported = trySetMode(conn, SQLMODE_GBASE);
         boolean oracleSupported = trySetMode(conn, SQLMODE_ORACLE);
@@ -40,8 +41,8 @@ public class Gbase8sSqlexeRepository implements SqlexeRepository, SqlModeCapabil
             // 旧版本不支持 sqlmode(-201)或模式被锁定(-19840)：界面隐藏选择框
             return List.of("sqlmode=none");
         }
-        // 解释进入时的模式：oracle 模式 GROUP BY 序号不可用；mysql 模式 LIMIT 可用
-        String currentMode = !groupByOrdinalOk ? "oracle" : limitOk ? "mysql" : "gbase";
+        // 解释进入时的模式：oracle 模式 GROUP BY 序号不可用；mysql 模式 DISTINCTROW 可用
+        String currentMode = !groupByOrdinalOk ? "oracle" : distinctRowOk ? "mysql" : "gbase";
         // 判定结果不受支持时兜底为受支持的模式（只读特征与实际能力不一致的异常情况）
         if (!("gbase".equals(currentMode) && gbaseSupported)
                 && !("oracle".equals(currentMode) && oracleSupported)

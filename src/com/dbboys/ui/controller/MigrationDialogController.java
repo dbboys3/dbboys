@@ -1060,10 +1060,11 @@ public class MigrationDialogController {
             return;
         }
         String taskName = nameField.getText() == null ? "" : nameField.getText().trim();
-        // 类型列表/默认映射直接使用源/目标连接自身的数据库类型
+        // 类型列表/默认映射以有效方言为准：支持 sqlmode 的平台（GBase 8S）按显式配置
+        // 或探测到的当前 sqlmode 折算（如 mysql 模式按 MYSQL 映射），否则用连接自身 dbtype
         AppExecutor.runAsync(() -> {
-            String sourceDbType = source.getDbtype();
-            String targetDbType = target.getDbtype();
+            String sourceDbType = MigrationConnectInfo.effectiveDbType(source);
+            String targetDbType = MigrationConnectInfo.effectiveDbType(target);
             Platform.runLater(() -> {
                 Map<String, TableMapping> result = new MigrationMappingDialogController().showAndWait(
                         dialogStage, taskName, sourceDbType, targetDbType, mappings);
