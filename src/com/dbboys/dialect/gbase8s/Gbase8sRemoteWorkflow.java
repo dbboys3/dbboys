@@ -10,7 +10,7 @@ import java.io.File;
 
 public final class Gbase8sRemoteWorkflow {
     private static final String RESULT_TITLE_STYLE = "-fx-fill: -color-accent-fg;-fx-font-weight: bold;-fx-font-family:system;";
-    private static final int CREATE_DEFAULT_DATABASE_STEP_NO = 13;
+    private static final int CREATE_DEFAULT_DATABASE_STEP_NO = 12;
 
     private Gbase8sRemoteWorkflow() {
     }
@@ -52,14 +52,12 @@ public final class Gbase8sRemoteWorkflow {
                 return;
             case 12:
                 createUserDbspace(ctx);
-                return;
-            case 13:
                 createDefaultDatabase(ctx);
                 return;
-            case 14:
+            case 13:
                 enableAutostart(ctx);
                 return;
-            case 15:
+            case 14:
                 configureBackup(ctx);
                 return;
             default:
