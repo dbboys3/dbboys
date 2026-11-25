@@ -146,6 +146,8 @@ public class ResultSetTabController {
     public long sqlFetchStartTime = 0;
     public long sqlFetchEndTime = 0;
     public Integer sqlFetchedRows = 0;
+    /** 当前查询已累计获取的行数，翻页重新执行查询时用于跳过这些行。 */
+    public long sqlFetchedOffset = 0;
     public List<ObservableList<String>> sqlResultSetList = new ArrayList<>();
     public PreparedStatement sqlStatement;
     public ParameterMetaData parameterMetaData;
@@ -953,6 +955,7 @@ public class ResultSetTabController {
         callHasResultSet = false;
         closeResultSet();
         sqlResultSetExhausted = false;
+        sqlFetchedOffset = 0;
         sqlFetchedTime = 0;
         sqlFetchedRows = 0;
         Platform.runLater(() -> {
@@ -1066,11 +1069,10 @@ public class ResultSetTabController {
         );
         sqlResultSetList.addAll(fetchedRows);
         sqlFetchedRows += fetchedRows.size();
-        //结果集已取完，关闭游标释放数据库端持有的表锁
-        if (fetchedRows.size() < perpage) {
-            sqlResultSetExhausted = true;
-            closeExhaustedResultSet();
-        }
+        sqlFetchedOffset = fetchedRows.size();
+        //与DBeaver对齐：每页取完立即关闭游标释放表锁，翻页时重新执行查询
+        sqlResultSetExhausted = fetchedRows.size() < perpage;
+        closeExhaustedResultSet();
 
         fetchHelper.applyFetchedRows(sqlExe);
 
@@ -1117,7 +1119,8 @@ public class ResultSetTabController {
             columnBuilder.buildColumns(sqlMetaData, false, null, null);
 
             sqlStartTime = System.currentTimeMillis();
-            int perpage = fetchHelper.getPerPageLimit();
+            //存储过程结果无法通过重新执行查询来翻页，一次全部取完
+            int perpage = Integer.MAX_VALUE;
             if (showFetching) {
                 fetchHelper.setFetchStatus(" " + I18n.t("sql.result.fetching"));
             }
@@ -1131,11 +1134,9 @@ public class ResultSetTabController {
             );
             sqlResultSetList.addAll(fetchedRows);
             sqlFetchedRows += fetchedRows.size();
-            //结果集已取完，关闭游标释放数据库端持有的表锁
-            if (fetchedRows.size() < perpage) {
-                sqlResultSetExhausted = true;
-                closeExhaustedResultSet();
-            }
+            //与DBeaver对齐：取完立即关闭游标释放表锁
+            sqlResultSetExhausted = true;
+            closeExhaustedResultSet();
             Platform.runLater(() -> resultSetButtonHBox.getChildren().remove(resultSetCountButton));
             fetchHelper.applyFetchedRows(sqlExe);
 
@@ -1293,7 +1294,7 @@ public class ResultSetTabController {
     }
 
 
-    private void bindParams(PreparedStatement stmt) throws SQLException {
+    void bindParams(PreparedStatement stmt) throws SQLException {
         if (sqlParamList == null || sqlParamList.isEmpty()) {
             return;
         }

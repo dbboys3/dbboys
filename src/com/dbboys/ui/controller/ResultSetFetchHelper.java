@@ -85,18 +85,30 @@ public class ResultSetFetchHelper {
         ctrl.sqlTask = new Task<>() {
             @Override
             protected Void call() throws Exception {
-                //结果集已取完并关闭，无需再取
-                if (ctrl.sqlResultSetExhausted || ctrl.sqlResultSet == null) {
+                //结果集已取完，无需再取
+                if (ctrl.sqlResultSetExhausted) {
                     return null;
                 }
+                java.sql.PreparedStatement stmt = null;
+                ResultSet rs = null;
                 try {
-                    int columnCount = ctrl.sqlResultSet.getMetaData().getColumnCount();
+                    //与DBeaver对齐：翻页时重新执行查询，跳过已获取的行数，不再持有游标
+                    String sqlExe = ctrl.lastSqlTextField.getTooltip().getText();
+                    stmt = ctrl.sqlConnect.getConn().prepareStatement(sqlExe);
+                    ctrl.bindParams(stmt);
+                    stmt.setFetchSize(200);
+                    rs = stmt.executeQuery();
+                    int columnCount = rs.getMetaData().getColumnCount();
+                    long skipped = 0;
+                    while (skipped < ctrl.sqlFetchedOffset && rs.next()) {
+                        skipped++;
+                    }
                     ctrl.sqlResultSetList.clear();
                     setFetchStatus(" " + I18n.t("sql.result.fetching"));
                     ctrl.sqlFetchStartTime = System.currentTimeMillis();
                     int perPage = fetchAll ? Integer.MAX_VALUE : getPerPageLimit();
                     List<ObservableList<String>> fetchedRows = fetchRows(
-                            ctrl.sqlResultSet,
+                            rs,
                             perPage,
                             ctrl.sqlTask,
                             columnCount,
@@ -104,16 +116,31 @@ public class ResultSetFetchHelper {
                     );
                     ctrl.sqlResultSetList.addAll(fetchedRows);
                     ctrl.sqlFetchedRows += fetchedRows.size();
-                    //结果集已取完，关闭游标释放数据库端持有的表锁
+                    ctrl.sqlFetchedOffset += fetchedRows.size();
                     if (fetchedRows.size() < perPage) {
                         ctrl.sqlResultSetExhausted = true;
-                        ctrl.closeExhaustedResultSet();
                     }
                 } catch (SQLException e) {
                     if (SqlErrorUtil.isDisconnectError(ctrl.sqlConnect, e)) {
                         ctrl.hiddenDisconnectedButton.fire();
                     } else {
                         Platform.runLater(() -> AlertUtil.CustomAlert("错误", "[" + e.getErrorCode() + "]" + e.getMessage()));
+                    }
+                } finally {
+                    //取完即关闭游标，释放数据库端持有的表锁
+                    if (rs != null) {
+                        try {
+                            rs.close();
+                        } catch (SQLException e) {
+                            // ignore
+                        }
+                    }
+                    if (stmt != null) {
+                        try {
+                            stmt.close();
+                        } catch (SQLException e) {
+                            // ignore
+                        }
                     }
                 }
                 return null;
