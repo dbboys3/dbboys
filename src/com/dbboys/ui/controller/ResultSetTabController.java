@@ -140,6 +140,8 @@ public class ResultSetTabController {
     public StackPane sqlExecuteProcessStackPane;
     public Connect sqlConnect;
     public ResultSet sqlResultSet;
+    /** 结果集是否已全部取完；取完后ResultSet已关闭，下一页/取全部直接跳过。 */
+    public boolean sqlResultSetExhausted = false;
     public long sqlFetchedTime = 0;
     public long sqlFetchStartTime = 0;
     public long sqlFetchEndTime = 0;
@@ -950,6 +952,7 @@ public class ResultSetTabController {
     public void init() {
         callHasResultSet = false;
         closeResultSet();
+        sqlResultSetExhausted = false;
         sqlFetchedTime = 0;
         sqlFetchedRows = 0;
         Platform.runLater(() -> {
@@ -1063,6 +1066,11 @@ public class ResultSetTabController {
         );
         sqlResultSetList.addAll(fetchedRows);
         sqlFetchedRows += fetchedRows.size();
+        //结果集已取完，关闭游标释放数据库端持有的表锁
+        if (fetchedRows.size() < perpage) {
+            sqlResultSetExhausted = true;
+            closeExhaustedResultSet();
+        }
 
         fetchHelper.applyFetchedRows(sqlExe);
 
@@ -1123,6 +1131,11 @@ public class ResultSetTabController {
             );
             sqlResultSetList.addAll(fetchedRows);
             sqlFetchedRows += fetchedRows.size();
+            //结果集已取完，关闭游标释放数据库端持有的表锁
+            if (fetchedRows.size() < perpage) {
+                sqlResultSetExhausted = true;
+                closeExhaustedResultSet();
+            }
             Platform.runLater(() -> resultSetButtonHBox.getChildren().remove(resultSetCountButton));
             fetchHelper.applyFetchedRows(sqlExe);
 
@@ -1174,6 +1187,19 @@ public class ResultSetTabController {
         closeQuietly(sqlCstmt, "callable statement");
         sqlCstmt = null;
         callHasResultSet = false;
+    }
+
+    /** 结果集已全部取完时关闭ResultSet和Statement，释放数据库端游标及其持有的表锁。 */
+    public void closeExhaustedResultSet() {
+        closeQuietly(sqlResultSet, "result set");
+        sqlResultSet = null;
+
+        closeQuietly(sqlStatement, "statement");
+        sqlStatement = null;
+        parameterMetaData = null;
+
+        closeQuietly(sqlCstmt, "callable statement");
+        sqlCstmt = null;
     }
 
     public void cancel() {

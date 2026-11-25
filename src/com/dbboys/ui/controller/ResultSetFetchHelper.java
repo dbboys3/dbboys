@@ -85,6 +85,10 @@ public class ResultSetFetchHelper {
         ctrl.sqlTask = new Task<>() {
             @Override
             protected Void call() throws Exception {
+                //结果集已取完并关闭，无需再取
+                if (ctrl.sqlResultSetExhausted || ctrl.sqlResultSet == null) {
+                    return null;
+                }
                 try {
                     int columnCount = ctrl.sqlResultSet.getMetaData().getColumnCount();
                     ctrl.sqlResultSetList.clear();
@@ -100,6 +104,11 @@ public class ResultSetFetchHelper {
                     );
                     ctrl.sqlResultSetList.addAll(fetchedRows);
                     ctrl.sqlFetchedRows += fetchedRows.size();
+                    //结果集已取完，关闭游标释放数据库端持有的表锁
+                    if (fetchedRows.size() < perPage) {
+                        ctrl.sqlResultSetExhausted = true;
+                        ctrl.closeExhaustedResultSet();
+                    }
                 } catch (SQLException e) {
                     if (SqlErrorUtil.isDisconnectError(ctrl.sqlConnect, e)) {
                         ctrl.hiddenDisconnectedButton.fire();
