@@ -822,7 +822,9 @@ public abstract class InformixFamilyMetadataRepository implements com.dbboys.cor
 
     public List<String> getStorageSpacesForCreateDatabase(Connection conn) throws SQLException {
         //如果连接的上一步操作是切库且报错了，如没有权限，当前连接是没有库的，直接执行会报错，需要先切到sysmaster库
-        changeDatabase(conn, "sysmaster");
+        //用 setDatabase 而非 changeDatabase：GBase 8S 会在切库后补 set environment sqlmode 'gbase'
+        //（mysql 默认库经 sysdbopen 把会话切成了 mysql 模式，本查询是 gbase 语法会报 -201）
+        setDatabase(conn, "sysmaster");
         SqlRunner runner = new SqlRunner(conn, DEFAULT_QUERY_TIMEOUT_SECONDS);
         return runner.query(SQL_DBSPACE_FOR_CREATE_DATABASE, null, rs ->
                 rs.getString(1) + "(" + rs.getString(2)
