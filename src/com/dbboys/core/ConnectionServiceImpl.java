@@ -449,7 +449,13 @@ public class ConnectionServiceImpl implements ConnectionService {
 
     /** 探测支持兼容模式平台的当前 sqlmode，写入连接的运行时属性供界面展示；不支持/失败置空。 */
     private void probeSqlMode(Connect connect) {
-        String sqlmode = "";
+        // 显式配置优先：连接属性中配置了 SQLMODE 时直接使用，不再探测
+        String sqlmode = SqlModeCapability.sqlModeFromProps(connect);
+        if (sqlmode != null) {
+            connect.setSqlmode(sqlmode);
+            return;
+        }
+        sqlmode = "";
         try {
             if (connect.getConn() != null && !connect.getConn().isClosed()
                     && platformResolver.sqlexe(connect) instanceof SqlModeCapability capability) {

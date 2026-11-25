@@ -27,6 +27,9 @@ public class Gbase8sSqlexeRepository implements SqlexeRepository, SqlModeCapabil
 
 
     public List<String> getSqlModes(Connection conn) throws SQLException {
+        // 探测前先只读判定当前模式（GROUP BY 序号在 oracle 模式下不可用，沿用 -201 分支判别经验）；
+        // 探测过程会切换会话模式，结束后恢复，避免污染连接
+        String currentMode = probeCurrentMode(conn);
         List<String> sqlmodes = new ArrayList<>();
         ResultSet rs = null;
         java.sql.Statement stmt = null;
@@ -46,6 +49,10 @@ public class Gbase8sSqlexeRepository implements SqlexeRepository, SqlModeCapabil
             }
         } catch (SQLException e) {
             if (e.getErrorCode() == -201) {
+                // 服务器不支持 gbase 模式：GROUP BY 序号可用即 mysql，不可用即 oracle
+                if (currentMode == null) {
+                    currentMode = "mysql";
+                }
                 try {
                     rs = conn.createStatement().executeQuery(SQL_TABNAMES_GROUP);
                     sqlmodes.add("sqlmode=mysql");
@@ -83,13 +90,51 @@ public class Gbase8sSqlexeRepository implements SqlexeRepository, SqlModeCapabil
                     // ignore
                 }
             }
+            restoreCurrentMode(conn, currentMode);
         }
         if (!sqlmodes.isEmpty()
                 && !"sqlmode=none".equals(sqlmodes.get(0))
                 && !sqlmodes.contains("sqlmode=gbase")) {
             sqlmodes.add("sqlmode=gbase");
         }
+        // 当前模式放首位（只读判定成功时）；否则维持原顺序
+        if (currentMode != null) {
+            String first = "sqlmode=" + currentMode;
+            sqlmodes.remove(first);
+            sqlmodes.add(0, first);
+        }
         return sqlmodes;
+    }
+
+    /** 只读判定当前会话模式：oracle 模式返回 "oracle"；gbase/mysql 无法只读区分返回 null（由调用方按默认处理）。 */
+    private String probeCurrentMode(Connection conn) {
+        try {
+            ResultSet probe = conn.createStatement().executeQuery(SQL_TABNAMES_GROUP);
+            try {
+                return null; // GROUP BY 序号可用：gbase 或 mysql
+            } finally {
+                probe.close();
+            }
+        } catch (SQLException e) {
+            return "oracle";
+        }
+    }
+
+    /** 探测结束后把会话模式恢复到进入时的模式。 */
+    private void restoreCurrentMode(Connection conn, String currentMode) {
+        if (currentMode == null) {
+            return;
+        }
+        String sql = switch (currentMode) {
+            case "oracle" -> SQLMODE_ORACLE;
+            case "mysql" -> SQLMODE_MYSQL;
+            default -> SQLMODE_GBASE;
+        };
+        try {
+            conn.createStatement().execute(sql);
+        } catch (SQLException e) {
+            // ignore
+        }
     }
 
     @Override

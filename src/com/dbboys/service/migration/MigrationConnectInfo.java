@@ -62,8 +62,12 @@ public final class MigrationConnectInfo {
         return fallbackDbType;
     }
 
-    /** 探测当前 sqlmode；不支持/失败返回 null。 */
+    /** 探测当前 sqlmode；不支持/失败返回 null。连接属性中显式配置的 SQLMODE 优先。 */
     public static String probeSqlMode(Connect connect) {
+        String configuredMode = SqlModeCapability.sqlModeFromProps(connect);
+        if (configuredMode != null) {
+            return configuredMode;
+        }
         try {
             var repo = PlatformResolvers.get().sqlexe(connect);
             if (!(repo instanceof SqlModeCapability capability)) {

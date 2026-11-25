@@ -563,6 +563,22 @@ public class TableMigrationService {
         }
     }
 
+    /** 阶段 C1/C3：执行单条延迟 DDL（约束/注释），失败经 {@link #failureResult} 归因到所属表。 */
+    private void executeDeferredDdl(MigrationContext ctx, WorkerSession ws, DeferredTableDdl deferred,
+                                    List<ItemResult> results) {
+        MigrationObjectRef table = deferred.table();
+        try {
+            executeTargetStatement(ctx, ws, deferred.sql());
+            commitTarget(ctx, ws);
+            log(ctx.listener, String.format(
+                    I18n.t("migration.log.deferred_ddl_ok", "%s post-data DDL applied"), table.displayName()));
+        } catch (CancellationException e) {
+            throw e;
+        } catch (Exception e) {
+            results.add(failureResult(ctx, ws, table, e));
+        }
+    }
+
     /** 通配防御：未展开的通配条目记 FAILED 并返回结果；可正常处理返回 null。 */
     private ItemResult wildcardFailure(MigrationContext ctx, MigrationObjectRef object) {
         if (!object.needsExpansion()) {
@@ -605,8 +621,10 @@ public class TableMigrationService {
     }
 
     /**
-     * 写线程主循环（每线程独立目标连接 + 按分组缓存的源连接）：阶段 A 并行做全部表结构 DDL →
-     * 阶段 B 消费数据队列 → 阶段 C（全部表数据完成后）并行做非表对象 DDL。
+     * 写线程主循环（每线程独立目标连接 + 按分组缓存的源连接）：阶段 A 并行做全部表结构 DDL
+     * （TypeMapper 路径只建裸表，主键不内联）→ 阶段 B 消费数据队列 →
+     * 阶段 C（全部表数据完成后）：C1 补建表级约束（主键 ALTER，先于 FK/索引）→
+     * C2 并行做非表对象 DDL → C3 注释语句。
      * 管道已失败（读/写首错）的批次直接丢弃；全部工作完成后退出。
      */
     private void runWriter(MigrationContext ctx, List<GroupKey> tableGroups, List<MigrationObjectRef> tableObjects,
@@ -674,11 +692,40 @@ public class TableMigrationService {
                             }
                             continue;
                         }
-                        // —— 阶段 C：全部表数据已完成，并行做非表对象 DDL；游标取尽即全部完成 ——
+                        // —— 阶段 C：全部表数据已完成 ——
                         checkCancelled(ctx.backSqlTask);
+                        // C1：先补建数据装载后的表级约束（主键），全部完成才处理索引/外键/触发器（FK 依赖 PK）
+                        int di = ctx.constraintCursor.getAndIncrement();
+                        if (di < ctx.deferredConstraints.size()) {
+                            ctx.constraintInFlight.incrementAndGet();
+                            try {
+                                executeDeferredDdl(ctx, ws, ctx.deferredConstraints.get(di), results);
+                            } finally {
+                                ctx.constraintInFlight.decrementAndGet();
+                            }
+                            continue;
+                        }
+                        if (ctx.constraintInFlight.get() > 0) {
+                            continue; // 等其他写线程完成在执行的约束
+                        }
+                        // C2：并行做非表对象 DDL；游标取尽后进入 C3
                         int oi = otherCursor.getAndIncrement();
                         if (oi >= otherObjects.size()) {
-                            return;
+                            // C3：注释语句最后执行
+                            int ci = ctx.commentCursor.getAndIncrement();
+                            if (ci < ctx.deferredComments.size()) {
+                                ctx.commentInFlight.incrementAndGet();
+                                try {
+                                    executeDeferredDdl(ctx, ws, ctx.deferredComments.get(ci), results);
+                                } finally {
+                                    ctx.commentInFlight.decrementAndGet();
+                                }
+                                continue;
+                            }
+                            if (ctx.commentInFlight.get() == 0) {
+                                return;
+                            }
+                            continue;
                         }
                         MigrationObjectRef object = otherObjects.get(oi);
                         int index = tableObjects.size() + oi; // 全任务清单下标（阶段拆分保持了先后顺序）
@@ -874,16 +921,24 @@ public class TableMigrationService {
             log.debug("getTableComment failed for {}", objectName, e);
         }
         List<String> warnings = new ArrayList<>();
-        String script = TypeMapper.buildCreateTableScript(
+        // 拆分建表：阶段 A 只建裸表（无主键），主键 ALTER 延迟到数据装载后（阶段 C1），
+        // 注释延迟到最后（阶段 C3），与"结构→数据→约束→索引→触发器→注释"的执行顺序一致
+        TypeMapper.DecomposedTableDdl decomposed = TypeMapper.buildCreateTableScriptDecomposed(
                 sourceTypeForMapping(ctx, ws, objectName),
                 ctx.targetMappingType == null ? ctx.request.target().getDbtype() : ctx.targetMappingType,
                 objectName, columns, primaryKeyColumns, tableComment, warnings,
                 mapping, globalTypes);
+        for (String constraintSql : decomposed.constraintStatements()) {
+            ctx.deferredConstraints.add(new DeferredTableDdl(object, constraintSql));
+        }
+        for (String commentSql : decomposed.commentStatements()) {
+            ctx.deferredComments.add(new DeferredTableDdl(object, commentSql));
+        }
         for (String warning : warnings) {
             log(ctx.listener, String.format(
                     I18n.t("migration.log.type_fallback", "%s type fallback: %s"), object.displayName(), warning));
         }
-        return script;
+        return decomposed.createTable();
     }
 
     /**
@@ -1049,6 +1104,11 @@ public class TableMigrationService {
     private static String resolveTargetMappingType(MigrationContext ctx, Connect targetSessionConnect,
                                                    Connection targetConn) {
         String dbtype = ctx.request.target().getDbtype();
+        // 显式配置优先：连接属性中的 SQLMODE 直接作为映射基准
+        String configuredMode = com.dbboys.core.SqlModeCapability.sqlModeFromProps(ctx.request.target());
+        if (configuredMode != null) {
+            return MigrationConnectInfo.resolveDbTypeFromSqlMode(configuredMode, dbtype);
+        }
         try {
             var repo = ctx.resolver.sqlexe(targetSessionConnect);
             if (repo instanceof com.dbboys.core.SqlModeCapability capability) {
@@ -1630,6 +1690,18 @@ public class TableMigrationService {
         /** 目标端类型映射基准：支持 sqlmode 的平台以探测到的 sqlmode 为准，否则=目标连接 dbtype。 */
         String targetMappingType;
         int total;
+        /** 阶段 C1：数据装载完成后补建的表级约束（主键 ALTER），先于索引/外键/触发器执行。 */
+        final List<DeferredTableDdl> deferredConstraints = new CopyOnWriteArrayList<>();
+        /** 阶段 C3：全部对象完成后最后执行的注释语句。 */
+        final List<DeferredTableDdl> deferredComments = new CopyOnWriteArrayList<>();
+        final AtomicInteger constraintCursor = new AtomicInteger();
+        final AtomicInteger constraintInFlight = new AtomicInteger();
+        final AtomicInteger commentCursor = new AtomicInteger();
+        final AtomicInteger commentInFlight = new AtomicInteger();
+    }
+
+    /** 数据装载后延迟执行的表级 DDL（约束/注释），失败时归因到所属表。 */
+    private record DeferredTableDdl(MigrationObjectRef table, String sql) {
     }
 
     /**

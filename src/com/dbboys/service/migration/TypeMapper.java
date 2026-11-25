@@ -840,6 +840,48 @@ public final class TypeMapper {
             String tableName, List<ColumnsInfo> columns, List<String> primaryKeyColumns,
             String tableComment, List<String> warnings, TableMapping mapping,
             Map<String, String> globalTypeOverrides, boolean mysqlQuoteIdentifiers) {
+        // 多语句用 ";\n" 分隔，整体以 ";" 结尾
+        return String.join(";\n", buildStatements(sourceDbType, targetDbType, tableName, columns,
+                primaryKeyColumns, tableComment, warnings, mapping, globalTypeOverrides,
+                mysqlQuoteIdentifiers, true, new ArrayList<>())) + ";";
+    }
+
+    /**
+     * 拆分版本：供"结构→数据→约束→…→注释"分阶段迁移使用。返回裸建表语句
+     * （主键不内联），主键 ALTER 放入 constraintStatements（数据装载后执行），
+     * 注释语句放入 commentStatements（最后执行）。
+     * SQLITE 目标不支持 ALTER 加主键，仍内联到建表语句（constraintStatements 为空）。
+     */
+    public static DecomposedTableDdl buildCreateTableScriptDecomposed(String sourceDbType, String targetDbType,
+            String tableName, List<ColumnsInfo> columns, List<String> primaryKeyColumns,
+            String tableComment, List<String> warnings, TableMapping mapping,
+            Map<String, String> globalTypeOverrides) {
+        List<String> pkStatements = new ArrayList<>();
+        List<String> statements = buildStatements(sourceDbType, targetDbType, tableName, columns,
+                primaryKeyColumns, tableComment, warnings, mapping, globalTypeOverrides,
+                false, false, pkStatements);
+        String createTable = statements.get(0) + ";";
+        List<String> constraintStatements = new ArrayList<>();
+        for (String pk : pkStatements) {
+            constraintStatements.add(pk + ";");
+        }
+        List<String> commentStatements = new ArrayList<>();
+        for (int i = 1; i < statements.size(); i++) {
+            commentStatements.add(statements.get(i) + ";");
+        }
+        return new DecomposedTableDdl(createTable, constraintStatements, commentStatements);
+    }
+
+    /** 拆分后的建表脚本：createTable 为裸表；constraintStatements 为数据装载后补的约束；commentStatements 为最后执行的注释。 */
+    public record DecomposedTableDdl(String createTable, List<String> constraintStatements,
+                                     List<String> commentStatements) {
+    }
+
+    private static List<String> buildStatements(String sourceDbType, String targetDbType,
+            String tableName, List<ColumnsInfo> columns, List<String> primaryKeyColumns,
+            String tableComment, List<String> warnings, TableMapping mapping,
+            Map<String, String> globalTypeOverrides, boolean mysqlQuoteIdentifiers,
+            boolean inlinePrimaryKey, List<String> pkOut) {
         boolean mysql = is(targetDbType, "MYSQL");
         boolean pg = isPostgresFamily(targetDbType);
         boolean oracleFamily = isOracleFamily(targetDbType);
@@ -973,12 +1015,17 @@ public final class TypeMapper {
             lines.add(line.toString());
         }
 
-        // 内联主键
+        // 主键：内联到建表语句，或输出为独立 ALTER 供数据装载后补建
         if (primaryKeyColumns != null && !primaryKeyColumns.isEmpty()) {
             List<String> outputPk = quoteMysqlIdentifiers
                     ? primaryKeyColumns.stream().map(TypeMapper::quoteMysqlName).toList()
                     : primaryKeyColumns;
-            lines.add("  PRIMARY KEY (" + String.join(", ", outputPk) + ")");
+            // SQLITE 不支持 ALTER 加主键，只能内联
+            if (inlinePrimaryKey || sqlite) {
+                lines.add("  PRIMARY KEY (" + String.join(", ", outputPk) + ")");
+            } else {
+                pkOut.add(buildAddPrimaryKeySql(targetDbType, outputTableName, outputPk));
+            }
         }
 
         StringBuilder create = new StringBuilder();
@@ -1015,8 +1062,16 @@ public final class TypeMapper {
             }
         }
 
-        // 多语句用 ";\n" 分隔，整体以 ";" 结尾
-        return String.join(";\n", statements) + ";";
+        return statements;
+    }
+
+    /** 数据装载后补主键的 ALTER 语句：Informix 系需要 ADD CONSTRAINT 前缀，其余按标准 ADD PRIMARY KEY。 */
+    private static String buildAddPrimaryKeySql(String targetDbType, String tableName, List<String> pkColumns) {
+        String cols = String.join(", ", pkColumns);
+        if (isGbaseFamily(targetDbType)) {
+            return "ALTER TABLE " + tableName + " ADD CONSTRAINT PRIMARY KEY (" + cols + ")";
+        }
+        return "ALTER TABLE " + tableName + " ADD PRIMARY KEY (" + cols + ")";
     }
 
     /** MySQL 目标标识符：去掉已有引号后整体小写，每个点分段用反引号包裹。 */
