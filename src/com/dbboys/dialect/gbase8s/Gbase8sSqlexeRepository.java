@@ -10,8 +10,12 @@ import java.sql.Connection;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.util.ArrayList;
+import java.util.Collections;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
+import java.util.WeakHashMap;
 
 public class Gbase8sSqlexeRepository implements SqlexeRepository, SqlModeCapability, SqlErrorPositionCapability {
     public static final String SQL_SYS_DUAL = "select  * from sysmaster:sysdual";
@@ -66,8 +70,85 @@ public class Gbase8sSqlexeRepository implements SqlexeRepository, SqlModeCapabil
         return sqlmodes;
     }
 
+    // ---------- 元数据查询的会话模式保障 ----------
+
+    /** 每连接缓存探测到的会话模式（连接关闭后随弱引用回收；本工具发起的模式切换都会恢复原模式）。 */
+    private static final Map<Connection, String> SESSION_MODE_CACHE =
+            Collections.synchronizedMap(new WeakHashMap<>());
+
+    /** 本线程内 gbase 作用域的嵌套深度：防止嵌套调用时内层提前把会话恢复原模式。 */
+    private static final ThreadLocal<Map<Connection, Integer>> GBASE_SCOPE_DEPTH =
+            new ThreadLocal<>() {
+                @Override
+                protected Map<Connection, Integer> initialValue() {
+                    return new HashMap<>();
+                }
+            };
+
+    /** 可抛 {@link SQLException} 的执行体。 */
+    @FunctionalInterface
+    public interface SqlAction<T> {
+        T run() throws SQLException;
+    }
+
+    /**
+     * 确保在 gbase 模式下执行：会话当前为 oracle/mysql 模式时先切到 gbase，执行完恢复原模式。
+     * 元数据查询含 gbase 原生语法（:: 转换、sysdefaults.default 列名、|| 拼接等），
+     * mysql 模式会话（sysdbopen 默认库或显式 SET ENVIRONMENT）会报 -201 语法错误。
+     * 老版本不支持 sqlmode（-201/-19840）说明引擎本就只有 gbase 语法，直接执行。
+     */
+    public static <T> T executeInGbaseMode(Connection conn, SqlAction<T> action) throws SQLException {
+        Map<Connection, Integer> depthMap = GBASE_SCOPE_DEPTH.get();
+        int depth = depthMap.getOrDefault(conn, 0);
+        if (depth > 0) {
+            // 嵌套调用：外层已完成切换并负责恢复，直接执行
+            depthMap.put(conn, depth + 1);
+            try {
+                return action.run();
+            } finally {
+                depthMap.put(conn, depth);
+            }
+        }
+        String mode = SESSION_MODE_CACHE.computeIfAbsent(conn, Gbase8sSqlexeRepository::detectSessionMode);
+        if ("gbase".equals(mode)) {
+            return action.run();
+        }
+        try {
+            setSessionMode(conn, SQLMODE_GBASE);
+        } catch (SQLException e) {
+            if (e.getErrorCode() == -201 || e.getErrorCode() == -19840) {
+                return action.run();
+            }
+            throw e;
+        }
+        depthMap.put(conn, 1);
+        try {
+            return action.run();
+        } finally {
+            depthMap.remove(conn);
+            try {
+                setSessionMode(conn, "oracle".equals(mode) ? SQLMODE_ORACLE : SQLMODE_MYSQL);
+            } catch (SQLException ignored) {
+                // 恢复失败多为连接已断开，交给上层错误处理
+            }
+        }
+    }
+
+    /** 只读特征探测当前会话模式：GROUP BY 序号在 oracle 模式不可用；DISTINCTROW 仅 mysql 模式识别。 */
+    private static String detectSessionMode(Connection conn) {
+        boolean groupByOrdinalOk = tryQuery(conn, SQL_TABNAMES_GROUP);
+        boolean distinctRowOk = groupByOrdinalOk && tryQuery(conn, SQL_DISTINCTROW_PROBE);
+        return !groupByOrdinalOk ? "oracle" : distinctRowOk ? "mysql" : "gbase";
+    }
+
+    private static void setSessionMode(Connection conn, String sql) throws SQLException {
+        try (java.sql.Statement stmt = conn.createStatement()) {
+            stmt.execute(sql);
+        }
+    }
+
     /** 只读执行探测查询，成功返回 true（不区分报错原因，仅用于模式特征判别）。 */
-    private boolean tryQuery(Connection conn, String sql) {
+    private static boolean tryQuery(Connection conn, String sql) {
         try {
             conn.createStatement().executeQuery(sql).close();
             return true;
@@ -77,7 +158,7 @@ public class Gbase8sSqlexeRepository implements SqlexeRepository, SqlModeCapabil
     }
 
     /** 试探切换模式：-201 语法不支持 / -19840 被禁用返回 false；其他异常向上抛。 */
-    private boolean trySetMode(Connection conn, String sql) throws SQLException {
+    private static boolean trySetMode(Connection conn, String sql) throws SQLException {
         try (java.sql.Statement stmt = conn.createStatement()) {
             stmt.execute(sql);
             return true;

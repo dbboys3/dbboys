@@ -53,9 +53,13 @@ public class Gbase8sMetadataRepository extends InformixFamilyMetadataRepository 
 
     @Override
     public ArrayList<ColumnsInfo> getColumns(Connection conn, String tableName) throws SQLException {
-        ArrayList<ColumnsInfo> columns = Gbase8sDdlRepository.getColInfo(conn, tableName);
-        applyPrimaryKeyFlags(conn, tableName, columns);
-        return columns;
+        // 列元数据及主键查询含 gbase 原生语法（:: 转换、sysdefaults.default、|| 拼接），
+        // mysql 模式会话需临时切回 gbase 执行
+        return Gbase8sSqlexeRepository.executeInGbaseMode(conn, () -> {
+            ArrayList<ColumnsInfo> columns = Gbase8sDdlRepository.getColInfo(conn, tableName);
+            applyPrimaryKeyFlags(conn, tableName, columns);
+            return columns;
+        });
     }
 
     @Override

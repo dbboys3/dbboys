@@ -637,6 +637,11 @@ public final class Gbase8sDdlRepository implements DdlRepository {
      * @throws SQLException
      */
     private static ArrayList<ColumnsInfo> getColInfo(Connection connection, Table tableInfo) throws SQLException {
+        // DDL 导出（printTable 等）直接调这里：与 getColumns 一样保证在 gbase 模式下取列元数据
+        return Gbase8sSqlexeRepository.executeInGbaseMode(connection, () -> getColInfoInternal(connection, tableInfo));
+    }
+
+    private static ArrayList<ColumnsInfo> getColInfoInternal(Connection connection, Table tableInfo) throws SQLException {
         ArrayList<ColumnsInfo> arrayList = new ArrayList<>();
         ArrayList<ColumnsCommInfo> columnsCommInfos = getColCommInfo(connection,tableInfo);
         // 对于default默认值，C=Current，L=Literal value,N=Null,S=Dbservername or Sitename，T=Today, U=User
@@ -3990,8 +3995,9 @@ public final class Gbase8sDdlRepository implements DdlRepository {
             }
             // 10, 导出自定义函数和存储过程。 procname, procbody, procflags
             preDataDdl.append(printDBAll_10_Procedure(connection,displaysqlmode,completed,progressCallback));            
-            // 20, 导出表结构
-            preDataDdl.append(printDBAll_20_Table(connection,displaysqlmode,completed,progressCallback));
+            // 20, 导出表结构（批量列/注释/约束等元数据查询为 gbase 原生语法，mysql 模式会话需临时切回 gbase）
+            preDataDdl.append(Gbase8sSqlexeRepository.executeInGbaseMode(connection,
+                    () -> printDBAll_20_Table(connection, displaysqlmode, completed, progressCallback)));
             // 30, 同义词
             preDataDdl.append(printDBAll_30_Synonym(connection,displaysqlmode,completed,progressCallback));
             // 40，序列
