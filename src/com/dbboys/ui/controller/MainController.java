@@ -246,6 +246,8 @@ public class MainController {
     @FXML
     public Button scriptsToggleButton;
     @FXML
+    public HBox scriptsTitleBar;
+    @FXML
     public VBox markdownTreeViewVBox;
     @FXML
     public CustomShortcutMenuItem newSqlFileMenuItem;
@@ -1029,6 +1031,21 @@ public class MainController {
         }
     }
 
+    /** 展开/收起脚本面板：展开恢复分隔符到0.7，收起拉到最下1.0（仅保留标题栏）。 */
+    private void toggleScriptsPanel() {
+        if (scriptsTreeStackPane.isVisible()) {
+            scriptsTreeStackPane.setVisible(false);
+            scriptsTreeStackPane.setManaged(false);
+            connectSplitPane.setDividerPositions(1.0);
+            scriptsToggleButton.setGraphic(IconFactory.group(IconPaths.SEARCH_REPLACE_TOGGLE_UP, 0.5));
+        } else {
+            scriptsTreeStackPane.setVisible(true);
+            scriptsTreeStackPane.setManaged(true);
+            connectSplitPane.setDividerPositions(0.7);
+            scriptsToggleButton.setGraphic(IconFactory.group(IconPaths.SEARCH_REPLACE_TOGGLE_DOWN, 0.5));
+        }
+    }
+
     /** 数据库列表下方的脚本分区：显示scripts目录下所有脚本，双击打开，右键删除。 */
     private void initScriptsTreeView() {
         scriptsTreeView.getSelectionModel().setSelectionMode(SelectionMode.MULTIPLE);
@@ -1047,17 +1064,12 @@ public class MainController {
         scriptsToggleButton.setGraphic(IconFactory.group(scriptsCollapsed
                 ? IconPaths.SEARCH_REPLACE_TOGGLE_UP
                 : IconPaths.SEARCH_REPLACE_TOGGLE_DOWN, 0.5));
-        scriptsToggleButton.setOnAction(event -> {
-            if (scriptsTreeStackPane.isVisible()) {
-                scriptsTreeStackPane.setVisible(false);
-                scriptsTreeStackPane.setManaged(false);
-                connectSplitPane.setDividerPositions(1.0);
-                scriptsToggleButton.setGraphic(IconFactory.group(IconPaths.SEARCH_REPLACE_TOGGLE_UP, 0.5));
-            } else {
-                scriptsTreeStackPane.setVisible(true);
-                scriptsTreeStackPane.setManaged(true);
-                connectSplitPane.setDividerPositions(0.7);
-                scriptsToggleButton.setGraphic(IconFactory.group(IconPaths.SEARCH_REPLACE_TOGGLE_DOWN, 0.5));
+        scriptsToggleButton.setOnAction(event -> toggleScriptsPanel());
+        //标题整行点击等效于点击切换按钮（按钮自身消费鼠标事件，不会冒泡重复触发）
+        scriptsTitleBar.setCursor(Cursor.HAND);
+        scriptsTitleBar.setOnMouseClicked(event -> {
+            if (event.getButton() == MouseButton.PRIMARY) {
+                toggleScriptsPanel();
             }
         });
         //鼠标移入时若scripts目录有变化则刷新（新建/保存/外部修改）

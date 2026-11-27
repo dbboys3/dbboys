@@ -194,7 +194,7 @@
                                     <TreeView fx:id="databaseMetaTreeView" prefHeight="2000"></TreeView>
                                 </VBox>
                                 <VBox>
-                                    <HBox minHeight="21" alignment="CENTER">
+                                    <HBox fx:id="scriptsTitleBar" minHeight="21" alignment="CENTER">
                                         <Button fx:id="scriptsToggleButton" focusTraversable="false" styleClass="small"></Button>
                                         <Label fx:id="scriptsTitleLabel"></Label>
                                     </HBox>
