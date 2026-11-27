@@ -10,10 +10,12 @@ import java.util.Date;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.CancellationException;
 import java.util.function.LongConsumer;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
+import java.util.stream.Collectors;
 
 import com.dbboys.model.ColumnsInfo;
 import com.dbboys.model.CheckInfo;
@@ -2382,8 +2384,8 @@ public final class InformixDdlRepository implements DdlRepository {
     }
 
     /**
-     * 输出printDatabase的表定义（含主键及约束，不含索引） 
-     * TODO: 表每次都查询一次syscolumns? 该成本太高！！
+     * 输出printDatabase的表定义（含主键及约束，不含索引）。
+     * 批量取数版：列/check/主键/分区/外部表定义各一次全库查询，按 tabid 内存分发（同步自 GBase8s 的优化）。
      * @param connection
      * @param displaysqlmode
      * @param completed
@@ -2419,24 +2421,281 @@ public final class InformixDdlRepository implements DdlRepository {
                 tableInfo.setFlags(resultSet.getInt("tableflags"));
                 tableInfo.setTableSqlMode(resultSet.getInt("tableflags"));
                 tableInfo.setDbVersion(dbversion);
+                tableInfo.setTableId(resultSet.getInt("tabid"));
                 tableInfoArrayList.add(tableInfo);
             }
         }
-        // TODO: 每个表调用一次查询，效率上似乎并不会高。
+
+        // 批量取数：每类元数据一次全库查询，循环内按 tabid 分发，替代逐表查询
+        ArrayList<ColumnsInfo> columnsInfoList = getAllTableColumnsInfos(connection, dbversion);
+        ArrayList<CheckInfo> checkInfoList = getAllTableCheckInfos(connection);
+        ArrayList<PrimaryKeyInfo> primaryKeyInfoList = getAllTablePrimaryKeyInfos(connection, columnsInfoList);
+        ArrayList<FragmentInfo> fragmentInfoList = getAllTableFragmentInfos(connection);
+        ArrayList<ExtTableInfo> extTableInfoList = getAllExtTableInfos(connection);
+        ArrayList<ExtTableDfiles> extTableDfilesList = getAllExtTableDfiles(connection);
+
         for(int i=0;i<tableInfoArrayList.size();i++){
+            Table tableInfo = tableInfoArrayList.get(i);
+            int tabid = tableInfo.getTableId();
             // 输出信息中含 表主体（含约束、主键），外部表定义信息（如有），区段信息。
-            ddl.append("-- table : ").append(tableInfoArrayList.get(i).getTableOwner()).append(".").append(tableInfoArrayList.get(i).getName()).append("\n");
-            ddl.append(buildTableSql(connection,tableInfoArrayList.get(i),displaysqlmode));
-            if ("E".equals(tableInfoArrayList.get(i).getTableTypeCode())) {
-                ddl.append(buildExtTableSql(connection, tableInfoArrayList.get(i)));
+            ddl.append("-- table : ").append(tableInfo.getTableOwner()).append(".").append(tableInfo.getName()).append("\n");
+            ArrayList<ColumnsInfo> currentColumns = columnsInfoList.stream()
+                    .filter(c -> c.getTabId() == tabid).collect(Collectors.toCollection(ArrayList::new));
+            ArrayList<CheckInfo> currentChecks = checkInfoList.stream()
+                    .filter(c -> c.getTableId() == tabid).collect(Collectors.toCollection(ArrayList::new));
+            ArrayList<PrimaryKeyInfo> currentPks = primaryKeyInfoList.stream()
+                    .filter(p -> p.getTableId() == tabid).collect(Collectors.toCollection(ArrayList::new));
+            ddl.append(buildTableSql(tableInfo, displaysqlmode, currentChecks, currentColumns, currentPks));
+            if ("E".equals(tableInfo.getTableTypeCode())) {
+                ExtTableInfo currentExtInfo = extTableInfoList.stream()
+                        .filter(e -> e.getTableId() == tabid).findFirst().orElse(null);
+                ArrayList<ExtTableDfiles> currentDfiles = extTableDfilesList.stream()
+                        .filter(d -> d.getTableId() == tabid).collect(Collectors.toCollection(ArrayList::new));
+                ddl.append(buildExtTableSql(currentExtInfo, currentDfiles));
             } else {
-                ddl.append(buildTableSqlExtent(connection, tableInfoArrayList.get(i)));
+                ArrayList<FragmentInfo> currentFragments = fragmentInfoList.stream()
+                        .filter(f -> f.getTableId() == tabid).collect(Collectors.toCollection(ArrayList::new));
+                ddl.append(buildTableSqlExtent(tableInfo, currentFragments));
             }
             ddl.append("\n");
             completed[0] = advanceDatabaseExportProgress(progressCallback, completed);
         }
         ddl.append("-- ### FINISH: output tables.\n\n");
         return ddl.toString();
+    }
+
+    // ------------------------------------------------------------------
+    // 整库导出的批量元数据查询（同步自 GBase8s：每类一次全库查询，替代逐表查询）
+    // ------------------------------------------------------------------
+
+    /** 根据 systables.flags 获取表的 sqlmode（与 {@link Table#setTableSqlMode(int)} 一致）。 */
+    private static String getTableSqlModeByFlags(int flags) {
+        String sqlmode = "GBase";
+        if ((flags & 16384) == 16384) {
+            sqlmode = "Oracle";
+        } else if ((flags & 65536) == 65536) {
+            sqlmode = "MySQL";
+        }
+        return sqlmode;
+    }
+
+    /**
+     * 获取所有表的列信息（去除物化视图 "mtab$_"）。与单表 getColInfo 同口径：
+     * 不关联 sysdefaultsexpr；多行（扩展类型双匹配等）按 tabid+colno 合并，保留上一行字段、拼接默认值。
+     */
+    private static ArrayList<ColumnsInfo> getAllTableColumnsInfos(Connection connection, int dbversion) throws SQLException {
+        ArrayList<ColumnsInfo> columnsInfoUniqueList = new ArrayList<>();
+        String sql = """
+                SELECT
+                   t.tabid tabid
+                  ,t.flags flags
+                  ,sc.colno colno
+                  ,sc.colname colname
+                  ,sc.coltype,sc.collength
+                  ,CASE WHEN bitand(sc.coltype,256) = 256 THEN 0 ELSE 1 END as isnullable
+                  ,CASE WHEN sc.colattr = 128 THEN 1 ELSE 0 END as ispk
+                  ,df.type as coldeftype
+                  ,CASE df.type
+                         WHEN 'L' THEN get_default_value(sc.coltype, sc.extended_id, sc.collength, df.default::lvarchar(256))::VARCHAR(254)
+                         WHEN 'C' THEN 'current year to second'::VARCHAR(254)
+                         WHEN 'S' THEN 'dbservername'::VARCHAR(254)
+                         WHEN 'U' THEN 'user'::VARCHAR(254)
+                         WHEN 'T' THEN 'today'::VARCHAR(254)
+                         ELSE          NULL::VARCHAR(254)
+                   END as coldef
+                  ,CASE WHEN mod(sc.coltype,256) in (6,18,53) THEN 1 ELSE 0 END as ISAUTOINCREMENT
+                  ,sx.name sxname
+                FROM systables t
+                LEFT JOIN syscolumns sc ON t.tabid = sc.tabid and bitand(sc.colattr,1) = 0
+                LEFT JOIN sysdefaults df ON (t.tabid = df.tabid AND sc.colno = df.colno)
+                LEFT JOIN sysxtdtypes sx ON (sx.type in (sc.coltype,mod(sc.coltype,256)) AND sx.extended_id = sc.extended_id)
+                WHERE t.tabid > (select tabid from systables where tabname = ' VERSION')
+                and t.tabtype = 'T'
+                and t.tabname not like 'mtab$\\_%'
+                ORDER BY t.tabid ASC, sc.colno ASC;
+                """;
+        SqlRunner runner = new SqlRunner(connection, DEFAULT_QUERY_TIMEOUT_SECONDS);
+        List<ColumnsInfo> rows = runner.query(sql, null, resultSet -> {
+            ColumnsInfo columnsInfo = new ColumnsInfo();
+            columnsInfo.setTabId(resultSet.getInt("tabid"));
+            columnsInfo.setColNo(resultSet.getInt("colno"));
+            columnsInfo.setColName(resultSet.getString("colname"));
+            String coltypename = getColTypeName(resultSet.getInt("coltype"),
+                                                resultSet.getInt("collength"), 0, 0,
+                                                resultSet.getString("sxname"),
+                                                getTableSqlModeByFlags(resultSet.getInt("flags"))
+                                            );
+            columnsInfo.setColType(coltypename);
+            columnsInfo.setColLength(resultSet.getInt("collength"));
+            columnsInfo.setColTypePS(resultSet.getInt("collength"), coltypename, dbversion);
+            columnsInfo.setIsNullable((resultSet.getInt("isnullable") == 1));
+            columnsInfo.setIsPK((resultSet.getInt("ispk") == 1));
+            columnsInfo.setColDefType(resultSet.getString("coldeftype"));
+            columnsInfo.setColDef(trim(resultSet.getString("coldef")));
+            columnsInfo.setIsAutoincrement((resultSet.getInt("isautoincrement") == 1));
+            return columnsInfo;
+        });
+        // 多行合并（同单表 getColInfo 口径：保留上一行各字段，拼接 coldef）
+        for (ColumnsInfo columnsInfo : rows) {
+            int size = columnsInfoUniqueList.size();
+            if (size > 0 && columnsInfoUniqueList.get(size - 1).getTabId() == columnsInfo.getTabId()
+                    && columnsInfoUniqueList.get(size - 1).getColNo() == columnsInfo.getColNo()) {
+                ColumnsInfo last = columnsInfoUniqueList.get(size - 1);
+                columnsInfo.setColName(last.getColName());
+                columnsInfo.setColType(last.getColType());
+                columnsInfo.setColLength(last.getColLength());
+                columnsInfo.setTypeP(last.getTypeP());
+                columnsInfo.setTypeS(last.getTypeS());
+                columnsInfo.setIsNullable(last.isIsNullable());
+                columnsInfo.setIsPK(last.isIsPK());
+                columnsInfo.setColDefType(last.getColDefType());
+                columnsInfo.setColDef(last.getColDef() + trim(columnsInfo.getColDef()));
+                columnsInfo.setIsAutoincrement(last.isIsAutoincrement());
+                columnsInfoUniqueList.set(size - 1, columnsInfo);
+            } else {
+                columnsInfoUniqueList.add(columnsInfo);
+            }
+        }
+        return columnsInfoUniqueList;
+    }
+
+    /** 获取所有表的 check 约束信息（checktext 逐行 trim 后按 tabid+约束名合并，与单表 getCheck 同口径）。 */
+    private static ArrayList<CheckInfo> getAllTableCheckInfos(Connection connection) throws SQLException {
+        ArrayList<CheckInfo> checkInfoUniqueList = new ArrayList<>();
+        String sql = """
+                SELECT t.tabid, con.constrname, chk.seqno as checkseqno, chk.checktext as checktext
+                FROM sysconstraints con, syschecks chk, systables t
+                WHERE con.constrid = chk.constrid
+                AND con.tabid = t.tabid
+                AND con.constrtype = 'C'
+                AND chk.TYPE = 'T'
+                ORDER BY t.tabid asc, con.constrname asc, chk.seqno asc;
+                """;
+        SqlRunner runner = new SqlRunner(connection, DEFAULT_QUERY_TIMEOUT_SECONDS);
+        List<CheckInfo> rows = runner.query(sql, null, resultSet -> {
+            CheckInfo checkInfo = new CheckInfo();
+            checkInfo.setTableId(resultSet.getInt("tabid"));
+            checkInfo.setConstrName(resultSet.getString("constrname"));
+            checkInfo.setCheckText(trim(resultSet.getString("checktext")));
+            return checkInfo;
+        });
+        for (CheckInfo checkInfo : rows) {
+            int size = checkInfoUniqueList.size();
+            if (size > 0 && checkInfoUniqueList.get(size - 1).getTableId() == checkInfo.getTableId()
+                    && checkInfoUniqueList.get(size - 1).getConstrName().equals(checkInfo.getConstrName())) {
+                CheckInfo merged = new CheckInfo();
+                merged.setTableId(checkInfo.getTableId());
+                merged.setConstrName(checkInfoUniqueList.get(size - 1).getConstrName());
+                merged.setCheckText(checkInfoUniqueList.get(size - 1).getCheckText() + checkInfo.getCheckText());
+                checkInfoUniqueList.set(size - 1, merged);
+            } else {
+                checkInfoUniqueList.add(checkInfo);
+            }
+        }
+        return checkInfoUniqueList;
+    }
+
+    /** 获取所有表的主键/唯一约束信息；索引列序号→列名的换算按 tabid 在内存分组后复用单表 getIdxCols。 */
+    private static ArrayList<PrimaryKeyInfo> getAllTablePrimaryKeyInfos(Connection connection, ArrayList<ColumnsInfo> columnsInfoList) throws SQLException {
+        // 列清单按 tabid 分组（保持 colno 顺序），供 getIdxCols 做序号换算
+        Map<Integer, ArrayList<String>> colNamesByTabId = new HashMap<>();
+        for (ColumnsInfo columnsInfo : columnsInfoList) {
+            colNamesByTabId.computeIfAbsent(columnsInfo.getTabId(), k -> new ArrayList<>()).add(columnsInfo.getColName());
+        }
+        String sql = """
+                SELECT t.tabid, t.flags, con.constrname, con.constrtype, cast(idx.indexkeys as lvarchar) as idxcols
+                FROM sysconstraints con, sysindices idx, systables t
+                WHERE con.idxname = idx.idxname
+                AND con.tabid = t.tabid
+                AND con.constrtype in ('P','U')
+                AND LEFT(con.constrname,1) != ' '
+                ORDER BY t.tabid ASC;
+                """;
+        SqlRunner runner = new SqlRunner(connection, DEFAULT_QUERY_TIMEOUT_SECONDS);
+        return new ArrayList<>(runner.query(sql, null, resultSet -> {
+            PrimaryKeyInfo primaryKeyInfo = new PrimaryKeyInfo();
+            int tabid = resultSet.getInt("tabid");
+            primaryKeyInfo.setTableId(tabid);
+            primaryKeyInfo.setConstrName(resultSet.getString("constrname"));
+            primaryKeyInfo.setConstrType(resultSet.getString("constrtype"));
+            String sqlmode = getTableSqlModeByFlags(resultSet.getInt("flags"));
+            primaryKeyInfo.setIdxCols(getIdxCols(connection, resultSet.getString("idxcols"),
+                    colNamesByTabId.getOrDefault(tabid, new ArrayList<>()), sqlmode));
+            return primaryKeyInfo;
+        }));
+    }
+
+    /** 获取所有表的分片信息。 */
+    private static ArrayList<FragmentInfo> getAllTableFragmentInfos(Connection connection) throws SQLException {
+        String sql = """
+                SELECT tab.tabid, frag.colno, frag.strategy, frag.evalpos, frag.exprtext, frag.flags, frag.dbspace, frag.partition
+                FROM sysfragments frag, systables tab
+                WHERE frag.tabid = tab.tabid
+                AND frag.fragtype = 'T'
+                ORDER BY tab.tabid ASC, frag.evalpos ASC;
+                """;
+        SqlRunner runner = new SqlRunner(connection, DEFAULT_QUERY_TIMEOUT_SECONDS);
+        return new ArrayList<>(runner.query(sql, null, resultSet -> {
+            FragmentInfo fragmentInfo = new FragmentInfo();
+            fragmentInfo.setTableId(resultSet.getInt("tabid"));
+            fragmentInfo.setColNo(resultSet.getInt("colno"));
+            fragmentInfo.setStrategy(resultSet.getString("strategy"));
+            fragmentInfo.setEvalpos(resultSet.getInt("evalpos"));
+            fragmentInfo.setExprtext(resultSet.getString("exprtext"));
+            fragmentInfo.setFlags(resultSet.getInt("flags"));
+            fragmentInfo.setDbspace(resultSet.getString("dbspace"));
+            fragmentInfo.setPartition(resultSet.getString("partition"));
+            return fragmentInfo;
+        }));
+    }
+
+    /** 获取所有外部表的定义信息。 */
+    private static ArrayList<ExtTableInfo> getAllExtTableInfos(Connection connection) throws SQLException {
+        String sql = """
+                SELECT t.tabid AS tabid, t.tabname as tablename, e.fmttype as formattype, e.codeset as codeset, e.recdelim as recorddelimiter,
+                e.flddelim as fielddelimiter, e.datefmt as dateformat, e.moneyfmt as moneyformat, e.maxerrors as maxerrors,
+                e.rejectfile as rejectfile, e.flags as flags, e.ndfiles as numdfiles
+                FROM systables t, sysexternal e
+                WHERE t.tabid = e.tabid
+                ORDER BY t.tabid ASC;
+                """;
+        SqlRunner runner = new SqlRunner(connection, DEFAULT_QUERY_TIMEOUT_SECONDS);
+        return new ArrayList<>(runner.query(sql, null, resultSet -> {
+            ExtTableInfo extTableInfo = new ExtTableInfo();
+            extTableInfo.setTableId(resultSet.getInt("tabid"));
+            extTableInfo.setTableName(resultSet.getString("tablename"));
+            extTableInfo.setFormatType(resultSet.getString("formattype"));
+            extTableInfo.setCodeSet(resultSet.getString("codeset"));
+            extTableInfo.setRecordDelimiter(resultSet.getString("recorddelimiter"));
+            extTableInfo.setFieldDelimiter(resultSet.getString("fielddelimiter"));
+            extTableInfo.setDateFormat(resultSet.getString("dateformat"));
+            extTableInfo.setMoneyFormat(resultSet.getString("moneyformat"));
+            extTableInfo.setMaxErrors(resultSet.getInt("maxerrors"));
+            extTableInfo.setRejectFile(resultSet.getString("rejectfile"));
+            extTableInfo.setFlags(resultSet.getInt("flags"));
+            extTableInfo.setNumDfiles(resultSet.getInt("numdfiles"));
+            return extTableInfo;
+        }));
+    }
+
+    /** 获取所有外部表的数据文件定义（多行）。 */
+    private static ArrayList<ExtTableDfiles> getAllExtTableDfiles(Connection connection) throws SQLException {
+        String sql = """
+                SELECT t.tabid AS tabid, t.tabname as tablename, e.dfentry as datafile, e.blobdir as blobdir, e.clobdir as clobdir
+                FROM systables t, sysextdfiles e
+                WHERE t.tabid = e.tabid
+                ORDER BY t.tabid ASC;
+                """;
+        SqlRunner runner = new SqlRunner(connection, DEFAULT_QUERY_TIMEOUT_SECONDS);
+        return new ArrayList<>(runner.query(sql, null, resultSet -> {
+            ExtTableDfiles extTableDfiles = new ExtTableDfiles();
+            extTableDfiles.setTableId(resultSet.getInt("tabid"));
+            extTableDfiles.setTableName(resultSet.getString("tablename"));
+            extTableDfiles.setDataFile(resultSet.getString("datafile"));
+            extTableDfiles.setBlobDir(resultSet.getString("blobdir"));
+            extTableDfiles.setClobDir(resultSet.getString("clobdir"));
+            return extTableDfiles;
+        }));
     }
 
     /**
@@ -3061,9 +3320,8 @@ public final class InformixDdlRepository implements DdlRepository {
      * @return
      * @throws SQLException
      */
-    private static String buildTableSqlExtent(Connection connection,Table tableInfo) throws SQLException {
+    private static String buildTableSqlExtent(Table tableInfo, ArrayList<FragmentInfo> tableFragmentInfoArrayList) {
         StringBuilder ddl = new StringBuilder();
-        ArrayList<FragmentInfo> tableFragmentInfoArrayList = getTableFragmentInfo(connection,tableInfo.getName());
         // 分片规则，Exprtext 的结果可能不对。
         if (tableFragmentInfoArrayList.size() > 0) {
             ddl.append(buildFragmentString(tableFragmentInfoArrayList));
@@ -3084,14 +3342,11 @@ public final class InformixDdlRepository implements DdlRepository {
 
     /**
      * 生成外部表的存储定义部分
-     * @param connection
-     * @param tableInfo
+     * @param extTableInfo 外部表定义（无定义时传 null，返回 ";"）
+     * @param extTableDfilesArrayList 外部表数据文件定义
      * @return
-     * @throws SQLException
      */
-    private static String buildExtTableSql(Connection connection, Table tableInfo) throws SQLException {
-        ExtTableInfo extTableInfo = getExtTableInfo(connection,tableInfo.getName());
-        ArrayList<ExtTableDfiles> extTableDfilesArrayList = getExtTableDfiles(connection,tableInfo.getName());
+    private static String buildExtTableSql(ExtTableInfo extTableInfo, ArrayList<ExtTableDfiles> extTableDfilesArrayList) {
         if (extTableInfo==null){
             return ";";
         }
@@ -3163,12 +3418,17 @@ public final class InformixDdlRepository implements DdlRepository {
 
     /**
      * 生成建表语句的 create table 字段部分
-     * @param connection
-     * @param tableInfo
+     * @param tableInfo 表信息
+     * @param displaysqlmode 是否输出 sqlmode 设置语句（Informix 恒 false）
+     * @param checkInfoArrayList 当前表的 check 约束（批量取数后按 tabid 过滤）
+     * @param columnsInfoArrayList 当前表的列信息
+     * @param primaryKeyInfoArrayList 当前表的主键/唯一约束
      * @return
-     * @throws SQLException
      */
-    private static String buildTableSql(Connection connection, Table tableInfo, boolean displaysqlmode) throws SQLException {
+    private static String buildTableSql(Table tableInfo, boolean displaysqlmode,
+                                        ArrayList<CheckInfo> checkInfoArrayList,
+                                        ArrayList<ColumnsInfo> columnsInfoArrayList,
+                                        ArrayList<PrimaryKeyInfo> primaryKeyInfoArrayList) {
         String parttern_constraint = "^[cur]\\d+_\\d+";              // u=unique,r=reference,c=check
         String sqlmode = tableInfo.getTableSqlMode();
         StringBuilder ddl = new StringBuilder();
@@ -3184,10 +3444,6 @@ public final class InformixDdlRepository implements DdlRepository {
         ddl.append(tableInfo.getTableFlag()).append("TABLE ");
 
         ddl.append(getName(tableInfo.getName(),sqlmode)).append(" (\n");
-
-        ArrayList<CheckInfo> checkInfoArrayList = getCheck(connection,tableInfo.getName());
-        ArrayList<ColumnsInfo> columnsInfoArrayList = getColInfo(connection,tableInfo);
-        ArrayList<PrimaryKeyInfo> primaryKeyInfoArrayList = getPrimarykey(connection,columnsInfoArrayList,tableInfo.getName(),sqlmode);
 
         // 按顺序处理各个类型
         for (int i=0;i<columnsInfoArrayList.size();i++){
@@ -3268,41 +3524,6 @@ public final class InformixDdlRepository implements DdlRepository {
         }
         ddl.append("\n) ");
         return ddl.toString();
-    }
-
-    /**
-     * 获取主键索引信息
-     * @param connection
-     * @param arrayList
-     * @param tablename
-     * @param delimident
-     * @return
-     * @throws SQLException
-     */
-    private static ArrayList<PrimaryKeyInfo> getPrimarykey(Connection connection,ArrayList<ColumnsInfo> arrayList,String tablename, String sqlmode) throws SQLException {
-        ArrayList<PrimaryKeyInfo> primaryKeyArrayList = new ArrayList<>();
-        String sqlstr = """
-            SELECT con.constrname,con.constrtype,idx.indexkeys::lvarchar as idxcols 
-            FROM sysconstraints con, sysindices idx, systables t 
-            WHERE con.idxname = idx.idxname 
-            AND con.tabid = t.tabid 
-            AND t.tabname = ? 
-            AND con.constrtype in ('P','U')
-            AND LEFT(con.constrname,1) != ' ';
-            """;
-        try (PreparedStatement preparedStatement = connection.prepareStatement(sqlstr)) {
-            preparedStatement.setString(1,tablename);
-            try (ResultSet resultSet = preparedStatement.executeQuery()) {
-                while (resultSet.next()){
-                    PrimaryKeyInfo primaryKeyInfo = new PrimaryKeyInfo();
-                    primaryKeyInfo.setIdxCols(getIdxCols(connection, resultSet.getString("idxcols"),getColNameListByColumnsInfo(arrayList),sqlmode));
-                    primaryKeyInfo.setConstrName(resultSet.getString("constrname"));
-                    primaryKeyInfo.setConstrType(resultSet.getString("constrtype"));
-                    primaryKeyArrayList.add(primaryKeyInfo);
-                }
-            }
-        }
-        return primaryKeyArrayList;
     }
 
     //added by L3 20260124
