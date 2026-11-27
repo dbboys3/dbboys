@@ -165,7 +165,7 @@ public final class Gbase8sRemoteProvider implements RemoteDatabaseProvider {
                 new RemoteInstallStepSpec("remote.install.step4.step9.name", "优化临时空间", "remote.install.step4.step9.desc", "创建临时数据库空间tmpdbs01，避免在rootdbs中执行排序等操作。", true, false),
                 new RemoteInstallStepSpec("remote.install.step4.step10.name", "创建大对象空间", "remote.install.step4.step10.desc", "创建默认智能大对象空间sbspace01，用于存放blob/clob数据。", true, false),
                 new RemoteInstallStepSpec("remote.install.step4.step11.name", "创建数据空间及数据库", "remote.install.step4.step11.desc", "创建用户数据空间datadbs01，存放用户数据，并创建默认用户数据库gbasedb，存储于datadbs01。", true, false),
-                new RemoteInstallStepSpec("remote.install.step4.step13.name", "配置开机自启", "remote.install.step4.step13.desc", "开机自启，自启方式为在/etc/rc.local中添加启动命令。", true, false),
+                new RemoteInstallStepSpec("remote.install.step4.step13.name", "配置开机自启", "remote.install.step4.step13.desc", "开机自启，自启方式为注册 systemd 服务（gbase8s.service）。", true, false),
                 new RemoteInstallStepSpec("remote.install.step4.step14.name", "配置备份", "remote.install.step4.step14.desc", "备份脚本位于$GBASEDBTDIR/scripts/backup.sh，默认每天0备，保留7天。", false, false)
         );
     }
