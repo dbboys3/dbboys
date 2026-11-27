@@ -392,6 +392,23 @@ public class RemoteUninstallWizard {
     }
 
     // 步骤1：连接设置面板
+    static {
+        // 认证方式下拉随语言切换实时刷新（组件为静态字段，向导重开会重建，判空即可）
+        I18n.localeProperty().addListener((obs, oldLocale, newLocale) -> refreshAuthTypeItems());
+    }
+
+    /** 刷新认证方式选项文本，保持选中下标不变（SshConnectionPicker 按下标选择认证方式）。 */
+    private static void refreshAuthTypeItems() {
+        if (authTypeChoiceBox == null) {
+            return;
+        }
+        int selected = Math.max(0, authTypeChoiceBox.getSelectionModel().getSelectedIndex());
+        authTypeChoiceBox.getItems().setAll(
+                I18n.t("ssh.label.auth_password", "密码认证"),
+                I18n.t("ssh.label.auth_key", "密钥认证"));
+        authTypeChoiceBox.getSelectionModel().select(selected);
+    }
+
     private static Node createStep1Content(Stage parent) {
         GridPane grid = new GridPane();
         grid.setHgap(10);
@@ -413,12 +430,9 @@ public class RemoteUninstallWizard {
         passField = new CustomPasswordField();
         passField.setPrefWidth(280);
 
-        // 认证方式：密码 / 密钥
+        // 认证方式：密码 / 密钥（选项文本随语言切换刷新）
         authTypeChoiceBox = new ChoiceBox<>();
-        authTypeChoiceBox.getItems().addAll(
-                I18n.t("ssh.label.auth_password", "密码认证"),
-                I18n.t("ssh.label.auth_key", "密钥认证"));
-        authTypeChoiceBox.getSelectionModel().select(0);
+        refreshAuthTypeItems();
         authTypeChoiceBox.setPrefWidth(280);
 
         keyPathField = new CustomUserTextField();
@@ -466,7 +480,7 @@ public class RemoteUninstallWizard {
         // 密钥行：路径 + 浏览 + 私钥密码（同一行）
         HBox keyFieldsBox = new HBox(6);
         keyFieldsBox.setAlignment(Pos.CENTER_LEFT);
-        keyPassphraseField.setPromptText(I18n.t("ssh.prompt.key_passphrase", "私钥密码（可选）"));
+        keyPassphraseField.promptTextProperty().bind(I18n.bind("ssh.prompt.key_passphrase", "私钥密码（可选）"));
         keyFieldsBox.getChildren().addAll(keyPathField, keyBrowseButton, keyPassphraseField);
 
         // 密码行 / 密钥行按认证方式切换显示

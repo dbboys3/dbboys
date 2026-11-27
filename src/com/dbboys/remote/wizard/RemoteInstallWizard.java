@@ -699,6 +699,23 @@ public class RemoteInstallWizard {
         step5Pane = createStep5Content(parent);
     }
 
+    static {
+        // 认证方式下拉随语言切换实时刷新（组件为静态字段，向导重开会重建，判空即可）
+        I18n.localeProperty().addListener((obs, oldLocale, newLocale) -> refreshAuthTypeItems());
+    }
+
+    /** 刷新认证方式选项文本，保持选中下标不变（SshConnectionPicker 按下标选择认证方式）。 */
+    private static void refreshAuthTypeItems() {
+        if (authTypeChoiceBox == null) {
+            return;
+        }
+        int selected = Math.max(0, authTypeChoiceBox.getSelectionModel().getSelectedIndex());
+        authTypeChoiceBox.getItems().setAll(
+                I18n.t("ssh.label.auth_password", "密码认证"),
+                I18n.t("ssh.label.auth_key", "密钥认证"));
+        authTypeChoiceBox.getSelectionModel().select(selected);
+    }
+
     // 步骤1：连接设置面板
     private static Node createStep1Content(Stage parent) {
         GridPane grid = new GridPane();
@@ -721,12 +738,9 @@ public class RemoteInstallWizard {
         passField = new CustomPasswordField();
         passField.setPrefWidth(280);
 
-        // 认证方式：密码 / 密钥
+        // 认证方式：密码 / 密钥（选项文本随语言切换刷新）
         authTypeChoiceBox = new ChoiceBox<>();
-        authTypeChoiceBox.getItems().addAll(
-                I18n.t("ssh.label.auth_password", "密码认证"),
-                I18n.t("ssh.label.auth_key", "密钥认证"));
-        authTypeChoiceBox.getSelectionModel().select(0);
+        refreshAuthTypeItems();
         authTypeChoiceBox.setPrefWidth(280);
 
         keyPathField = new CustomUserTextField();
@@ -774,7 +788,7 @@ public class RemoteInstallWizard {
         // 密钥行：路径 + 浏览 + 私钥密码（同一行）
         HBox keyFieldsBox = new HBox(6);
         keyFieldsBox.setAlignment(Pos.CENTER_LEFT);
-        keyPassphraseField.setPromptText(I18n.t("ssh.prompt.key_passphrase", "私钥密码（可选）"));
+        keyPassphraseField.promptTextProperty().bind(I18n.bind("ssh.prompt.key_passphrase", "私钥密码（可选）"));
         keyFieldsBox.getChildren().addAll(keyPathField, keyBrowseButton, keyPassphraseField);
 
         // 密码行 / 密钥行按认证方式切换显示
@@ -1053,6 +1067,7 @@ public class RemoteInstallWizard {
         titlePrefixLabel.textProperty().bind(I18n.bind("remote.install.step4.title_prefix", "点击【下一步】开始安装，如需自定义设置，点击【"));
         HBox titleHBox=new HBox(titlePrefixLabel);
         Button envButton=MenuItemUtil.createModifyButton(I18n.t("remote.install.step4.custom_settings", "自定义设置"));
+        envButton.textProperty().bind(I18n.bind("remote.install.step4.custom_settings", "自定义设置"));
         if (envButton.getTooltip() != null) {
             envButton.getTooltip().textProperty().bind(I18n.bind("remote.install.step4.custom_settings", "自定义设置"));
         }
