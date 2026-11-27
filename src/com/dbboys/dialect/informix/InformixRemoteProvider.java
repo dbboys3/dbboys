@@ -179,7 +179,7 @@ public final class InformixRemoteProvider implements RemoteDatabaseProvider {
     public List<RemoteInstallStepSpec> buildUninstallStepSpecs() {
         return List.of(
                 new RemoteInstallStepSpec("remote.uninstall.informix.step2.step1.name", "关闭数据库进程", "remote.uninstall.informix.step2.step1.desc", "kill所有owner为informix用户进程。", true, true),
-                new RemoteInstallStepSpec("remote.uninstall.informix.step2.step2.name", "删除自启动服务", "remote.uninstall.informix.step2.step2.desc", "停止并删除自启动服务（informix.service/init.d），清理 rc.local 旧自启行。", true, true),
+                new RemoteInstallStepSpec("remote.uninstall.informix.step2.step2.name", "删除自启动服务", "remote.uninstall.informix.step2.step2.desc", "停止并删除自启动服务（informix.service/init.d）。", true, true),
                 new RemoteInstallStepSpec("remote.uninstall.informix.step2.step3.name", "删除安装目录", "remote.uninstall.informix.step2.step3.desc", "删除/INFORMIXTMP/.infxdirs记录的所有目录，删除/INFORMIXTMP目录，删除/opt/informix。", true, true),
                 new RemoteInstallStepSpec("remote.uninstall.informix.step2.step4.name", "删除数据文件", "remote.uninstall.informix.step2.step4.desc", "删除所有owner为informix用户的文件。", true, true),
                 new RemoteInstallStepSpec("remote.uninstall.informix.step2.step5.name", "删除用户目录", "remote.uninstall.informix.step2.step5.desc", "如果存在/etc/informix，删除该目录。", true, true),

@@ -471,7 +471,7 @@ public final class Gbase8sRemoteWorkflow {
         }
     }
 
-    /** 尽力清理自启动相关项的命令（卸载/重装前执行）：systemd unit、遗留 init.d 脚本、rc.local 旧行，失败忽略。 */
+    /** 尽力清理自启动相关项的命令（卸载/重装前执行）：systemd unit、遗留 init.d 脚本，失败忽略。 */
     private static String removeAutostartServiceCommand() {
         return "systemctl stop " + AUTOSTART_SERVICE + " >/dev/null 2>&1 || true;" +
                 "systemctl disable " + AUTOSTART_SERVICE + " >/dev/null 2>&1 || true;" +
