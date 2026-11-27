@@ -75,9 +75,9 @@ public final class Gbase8sRemoteWorkflow {
                 if (ctx.executeCommandWithExitStatus("ps -ef |grep gbasedbt |grep -v grep |awk '{print \"kill -9 \"$2}' |sh") != 0) {
                     throw new Exception(I18n.t("remote.uninstall.error.kill_process_failed", "kill gbasedbt用户进程失败！"));
                 }
-                ctx.executeCommandWithExitStatus(removeAutostartServiceCommand());
                 return;
             case 2:
+                ctx.executeCommandWithExitStatus(removeAutostartServiceCommand());
                 if (ctx.executeCommandWithExitStatus("test -f /GBASEDBTTMP/.infxdirs") == 0) {
                     if (ctx.executeCommandWithExitStatus("cat /GBASEDBTTMP/.infxdirs  |awk '{print \"rm -rf \"$1}'|sh") != 0) {
                         throw new Exception(I18n.t("remote.uninstall.error.remove_install_dirs_failed", "删除数据库安装目录失败！"));
@@ -432,6 +432,8 @@ public final class Gbase8sRemoteWorkflow {
 
     /** 自启动服务名：/etc/systemd/system/gbase8s.service */
     private static final String AUTOSTART_SERVICE = "gbase8s.service";
+    /** 安装器/历史安装可能遗留的 SysV init 脚本名：/etc/init.d/gbase8s */
+    private static final String LEGACY_INIT_SCRIPT = "gbase8s";
 
     private static void enableAutostart(RemoteInstallExecutionContext ctx) throws Exception {
         // oninit 自身会转入后台，用 oneshot+RemainAfterExit 托管；环境变量与安装一致取自 gbasedbt 的 .bash_profile
@@ -453,8 +455,8 @@ public final class Gbase8sRemoteWorkflow {
                 WantedBy=multi-user.target
                 """;
         String script = "set -e;" +
-                // 清理旧的 rc.local 自启方式，避免重复拉起实例
-                "sed -i '/^su - gbasedbt/d' /etc/rc.local 2>/dev/null || true;" +
+                // 清理旧的自启方式（rc.local/init.d/旧 unit），避免与 systemd 服务重复拉起实例
+                removeAutostartServiceCommand() + ";" +
                 "cat > /etc/systemd/system/" + AUTOSTART_SERVICE + " <<'EOF'\n" + service + "EOF\n" +
                 "systemctl daemon-reload;" +
                 // 实例已在运行：先停止再交由 systemd 拉起，同时验证服务可用
@@ -467,12 +469,18 @@ public final class Gbase8sRemoteWorkflow {
         }
     }
 
-    /** 尽力清理自启动服务的命令（卸载/重装前执行）：停止、禁用、删除 unit 文件，失败忽略。 */
+    /** 尽力清理自启动相关项的命令（卸载/重装前执行）：systemd unit、遗留 init.d 脚本、rc.local 旧行，失败忽略。 */
     private static String removeAutostartServiceCommand() {
         return "systemctl stop " + AUTOSTART_SERVICE + " >/dev/null 2>&1 || true;" +
                 "systemctl disable " + AUTOSTART_SERVICE + " >/dev/null 2>&1 || true;" +
                 "rm -f /etc/systemd/system/" + AUTOSTART_SERVICE + ";" +
-                "systemctl daemon-reload || true";
+                // reset-failed：清除 systemd 内存中残留的失败状态记录（unit 文件删除后 status 仍显示 failed）
+                "systemctl reset-failed " + AUTOSTART_SERVICE + " >/dev/null 2>&1 || true;" +
+                "systemctl daemon-reload || true;" +
+                // 安装器或历史安装可能注册过 SysV init 脚本（service gbase8s 命中的就是它），一并与 chkconfig 登记清除
+                "(command -v chkconfig >/dev/null 2>&1 && chkconfig --del " + LEGACY_INIT_SCRIPT + " >/dev/null 2>&1) || true;" +
+                "rm -f /etc/init.d/" + LEGACY_INIT_SCRIPT + ";" +
+                "sed -i '/^su - gbasedbt/d' /etc/rc.local 2>/dev/null || true";
     }
 
     private static void configureBackup(RemoteInstallExecutionContext ctx) throws Exception {

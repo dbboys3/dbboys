@@ -158,7 +158,7 @@ public final class InformixRemoteProvider implements RemoteDatabaseProvider {
     @Override
     public List<RemoteInstallStepSpec> buildInstallStepSpecs() {
         return List.of(
-                new RemoteInstallStepSpec("remote.install.informix.step4.step1.name", "卸载现有安装", "remote.install.informix.step4.step1.desc", "kill所有informix用户进程，删除所有安装路径，删除informix数据文件，删除informix用户及组。", true, true),
+                new RemoteInstallStepSpec("remote.install.informix.step4.step1.name", "卸载现有安装", "remote.install.informix.step4.step1.desc", "kill所有informix用户进程，删除自启动服务（informix.service/init.d），删除所有安装路径，删除informix数据文件，删除informix用户及组。", true, true),
                 new RemoteInstallStepSpec("remote.install.informix.step4.step2.name", "检查系统依赖", "remote.install.informix.step4.step2.desc", "检查/opt不小于8G，权限755，/tmp不小于1G，内存不小于1G，检查所需unzip等依赖包并关闭防火墙等。", true, true),
                 new RemoteInstallStepSpec("remote.install.informix.step4.step3.name", "创建用户组及用户", "remote.install.informix.step4.step3.desc", "创建informix用户组和informix用户，配置环境变量INFORMIXDIR、INFORMIXSERVER等。", true, true),
                 new RemoteInstallStepSpec("remote.install.kernel_tuning.name", "调整内核参数", "remote.install.kernel_tuning.desc", "关闭防火墙，调整sysctl内核参数及数据库用户的资源限制（/etc/security/limits.conf）。", true, true),
@@ -170,7 +170,7 @@ public final class InformixRemoteProvider implements RemoteDatabaseProvider {
                 new RemoteInstallStepSpec("remote.install.informix.step4.step9.name", "优化临时空间", "remote.install.informix.step4.step9.desc", "创建临时数据库空间tmpdbs01，避免在rootdbs中执行排序等操作。", true, false),
                 new RemoteInstallStepSpec("remote.install.informix.step4.step10.name", "创建大对象空间", "remote.install.informix.step4.step10.desc", "创建默认智能大对象空间sbspace01，用于存放blob/clob数据。", true, false),
                 new RemoteInstallStepSpec("remote.install.informix.step4.step11.name", "创建数据空间及数据库", "remote.install.informix.step4.step11.desc", "创建用户数据空间datadbs01，存放用户数据，并创建默认用户数据库informixdb，存储于datadbs01。", true, false),
-                new RemoteInstallStepSpec("remote.install.informix.step4.step13.name", "配置开机自启", "remote.install.informix.step4.step13.desc", "开机自启，自启方式为在/etc/rc.local中添加启动命令。", true, false),
+                new RemoteInstallStepSpec("remote.install.informix.step4.step13.name", "配置开机自启", "remote.install.informix.step4.step13.desc", "开机自启，自启方式为注册 systemd 服务（informix.service）。", true, false),
                 new RemoteInstallStepSpec("remote.install.informix.step4.step14.name", "配置备份", "remote.install.informix.step4.step14.desc", "备份脚本位于$INFORMIXDIR/scripts/backup.sh，默认每天0点执行全量备份，保留7天。", false, false)
         );
     }
@@ -179,7 +179,7 @@ public final class InformixRemoteProvider implements RemoteDatabaseProvider {
     public List<RemoteInstallStepSpec> buildUninstallStepSpecs() {
         return List.of(
                 new RemoteInstallStepSpec("remote.uninstall.informix.step2.step1.name", "关闭数据库进程", "remote.uninstall.informix.step2.step1.desc", "kill所有owner为informix用户进程。", true, true),
-                new RemoteInstallStepSpec("remote.uninstall.informix.step2.step2.name", "删除安装目录", "remote.uninstall.informix.step2.step2.desc", "删除/INFORMIXTMP/.infxdirs记录的所有目录，删除/INFORMIXTMP目录，删除/opt/informix。", true, true),
+                new RemoteInstallStepSpec("remote.uninstall.informix.step2.step2.name", "删除安装目录", "remote.uninstall.informix.step2.step2.desc", "删除自启动服务（informix.service/init.d），删除/INFORMIXTMP/.infxdirs记录的所有目录，删除/INFORMIXTMP目录，删除/opt/informix。", true, true),
                 new RemoteInstallStepSpec("remote.uninstall.informix.step2.step3.name", "删除数据文件", "remote.uninstall.informix.step2.step3.desc", "删除所有owner为informix用户的文件。", true, true),
                 new RemoteInstallStepSpec("remote.uninstall.informix.step2.step4.name", "删除用户目录", "remote.uninstall.informix.step2.step4.desc", "如果存在/etc/informix，删除该目录。", true, true),
                 new RemoteInstallStepSpec("remote.uninstall.informix.step2.step5.name", "删除用户及组", "remote.uninstall.informix.step2.step5.desc", "删除informix用户及informix组。", true, true)

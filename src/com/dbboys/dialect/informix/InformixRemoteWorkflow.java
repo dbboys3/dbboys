@@ -77,6 +77,7 @@ public final class InformixRemoteWorkflow {
                 }
                 return;
             case 2:
+                ctx.executeCommandWithExitStatus(removeAutostartServiceCommand());
                 if (ctx.executeCommandWithExitStatus("test -f /INFORMIXTMP/.infxdirs") == 0) {
                     if (ctx.executeCommandWithExitStatus("cat /INFORMIXTMP/.infxdirs  |awk '{print \"rm -rf \"$1}'|sh") != 0) {
                         throw new Exception(I18n.t("remote.uninstall.error.remove_install_dirs_failed", "删除数据库安装目录失败！"));
@@ -179,6 +180,7 @@ public final class InformixRemoteWorkflow {
 
     private static void cleanupExistingInstall(RemoteInstallExecutionContext ctx) throws Exception {
         ctx.executeCommandWithExitStatus("ps -ef |grep informix |grep -v grep |awk '{print \"kill -9 \"$2}' |sh");
+        ctx.executeCommandWithExitStatus(removeAutostartServiceCommand());
         ctx.executeCommandWithExitStatus("find / -user informix -exec rm -rf {} +");
         if (ctx.executeCommandWithExitStatus("test -f /INFORMIXTMP/.infxdirs") == 0) {
             if (ctx.executeCommandWithExitStatus("cat /INFORMIXTMP/.infxdirs  |awk '{print \"rm -rf \"$1}'|sh") != 0) {
@@ -436,14 +438,57 @@ public final class InformixRemoteWorkflow {
         }
     }
 
+    /** 自启动服务名：/etc/systemd/system/informix.service */
+    private static final String AUTOSTART_SERVICE = "informix.service";
+    /** 安装器/历史安装可能遗留的 SysV init 脚本名：/etc/init.d/informix */
+    private static final String LEGACY_INIT_SCRIPT = "informix";
+
     private static void enableAutostart(RemoteInstallExecutionContext ctx) throws Exception {
-        if (ctx.executeCommandWithExitStatus("""
-                chmod +x /etc/rc.d/rc.local &&\
-                sed -i '/^su - informix/d' /etc/rc.local &&\
-                echo "su - informix -c \\"oninit\\"" >>/etc/rc.local
-                """) != 0) {
+        // oninit 自身会转入后台，用 oneshot+RemainAfterExit 托管；环境变量与安装一致取自 informix 的 .bash_profile
+        String service = """
+                [Unit]
+                Description=Informix Database Server
+                After=network.target
+
+                [Service]
+                Type=oneshot
+                RemainAfterExit=yes
+                User=informix
+                Group=informix
+                ExecStart=/bin/bash -c 'source /home/informix/.bash_profile && oninit'
+                ExecStop=/bin/bash -c 'source /home/informix/.bash_profile && onmode -ky'
+                TimeoutStartSec=300
+
+                [Install]
+                WantedBy=multi-user.target
+                """;
+        String script = "set -e;" +
+                // 清理旧的自启方式（rc.local/init.d/旧 unit），避免与 systemd 服务重复拉起实例
+                removeAutostartServiceCommand() + ";" +
+                "cat > /etc/systemd/system/" + AUTOSTART_SERVICE + " <<'EOF'\n" + service + "EOF\n" +
+                "systemctl daemon-reload;" +
+                // 实例已在运行：先停止再交由 systemd 拉起，同时验证服务可用
+                "su -s /bin/bash informix -c 'source /home/informix/.bash_profile && onmode -ky' >/dev/null 2>&1 || true;" +
+                "systemctl enable " + AUTOSTART_SERVICE + ";" +
+                "systemctl start " + AUTOSTART_SERVICE + ";" +
+                "systemctl is-active --quiet " + AUTOSTART_SERVICE;
+        if (ctx.executeCommandWithExitStatus(script) != 0) {
             throw new Exception(I18n.t("remote.install.error.enable_autostart_failed", "配置开启自启动失败！"));
         }
+    }
+
+    /** 尽力清理自启动相关项的命令（卸载/重装前执行）：systemd unit、遗留 init.d 脚本、rc.local 旧行，失败忽略。 */
+    private static String removeAutostartServiceCommand() {
+        return "systemctl stop " + AUTOSTART_SERVICE + " >/dev/null 2>&1 || true;" +
+                "systemctl disable " + AUTOSTART_SERVICE + " >/dev/null 2>&1 || true;" +
+                "rm -f /etc/systemd/system/" + AUTOSTART_SERVICE + ";" +
+                // reset-failed：清除 systemd 内存中残留的失败状态记录（unit 文件删除后 status 仍显示 failed）
+                "systemctl reset-failed " + AUTOSTART_SERVICE + " >/dev/null 2>&1 || true;" +
+                "systemctl daemon-reload || true;" +
+                // 安装器或历史安装可能注册过 SysV init 脚本（service informix 命中的就是它），一并与 chkconfig 登记清除
+                "(command -v chkconfig >/dev/null 2>&1 && chkconfig --del " + LEGACY_INIT_SCRIPT + " >/dev/null 2>&1) || true;" +
+                "rm -f /etc/init.d/" + LEGACY_INIT_SCRIPT + ";" +
+                "sed -i '/^su - informix/d' /etc/rc.local 2>/dev/null || true";
     }
 
     private static void configureBackup(RemoteInstallExecutionContext ctx) throws Exception {

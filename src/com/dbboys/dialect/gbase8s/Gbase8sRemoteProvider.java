@@ -153,7 +153,7 @@ public final class Gbase8sRemoteProvider implements RemoteDatabaseProvider {
     @Override
     public List<RemoteInstallStepSpec> buildInstallStepSpecs() {
         return List.of(
-                new RemoteInstallStepSpec("remote.install.step4.step1.name", "卸载现有安装", "remote.install.step4.step1.desc", "kill所有gbasedbt用户进程，删除所有安装路径，删除gbasedbt数据文件，删除gbasedbt用户及组。", true, true),
+                new RemoteInstallStepSpec("remote.install.step4.step1.name", "卸载现有安装", "remote.install.step4.step1.desc", "kill所有gbasedbt用户进程，删除自启动服务（gbase8s.service/init.d），删除所有安装路径，删除gbasedbt数据文件，删除gbasedbt用户及组。", true, true),
                 new RemoteInstallStepSpec("remote.install.step4.step2.name", "检查系统依赖", "remote.install.step4.step2.desc", "检查/opt不小于8G，权限755，/tmp不小于1G，内存不小于1G，检查所需unzip等依赖包关闭防火墙等。", true, true),
                 new RemoteInstallStepSpec("remote.install.step4.step3.name", "创建用户组及用户", "remote.install.step4.step3.desc", "创建gbasedbt用户组和gbasedbt用户，配置环境变量GBASEDBTDIRGBASEDBTSERVER等。", true, true),
                 new RemoteInstallStepSpec("remote.install.kernel_tuning.name", "调整内核参数", "remote.install.kernel_tuning.desc", "关闭防火墙，调整sysctl内核参数及数据库用户的资源限制（/etc/security/limits.conf）。", true, true),
@@ -174,7 +174,7 @@ public final class Gbase8sRemoteProvider implements RemoteDatabaseProvider {
     public List<RemoteInstallStepSpec> buildUninstallStepSpecs() {
         return List.of(
                 new RemoteInstallStepSpec("remote.uninstall.step2.step1.name", "关闭数据库进程", "remote.uninstall.step2.step1.desc", "kill所有owner为gbasedbt用户进程。", true, true),
-                new RemoteInstallStepSpec("remote.uninstall.step2.step2.name", "删除安装目录", "remote.uninstall.step2.step2.desc", "删除/GBASEDBTTMP/.infxdirs记录的所有目录，删除/GBASEDBTTMP目录，删除/opt/gbase。", true, true),
+                new RemoteInstallStepSpec("remote.uninstall.step2.step2.name", "删除安装目录", "remote.uninstall.step2.step2.desc", "删除自启动服务（gbase8s.service/init.d），删除/GBASEDBTTMP/.infxdirs记录的所有目录，删除/GBASEDBTTMP目录，删除/opt/gbase。", true, true),
                 new RemoteInstallStepSpec("remote.uninstall.step2.step3.name", "删除数据文件", "remote.uninstall.step2.step3.desc", "删除所有owner为gbasedbt用户的文件。", true, true),
                 new RemoteInstallStepSpec("remote.uninstall.step2.step4.name", "删除用户目录", "remote.uninstall.step2.step4.desc", "如果存在/etc/gbasedbt，删除该目录。", true, true),
                 new RemoteInstallStepSpec("remote.uninstall.step2.step5.name", "删除用户及组", "remote.uninstall.step2.step5.desc", "删除gbasedbt用户及gbasedbt组。", true, true)
