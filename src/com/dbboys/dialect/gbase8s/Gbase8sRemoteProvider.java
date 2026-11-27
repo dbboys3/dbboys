@@ -174,10 +174,11 @@ public final class Gbase8sRemoteProvider implements RemoteDatabaseProvider {
     public List<RemoteInstallStepSpec> buildUninstallStepSpecs() {
         return List.of(
                 new RemoteInstallStepSpec("remote.uninstall.step2.step1.name", "关闭数据库进程", "remote.uninstall.step2.step1.desc", "kill所有owner为gbasedbt用户进程。", true, true),
-                new RemoteInstallStepSpec("remote.uninstall.step2.step2.name", "删除安装目录", "remote.uninstall.step2.step2.desc", "删除自启动服务（gbase8s.service/init.d），删除/GBASEDBTTMP/.infxdirs记录的所有目录，删除/GBASEDBTTMP目录，删除/opt/gbase。", true, true),
-                new RemoteInstallStepSpec("remote.uninstall.step2.step3.name", "删除数据文件", "remote.uninstall.step2.step3.desc", "删除所有owner为gbasedbt用户的文件。", true, true),
-                new RemoteInstallStepSpec("remote.uninstall.step2.step4.name", "删除用户目录", "remote.uninstall.step2.step4.desc", "如果存在/etc/gbasedbt，删除该目录。", true, true),
-                new RemoteInstallStepSpec("remote.uninstall.step2.step5.name", "删除用户及组", "remote.uninstall.step2.step5.desc", "删除gbasedbt用户及gbasedbt组。", true, true)
+                new RemoteInstallStepSpec("remote.uninstall.step2.step2.name", "删除自启动服务", "remote.uninstall.step2.step2.desc", "停止并删除自启动服务（gbase8s.service/init.d），清理 rc.local 旧自启行。", true, true),
+                new RemoteInstallStepSpec("remote.uninstall.step2.step3.name", "删除安装目录", "remote.uninstall.step2.step3.desc", "删除/GBASEDBTTMP/.infxdirs记录的所有目录，删除/GBASEDBTTMP目录，删除/opt/gbase。", true, true),
+                new RemoteInstallStepSpec("remote.uninstall.step2.step4.name", "删除数据文件", "remote.uninstall.step2.step4.desc", "删除所有owner为gbasedbt用户的文件。", true, true),
+                new RemoteInstallStepSpec("remote.uninstall.step2.step5.name", "删除用户目录", "remote.uninstall.step2.step5.desc", "如果存在/etc/gbasedbt，删除该目录。", true, true),
+                new RemoteInstallStepSpec("remote.uninstall.step2.step6.name", "删除用户及组", "remote.uninstall.step2.step6.desc", "删除gbasedbt用户及gbasedbt组。", true, true)
         );
     }
 

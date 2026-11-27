@@ -78,6 +78,8 @@ public final class Gbase8sRemoteWorkflow {
                 return;
             case 2:
                 ctx.executeCommandWithExitStatus(removeAutostartServiceCommand());
+                return;
+            case 3:
                 if (ctx.executeCommandWithExitStatus("test -f /GBASEDBTTMP/.infxdirs") == 0) {
                     if (ctx.executeCommandWithExitStatus("cat /GBASEDBTTMP/.infxdirs  |awk '{print \"rm -rf \"$1}'|sh") != 0) {
                         throw new Exception(I18n.t("remote.uninstall.error.remove_install_dirs_failed", "删除数据库安装目录失败！"));
@@ -92,17 +94,17 @@ public final class Gbase8sRemoteWorkflow {
                     }
                 }
                 return;
-            case 3:
+            case 4:
                 ctx.executeCommandWithExitStatus("find / -user gbasedbt -group gbasedbt -exec rm -rf {} +");
                 return;
-            case 4:
+            case 5:
                 if (ctx.executeCommandWithExitStatus("test -d /etc/gbasedbt") == 0) {
                     if (ctx.executeCommandWithExitStatus("rm -rf /etc/gbasedbt") != 0) {
                         throw new Exception(I18n.t("remote.uninstall.error.remove_etc_gbasedbt_failed", "删除/etc/gbasedbt目录失败！"));
                     }
                 }
                 return;
-            case 5:
+            case 6:
                 if (ctx.executeCommandWithExitStatus("id gbasedbt") == 0) {
                     if (ctx.executeCommandWithExitStatus("userdel -r -f gbasedbt") != 0) {
                         throw new Exception(I18n.t("remote.uninstall.error.remove_user_failed", "删除用户gbasedbt失败！"));

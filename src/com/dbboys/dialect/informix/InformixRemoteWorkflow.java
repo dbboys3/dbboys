@@ -78,6 +78,8 @@ public final class InformixRemoteWorkflow {
                 return;
             case 2:
                 ctx.executeCommandWithExitStatus(removeAutostartServiceCommand());
+                return;
+            case 3:
                 if (ctx.executeCommandWithExitStatus("test -f /INFORMIXTMP/.infxdirs") == 0) {
                     if (ctx.executeCommandWithExitStatus("cat /INFORMIXTMP/.infxdirs  |awk '{print \"rm -rf \"$1}'|sh") != 0) {
                         throw new Exception(I18n.t("remote.uninstall.error.remove_install_dirs_failed", "删除数据库安装目录失败！"));
@@ -92,17 +94,17 @@ public final class InformixRemoteWorkflow {
                     }
                 }
                 return;
-            case 3:
+            case 4:
                 ctx.executeCommandWithExitStatus("find / -user informix -group informix -exec rm -rf {} +");
                 return;
-            case 4:
+            case 5:
                 if (ctx.executeCommandWithExitStatus("test -d /etc/informix") == 0) {
                     if (ctx.executeCommandWithExitStatus("rm -rf /etc/informix") != 0) {
                         throw new Exception(I18n.t("remote.uninstall.error.remove_etc_informix_failed", "删除/etc/informix目录失败！"));
                     }
                 }
                 return;
-            case 5:
+            case 6:
                 if (ctx.executeCommandWithExitStatus("id informix") == 0) {
                     if (ctx.executeCommandWithExitStatus("userdel -r -f informix") != 0) {
                         throw new Exception(I18n.t("remote.uninstall.informix.error.remove_user_failed", "删除用户informix失败！"));

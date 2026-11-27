@@ -222,7 +222,7 @@ public final class OracleRemoteProvider implements RemoteDatabaseProvider {
                         "Create oracle OS user, oinstall/dba/oper groups, and directory structure.", true, true),
                 new RemoteInstallStepSpec("remote.install.kernel_tuning.name", "Tune Kernel Parameters",
                         "remote.install.kernel_tuning.desc",
-                        "Disable the firewall, tune kernel parameters (sysctl.conf) and resource limits (limits.conf) for the database OS user.", true, true),
+                        "Disable the firewall, tune kernel parameters (sysctl.conf) and resource limits (limits.conf).", true, true),
                 new RemoteInstallStepSpec("remote.install.oracle.step6.name", "Unpack Installation Package",
                         "remote.install.oracle.step6.desc",
                         "Extract Oracle installation zip(s) into /opt/oracle/staging. Skip for RPM packages.", true, true),
