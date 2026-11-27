@@ -406,12 +406,14 @@ public class CustomTreeCell extends TreeCell<TreeData> {
         setGraphic(loadingIcon);
         textProperty().unbind();
         textProperty().bind(I18n.bind("treecell.status.loading", "Loading"));
+        applyDisconnectedTextStyle();
     }
 
     private void renderConnecting() {
         setGraphic(loadingIcon);
         textProperty().unbind();
         textProperty().bind(I18n.bind("treecell.status.connecting", "Connecting"));
+        applyDisconnectedTextStyle();
     }
 
     private void renderConnectFolder(TreeData item, TreeItem<TreeData> treeItem) {
@@ -1137,5 +1139,12 @@ public class CustomTreeCell extends TreeCell<TreeData> {
         }
         applyInactiveIconStyle(nodeIcon);
         applyInactiveIconStyle(lockIcon);
+    }
+
+    /** 加载/连接中文字与未连接的数据库连接名称同色系（复用 cell 级 -fx-text-fill）。 */
+    private void applyDisconnectedTextStyle() {
+        if (!getStyleClass().contains(DISCONNECTED_TEXT_STYLE)) {
+            getStyleClass().add(DISCONNECTED_TEXT_STYLE);
+        }
     }
 }
