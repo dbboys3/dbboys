@@ -829,7 +829,11 @@ public  class LocalDbRepository {
     }
 
     public static boolean deleteSshFolder(SshFolder folder) {
-        try (PreparedStatement ps = conn.prepareStatement("DELETE FROM t_ssh_folder WHERE c_id=?")) {
+        // 级联删除分类下的所有连接（c_parentid 指向分类），再删分类本身
+        try (PreparedStatement psChildren = conn.prepareStatement("DELETE FROM t_ssh WHERE c_parentid=?");
+             PreparedStatement ps = conn.prepareStatement("DELETE FROM t_ssh_folder WHERE c_id=?")) {
+            psChildren.setInt(1, folder.getId());
+            psChildren.executeUpdate();
             ps.setInt(1, folder.getId());
             ps.executeUpdate();
             return true;
