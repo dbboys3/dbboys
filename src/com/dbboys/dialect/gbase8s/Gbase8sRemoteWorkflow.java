@@ -457,7 +457,7 @@ public final class Gbase8sRemoteWorkflow {
                 WantedBy=multi-user.target
                 """;
         String script = "set -e;" +
-                // 清理旧的自启方式（rc.local/init.d/旧 unit），避免与 systemd 服务重复拉起实例
+                // 清理旧的自启方式（init.d/旧 unit），避免与 systemd 服务重复拉起实例
                 removeAutostartServiceCommand() + ";" +
                 "cat > /etc/systemd/system/" + AUTOSTART_SERVICE + " <<'EOF'\n" + service + "EOF\n" +
                 "systemctl daemon-reload;" +
@@ -481,8 +481,7 @@ public final class Gbase8sRemoteWorkflow {
                 "systemctl daemon-reload || true;" +
                 // 安装器或历史安装可能注册过 SysV init 脚本（service gbase8s 命中的就是它），一并与 chkconfig 登记清除
                 "(command -v chkconfig >/dev/null 2>&1 && chkconfig --del " + LEGACY_INIT_SCRIPT + " >/dev/null 2>&1) || true;" +
-                "rm -f /etc/init.d/" + LEGACY_INIT_SCRIPT + ";" +
-                "sed -i '/^su - gbasedbt/d' /etc/rc.local 2>/dev/null || true";
+                "rm -f /etc/init.d/" + LEGACY_INIT_SCRIPT;
     }
 
     private static void configureBackup(RemoteInstallExecutionContext ctx) throws Exception {

@@ -465,7 +465,7 @@ public final class InformixRemoteWorkflow {
                 WantedBy=multi-user.target
                 """;
         String script = "set -e;" +
-                // 清理旧的自启方式（rc.local/init.d/旧 unit），避免与 systemd 服务重复拉起实例
+                // 清理旧的自启方式（init.d/旧 unit），避免与 systemd 服务重复拉起实例
                 removeAutostartServiceCommand() + ";" +
                 "cat > /etc/systemd/system/" + AUTOSTART_SERVICE + " <<'EOF'\n" + service + "EOF\n" +
                 "systemctl daemon-reload;" +
@@ -479,7 +479,7 @@ public final class InformixRemoteWorkflow {
         }
     }
 
-    /** 尽力清理自启动相关项的命令（卸载/重装前执行）：systemd unit、遗留 init.d 脚本、rc.local 旧行，失败忽略。 */
+    /** 尽力清理自启动相关项的命令（卸载/重装前执行）：systemd unit、遗留 init.d 脚本，失败忽略。 */
     private static String removeAutostartServiceCommand() {
         return "systemctl stop " + AUTOSTART_SERVICE + " >/dev/null 2>&1 || true;" +
                 "systemctl disable " + AUTOSTART_SERVICE + " >/dev/null 2>&1 || true;" +
@@ -489,8 +489,7 @@ public final class InformixRemoteWorkflow {
                 "systemctl daemon-reload || true;" +
                 // 安装器或历史安装可能注册过 SysV init 脚本（service informix 命中的就是它），一并与 chkconfig 登记清除
                 "(command -v chkconfig >/dev/null 2>&1 && chkconfig --del " + LEGACY_INIT_SCRIPT + " >/dev/null 2>&1) || true;" +
-                "rm -f /etc/init.d/" + LEGACY_INIT_SCRIPT + ";" +
-                "sed -i '/^su - informix/d' /etc/rc.local 2>/dev/null || true";
+                "rm -f /etc/init.d/" + LEGACY_INIT_SCRIPT;
     }
 
     private static void configureBackup(RemoteInstallExecutionContext ctx) throws Exception {
