@@ -62,6 +62,57 @@ public final class MigrationConnectInfo {
         return fallbackDbType;
     }
 
+    /** 迁移/粘贴类型映射的源端类型只取源连接的数据库类型，不使用源 SQLMODE。 */
+    public static String sourceMappingType(Connect connect) {
+        return connect == null ? null : connect.getDbtype();
+    }
+
+    /**
+     * 迁移/粘贴类型映射的目标端有效类型：显式 SQLMODE、探测 SQLMODE、数据库类型依次兜底。
+     * conn 可传入已打开的目标连接，避免重复创建临时连接。
+     */
+    public static String resolveTargetMappingType(Connect connect, Connection conn) {
+        return resolveEffectiveType(connect, conn);
+    }
+
+    private static String resolveEffectiveType(Connect connect, Connection conn) {
+        if (connect == null) {
+            return null;
+        }
+        String configured = SqlModeCapability.sqlModeFromProps(connect);
+        if (configured != null) {
+            return resolveDbTypeFromSqlMode(configured, connect.getDbtype());
+        }
+        if (conn != null) {
+            try {
+                var repo = PlatformResolvers.get().sqlexe(connect);
+                if (repo instanceof SqlModeCapability capability) {
+                    List<String> modes = capability.getSqlModes(conn);
+                    if (modes != null && !modes.isEmpty()
+                            && modes.get(0) != null && !modes.get(0).isBlank()
+                            && !"sqlmode=none".equals(modes.get(0))) {
+                        return resolveDbTypeFromSqlMode(modes.get(0), connect.getDbtype());
+                    }
+                }
+            } catch (Exception ignored) {
+            }
+        } else {
+            String probed = probeSqlMode(connect);
+            if (probed != null) {
+                return resolveDbTypeFromSqlMode(probed, connect.getDbtype());
+            }
+        }
+        return connect.getDbtype();
+    }
+
+    /** 源库类型与目标有效类型不同才需要 TypeMapper 数据类型映射。 */
+    public static boolean requiresTypeMapping(String sourceType, String targetType) {
+        String source = sourceType == null ? "" : sourceType.trim();
+        String target = targetType == null ? "" : targetType.trim();
+        return !source.isEmpty() && !target.isEmpty()
+                && !source.equalsIgnoreCase(target);
+    }
+
     /** 探测当前 sqlmode；不支持/失败返回 null。连接属性中显式配置的 SQLMODE 优先。 */
     public static String probeSqlMode(Connect connect) {
         String configuredMode = SqlModeCapability.sqlModeFromProps(connect);

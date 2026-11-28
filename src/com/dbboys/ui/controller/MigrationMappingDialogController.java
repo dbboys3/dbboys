@@ -4,6 +4,7 @@ import com.dbboys.core.DatabasePlatform;
 import com.dbboys.core.PlatformResolvers;
 import com.dbboys.infra.i18n.I18n;
 import com.dbboys.model.ColumnsInfo;
+import com.dbboys.service.migration.MigrationConnectInfo;
 import com.dbboys.service.migration.TableMapping;
 import com.dbboys.service.migration.TypeMapper;
 import com.dbboys.ui.component.CustomTableView;
@@ -43,19 +44,21 @@ public class MigrationMappingDialogController {
     private static final double DIALOG_H = 490;
 
     private CustomTableView<MappingRow> mappingTable;
-    // 源/目标连接自身的数据库类型
+    // 字段类型映射的源库实际类型
     private String sourceDbType;
+    // 目标 SQLMODE 或数据库类型
     private String targetDbType;
     private final ObservableList<MappingRow> rows = FXCollections.observableArrayList();
     private List<String> sourceTypes = List.of();
     private List<String> targetTypes = List.of();
-    private boolean sameDbType;
+    private boolean mappingNotRequired;
     private Map<String, TableMapping> result;
 
     /**
      * 打开全局数据映射对话框。
      * {@code initial} 中 {@code "*"} 条目的 typeOverrides 为源类型 → 目标类型。
-     * {@code sourceDbType}/{@code targetDbType} 为源/目标连接自身的数据库类型。
+     * {@code sourceDbType} 为源连接数据库类型，用于字段类型映射；
+     * {@code targetDbType} 为目标 SQLMODE 或目标连接数据库类型。
      */
     public Map<String, TableMapping> showAndWait(Window owner, String taskName,
                                                  String sourceDbType, String targetDbType,
@@ -64,7 +67,8 @@ public class MigrationMappingDialogController {
         this.targetDbType = targetDbType;
         this.sourceTypes = columnTypes(sourceDbType);
         this.targetTypes = columnTypes(targetDbType);
-        this.sameDbType = sourceDbType != null && sourceDbType.equalsIgnoreCase(targetDbType);
+        this.mappingNotRequired = !MigrationConnectInfo.requiresTypeMapping(
+                sourceDbType, targetDbType);
         this.result = null;
 
         VBox content = buildContent(initial == null ? Map.of() : initial);
@@ -168,14 +172,14 @@ public class MigrationMappingDialogController {
     private void populateRows(Map<String, TableMapping> initial) {
         TableMapping global = initial.get(TableMapping.GLOBAL_TABLE_KEY);
         Map<String, String> overrides = global == null ? Map.of() : global.typeOverrides();
-        boolean prefilled = !sameDbType && !sourceTypes.isEmpty();
+        boolean prefilled = !mappingNotRequired && !sourceTypes.isEmpty();
         if (prefilled) {
             for (String sourceType : sourceTypes) {
                 String defaultTarget = defaultTargetType(sourceType);
                 String override = getIgnoreCase(overrides, sourceType);
                 addRow(sourceType, override != null ? override : defaultTarget, defaultTarget);
             }
-        } else if (!sameDbType && sourceTypes.isEmpty()) {
+        } else if (!mappingNotRequired && sourceTypes.isEmpty()) {
             addRow("", "", "");
         }
         // 数据库保存的覆盖类型未在预填行中回显时也要补回（否则编辑后会丢值）
@@ -222,7 +226,7 @@ public class MigrationMappingDialogController {
 
     private void resetRows() {
         rows.clear();
-        if (sameDbType) {
+        if (mappingNotRequired) {
             return;
         }
         if (sourceTypes.isEmpty()) {

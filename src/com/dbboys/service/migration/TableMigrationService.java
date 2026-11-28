@@ -205,11 +205,6 @@ public class TableMigrationService {
         ctx.backSqlTask = backSqlTask;
         ctx.sessions = sessions;
         ctx.sourceMeta = ctx.resolver.metadata(request.source());
-        // 同构 = 两端 DDL 方言族相同（oracle/dameng 同族、informix/gbase8s 同族等）
-        DdlFamily sourceFamily = ddlFamilyOf(ctx.resolver, request.source());
-        DdlFamily targetFamily = ddlFamilyOf(ctx.resolver, request.target());
-        ctx.sameFamily = sourceFamily != DdlFamily.UNKNOWN && sourceFamily == targetFamily;
-
         List<ItemResult> results = new CopyOnWriteArrayList<>();
         int total = request.objects() == null ? 0 : request.objects().size();
 
@@ -234,7 +229,7 @@ public class TableMigrationService {
             ctx.targetPlatform = ctx.resolver.requirePlatform(targetSessionConnect);
             ctx.targetParser = ctx.targetPlatform.parser();
             // 目标端类型映射基准：支持 sqlmode 的平台（GBase 8S）以探测到的 sqlmode 为准
-            ctx.targetMappingType = resolveTargetMappingType(ctx, targetSessionConnect, targetConn);
+            ctx.targetMappingType = resolveTargetMappingType(targetSessionConnect, targetConn);
             // 主目标连接用完即关（不参与展示/取消；工作线程连接均在 SessionHolder 跟踪中）
             SessionHolder.closeQuietly(targetConn);
 
@@ -896,11 +891,15 @@ public class TableMigrationService {
                 : Map.of();
         boolean applyMapping = mapping != null && !mapping.isEmpty();
         boolean applyGlobal = !globalTypes.isEmpty();
+        String sourceMappingType = isTable ? sourceMappingType(ctx) : null;
         boolean useNativeTableDdl = object.kind() == MigrationObjectRef.Kind.TABLE
-                && ctx.sameFamily && !applyMapping && !applyGlobal
-                && Objects.equals(sourceTypeForMapping(ctx, ws, objectName), ctx.targetMappingType);
+                && !applyMapping && !applyGlobal
+                && sourceMappingType != null
+                && ctx.targetMappingType != null
+                && !MigrationConnectInfo.requiresTypeMapping(
+                        sourceMappingType, ctx.targetMappingType);
         if (object.kind() != MigrationObjectRef.Kind.TABLE || useNativeTableDdl) {
-            // 同族且无自定义映射时，还要源/目标 sqlmode 一致才回放原生建表 DDL；否则走 TypeMapper 转换
+            // 无自定义映射且源库类型等于目标 SQLMODE/库类型时回放原生建表 DDL；否则走 TypeMapper 转换
             // 原生 DDL 按 kind 分派回放：同族全保真；跨族非表对象尽力回放（不兼容由目标库报错记 FAILED）
             DdlRepository ddl = ctx.resolver.ddl(ws.sourceSessionConnect);
             return switch (object.kind()) {
@@ -925,7 +924,7 @@ public class TableMigrationService {
                             "Custom mapping applied for table %s, DDL generated from structure"),
                     objectName));
         }
-        // 跨族或应用自定义映射（逐表/全局）的表：TypeMapper 类型映射建表（源类型 sqlmode 优先）
+        // 字段类型映射只使用源库实际类型，SQLMODE 用于目标 DDL 语法转换
         ArrayList<ColumnsInfo> columns = ctx.sourceMeta.getColumns(ws.sourceConn, objectName);
         List<String> primaryKeyColumns = ctx.sourceMeta.getPrimaryKeyColumns(ws.sourceConn, objectName);
         String tableComment = null;
@@ -937,7 +936,7 @@ public class TableMigrationService {
         List<String> warnings = new ArrayList<>();
         // 主键、唯一、CHECK 等随建表执行；外键由独立迁移对象或原生 DDL 拆分器在数据后执行。
         String script = TypeMapper.buildCreateTableScript(
-                sourceTypeForMapping(ctx, ws, objectName),
+                sourceMappingType,
                 ctx.targetMappingType == null ? ctx.request.target().getDbtype() : ctx.targetMappingType,
                 objectName, columns, primaryKeyColumns, tableComment, warnings,
                 mapping, globalTypes, "MYSQL".equalsIgnoreCase(targetTypeForDdl(ctx)));
@@ -948,14 +947,13 @@ public class TableMigrationService {
         return script;
     }
 
-    /** 跨库序列按目标方言重建；同族仍使用源端原生 DDL。 */
+    /** 跨库序列按目标 SQLMODE/方言重建；源库类型与目标有效类型一致时保持原生 DDL。 */
     private String buildSequenceDdl(MigrationContext ctx, WorkerSession ws,
                                     DdlRepository ddl, String objectName) throws Exception {
         String sourceDdl = ddl.printSequence(ws.sourceConn, objectName);
-        String sourceType = sourceTypeForMapping(ctx, ws, objectName);
-        // 序列语法按目标产品而非 sqlmode 映射名选择：GBase 8s 的 MySQL 模式仍使用 8s 序列语法。
-        String targetType = ctx.request.target().getDbtype();
-        if (sourceType != null && sourceType.equalsIgnoreCase(targetType)) {
+        String sourceType = sourceMappingType(ctx);
+        String targetType = targetTypeForDdl(ctx);
+        if (!MigrationConnectInfo.requiresTypeMapping(sourceType, targetType)) {
             return sourceDdl;
         }
         return SequenceDdlConverter.convert(sourceDdl, objectName, targetType);
@@ -1246,51 +1244,17 @@ public class TableMigrationService {
         return "GBASE 8S".equalsIgnoreCase(targetType) || "INFORMIX".equalsIgnoreCase(targetType);
     }
 
-    /** 类型映射用的源平台类型：表级 sqlmode 优先——有 sqlmode 时以其数据类型为准
-     *  （Oracle→ORACLE、MySQL→MYSQL、GBase→GBASE 8S），取不到 sqlmode 再看连接的数据库类型。 */
-    private static String sourceTypeForMapping(MigrationContext ctx, WorkerSession ws, String tableName) {
-        String dbtype = ctx.request.source().getDbtype();
-        try {
-            String sqlmode = ctx.sourceMeta.getTableSqlMode(ws.sourceConn, tableName);
-            if ("Oracle".equalsIgnoreCase(sqlmode)) {
-                return "ORACLE";
-            }
-            if ("MySQL".equalsIgnoreCase(sqlmode)) {
-                return "MYSQL";
-            }
-            if ("GBase".equalsIgnoreCase(sqlmode)) {
-                return "GBASE 8S";
-            }
-        } catch (Exception e) {
-            log.trace("getTableSqlMode failed for {}", tableName, e);
-        }
-        return dbtype;
+    /** 类型映射的源端类型只取源连接的数据库类型，不使用源表 SQLMODE。 */
+    private static String sourceMappingType(MigrationContext ctx) {
+        return MigrationConnectInfo.sourceMappingType(ctx.request.source());
     }
 
     /** 目标端类型映射基准：目标库支持 sqlmode 时以探测到的当前 sqlmode 为准
      *  （mysql→MYSQL、oracle→ORACLE、gbase→GBASE 8S；openGauss 兼容模式显示为具体兼容库，
      *  oracle→ORACLE、mysql→MYSQL、postgres/teradata 回退 OPENGAUSS），探测不到/失败用连接的数据库类型。 */
-    private static String resolveTargetMappingType(MigrationContext ctx, Connect targetSessionConnect,
-                                                   Connection targetConn) {
-        String dbtype = ctx.request.target().getDbtype();
-        // 显式配置优先：连接属性中的 SQLMODE 直接作为映射基准
-        String configuredMode = com.dbboys.core.SqlModeCapability.sqlModeFromProps(ctx.request.target());
-        if (configuredMode != null) {
-            return MigrationConnectInfo.resolveDbTypeFromSqlMode(configuredMode, dbtype);
-        }
-        try {
-            var repo = ctx.resolver.sqlexe(targetSessionConnect);
-            if (repo instanceof com.dbboys.core.SqlModeCapability capability) {
-                List<String> modes = capability.getSqlModes(targetConn);
-                if (modes != null && !modes.isEmpty()) {
-                    // "sqlmode=mysql" 形式，取首项（与 SQL 页当前模式同口径）
-                    return MigrationConnectInfo.resolveDbTypeFromSqlMode(modes.get(0), dbtype);
-                }
-            }
-        } catch (Exception e) {
-            log.trace("probe target sqlmode failed", e);
-        }
-        return dbtype;
+    private static String resolveTargetMappingType(Connect targetSessionConnect, Connection targetConn) {
+        return MigrationConnectInfo.resolveTargetMappingType(
+                targetSessionConnect, targetConn);
     }
 
     /** 标准外键 DDL（跨族尽力而为；目标库不兼容由执行报错记 FAILED）。规则仅在有显式动作时附加。 */
@@ -1460,8 +1424,8 @@ public class TableMigrationService {
         }
         int columnCount = columns.size();
         TypeMapper.GenericType[] types = new TypeMapper.GenericType[columnCount];
-        // 类型映射以表级 sqlmode 优先，再看连接数据库类型
-        String sourceType = sourceTypeForMapping(ctx, ws, tableName);
+        // 字段类型转换只使用源库实际类型
+        String sourceType = sourceMappingType(ctx);
         StringBuilder columnList = new StringBuilder();
         StringBuilder placeholders = new StringBuilder();
         for (int i = 0; i < columnCount; i++) {
@@ -1853,7 +1817,6 @@ public class TableMigrationService {
         BackgroundSqlTask backSqlTask;
         SessionHolder sessions;
         MetadataRepository sourceMeta;
-        boolean sameFamily;
         DatabasePlatform targetPlatform;
         SqlParser targetParser;
         /** 目标端类型映射基准：支持 sqlmode 的平台以探测到的 sqlmode 为准，否则=目标连接 dbtype。 */

@@ -559,7 +559,7 @@ public final class TableCopyPasteHandler {
                                                   String srcTable, String dstTable) throws Exception {
         DatabasePlatform sourcePlatform = platform(src);
         try (Connection conn = new ConnectionServiceImpl().getConnectionWithSessionInit(src)) {
-            String sourceType = sourceMappingType(src, srcTable, conn);
+            String sourceType = sourceMappingType(src);
             String targetType = targetMappingType(dst);
             String sourceDbName = sourceSchema != null && !sourceSchema.isBlank()
                     ? sourceSchema : sourceCatalog;
@@ -572,7 +572,8 @@ public final class TableCopyPasteHandler {
                 LOG.debug("获取外键约束失败: {}", e.getMessage(), e);
                 sourceForeignKeys = List.of();
             }
-            if (sourceType != null && sourceType.equalsIgnoreCase(targetType)) {
+            if (sourceType != null && targetType != null
+                    && !MigrationConnectInfo.requiresTypeMapping(sourceType, targetType)) {
                 String baseDdl = sourcePlatform.ddl().printTableForMigration(conn, srcTable);
                 if (baseDdl == null || baseDdl.isBlank() || baseDdl.trim().equals("--")) {
                     throw new IllegalStateException(
@@ -1062,7 +1063,7 @@ public final class TableCopyPasteHandler {
         String sourceType;
         DatabasePlatform sourcePlatform = platform(src);
         try (Connection conn = new ConnectionServiceImpl().getConnectionWithSessionInit(src)) {
-            sourceType = sourceMappingType(src, srcTable, conn);
+            sourceType = sourceMappingType(src);
             indexes = sourcePlatform.metadata().getIndexes(conn, dbName);
             pkColumns = sourcePlatform.metadata().getPrimaryKeyColumns(conn, srcTable);
         } catch (Exception e) {
@@ -1070,7 +1071,7 @@ public final class TableCopyPasteHandler {
             return "-- " + I18n.t("tablecopy.error.index_generate_failed", "索引DDL生成失败：%s")
                     .formatted(e.getMessage()) + "\n";
         }
-        boolean nativeDdl = sourceType != null && sourceType.equalsIgnoreCase(targetType);
+        boolean nativeDdl = !MigrationConnectInfo.requiresTypeMapping(sourceType, targetType);
         if (convertedDdl != null && tableDdlAlreadyHasIndexes(convertedDdl, targetType, nativeDdl)) {
             return "";
         }
@@ -1113,39 +1114,14 @@ public final class TableCopyPasteHandler {
         return sb.toString();
     }
 
-    /** 粘贴转换用的源方言：mysql sqlmode 统一用 MYSQL；oracle sqlmode 仅 openGauss 用 ORACLE
-     *  （GBase oracle 等其他 sqlmode 忽略、按源连接 dbtype）。 */
-    private static String sourceMappingType(Connect src, String tableName, Connection conn) {
-        String sqlMode = null;
-        try {
-            sqlMode = platform(src).metadata().getTableSqlMode(conn, tableName);
-        } catch (Exception e) {
-            LOG.debug("read table sqlmode failed: {}", tableName, e);
-        }
-        if (sqlMode != null && "mysql".equalsIgnoreCase(sqlMode)) {
-            return "MYSQL";
-        }
-        if (sqlMode != null && "oracle".equalsIgnoreCase(sqlMode)
-                && src != null && "OPENGAUSS".equalsIgnoreCase(src.getDbtype())) {
-            return "ORACLE";
-        }
-        return src == null ? null : src.getDbtype();
+    /** 粘贴转换的源端类型只取源连接的数据库类型，不使用源表 SQLMODE。 */
+    private static String sourceMappingType(Connect src) {
+        return MigrationConnectInfo.sourceMappingType(src);
     }
 
-    /** 粘贴目标方言：mysql sqlmode 统一用 MYSQL；openGauss 按库兼容模式走统一映射
-     *  （GBase oracle 等其他 sqlmode 忽略、按目标连接 dbtype）。 */
+    /** 粘贴目标方言：显式或探测到的 SQLMODE 优先，否则使用目标连接数据库类型。 */
     private static String targetMappingType(Connect dst) {
-        if (dst == null) {
-            return null;
-        }
-        String sqlMode = MigrationConnectInfo.probeSqlMode(dst);
-        if (sqlMode != null && "OPENGAUSS".equalsIgnoreCase(dst.getDbtype())) {
-            return MigrationConnectInfo.resolveDbTypeFromSqlMode(sqlMode, dst.getDbtype());
-        }
-        if (sqlMode != null && "mysql".equalsIgnoreCase(sqlMode.replace("sqlmode=", "").trim())) {
-            return "MYSQL";
-        }
-        return dst.getDbtype();
+        return MigrationConnectInfo.resolveTargetMappingType(dst, null);
     }
 
     /** 用户在弹窗中改名建表语句时，同步修正生成索引语句里的目标表名/索引名。
