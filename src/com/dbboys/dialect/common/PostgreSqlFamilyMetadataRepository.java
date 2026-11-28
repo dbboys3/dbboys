@@ -262,6 +262,7 @@ public abstract class PostgreSqlFamilyMetadataRepository implements MetadataRepo
                 pg_catalog.pg_get_indexdef(i.indexrelid) AS indexdef,
                 i.indisunique AS is_unique,
                 i.indisprimary AS is_primary,
+                i.indisclustered AS is_clustered,
                 pg_catalog.pg_size_pretty(pg_catalog.pg_relation_size(i.indexrelid)) AS index_size
             FROM pg_catalog.pg_index i
             JOIN pg_catalog.pg_class c ON c.oid = i.indrelid
@@ -604,6 +605,9 @@ public abstract class PostgreSqlFamilyMetadataRepository implements MetadataRepo
             index.setTabname(rs.getString("tablename"));
             index.setIdxtype(rs.getBoolean("is_primary") ? "PRIMARY"
                     : rs.getBoolean("is_unique") ? "UNIQUE" : "NONUNIQUE");
+            index.setUnique(rs.getBoolean("is_unique"));
+            index.setIndexCluster(rs.getBoolean("is_clustered") ? "CLUSTERED" : "");
+            index.setCols(indexColumnsFromDdl(rs.getString("indexdef")));
             index.setIsdisabled(false);
             index.setTotalsize(rs.getString("index_size"));
             return index;
@@ -635,9 +639,51 @@ public abstract class PostgreSqlFamilyMetadataRepository implements MetadataRepo
             index.setTabname(rs.getString("tablename"));
             index.setIdxtype(rs.getBoolean("is_primary") ? "PRIMARY"
                     : rs.getBoolean("is_unique") ? "UNIQUE" : "NONUNIQUE");
+            index.setUnique(rs.getBoolean("is_unique"));
+            index.setIndexCluster(rs.getBoolean("is_clustered") ? "CLUSTERED" : "");
+            index.setCols(indexColumnsFromDdl(rs.getString("indexdef")));
             index.setTotalsize(rs.getString("index_size"));
             return index;
         });
+    }
+
+    /**
+     * 从 pg_get_indexdef 提取键列并去掉源 schema 和 USING btree。
+     * 仅用于元数据字段填充；目标 DDL 仍统一由 IndexDdlConverter 生成。
+     */
+    private static String indexColumnsFromDdl(String ddl) {
+        if (ddl == null || ddl.isBlank()) {
+            return "";
+        }
+        java.util.regex.Matcher using = java.util.regex.Pattern
+                .compile("(?i)\\bUSING\\s+[A-Za-z0-9_]+\\s*\\(").matcher(ddl);
+        int open = using.find() ? using.end() - 1 : ddl.indexOf('(');
+        if (open < 0) {
+            return "";
+        }
+        int depth = 0;
+        char quote = 0;
+        for (int i = open; i < ddl.length(); i++) {
+            char ch = ddl.charAt(i);
+            if (quote != 0) {
+                if (ch == quote) {
+                    if (i + 1 < ddl.length() && ddl.charAt(i + 1) == quote) {
+                        i++;
+                    } else {
+                        quote = 0;
+                    }
+                }
+                continue;
+            }
+            if (ch == '\'' || ch == '"') {
+                quote = ch;
+            } else if (ch == '(') {
+                depth++;
+            } else if (ch == ')' && --depth == 0) {
+                return ddl.substring(open + 1, i).trim();
+            }
+        }
+        return "";
     }
 
     @Override

@@ -1,0 +1,279 @@
+package com.dbboys.service.migration;
+
+import com.dbboys.model.Index;
+
+import java.util.Locale;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
+
+/**
+ * 跨库迁移/粘贴时按目标数据库生成 CREATE INDEX。
+ *
+ * <p>统一处理唯一、聚集、标识符引用以及 MySQL、SQL Server、PostgreSQL、
+ * Oracle、DB2、GBase/Informix、SQLite 的关键字差异。</p>
+ */
+public final class IndexDdlConverter {
+
+    private static final String IDENTIFIER =
+            "(?:\"(?:[^\"]|\"\")*\"|`(?:[^`]|``)*`|\\[[^\\]]*\\]|[A-Za-z0-9_$#]+)";
+    private static final Pattern CREATE_INDEX = Pattern.compile(
+            "(?is)^\\s*CREATE\\s+(UNIQUE\\s+)?(?:(CLUSTERED|NONCLUSTERED|CLUSTER)\\s+)?"
+                    + "INDEX\\s+(?:CONCURRENTLY\\s+)?(?:IF\\s+NOT\\s+EXISTS\\s+)?"
+                    + "(" + IDENTIFIER + "(?:\\s*\\.\\s*" + IDENTIFIER + ")?)\\s+ON\\s+"
+                    + "(?:ONLY\\s+)?(" + IDENTIFIER + "(?:\\s*\\.\\s*" + IDENTIFIER + ")?)"
+                    + "\\s+(?:USING\\s+[A-Za-z0-9_]+\\s*)?\\(");
+
+    private IndexDdlConverter() {
+    }
+
+    /**
+     * 从源端 CREATE INDEX 反解析并由目标方言重建。
+     * 自动丢弃源 schema 和 PostgreSQL 的 {@code USING btree}。
+     */
+    public static String convertDdl(String sourceDdl, String fallbackIndexName,
+                                    String fallbackTableName, String targetDbType) {
+        ParsedIndex parsed = parseDdl(sourceDdl, fallbackIndexName, fallbackTableName);
+        if (parsed == null) {
+            return sourceDdl;
+        }
+        Index index = new Index(lastIdentifier(parsed.indexName()));
+        index.setUnique(parsed.unique());
+        index.setIndexCluster(parsed.clustered() ? "CLUSTERED" : "");
+        return convert(index, lastIdentifier(parsed.indexName()),
+                lastIdentifier(parsed.tableName()), parsed.columns(), targetDbType);
+    }
+
+    public static boolean isPrimary(Index index) {
+        if (index == null) {
+            return false;
+        }
+        String name = index.getName();
+        String type = index.getIdxtype();
+        return "PRIMARY".equalsIgnoreCase(name)
+                || "P".equalsIgnoreCase(type)
+                || "PRIMARY".equalsIgnoreCase(type);
+    }
+
+    public static String convert(Index index, String indexName, String tableName,
+                                 String columns, String targetDbType) {
+        if (indexName == null || indexName.isBlank()
+                || tableName == null || tableName.isBlank()
+                || columns == null || columns.isBlank()) {
+            throw new IllegalArgumentException("index name, table and columns are required");
+        }
+        String target = targetDbType == null ? "" : targetDbType.trim().toUpperCase(Locale.ROOT);
+        boolean unique = index != null && (index.isUnique() || isUniqueType(index.getIdxtype()));
+        boolean clustered = index != null && isClustered(index);
+
+        if (is(target, "MYSQL")) {
+            return "CREATE " + (unique ? "UNIQUE " : "") + "INDEX "
+                    + quoteMysql(indexName) + " ON " + quoteMysql(tableName)
+                    + " (" + columns + ") USING BTREE;";
+        }
+        if (isPostgresFamily(target)) {
+            return "CREATE " + (unique ? "UNIQUE " : "") + "INDEX "
+                    + quoteLowerDouble(indexName) + " ON " + quoteLowerDouble(tableName)
+                    + " (" + columns + ");";
+        }
+        if (is(target, "SQLSERVER")) {
+            return "CREATE " + (unique ? "UNIQUE " : "")
+                    + (clustered ? "CLUSTERED " : "") + "INDEX "
+                    + quoteSqlServer(indexName) + " ON " + quoteSqlServer(tableName)
+                    + " (" + columns + ");";
+        }
+        if (isOracleFamily(target)) {
+            return "CREATE " + (unique ? "UNIQUE " : "") + "INDEX "
+                    + quoteUpperDouble(indexName) + " ON " + quoteUpperDouble(tableName)
+                    + " (" + columns + ");";
+        }
+        if (is(target, "DB2")) {
+            return "CREATE " + (unique ? "UNIQUE " : "") + "INDEX "
+                    + quoteUpperDouble(indexName) + " ON " + quoteUpperDouble(tableName)
+                    + " (" + columns + ");";
+        }
+        if (isInformixFamily(target)) {
+            return "CREATE " + (unique ? "UNIQUE " : clustered ? "CLUSTER " : "")
+                    + "INDEX " + unquotedUpper(indexName) + " ON " + unquotedUpper(tableName)
+                    + " (" + columns + ");";
+        }
+        if (is(target, "SQLITE")) {
+            return "CREATE " + (unique ? "UNIQUE " : "") + "INDEX IF NOT EXISTS "
+                    + quoteDouble(indexName) + " ON " + quoteDouble(tableName)
+                    + " (" + columns + ");";
+        }
+        return "CREATE " + (unique ? "UNIQUE " : "") + "INDEX " + indexName
+                + " ON " + tableName + " (" + columns + ");";
+    }
+
+    private static boolean isUniqueType(String type) {
+        if (type == null) {
+            return false;
+        }
+        String upper = type.trim().toUpperCase(Locale.ROOT);
+        return upper.equals("U")
+                || (upper.contains("UNIQUE") && !upper.contains("NONUNIQUE"));
+    }
+
+    private static ParsedIndex parseDdl(String ddl, String fallbackIndexName,
+                                        String fallbackTableName) {
+        if (ddl == null || ddl.isBlank()) {
+            return null;
+        }
+        Matcher matcher = CREATE_INDEX.matcher(ddl);
+        if (!matcher.find()) {
+            return null;
+        }
+        int openParen = matcher.end() - 1;
+        int closeParen = matchingParen(ddl, openParen);
+        if (closeParen < 0) {
+            return null;
+        }
+        String sourceIndexName = matcher.group(3);
+        String sourceTableName = matcher.group(4);
+        String indexName = fallbackIndexName == null || fallbackIndexName.isBlank()
+                ? sourceIndexName : fallbackIndexName;
+        String tableName = fallbackTableName == null || fallbackTableName.isBlank()
+                ? sourceTableName : fallbackTableName;
+        return new ParsedIndex(indexName, tableName,
+                ddl.substring(openParen + 1, closeParen).trim(),
+                matcher.group(1) != null,
+                matcher.group(2) != null
+                        && !"NONCLUSTERED".equalsIgnoreCase(matcher.group(2)));
+    }
+
+    private static int matchingParen(String text, int open) {
+        int depth = 0;
+        char quote = 0;
+        for (int i = open; i < text.length(); i++) {
+            char ch = text.charAt(i);
+            if (quote != 0) {
+                if (ch == quote) {
+                    if (i + 1 < text.length() && text.charAt(i + 1) == quote) {
+                        i++;
+                    } else {
+                        quote = 0;
+                    }
+                }
+                continue;
+            }
+            if (ch == '\'' || ch == '"' || ch == '`') {
+                quote = ch;
+            } else if (ch == '(') {
+                depth++;
+            } else if (ch == ')' && --depth == 0) {
+                return i;
+            }
+        }
+        return -1;
+    }
+
+    private static String lastIdentifier(String identifier) {
+        String[] parts = normalizedParts(identifier);
+        return parts.length == 0 ? "" : parts[parts.length - 1];
+    }
+
+    private static boolean isClustered(Index index) {
+        String cluster = index.getIndexCluster();
+        if (cluster != null) {
+            String value = cluster.trim().toUpperCase(Locale.ROOT);
+            if (value.equals("C") || value.equals("Y") || value.equals("CLUSTER")
+                    || value.equals("CLUSTERED") || value.contains("CLUSTERED")) {
+                return !value.contains("NONCLUSTERED");
+            }
+        }
+        String type = index.getIdxtype();
+        return type != null
+                && type.toUpperCase(Locale.ROOT).contains("CLUSTERED")
+                && !type.toUpperCase(Locale.ROOT).contains("NONCLUSTERED");
+    }
+
+    private static String quoteMysql(String identifier) {
+        return quoteParts(identifier, '`', '`', true);
+    }
+
+    private static String quoteLowerDouble(String identifier) {
+        return quoteParts(identifier, '"', '"', true);
+    }
+
+    private static String quoteUpperDouble(String identifier) {
+        String[] parts = normalizedParts(identifier);
+        StringBuilder result = new StringBuilder();
+        for (int i = 0; i < parts.length; i++) {
+            if (i > 0) {
+                result.append('.');
+            }
+            result.append('"').append(parts[i].toUpperCase(Locale.ROOT).replace("\"", "\"\""))
+                    .append('"');
+        }
+        return result.toString();
+    }
+
+    private static String quoteSqlServer(String identifier) {
+        return quoteParts(identifier, '[', ']', false);
+    }
+
+    private static String quoteDouble(String identifier) {
+        return quoteParts(identifier, '"', '"', false);
+    }
+
+    private static String quoteParts(String identifier, char open, char close, boolean lowerCase) {
+        String[] parts = normalizedParts(identifier);
+        StringBuilder result = new StringBuilder();
+        for (int i = 0; i < parts.length; i++) {
+            if (i > 0) {
+                result.append('.');
+            }
+            String part = lowerCase ? parts[i].toLowerCase(Locale.ROOT) : parts[i];
+            if (open == '[') {
+                part = part.replace("]", "]]");
+            } else {
+                part = part.replace(String.valueOf(close), String.valueOf(close) + close);
+            }
+            result.append(open).append(part).append(close);
+        }
+        return result.toString();
+    }
+
+    private static String unquotedUpper(String identifier) {
+        return String.join(".", normalizedParts(identifier)).toUpperCase(Locale.ROOT);
+    }
+
+    private static String[] normalizedParts(String identifier) {
+        String value = identifier == null ? "" : identifier.trim();
+        String[] parts = value.split("\\.", -1);
+        for (int i = 0; i < parts.length; i++) {
+            String part = parts[i].trim();
+            if (part.length() >= 2
+                    && ((part.startsWith("\"") && part.endsWith("\""))
+                    || (part.startsWith("`") && part.endsWith("`"))
+                    || (part.startsWith("[") && part.endsWith("]")))) {
+                part = part.substring(1, part.length() - 1);
+            }
+            parts[i] = part.replace("\"\"", "\"")
+                    .replace("``", "`")
+                    .replace("]]", "]");
+        }
+        return parts;
+    }
+
+    private static boolean is(String target, String expected) {
+        return target != null && target.equalsIgnoreCase(expected);
+    }
+
+    private static boolean isOracleFamily(String target) {
+        return is(target, "ORACLE") || is(target, "DAMENG");
+    }
+
+    private static boolean isPostgresFamily(String target) {
+        return is(target, "POSTGRESQL") || is(target, "KINGBASE")
+                || is(target, "GBASE 8C") || is(target, "OPENGAUSS");
+    }
+
+    private static boolean isInformixFamily(String target) {
+        return is(target, "GBASE 8S") || is(target, "INFORMIX");
+    }
+
+    private record ParsedIndex(String indexName, String tableName, String columns,
+                               boolean unique, boolean clustered) {
+    }
+}

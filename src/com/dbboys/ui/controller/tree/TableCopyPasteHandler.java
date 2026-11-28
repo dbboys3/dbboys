@@ -21,6 +21,7 @@ import com.dbboys.model.Sql;
 import com.dbboys.model.TreeData;
 import com.dbboys.service.BackgroundSqlService;
 import com.dbboys.service.migration.MigrationConnectInfo;
+import com.dbboys.service.migration.IndexDdlConverter;
 import com.dbboys.service.migration.TableMigrationService;
 import com.dbboys.service.migration.TypeMapper;
 import com.dbboys.ui.component.CustomInlineCssTextArea;
@@ -988,7 +989,6 @@ public final class TableCopyPasteHandler {
         if (indexes == null || indexes.isEmpty()) {
             return "";
         }
-        boolean quoteMysql = "MYSQL".equalsIgnoreCase(targetType);
         // srcTable 可能带模式限定（testschema.t），索引元数据中的表名是裸名，按最后一段匹配
         String srcTableBare = srcTable != null && srcTable.contains(".")
                 ? srcTable.substring(srcTable.lastIndexOf('.') + 1) : srcTable;
@@ -1009,8 +1009,6 @@ public final class TableCopyPasteHandler {
             if (indexName == null || indexName.isBlank() || columns.isBlank()) {
                 continue;
             }
-            boolean unique = "U".equalsIgnoreCase(index.getIdxtype())
-                    || "UNIQUE".equalsIgnoreCase(index.getIdxtype());
             if ("PRIMARY".equalsIgnoreCase(indexName)
                     || sameColumns(columns, pkColumns)) {
                 continue; // 主键及其支撑唯一索引已在建表 DDL 中内联创建
@@ -1020,13 +1018,9 @@ public final class TableCopyPasteHandler {
             String targetIndexName = srcTableBare.equalsIgnoreCase(dstTableBare)
                     ? indexName
                     : dstTableBare + "_" + indexName;
-            if (quoteMysql) {
-                targetIndexName = quoteMysqlName(targetIndexName);
-                columns = quoteMysqlColumns(columns);
-            }
-            String targetTableName = quoteMysql ? quoteMysqlName(dstTable) : dstTable;
-            sb.append("CREATE ").append(unique ? "UNIQUE " : "").append("INDEX ").append(targetIndexName)
-                    .append(" ON ").append(targetTableName).append(" (").append(columns).append(");\n");
+            sb.append(IndexDdlConverter.convert(
+                            index, targetIndexName, dstTable, columns, targetType))
+                    .append('\n');
         }
         return sb.toString();
     }
@@ -1064,43 +1058,6 @@ public final class TableCopyPasteHandler {
             return "MYSQL";
         }
         return dst.getDbtype();
-    }
-
-    /** MySQL 目标标识符：去引号后整体小写并用反引号包裹（与 TypeMapper 口径一致）。 */
-    private static String quoteMysqlName(String name) {
-        if (name == null || name.isBlank()) {
-            return name == null ? "" : name;
-        }
-        String normalized = name.trim()
-                .replace("`", "")
-                .replace("\"", "")
-                .replace("[", "")
-                .replace("]", "");
-        String[] parts = normalized.split("\\.");
-        StringBuilder sb = new StringBuilder();
-        for (int i = 0; i < parts.length; i++) {
-            if (i > 0) {
-                sb.append('.');
-            }
-            sb.append('`').append(parts[i].toLowerCase(java.util.Locale.ROOT)).append('`');
-        }
-        return sb.toString();
-    }
-
-    /** MySQL 目标索引列清单：逐个去引号、小写并反引号包裹。 */
-    private static String quoteMysqlColumns(String columns) {
-        if (columns == null || columns.isBlank()) {
-            return columns == null ? "" : columns;
-        }
-        String[] parts = columns.split(",");
-        StringBuilder sb = new StringBuilder();
-        for (int i = 0; i < parts.length; i++) {
-            if (i > 0) {
-                sb.append(", ");
-            }
-            sb.append(quoteMysqlName(parts[i].trim()));
-        }
-        return sb.toString();
     }
 
     /** 用户在弹窗中改名建表语句时，同步修正生成索引语句里的目标表名/索引名。

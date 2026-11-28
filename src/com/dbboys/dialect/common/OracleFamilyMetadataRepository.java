@@ -398,6 +398,7 @@ public abstract class OracleFamilyMetadataRepository implements MetadataReposito
                 i.index_name,
                 i.table_name,
                 i.index_type,
+                i.uniqueness,
                 nvl(cols.index_cols, '') as index_cols,
                 nvl(i.blevel, 0) as blevel,
                 nvl(i.distinct_keys, 0) as distinct_keys,
@@ -439,6 +440,7 @@ public abstract class OracleFamilyMetadataRepository implements MetadataReposito
                 i.index_name,
                 i.table_name,
                 i.index_type,
+                i.uniqueness,
                 nvl(cols.index_cols, '') as index_cols,
                 nvl(i.blevel, 0) as blevel,
                 nvl(i.distinct_keys, 0) as distinct_keys,
@@ -479,6 +481,7 @@ public abstract class OracleFamilyMetadataRepository implements MetadataReposito
                 i.index_name,
                 i.table_name,
                 i.index_type,
+                i.uniqueness,
                 nvl(cols.index_cols, '') as index_cols,
                 nvl(i.blevel, 0) as blevel,
                 nvl(i.distinct_keys, 0) as distinct_keys,
@@ -512,6 +515,7 @@ public abstract class OracleFamilyMetadataRepository implements MetadataReposito
                 i.index_name,
                 i.table_name,
                 i.index_type,
+                i.uniqueness,
                 nvl(cols.index_cols, '') as index_cols,
                 nvl(i.blevel, 0) as blevel,
                 nvl(i.distinct_keys, 0) as distinct_keys,
@@ -1544,6 +1548,7 @@ public abstract class OracleFamilyMetadataRepository implements MetadataReposito
         index.setTabname(rs.getString("table_name"));
         index.setCols(blankToEmpty(rs.getString("index_cols")));
         index.setIdxtype(blankToEmpty(rs.getString("index_type")));
+        index.setUnique("UNIQUE".equalsIgnoreCase(rs.getString("uniqueness")));
         index.setLevels(String.valueOf(rs.getInt("blevel")));
         index.setUniqvalues(String.valueOf(rs.getLong("distinct_keys")));
         index.setPagesize("");

@@ -19,6 +19,7 @@ public class Index extends TreeData {
     private StringProperty indexType=new SimpleStringProperty();           // 索引类型
     private StringProperty indexCluster=new SimpleStringProperty();        // 是否cluster类型
     private StringProperty indexCols=new SimpleStringProperty();           // 索引字段列表
+    private BooleanProperty unique=new SimpleBooleanProperty();             // 唯一索引
     //合并结束
 
     //created by L3
@@ -262,6 +263,22 @@ public class Index extends TreeData {
 
     public void setIndexType(String indexType) {
         this.indexType.set(indexType);
+    }
+
+    public boolean isUnique() {
+        return unique.get();
+    }
+
+    public boolean getUnique() {
+        return isUnique();
+    }
+
+    public BooleanProperty uniqueProperty() {
+        return unique;
+    }
+
+    public void setUnique(boolean unique) {
+        this.unique.set(unique);
     }
 
     public String getIndexCluster() {

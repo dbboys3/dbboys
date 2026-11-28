@@ -599,6 +599,8 @@ public final class SqlserverMetadataRepository implements MetadataRepository {
             index.setTabname(rs.getString("table_name"));
             index.setIdxtype(rs.getBoolean("is_primary_key") ? "PRIMARY"
                     : rs.getBoolean("is_unique") ? "UNIQUE" : "NONUNIQUE");
+            index.setUnique(rs.getBoolean("is_unique"));
+            index.setIndexCluster(sqlServerClusterType(rs.getString("type_desc")));
             index.setIsdisabled(rs.getBoolean("is_disabled"));
             index.setCols(loadIndexColumns(conn, schemaName(databaseName), rs.getString("name")));
             return index;
@@ -650,10 +652,20 @@ public final class SqlserverMetadataRepository implements MetadataRepository {
                     idx.setTabname(rs.getString("table_name"));
                     idx.setIdxtype(rs.getBoolean("is_primary_key") ? "PRIMARY"
                             : rs.getBoolean("is_unique") ? "UNIQUE" : "NONUNIQUE");
+                    idx.setUnique(rs.getBoolean("is_unique"));
+                    idx.setIndexCluster(sqlServerClusterType(rs.getString("type_desc")));
                     idx.setIsdisabled(rs.getBoolean("is_disabled"));
                     return idx;
                 });
         return index != null ? index : new Index(objectName(indexName));
+    }
+
+    private static String sqlServerClusterType(String typeDesc) {
+        String type = typeDesc == null ? "" : typeDesc.toUpperCase(java.util.Locale.ROOT);
+        if (type.contains("NONCLUSTERED")) {
+            return "NONCLUSTERED";
+        }
+        return type.contains("CLUSTERED") ? "CLUSTERED" : "";
     }
 
     private String loadIndexColumns(Connection conn, String schemaName, String indexName) {

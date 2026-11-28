@@ -1078,10 +1078,15 @@ public class TableMigrationService {
         String dbName = object.schema() != null && !object.schema().isBlank()
                 ? object.schema()
                 : object.catalog();
+        String targetType = targetTypeForDdl(ctx);
+        String fallbackTableName = object.parent() == null || object.parent().isBlank()
+                ? null : ctx.request.targetTableName(object.parent());
         try {
             Index index = ctx.sourceMeta.getIndex(ws.sourceConn, dbName, object.name());
             if (index != null && index.getName() != null) {
-                String targetType = targetTypeForDdl(ctx);
+                if (IndexDdlConverter.isPrimary(index)) {
+                    return "";
+                }
                 String indexName = indexNameForTarget(index.getName(), targetType);
                 String tableName = index.getTableName() != null && !index.getTableName().isBlank()
                         ? index.getTableName()
@@ -1093,27 +1098,17 @@ public class TableMigrationService {
                     throw new SQLException("index " + object.name() + " has no table or columns");
                 }
 
-                if ("MYSQL".equalsIgnoreCase(targetType) && "PRIMARY".equalsIgnoreCase(indexName)) {
-                    return "ALTER TABLE " + tableName + " ADD PRIMARY KEY (" + columns + ");";
-                }
-
-                String type = index.getIdxtype();
-                String cluster = index.getIndexCluster();
-                String prefix;
-                if ("U".equalsIgnoreCase(type) || "UNIQUE".equalsIgnoreCase(type)) {
-                    prefix = "UNIQUE ";
-                } else if ("C".equalsIgnoreCase(cluster)) {
-                    prefix = "CLUSTER ";
-                } else {
-                    prefix = "";
-                }
-                return "CREATE " + prefix + "INDEX " + indexName
-                        + " ON " + tableName + " (" + columns + ");";
+                tableName = ctx.request.targetTableName(tableName);
+                return IndexDdlConverter.convert(
+                        index, indexName, tableName, columns, targetType);
             }
         } catch (Exception e) {
             log.debug("build index ddl failed for {}, fallback to native", object.name(), e);
         }
-        return ctx.resolver.ddl(ws.sourceSessionConnect).printIndex(ws.sourceConn, object.name());
+        String sourceDdl = ctx.resolver.ddl(ws.sourceSessionConnect)
+                .printIndex(ws.sourceConn, object.name());
+        return IndexDdlConverter.convertDdl(
+                sourceDdl, object.name(), fallbackTableName, targetType);
     }
 
     private static String targetTypeForDdl(MigrationContext ctx) {
