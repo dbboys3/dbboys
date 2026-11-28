@@ -994,7 +994,7 @@ public class MigrationDialogController {
                 case FUNCTION -> meta.getFunctionCount(conn, false);
                 case PROCEDURE -> meta.getProcedureCount(conn, false);
                 case PACKAGE -> meta.getPackageCount(conn);
-                case INDEX -> meta.getIndexCount(conn);
+                case INDEX -> meta.getIndexCount(conn, dbName);
                 case FOREIGN_KEY -> {
                     // 无外键计数方法：直接按清单大小（逐表读 JDBC 元数据，表多时偏慢）
                     List<? extends TreeData> fks = fetchObjects(meta, conn, dbName, kind);

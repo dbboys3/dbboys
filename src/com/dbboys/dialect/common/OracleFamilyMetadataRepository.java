@@ -363,6 +363,13 @@ public abstract class OracleFamilyMetadataRepository implements MetadataReposito
             from all_indexes
             where owner = ?
               and generated = 'N'
+              and not exists (
+                  select 1
+                  from all_constraints c
+                  where c.owner = all_indexes.owner
+                    and c.index_name = all_indexes.index_name
+                    and c.constraint_type in ('P', 'U')
+              )
             """;
 
     private static final String SQL_INDEX_SIZE = """
@@ -416,6 +423,13 @@ public abstract class OracleFamilyMetadataRepository implements MetadataReposito
               on s.segment_name = i.index_name
             where i.owner = ?
               and i.generated = 'N'
+              and not exists (
+                  select 1
+                  from all_constraints c
+                  where c.owner = i.owner
+                    and c.index_name = i.index_name
+                    and c.constraint_type in ('P', 'U')
+              )
             order by i.index_name
             """;
 
@@ -449,6 +463,13 @@ public abstract class OracleFamilyMetadataRepository implements MetadataReposito
               on s.segment_name = i.index_name
             where i.owner = ?
               and i.generated = 'N'
+              and not exists (
+                  select 1
+                  from all_constraints c
+                  where c.owner = i.owner
+                    and c.index_name = i.index_name
+                    and c.constraint_type in ('P', 'U')
+              )
             order by i.index_name
             """;
 
@@ -475,6 +496,13 @@ public abstract class OracleFamilyMetadataRepository implements MetadataReposito
              and cols.index_name = i.index_name
             where i.owner = ?
               and i.generated = 'N'
+              and not exists (
+                  select 1
+                  from all_constraints c
+                  where c.owner = i.owner
+                    and c.index_name = i.index_name
+                    and c.constraint_type in ('P', 'U')
+              )
             order by i.index_name
             """;
 
@@ -976,15 +1004,21 @@ public abstract class OracleFamilyMetadataRepository implements MetadataReposito
     @Override
     public List<Index> getIndexes(Connection conn, String databaseName) throws SQLException {
         SqlRunner runner = runner(conn);
-        String owner = currentSchema(conn);
+        String owner = resolveBrowsedSchemaOwner(conn, databaseName);
         // 索引列表不查询段大小，避免 dba/all_segments 查询拖慢列表加载
         return runner.query(SQL_INDEXES_WITHOUT_SEGMENT_BYTES, List.of(owner), rs -> mapIndex(rs, owner, false));
     }
 
     @Override
     public int getIndexCount(Connection conn) throws SQLException {
+        return getIndexCount(conn, null);
+    }
+
+    @Override
+    public int getIndexCount(Connection conn, String databaseName) throws SQLException {
         SqlRunner runner = runner(conn);
-        Integer value = runner.queryOne(SQL_INDEX_COUNT, List.of(currentSchema(conn)), rs -> rs.getInt(1));
+        String owner = resolveBrowsedSchemaOwner(conn, databaseName);
+        Integer value = runner.queryOne(SQL_INDEX_COUNT, List.of(owner), rs -> rs.getInt(1));
         return value == null ? 0 : value;
     }
 
