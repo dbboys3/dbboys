@@ -7,6 +7,7 @@
 新增GBase 8s onlog解析支持  
 修复GBase 8s安装优化参数小概率失败  
 修复ssh文件夹删除未删除所属连接  
+修复postgresql粘贴到gbase8s丢失索引  
 优化dameng数据库sql界面显示当前sqlmode  
 优化多选数据库连接可移动、删除  
 优化查询结果集游标持续打开调整为获取下一页重新执行  

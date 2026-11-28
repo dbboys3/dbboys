@@ -780,8 +780,9 @@ public final class TableCopyPasteHandler {
     /** 剔除注释行后，按目标平台 parser 切分并逐条执行（参照 TableMigrationService.executeScript）。 */
     private static void executeDdl(Connect dst, String ddlText) throws Exception {
         SqlParser parser = platform(dst).parser();
-        try (Connection conn = new ConnectionServiceImpl().getConnectionWithSessionInit(dst);
+        try (Connection conn = new ConnectionServiceImpl().createConnection(dst);
              Statement stmt = conn.createStatement()) {
+            switchPasteSchema(conn, dst);
             Sql currentSql = new Sql();
             for (SqlParserUtil.Segment segment : SqlParserUtil.split(ddlText)) {
                 String remainingChunk = segment.getText();
@@ -800,6 +801,42 @@ public final class TableCopyPasteHandler {
             }
             if (SqlParserUtil.isExecutableStatement(currentSql.getSqlstr())) {
                 executeStatement(stmt, currentSql.getSqlstr());
+            }
+        }
+    }
+
+    /**
+     * 粘贴执行不做方言 sessionInit，只切换到目标 schema。
+     * GBase 8s/MySQL 的目标库已在连接 URL 中定位，无需额外切换。
+     */
+    private static void switchPasteSchema(Connection conn, Connect dst) {
+        String schema = dst == null ? null : dst.getSessionCatalog();
+        if (schema == null || schema.isBlank()) {
+            return;
+        }
+        DatabasePlatform targetPlatform = platform(dst);
+        if (targetPlatform.ddlQualifiesTableWithSchema()) {
+            // SQL Server 无法切换当前 schema，DDL 中保留目标模式。
+            return;
+        }
+        try {
+            conn.setSchema(schema);
+            return;
+        } catch (Exception ignored) {
+        }
+        String dbtype = dst.getDbtype() == null ? "" : dst.getDbtype().toUpperCase(java.util.Locale.ROOT);
+        String quoted = "\"" + schema.replace("\"", "\"\"") + "\"";
+        String sql = switch (dbtype) {
+            case "ORACLE", "DAMENG" -> "ALTER SESSION SET CURRENT_SCHEMA = " + quoted;
+            case "POSTGRESQL", "OPENGAUSS", "KINGBASE", "GBASE 8C" ->
+                    "SET search_path TO " + quoted;
+            case "DB2" -> "SET CURRENT SCHEMA " + quoted;
+            default -> null;
+        };
+        if (sql != null) {
+            try (Statement stmt = conn.createStatement()) {
+                stmt.execute(sql);
+            } catch (Exception ignored) {
             }
         }
     }
