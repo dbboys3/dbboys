@@ -269,11 +269,22 @@ public final class TableCopyPasteHandler {
 
         CustomInlineCssTextArea sqlArea = new CustomInlineCssTextArea();
         sqlArea.setEditable(true); // 粘贴弹窗的 DDL 可编辑（该类默认只读）
+        sqlArea.setPrefHeight(340);
         // 默认边框（跟随主题边框色），把 DDL 编辑区与对话框背景区分开
         sqlArea.setStyle("-fx-border-color: -color-border-default;");
+        Label postDataLabel = new Label(I18n.t("tablecopy.dialog.post_data_block",
+                "数据迁移后执行（外键/触发器）") + ":");
+        CustomInlineCssTextArea postDataArea = new CustomInlineCssTextArea();
+        postDataArea.setEditable(true);
+        postDataArea.setPrefHeight(150);
+        postDataArea.setStyle("-fx-border-color: -color-border-default;");
         VBox content = new VBox(8, sourceLabel, targetLabel, optionsRow,
                 isTable ? deferredNote : new Label(), noteLabel, sqlArea);
+        if (isTable) {
+            content.getChildren().addAll(postDataLabel, postDataArea);
+        }
         VBox.setVgrow(sqlArea, Priority.ALWAYS);
+        VBox.setVgrow(postDataArea, Priority.ALWAYS);
         StackPane contentStack = new StackPane(content, loadingIcon);
         contentStack.setAlignment(Pos.CENTER);
 
@@ -289,7 +300,6 @@ public final class TableCopyPasteHandler {
 
         // 源 DDL 注释参考块：确认执行时按前缀原样剔除（非表对象不能用整行注释剔除，过程体可能含 "--" 注释）
         final String[] commentedBlockHolder = new String[1];
-        final List<String>[] deferredStatementsHolder = new List[1];
         final String[] generatedTargetNameHolder = new String[1];
 
         AppExecutor.runAsync(() -> {
@@ -349,11 +359,11 @@ public final class TableCopyPasteHandler {
             String original = originalDdl;
             String converted = commentSqlModeLine(convertedDdl.script());
             String indexes = indexDdl;
+            String postDataSql = String.join("\n", convertedDdl.deferredStatements());
             String generatedTargetName = parseCreateTableName(convertedDdl.script());
             if (generatedTargetName.isBlank()) {
                 generatedTargetName = convertedDdl.targetTableName();
             }
-            deferredStatementsHolder[0] = convertedDdl.deferredStatements();
             generatedTargetNameHolder[0] = generatedTargetName;
             String commentedBlock = commented(original) + "\n";
             commentedBlockHolder[0] = commentedBlock;
@@ -363,6 +373,9 @@ public final class TableCopyPasteHandler {
                 }
                 sqlArea.replaceText(commentedBlock + converted
                         + (indexes == null || indexes.isBlank() ? "" : "\n" + indexes));
+                if (isTable) {
+                    postDataArea.replaceText(postDataSql);
+                }
                 loadingIcon.setVisible(false);
                 loadingIcon.setManaged(false);
                 okButton.setDisable(false);
@@ -397,12 +410,12 @@ public final class TableCopyPasteHandler {
             return;
         }
         String finalDdlText = rewriteIndexStatementsForTarget(ddlText, lastSegment(name), ddlTargetName);
-        List<String> deferredStatements = deferredStatementsHolder[0] == null
-                ? List.of() : deferredStatementsHolder[0];
         String generatedTargetName = generatedTargetNameHolder[0] == null
                 ? ddlTargetName : generatedTargetNameHolder[0];
+        String postDataSql = stripPasteSchemaQualifiers(
+                postDataArea.getText(), targetSession, targetDatabase, targetSchema);
         List<String> finalDeferred = new ArrayList<>();
-        for (String deferredSql : deferredStatements) {
+        for (String deferredSql : executableStatements(postDataSql)) {
             finalDeferred.add(retargetDeferredSql(
                     deferredSql, generatedTargetName, ddlTargetName));
         }
