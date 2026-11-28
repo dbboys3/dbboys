@@ -1,45 +1,47 @@
 package com.dbboys.ui.dialog;
 
-import com.dbboys.app.AppState;
 import com.dbboys.dialect.gbase8s.onlog.OnlogExtractor;
 import com.dbboys.dialect.gbase8s.onlog.OnlogParser;
 import com.dbboys.infra.i18n.I18n;
 import com.dbboys.ui.component.CustomUserTextField;
-import com.dbboys.ui.icon.IconPaths;
 import javafx.application.Platform;
 import javafx.concurrent.Task;
 import javafx.geometry.Insets;
-import javafx.geometry.Pos;
-import javafx.scene.Scene;
 import javafx.scene.control.Button;
+import javafx.scene.control.ButtonBar;
+import javafx.scene.control.ButtonType;
 import javafx.scene.control.CheckBox;
 import javafx.scene.control.ComboBox;
+import javafx.scene.control.DialogPane;
 import javafx.scene.control.Label;
 import javafx.scene.control.ProgressBar;
 import javafx.scene.control.TextArea;
-import javafx.scene.image.Image;
 import javafx.scene.layout.ColumnConstraints;
 import javafx.scene.layout.GridPane;
 import javafx.scene.layout.HBox;
 import javafx.scene.layout.Priority;
 import javafx.scene.layout.VBox;
 import javafx.stage.FileChooser;
-import javafx.stage.Modality;
 import javafx.stage.Stage;
 import javafx.stage.Window;
 
 import java.io.File;
+import java.time.LocalDateTime;
+import java.time.format.DateTimeFormatter;
 import java.util.List;
 
 /**
  * GBASE 8S 解析逻辑日志对话框：从 onlog -l -n 输出中提取指定事务的表记录
  * （{@link OnlogExtractor}，移植自 GBaseOnlog2.sh），再按表结构解析为分隔符文本
  * （{@link OnlogParser}，移植自 GBaseOnlog2.jar）。
- * 非模态单例窗口：再次点击菜单时若窗口已存在（或被隐藏/最小化）则将其提到前台。
+ * 窗口样式与安装/卸载向导一致（CustomWindowFrameUtil 边框 + DialogPane 按钮栏），
+ * 非模态单例：再次点击菜单时若窗口已存在（或被隐藏/最小化）则将其提到前台。
+ * 解析结果自动保存到桌面，文件名带时间戳（RESULT_yyyyMMdd_HHmmss.txt）。
  */
 public class OnlogParseDialog {
     private static final double DIALOG_WIDTH = 720;
     private static final double DIALOG_HEIGHT = 600;
+    private static final DateTimeFormatter RESULT_NAME_FMT = DateTimeFormatter.ofPattern("yyyyMMdd_HHmmss");
 
     private static Stage instance;
 
@@ -55,27 +57,22 @@ public class OnlogParseDialog {
             instance.requestFocus();
             return;
         }
-        instance = buildStage(owner);
+        instance = buildStage();
         instance.setOnHidden(e -> instance = null);
         instance.show();
     }
 
-    private static Stage buildStage(Window owner) {
+    private static Stage buildStage() {
         Stage dialog = new Stage();
-        dialog.initModality(Modality.NONE);
-        dialog.titleProperty().bind(I18n.bind("onlog.dialog.title", "解析逻辑日志"));
-        dialog.getIcons().add(new Image(IconPaths.MAIN_LOGO));
 
-        CustomUserTextField schemaField = new CustomUserTextField();
-        CustomUserTextField onlogField = new CustomUserTextField();
-        CustomUserTextField resultField = new CustomUserTextField();
-        CustomUserTextField logUniqIdField = new CustomUserTextField();
-        CustomUserTextField beginAddrField = new CustomUserTextField();
-        CustomUserTextField partnumField = new CustomUserTextField();
+        CustomUserTextField schemaField = growField(new CustomUserTextField());
+        CustomUserTextField onlogField = growField(new CustomUserTextField());
+        CustomUserTextField logUniqIdField = growField(new CustomUserTextField());
+        CustomUserTextField beginAddrField = growField(new CustomUserTextField());
+        CustomUserTextField partnumField = growField(new CustomUserTextField());
 
         Label schemaLabel = boundLabel("onlog.dialog.schema_file", "表结构文件");
         Label onlogLabel = boundLabel("onlog.dialog.onlog_file", "onlog输出文件");
-        Label resultLabel = boundLabel("onlog.dialog.result_file", "结果输出文件");
         Label logUniqIdLabel = boundLabel("onlog.dialog.loguniqid", "逻辑日志唯一ID");
         Label beginAddrLabel = boundLabel("onlog.dialog.begin_addr", "事务BEGIN地址");
         Label partnumLabel = boundLabel("onlog.dialog.partnum", "表/分片partnum");
@@ -85,21 +82,6 @@ public class OnlogParseDialog {
 
         Button schemaBrowse = browseButton(dialog, schemaField);
         Button onlogBrowse = browseButton(dialog, onlogField);
-        Button resultBrowse = new Button();
-        resultBrowse.textProperty().bind(I18n.bind("onlog.dialog.browse", "浏览"));
-        resultBrowse.setOnAction(e -> {
-            FileChooser chooser = new FileChooser();
-            chooser.getExtensionFilters().add(new FileChooser.ExtensionFilter("Text Files", "*.txt"));
-            String current = resultField.getText().trim();
-            if (!current.isEmpty()) {
-                File parent = new File(current).getParentFile();
-                if (parent != null && parent.isDirectory()) {
-                    chooser.setInitialDirectory(parent);
-                }
-            }
-            File f = chooser.showSaveDialog(dialog);
-            if (f != null) resultField.setText(f.getAbsolutePath());
-        });
 
         ComboBox<String> optypeCombo = new ComboBox<>();
         optypeCombo.getItems().addAll("update", "delete", "insert");
@@ -116,55 +98,66 @@ public class OnlogParseDialog {
         CheckBox support32kCheck = new CheckBox();
         support32kCheck.textProperty().bind(I18n.bind("onlog.dialog.support32k", "varchar支持超过32K"));
         support32kCheck.setSelected(true);
-        CheckBox debugCheck = new CheckBox();
-        debugCheck.textProperty().bind(I18n.bind("onlog.dialog.debug", "输出调试信息"));
 
         GridPane form = new GridPane();
         form.setHgap(8);
         form.setVgap(8);
         form.setPadding(new Insets(4));
+        form.setMaxWidth(Double.MAX_VALUE);
         ColumnConstraints c0 = new ColumnConstraints();
         ColumnConstraints c1 = new ColumnConstraints();
         c1.setHgrow(Priority.ALWAYS);
-        ColumnConstraints c2 = new ColumnConstraints();
-        form.getColumnConstraints().addAll(c0, c1, c2, c0, new ColumnConstraints(), new ColumnConstraints());
+        form.getColumnConstraints().addAll(c0, c1, new ColumnConstraints(), new ColumnConstraints());
+        // 文件浏览行：输入框跨两列，占满整行宽度
         form.addRow(0, schemaLabel, schemaField, schemaBrowse);
+        GridPane.setColumnSpan(schemaField, 2);
+        GridPane.setConstraints(schemaBrowse, 3, 0);
         form.addRow(1, onlogLabel, onlogField, onlogBrowse);
-        form.addRow(2, resultLabel, resultField, resultBrowse);
-        form.addRow(3, logUniqIdLabel, logUniqIdField, new Label(), beginAddrLabel, beginAddrField);
-        form.addRow(4, partnumLabel, partnumField, new Label(), optypeLabel, optypeCombo);
-        form.addRow(5, charsetLabel, charsetCombo, new Label(), delimiterLabel,
-                new HBox(12, delimiterField, support32kCheck, debugCheck));
-
-        TextArea logArea = new TextArea();
-        logArea.setEditable(false);
-        logArea.setWrapText(false);
-        VBox.setVgrow(logArea, Priority.ALWAYS);
+        GridPane.setColumnSpan(onlogField, 2);
+        GridPane.setConstraints(onlogBrowse, 3, 1);
+        form.addRow(2, logUniqIdLabel, logUniqIdField, beginAddrLabel, beginAddrField);
+        form.addRow(3, partnumLabel, partnumField, optypeLabel, optypeCombo);
+        form.addRow(4, charsetLabel, charsetCombo, delimiterLabel,
+                new HBox(12, delimiterField, support32kCheck));
 
         ProgressBar progressBar = new ProgressBar(0);
         progressBar.setMaxWidth(Double.MAX_VALUE);
         progressBar.setVisible(false);
 
-        Button runButton = new Button();
-        runButton.textProperty().bind(I18n.bind("onlog.dialog.run", "开始解析"));
-        runButton.setDefaultButton(true);
+        TextArea logArea = new TextArea();
+        logArea.setEditable(false);
+        logArea.setWrapText(false);
+        logArea.setMaxWidth(Double.MAX_VALUE);
+        VBox.setVgrow(logArea, Priority.ALWAYS);
 
-        Button closeButton = new Button();
+        VBox content = new VBox(10, form, progressBar, logArea);
+        content.setPadding(new Insets(8));
+        content.setFillWidth(true);
+
+        // 与安装/卸载向导一致：DialogPane + 底部按钮栏；
+        // 强制最小/首选高度填满自定义边框（标题栏高28），否则 DialogPane 只按内容高度显示，底部留白
+        DialogPane dialogPane = new DialogPane();
+        dialogPane.setHeader(null);
+        dialogPane.setContent(content);
+        dialogPane.setMinSize(DIALOG_WIDTH, DIALOG_HEIGHT - 28);
+        dialogPane.setPrefSize(DIALOG_WIDTH, DIALOG_HEIGHT - 28);
+        ButtonType runType = new ButtonType("run", ButtonBar.ButtonData.OK_DONE);
+        ButtonType closeType = new ButtonType("close", ButtonBar.ButtonData.CANCEL_CLOSE);
+        dialogPane.getButtonTypes().setAll(runType, closeType);
+        Button runButton = (Button) dialogPane.lookupButton(runType);
+        Button closeButton = (Button) dialogPane.lookupButton(closeType);
+        runButton.textProperty().bind(I18n.bind("onlog.dialog.run", "开始解析"));
         closeButton.textProperty().bind(I18n.bind("common.close", "关闭"));
+        runButton.setDefaultButton(true);
         closeButton.setCancelButton(true);
         closeButton.setOnAction(e -> dialog.close());
 
-        HBox bottomBar = new HBox(8, runButton, closeButton, progressBar);
-        bottomBar.setAlignment(Pos.CENTER_LEFT);
-        HBox.setHgrow(progressBar, Priority.ALWAYS);
+        runButton.addEventFilter(javafx.event.ActionEvent.ACTION, e -> {
+            // 阻止 DialogPane 默认的关闭行为
+            e.consume();
 
-        VBox content = new VBox(10, form, logArea, bottomBar);
-        content.setPadding(new Insets(10));
-
-        runButton.setOnAction(e -> {
             String schemaPath = schemaField.getText().trim();
             String onlogPath = onlogField.getText().trim();
-            String resultPath = resultField.getText().trim();
             String logUniqId = logUniqIdField.getText().trim();
             String beginAddr = beginAddrField.getText().trim();
             String partnum = partnumField.getText().trim();
@@ -177,11 +170,6 @@ public class OnlogParseDialog {
             if (onlogPath.isEmpty() || !new File(onlogPath).isFile()) {
                 AlertUtil.showAlert(I18n.t("onlog.dialog.title", "解析逻辑日志"), I18n.t("onlog.dialog.validate.onlog", "请选择有效的onlog输出文件"), dialog);
                 onlogField.requestFocus();
-                return;
-            }
-            if (resultPath.isEmpty()) {
-                AlertUtil.showAlert(I18n.t("onlog.dialog.title", "解析逻辑日志"), I18n.t("onlog.dialog.validate.result", "请选择结果输出文件"), dialog);
-                resultField.requestFocus();
                 return;
             }
             if (logUniqId.isEmpty()) {
@@ -200,18 +188,19 @@ public class OnlogParseDialog {
                 return;
             }
 
+            // 结果文件：桌面自动命名，带时间戳
+            String resultPath = defaultResultFile();
+
             OnlogParser.Options options = new OnlogParser.Options();
             options.charset = charsetCombo.getSelectionModel().getSelectedItem();
             options.delimiter = delimiterField.getText().isEmpty() ? "|" : delimiterField.getText();
             options.tabSchemaFile = schemaPath;
             options.resultFile = resultPath;
             options.support32k = support32kCheck.isSelected();
-            options.debug = debugCheck.isSelected();
             OnlogExtractor.OpType opType =
                     OnlogExtractor.OpType.valueOf(optypeCombo.getSelectionModel().getSelectedItem().toUpperCase());
 
             runButton.setDisable(true);
-            closeButton.setDisable(true);
             progressBar.setVisible(true);
             progressBar.setProgress(ProgressBar.INDETERMINATE_PROGRESS);
             logArea.clear();
@@ -236,34 +225,45 @@ public class OnlogParseDialog {
                         .formatted(result.totalRows, result.errorRows);
                 logArea.appendText("\n=======================\n" + summary + "\n");
                 logArea.appendText(I18n.t("onlog.dialog.result_saved", "结果已保存到：%s").formatted(resultPath) + "\n");
-                runButton.setDisable(false);
-                closeButton.setDisable(false);
-                progressBar.setVisible(false);
-                progressBar.setProgress(0);
+                resetRunState(runButton, progressBar);
             });
             parseTask.setOnFailed(ev -> {
                 Throwable ex = parseTask.getException();
                 logArea.appendText("\n" + I18n.t("onlog.dialog.failed", "解析失败") + ": "
                         + (ex != null ? ex.getMessage() : "") + "\n");
-                runButton.setDisable(false);
-                closeButton.setDisable(false);
-                progressBar.setVisible(false);
-                progressBar.setProgress(0);
+                resetRunState(runButton, progressBar);
             });
             Thread thread = new Thread(parseTask);
             thread.setDaemon(true);
             thread.start();
         });
 
-        Scene scene = new Scene(content, DIALOG_WIDTH, DIALOG_HEIGHT);
-        AppState.applyAppStylesheet(scene);
-        dialog.setScene(scene);
-        dialog.setMinWidth(560);
-        dialog.setMinHeight(420);
-        if (owner != null) {
-            dialog.initOwner(owner);
-        }
+        dialog.titleProperty().bind(I18n.bind("onlog.dialog.title", "解析逻辑日志"));
+        // 与安装/卸载向导相同的自定义边框，固定尺寸（不可缩放、无最大化按钮）；
+        // 非模态（createPopup），有独立任务栏按钮，可最小化/还原
+        CustomWindowFrameUtil.Frame frame = CustomWindowFrameUtil.createPopup(
+                dialog, dialog.titleProperty(), dialogPane, DIALOG_WIDTH, DIALOG_HEIGHT, false, null);
+        frame.closeButton.setOnAction(e -> dialog.close());
         return dialog;
+    }
+
+    /** 桌面下的 RESULT_yyyyMMdd_HHmmss.txt；桌面不存在时退回用户主目录 */
+    private static String defaultResultFile() {
+        String home = System.getProperty("user.home");
+        File desktop = new File(home, "Desktop");
+        File dir = desktop.isDirectory() ? desktop : new File(home);
+        return new File(dir, "RESULT_" + LocalDateTime.now().format(RESULT_NAME_FMT) + ".txt").getAbsolutePath();
+    }
+
+    private static void resetRunState(Button runButton, ProgressBar progressBar) {
+        runButton.setDisable(false);
+        progressBar.setVisible(false);
+        progressBar.setProgress(0);
+    }
+
+    private static CustomUserTextField growField(CustomUserTextField field) {
+        field.setMaxWidth(Double.MAX_VALUE);
+        return field;
     }
 
     private static Label boundLabel(String key, String fallback) {
