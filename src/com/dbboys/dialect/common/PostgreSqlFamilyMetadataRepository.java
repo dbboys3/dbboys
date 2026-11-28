@@ -214,6 +214,20 @@ public abstract class PostgreSqlFamilyMetadataRepository implements MetadataRepo
     private static final Pattern TYPE_PRECISION_SCALE_PATTERN =
             Pattern.compile("^(.*?)\\((\\d+)(?:,\\s*(\\d+))?\\)(.*)$");
 
+    private static final String SQL_PRIMARY_KEY_COLUMNS = """
+            SELECT a.attname
+            FROM pg_catalog.pg_constraint con
+            JOIN pg_catalog.pg_class c ON c.oid = con.conrelid
+            JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
+            JOIN pg_catalog.pg_attribute a
+              ON a.attrelid = c.oid
+             AND a.attnum = ANY(con.conkey)
+            WHERE con.contype = 'p'
+              AND n.nspname = ?
+              AND c.relname = ?
+            ORDER BY array_position(con.conkey, a.attnum)
+            """;
+
     // ------------------------------------------------------------------
     // Indexes
     // ------------------------------------------------------------------
@@ -621,6 +635,14 @@ public abstract class PostgreSqlFamilyMetadataRepository implements MetadataRepo
     }
 
     @Override
+    public List<String> getPrimaryKeyColumns(Connection conn, String tableName) throws SQLException {
+        String[] parts = splitTableName(tableName, currentSchema(conn));
+        SqlRunner runner = new SqlRunner(conn, DEFAULT_QUERY_TIMEOUT_SECONDS);
+        return runner.query(SQL_PRIMARY_KEY_COLUMNS, List.of(parts[0], parts[1]),
+                rs -> rs.getString(1));
+    }
+
+    @Override
     public List<Index> getIndexes(Connection conn, String databaseName) throws SQLException {
         SqlRunner runner = new SqlRunner(conn, DEFAULT_QUERY_TIMEOUT_SECONDS);
         return runner.query(SQL_INDEXES, List.of(databaseName), rs -> {
@@ -918,5 +940,30 @@ public abstract class PostgreSqlFamilyMetadataRepository implements MetadataRepo
 
     protected static String blankToEmpty(String value) {
         return value == null ? "" : value.trim();
+    }
+
+    private static String[] splitTableName(String tableName, String defaultSchema) {
+        String raw = blankToEmpty(tableName);
+        int split = -1;
+        boolean quoted = false;
+        for (int i = 0; i < raw.length(); i++) {
+            char ch = raw.charAt(i);
+            if (ch == '"') {
+                quoted = !quoted;
+            } else if (ch == '.' && !quoted) {
+                split = i;
+            }
+        }
+        String schema = split >= 0 ? unquoteIdentifier(raw.substring(0, split)) : defaultSchema;
+        String table = unquoteIdentifier(split >= 0 ? raw.substring(split + 1) : raw);
+        return new String[]{schema, table};
+    }
+
+    private static String unquoteIdentifier(String identifier) {
+        String value = blankToEmpty(identifier);
+        if (value.length() >= 2 && value.startsWith("\"") && value.endsWith("\"")) {
+            value = value.substring(1, value.length() - 1).replace("\"\"", "\"");
+        }
+        return value;
     }
 }
