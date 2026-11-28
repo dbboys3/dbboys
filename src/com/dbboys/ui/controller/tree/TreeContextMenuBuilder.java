@@ -999,6 +999,10 @@ public class TreeContextMenuBuilder {
         //右键删除连接点击响应
         deleteItem.setOnAction(event -> {
             List<TreeItem<TreeData>> selectedItems = new ArrayList<>(treeView.getSelectionModel().getSelectedItems());
+            if (TreeNavigator.isMultiConnectionSelection(selectedItems)) {
+                TreeObjectCrudHandler.deleteConnections(selectedItems);
+                return;
+            }
             if (TreeNavigator.isMultiTableSelection(selectedItems)) {
                 boolean confirmBatch = AlertUtil.CustomAlertConfirm(
                         I18n.t("backsql.confirm.delete_table.title", "删除表"),
@@ -1084,6 +1088,11 @@ public class TreeContextMenuBuilder {
 
         //右键移动连接点击响应
         moveItem.setOnAction(event -> {
+            List<TreeItem<TreeData>> moveSelected = new ArrayList<>(treeView.getSelectionModel().getSelectedItems());
+            if (TreeNavigator.isMultiConnectionSelection(moveSelected)) {
+                moveConnections(treeView, moveSelected);
+                return;
+            }
             TreeItem<TreeData> selectedItem = treeView.getSelectionModel().getSelectedItem();
             HBox hbox = new HBox();
             hbox.getChildren().add(new Label(I18n.t("metadata.dialog.move_connection.target", "请选择移动到  ")));
@@ -1258,7 +1267,7 @@ public class TreeContextMenuBuilder {
                 }
                 return;
             }
-            if (selectedItems.size() > 1) {
+            if (selectedItems.size() > 1 && !TreeNavigator.isMultiConnectionSelection(selectedItems)) {
                 TreeItem<TreeData> firstSelected = selectedItems.get(0);
                 TreeItem<TreeData> anchorParent = firstSelected == null ? null : firstSelected.getParent();
                 Class<?> anchorType = firstSelected == null || firstSelected.getValue() == null
@@ -1331,6 +1340,16 @@ public class TreeContextMenuBuilder {
                 importUsersItem.setDisable(false);
                 importDdlAndDataItem.setDisable(false);
 
+                if (TreeNavigator.isMultiConnectionSelection(selectedItems)) {
+                    deleteItem.setDisable(false);
+                    // 与单个移动一致：只有一个连接分类（没有可移动位置）时禁用移动
+                    moveItem.setDisable(treeView.getRoot().getChildren().size() <= 1);
+                    treeview_menu.getItems().add(moveItem);
+                    treeview_menu.getItems().add(deleteItem);
+                    moveDeleteItemToEnd(treeview_menu, deleteItem);
+                    treeview_menu.show(treeView, event.getScreenX(), event.getScreenY());
+                    return;
+                }
                 if (TreeNavigator.isMultiTableSelection(selectedItems)) {
                     boolean disableByReadOnlyOrSystem = TreeNavigator.isReadOnlyConnectionSelection(selectedItems);
                     boolean disableTruncateByExternal = false;
@@ -1871,6 +1890,62 @@ public class TreeContextMenuBuilder {
                 treeview_menu.show(treeView, event.getScreenX(), event.getScreenY());
             }
         });
+    }
+
+    /** 批量移动多个连接：仅改变每个连接的 parentId 并持久化，树节点从原分类移除后挂到目标分类 */
+    private static void moveConnections(TreeView<TreeData> treeView, List<TreeItem<TreeData>> selectedItems) {
+        // 参考单个移动：若所有选中连接都在同一个分类下，候选列表排除该分类
+        TreeItem<TreeData> commonParent = selectedItems.get(0).getParent();
+        for (TreeItem<TreeData> item : selectedItems) {
+            if (item.getParent() != commonParent) {
+                commonParent = null;
+                break;
+            }
+        }
+        HBox hbox = new HBox();
+        hbox.getChildren().add(new Label(I18n.t("metadata.dialog.move_connection.target", "请选择移动到  ")));
+        hbox.setAlignment(Pos.CENTER_LEFT);
+        ChoiceBox<TreeData> choiceBox = new ChoiceBox<>();
+        List<TreeData> list = new ArrayList<>();
+        for (TreeItem<TreeData> treeItem : treeView.getRoot().getChildren()) {
+            if (commonParent == null || treeItem != commonParent) {
+                list.add(treeItem.getValue());
+            }
+        }
+        if (list.isEmpty()) {
+            return;
+        }
+        choiceBox.setItems(FXCollections.observableArrayList(list));
+        choiceBox.getSelectionModel().select(0);
+        hbox.getChildren().add(choiceBox);
+
+        ButtonType buttonTypeOk = new ButtonType(I18n.t("common.confirm", "确认"), ButtonBar.ButtonData.OK_DONE);
+        ButtonType buttonTypeCancel = new ButtonType(I18n.t("common.cancel", "取消"), ButtonBar.ButtonData.CANCEL_CLOSE);
+        AlertUtil.ContentDialog dialog = AlertUtil.createContentDialog(
+                I18n.t("metadata.dialog.move_connection.title", "移动数据库连接"),
+                hbox,
+                430,
+                180,
+                buttonTypeOk,
+                buttonTypeCancel
+        );
+        choiceBox.requestFocus();
+        choiceBox.setPrefWidth(150);
+
+        ButtonType result = dialog.showAndWait();
+        if (result == buttonTypeOk) {
+            ConnectFolder target = (ConnectFolder) choiceBox.getSelectionModel().getSelectedItem();
+            for (TreeItem<TreeData> item : selectedItems) {
+                Connect connect = (Connect) item.getValue();
+                connect.setParentId(target.getId());
+                item.setValue(connect);
+                LocalDbRepository.updateConnect(connect);
+                if (item.getParent() != null) {
+                    item.getParent().getChildren().remove(item);
+                }
+                TreeNavigator.treeViewMoveConnectItem(treeView, item);
+            }
+        }
     }
 
     private static void moveDeleteItemToEnd(ContextMenu menu, MenuItem deleteItem) {

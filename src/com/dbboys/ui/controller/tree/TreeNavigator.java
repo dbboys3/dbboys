@@ -560,6 +560,18 @@ public class TreeNavigator {
         return true;
     }
 
+    public static boolean isMultiConnectionSelection(List<TreeItem<TreeData>> selectedItems) {
+        if (selectedItems == null || selectedItems.size() <= 1) {
+            return false;
+        }
+        for (TreeItem<TreeData> item : selectedItems) {
+            if (item == null || !(item.getValue() instanceof Connect)) {
+                return false;
+            }
+        }
+        return true;
+    }
+
     public static boolean isReadOnlyConnectionSelection(List<TreeItem<TreeData>> selectedItems) {
         if (selectedItems == null || selectedItems.isEmpty()) {
             return false;

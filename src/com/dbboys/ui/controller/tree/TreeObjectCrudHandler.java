@@ -18,6 +18,8 @@ import javafx.geometry.Pos;
 import javafx.scene.control.*;
 import javafx.scene.layout.HBox;
 
+import java.util.List;
+
 
 public class TreeObjectCrudHandler {
     static final String PROP_DB_LOCALE = "DB_LOCALE";
@@ -349,6 +351,42 @@ public class TreeObjectCrudHandler {
         }else if(treeData instanceof User){
             deleteDatabaseObject(TreeViewUtil.databaseService, selectedItem, "user", false);
         }
+    }
+
+    //批量删除连接
+    public static void deleteConnections(List<TreeItem<TreeData>> selectedItems) {
+        if (selectedItems == null || selectedItems.isEmpty()) {
+            return;
+        }
+        if (!AlertUtil.CustomAlertConfirm(
+                I18n.t("metadata.alert.delete_connection.title", "删除连接"),
+                I18n.t("metadata.alert.delete_connection.batch_content", "确定要删除选中的%d个连接吗？")
+                        .formatted(selectedItems.size()))) {
+            return;
+        }
+        int deleted = 0;
+        for (TreeItem<TreeData> item : selectedItems) {
+            if (item == null || !(item.getValue() instanceof Connect connect)) {
+                continue;
+            }
+            try {
+                if (!item.getChildren().isEmpty()) {
+                    connect.getConn().close();
+                    item.getChildren().clear();
+                }
+            } catch (java.sql.SQLException e) {
+                AppErrorHandler.handle(e);
+                throw new RuntimeException(e);
+            }
+            LocalDbRepository.deleteConnectLeaf(connect);
+            if (item.getParent() != null) {
+                item.getParent().getChildren().remove(item);
+            }
+            deleted++;
+        }
+        TabpaneUtil.isRefreshConnectList();
+        NotificationUtil.showMainNotification(
+                I18n.t("metadata.notice.connection_batch_deleted", "已删除%d个数据库连接！").formatted(deleted));
     }
 
     public static Connect buildObjectConnect(TreeItem<TreeData> selectedItem, boolean useSysmaster) {
