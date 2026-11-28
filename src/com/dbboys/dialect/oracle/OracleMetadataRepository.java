@@ -125,6 +125,7 @@ public final class OracleMetadataRepository extends OracleFamilyMetadataReposito
                 s.order_flag
             from all_sequences s
             where s.sequence_owner = ?
+              and s.sequence_name not like 'ISEQ$$\\_%' escape '\\'
             order by s.sequence_name
             """;
 

@@ -521,6 +521,7 @@ public abstract class OracleFamilyMetadataRepository implements MetadataReposito
             select count(*)
             from all_sequences
             where sequence_owner = ?
+              and sequence_name not like 'ISEQ$$\\_%' escape '\\'
             """;
 
     private static final String SQL_SYNONYM_COUNT = """
