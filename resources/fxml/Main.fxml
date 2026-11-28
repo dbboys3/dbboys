@@ -77,6 +77,8 @@
                                     </CustomShortcutMenuItem>
                                     <CustomShortcutMenuItem fx:id="menuConfigUninstallGbase" mnemonicParsing="false" onAction="#unInstallGBase8S">
                                     </CustomShortcutMenuItem>
+                                    <CustomShortcutMenuItem fx:id="menuConfigGbaseOnlog" mnemonicParsing="false" onAction="#parseGbaseLogicalLog">
+                                    </CustomShortcutMenuItem>
                                 </items>
                             </CustomMenu>
 

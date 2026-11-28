@@ -148,6 +148,8 @@ public class MainController {
     @FXML
     private CustomShortcutMenuItem menuConfigUninstallGbase;
     @FXML
+    private CustomShortcutMenuItem menuConfigGbaseOnlog;
+    @FXML
     private Menu menuConfigOracle;
     @FXML
     private CustomShortcutMenuItem menuConfigInstallOracle;
@@ -352,6 +354,7 @@ public class MainController {
                 IconPaths.GBASE_8S_LOGO, IconPaths.GBASE_8_LOGO_SCALE));
         menuConfigInstallGbase.setGraphic(null);
         menuConfigUninstallGbase.setGraphic(null);
+        menuConfigGbaseOnlog.setGraphic(null);
         menuConfigOracle.setGraphic(IconFactory.group(IconPaths.ORACLE_LOGO, 0.5));
         menuConfigInstallOracle.setGraphic(null);
         menuConfigUninstallOracle.setGraphic(null);
@@ -854,6 +857,7 @@ public class MainController {
         bindText(menuConfigGbase, "main.menu.config.gbase");
         bindText(menuConfigInstallGbase, "main.menu.config.install_gbase");
         bindText(menuConfigUninstallGbase, "main.menu.config.uninstall_gbase");
+        bindText(menuConfigGbaseOnlog, "main.menu.config.onlog_gbase");
         bindText(menuConfigOracle, "main.menu.config.oracle");
         bindText(menuConfigInstallOracle, "main.menu.config.install_oracle");
         bindText(menuConfigUninstallOracle, "main.menu.config.uninstall_oracle");
@@ -2701,6 +2705,10 @@ public class MainController {
 
     public void unInstallGBase8S(){
         RemoteDatabaseProviders.gbase8s().startUninstallWizard((Stage) AppState.getWindow());
+    }
+
+    public void parseGbaseLogicalLog(){
+        com.dbboys.ui.dialog.OnlogParseDialog.showDialog(AppState.getWindow());
     }
 
     public void installInformix(){
