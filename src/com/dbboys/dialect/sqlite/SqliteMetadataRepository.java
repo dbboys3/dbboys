@@ -198,9 +198,13 @@ public final class SqliteMetadataRepository implements MetadataRepository {
     @Override public List<Trigger> getTriggers(Connection conn, String databaseName) throws SQLException {
         List<Trigger> triggers = new ArrayList<>();
         try (Statement stmt = conn.createStatement();
-             ResultSet rs = stmt.executeQuery("SELECT name FROM sqlite_master WHERE type='trigger' ORDER BY name")) {
+             ResultSet rs = stmt.executeQuery(
+                     "SELECT name, tbl_name FROM sqlite_master WHERE type='trigger' ORDER BY name")) {
             while (rs.next()) {
-                Trigger t = new Trigger(); t.setName(rs.getString(1)); triggers.add(t);
+                Trigger t = new Trigger();
+                t.setName(rs.getString(1));
+                t.setTableName(rs.getString(2));
+                triggers.add(t);
             }
         }
         return triggers;

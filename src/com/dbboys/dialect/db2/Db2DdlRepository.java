@@ -4,9 +4,13 @@ import com.dbboys.core.DdlRepository;
 import com.dbboys.infra.db.SqlRunner;
 
 import java.sql.Connection;
+import java.sql.DatabaseMetaData;
+import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.TreeMap;
 
 /**
  * Db2 DDL export built from SYSCAT catalog views.
@@ -77,11 +81,33 @@ public final class Db2DdlRepository implements DdlRepository {
             ORDER BY k.COLSEQ
             """;
 
+    private static final String SQL_UNIQUE_CONSTRAINTS = """
+            SELECT c.CONSTNAME, k.COLNAME
+            FROM SYSCAT.TABCONST c
+            JOIN SYSCAT.KEYCOLUSE k
+              ON k.CONSTNAME = c.CONSTNAME
+             AND k.TABSCHEMA = c.TABSCHEMA
+             AND k.TABNAME = c.TABNAME
+            WHERE c.TABSCHEMA = ?
+              AND c.TABNAME = ?
+              AND c.TYPE = 'U'
+            ORDER BY c.CONSTNAME, k.COLSEQ
+            """;
+
+    private static final String SQL_CHECK_CONSTRAINTS = """
+            SELECT CONSTNAME, TEXT
+            FROM SYSCAT.CHECKS
+            WHERE TABSCHEMA = ?
+              AND TABNAME = ?
+            ORDER BY CONSTNAME
+            """;
+
     private static final String SQL_INDEXES_OF_TABLE = """
             SELECT i.INDSCHEMA, i.INDNAME, i.UNIQUERULE, i.INDEXTYPE
             FROM SYSCAT.INDEXES i
             WHERE i.TABSCHEMA = ?
               AND i.TABNAME = ?
+              AND i.SYSTEM_REQUIRED = 'N'
             ORDER BY i.INDNAME
             """;
 
@@ -183,6 +209,27 @@ public final class Db2DdlRepository implements DdlRepository {
             ddl.append(",\n  CONSTRAINT ").append(quote(constraintName))
                     .append(" PRIMARY KEY (").append(String.join(", ", cols)).append(")");
         }
+        LinkedHashMap<String, List<String>> uniqueColumns = new LinkedHashMap<>();
+        runner.query(SQL_UNIQUE_CONSTRAINTS, List.of(schema, table), rs -> {
+            uniqueColumns.computeIfAbsent(rs.getString(1), ignored -> new ArrayList<>())
+                    .add(rs.getString(2));
+            return null;
+        });
+        for (var entry : uniqueColumns.entrySet()) {
+            List<String> cols = entry.getValue().stream().map(Db2DdlRepository::quote).toList();
+            ddl.append(",\n  CONSTRAINT ").append(quote(entry.getKey()))
+                    .append(" UNIQUE (").append(String.join(", ", cols)).append(")");
+        }
+        List<String[]> checks = runner.query(SQL_CHECK_CONSTRAINTS, List.of(schema, table),
+                rs -> new String[]{rs.getString(1), rs.getString(2)});
+        for (String[] check : checks) {
+            String definition = check[1] == null ? "" : check[1].trim();
+            if (!definition.regionMatches(true, 0, "CHECK", 0, 5)) {
+                definition = "CHECK (" + definition + ")";
+            }
+            ddl.append(",\n  CONSTRAINT ").append(quote(check[0]))
+                    .append(' ').append(definition);
+        }
         ddl.append("\n);");
         return ddl.toString();
     }
@@ -203,7 +250,73 @@ public final class Db2DdlRepository implements DdlRepository {
             }
             ddl.append("\n\n").append(buildIndexDdl(conn, index[0], index[1], parts[0], parts[1], "U".equals(index[2])));
         }
+        appendForeignKeys(conn, ddl, parts[0], parts[1]);
         return ddl.toString();
+    }
+
+    private static void appendForeignKeys(Connection conn, StringBuilder ddl,
+                                          String schema, String table) throws SQLException {
+        DatabaseMetaData metaData = conn.getMetaData();
+        LinkedHashMap<String, ForeignKeyRows> foreignKeys = new LinkedHashMap<>();
+        try (ResultSet rs = metaData.getImportedKeys(conn.getCatalog(), schema, table)) {
+            while (rs.next()) {
+                String name = rs.getString("FK_NAME");
+                if (name == null || name.isBlank()) {
+                    continue;
+                }
+                ForeignKeyRows rows = foreignKeys.computeIfAbsent(name, ignored -> new ForeignKeyRows());
+                short sequence = rs.getShort("KEY_SEQ");
+                rows.columns.putIfAbsent(sequence, rs.getString("FKCOLUMN_NAME"));
+                rows.refColumns.putIfAbsent(sequence, rs.getString("PKCOLUMN_NAME"));
+                rows.refSchema = rs.getString("PKTABLE_SCHEM");
+                rows.refTable = rs.getString("PKTABLE_NAME");
+                rows.deleteRule = rs.getShort("DELETE_RULE");
+                rows.updateRule = rs.getShort("UPDATE_RULE");
+            }
+        }
+        for (var entry : foreignKeys.entrySet()) {
+            ForeignKeyRows fk = entry.getValue();
+            if (fk.refTable == null || fk.refTable.isBlank()
+                    || fk.columns.isEmpty() || fk.refColumns.isEmpty()) {
+                continue;
+            }
+            String refSchema = fk.refSchema == null || fk.refSchema.isBlank() ? schema : fk.refSchema;
+            ddl.append("\n\nALTER TABLE ").append(qualified(schema, table))
+                    .append(" ADD CONSTRAINT ").append(quote(entry.getKey()))
+                    .append(" FOREIGN KEY (")
+                    .append(String.join(", ", fk.columns.values().stream()
+                            .map(Db2DdlRepository::quote).toList()))
+                    .append(") REFERENCES ").append(qualified(refSchema, fk.refTable))
+                    .append(" (")
+                    .append(String.join(", ", fk.refColumns.values().stream()
+                            .map(Db2DdlRepository::quote).toList()))
+                    .append(')');
+            appendRule(ddl, "DELETE", fk.deleteRule);
+            appendRule(ddl, "UPDATE", fk.updateRule);
+            ddl.append(';');
+        }
+    }
+
+    private static void appendRule(StringBuilder ddl, String event, short rule) {
+        String action = switch (rule) {
+            case DatabaseMetaData.importedKeyCascade -> "CASCADE";
+            case DatabaseMetaData.importedKeySetNull -> "SET NULL";
+            case DatabaseMetaData.importedKeySetDefault -> "SET DEFAULT";
+            case DatabaseMetaData.importedKeyRestrict -> "RESTRICT";
+            default -> null;
+        };
+        if (action != null) {
+            ddl.append(" ON ").append(event).append(' ').append(action);
+        }
+    }
+
+    private static final class ForeignKeyRows {
+        private final TreeMap<Short, String> columns = new TreeMap<>();
+        private final TreeMap<Short, String> refColumns = new TreeMap<>();
+        private String refSchema;
+        private String refTable;
+        private short deleteRule;
+        private short updateRule;
     }
 
     @Override
@@ -297,41 +410,53 @@ public final class Db2DdlRepository implements DdlRepository {
 
     @Override
     public String printDatabase(Connection conn, String databaseName) throws Exception {
+        DdlRepository.DatabaseDdlParts parts = exportDatabaseDdlParts(conn, databaseName, null);
+        if (parts.getPostDataSql().isBlank()) {
+            return parts.getPreDataSql();
+        }
+        return parts.getPreDataSql() + "\n\n" + parts.getPostDataSql();
+    }
+
+    @Override
+    public DdlRepository.DatabaseDdlParts exportDatabaseDdlParts(
+            Connection conn, String databaseName, java.util.function.LongConsumer progressCallback)
+            throws Exception {
         String schema = databaseName == null ? "" : databaseName.trim();
-        StringBuilder ddl = new StringBuilder();
+        StringBuilder pre = new StringBuilder();
+        StringBuilder post = new StringBuilder();
         SqlRunner runner = runner(conn);
 
         if (!schema.isBlank()) {
             // 导入脚本先创建目标模式，再切换 CURRENT SCHEMA，避免后续未限定对象落到默认模式。
-            appendObject(ddl, "CREATE SCHEMA " + quote(schema));
-            appendObject(ddl, "SET CURRENT SCHEMA " + quote(schema));
+            appendObject(pre, "CREATE SCHEMA " + quote(schema));
+            appendObject(pre, "SET CURRENT SCHEMA " + quote(schema));
         }
 
         List<String> sequences = runner.query(SQL_SEQUENCE_NAMES, List.of(schema), rs -> rs.getString(1).trim());
         for (String name : sequences) {
-            appendObject(ddl, printSequence(conn, qualified(schema, name)));
+            appendObject(pre, printSequence(conn, qualified(schema, name)));
         }
         List<String> tables = runner.query(SQL_TABLE_NAMES, List.of(schema), rs -> rs.getString(1).trim());
         for (String name : tables) {
-            appendObject(ddl, printTableWithDependencies(conn, qualified(schema, name)));
+            appendObject(pre, printTableWithDependencies(conn, qualified(schema, name)));
         }
         List<String> views = runner.query(SQL_VIEW_NAMES, List.of(schema), rs -> rs.getString(1).trim());
         for (String name : views) {
-            appendObject(ddl, printView(conn, qualified(schema, name)));
+            appendObject(pre, printView(conn, qualified(schema, name)));
         }
         List<String> functions = runner.query(SQL_ROUTINE_NAMES, List.of(schema, "F"), rs -> rs.getString(1).trim());
         for (String name : functions) {
-            appendObject(ddl, printFunction(conn, qualified(schema, name)));
+            appendObject(pre, printFunction(conn, qualified(schema, name)));
         }
         List<String> procedures = runner.query(SQL_ROUTINE_NAMES, List.of(schema, "P"), rs -> rs.getString(1).trim());
         for (String name : procedures) {
-            appendObject(ddl, printProcedure(conn, qualified(schema, name)));
+            appendObject(pre, printProcedure(conn, qualified(schema, name)));
         }
         List<String> triggers = runner.query(SQL_TRIGGER_NAMES, List.of(schema), rs -> rs.getString(1).trim());
         for (String name : triggers) {
-            appendObject(ddl, printTrigger(conn, qualified(schema, name)));
+            appendObject(post, printTrigger(conn, qualified(schema, name)));
         }
-        return ddl.toString();
+        return new DdlRepository.DatabaseDdlParts(pre.toString(), post.toString());
     }
 
     private static void appendObject(StringBuilder ddl, String objectDdl) {

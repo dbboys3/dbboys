@@ -62,6 +62,31 @@ public final class SqlserverDdlRepository implements DdlRepository {
             ORDER BY ic.key_ordinal
             """;
 
+    private static final String SQL_UNIQUE_CONSTRAINTS = """
+            SELECT kc.name, c.name AS column_name
+            FROM sys.tables t
+            JOIN sys.schemas s ON s.schema_id = t.schema_id
+            JOIN sys.key_constraints kc
+              ON kc.parent_object_id = t.object_id AND kc.type = 'UQ'
+            JOIN sys.index_columns ic
+              ON ic.object_id = t.object_id AND ic.index_id = kc.unique_index_id
+            JOIN sys.columns c
+              ON c.object_id = ic.object_id AND c.column_id = ic.column_id
+            WHERE s.name = ?
+              AND t.name = ?
+            ORDER BY kc.name, ic.key_ordinal
+            """;
+
+    private static final String SQL_CHECK_CONSTRAINTS = """
+            SELECT cc.name, cc.definition
+            FROM sys.check_constraints cc
+            JOIN sys.tables t ON t.object_id = cc.parent_object_id
+            JOIN sys.schemas s ON s.schema_id = t.schema_id
+            WHERE s.name = ?
+              AND t.name = ?
+            ORDER BY cc.name
+            """;
+
     private static final String SQL_INDEXES_OF_TABLE = """
             SELECT i.name, i.type_desc, i.is_unique
             FROM sys.indexes i
@@ -197,6 +222,25 @@ public final class SqlserverDdlRepository implements DdlRepository {
             }
             ddl.append(",\n  CONSTRAINT ").append(quote(pk.get(0)[0]))
                     .append(" PRIMARY KEY (").append(String.join(", ", cols)).append(")");
+        }
+        List<String[]> unique = runner.query(SQL_UNIQUE_CONSTRAINTS,
+                List.of(tableSchema, tableName),
+                rs -> new String[]{rs.getString(1), rs.getString(2)});
+        java.util.LinkedHashMap<String, List<String>> uniqueColumns = new java.util.LinkedHashMap<>();
+        for (String[] row : unique) {
+            uniqueColumns.computeIfAbsent(row[0], ignored -> new ArrayList<>()).add(row[1]);
+        }
+        for (java.util.Map.Entry<String, List<String>> entry : uniqueColumns.entrySet()) {
+            List<String> cols = entry.getValue().stream().map(SqlserverDdlRepository::quote).toList();
+            ddl.append(",\n  CONSTRAINT ").append(quote(entry.getKey()))
+                    .append(" UNIQUE (").append(String.join(", ", cols)).append(")");
+        }
+        List<String[]> checks = runner.query(SQL_CHECK_CONSTRAINTS,
+                List.of(tableSchema, tableName),
+                rs -> new String[]{rs.getString(1), rs.getString(2)});
+        for (String[] check : checks) {
+            ddl.append(",\n  CONSTRAINT ").append(quote(check[0]))
+                    .append(" CHECK ").append(check[1]);
         }
         ddl.append("\n);");
         return ddl.toString();

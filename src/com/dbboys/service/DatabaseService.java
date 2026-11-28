@@ -2,6 +2,7 @@ package com.dbboys.service;
 
 import com.dbboys.core.DatabasePlatform;
 import com.dbboys.core.DatabasePlatformResolver;
+import com.dbboys.core.ForeignKeyDdlSplitter;
 import com.dbboys.core.MetaObjectService;
 import com.dbboys.core.DdlRepository;
 import com.dbboys.core.SqlParser;
@@ -148,10 +149,10 @@ public class DatabaseService implements MetaObjectService {
         if (platform != null && platform.catalogModel() == DatabasePlatform.CatalogModel.DATABASE_SCHEMA
                 && !(database instanceof com.dbboys.model.Schema)) {
             // DATABASE_SCHEMA 库节点：汇总所有非系统模式的导出片段
-            return withMetaSession(connect, database,
-                    conn -> exportAllSchemaDdlParts(conn, connect, progressListener));
+            return separateForeignKeys(connect, withMetaSession(connect, database,
+                    conn -> exportAllSchemaDdlParts(conn, connect, progressListener)));
         }
-        return withMetaSession(connect, database, conn -> {
+        return separateForeignKeys(connect, withMetaSession(connect, database, conn -> {
             var ddlRepository = platformResolver.ddl(connect);
             long total = ddlRepository.countDatabaseExportItems(conn, database.getName());
             if (progressListener != null) {
@@ -161,7 +162,7 @@ public class DatabaseService implements MetaObjectService {
                     ? completed -> progressListener.accept(completed, total)
                     : null;
             return ddlRepository.exportDatabaseDdlParts(conn, database.getName(), progressCallback);
-        });
+        }));
     }
 
     /** 汇总 DATABASE_SCHEMA 库下所有非系统模式的导出片段（pre/post 分别拼接）。 */
@@ -214,7 +215,8 @@ public class DatabaseService implements MetaObjectService {
         try (Connection conn = connectionService().getConnectionWithSessionInit(sessionConnect)) {
             if (allSchemas) {
                 // DATABASE_SCHEMA 库节点：汇总所有非系统模式的导出片段
-                return exportAllSchemaDdlParts(conn, sessionConnect, progressListener);
+                return separateForeignKeys(sessionConnect,
+                        exportAllSchemaDdlParts(conn, sessionConnect, progressListener));
             }
             var ddlRepository = platformResolver.ddl(sessionConnect);
             long total = ddlRepository.countDatabaseExportItems(conn, database.getName());
@@ -224,8 +226,22 @@ public class DatabaseService implements MetaObjectService {
             LongConsumer progressCallback = (progressListener != null && total > 0)
                     ? completed -> progressListener.accept(completed, total)
                     : null;
-            return ddlRepository.exportDatabaseDdlParts(conn, database.getName(), progressCallback);
+            return separateForeignKeys(sessionConnect,
+                    ddlRepository.exportDatabaseDdlParts(conn, database.getName(), progressCallback));
         }
+    }
+
+    /** 整库导出只把外键移到数据后；主键、唯一、CHECK 等保持在建表阶段。 */
+    private static DdlRepository.DatabaseDdlParts separateForeignKeys(
+            Connect connect,
+            DdlRepository.DatabaseDdlParts parts) {
+        if (connect == null || parts == null
+                || !ForeignKeyDdlSplitter.supportsSeparatedForeignKeys(connect.getDbtype())) {
+            return parts;
+        }
+        ForeignKeyDdlSplitter.Parts split = ForeignKeyDdlSplitter.split(
+                parts.getPreDataSql(), parts.getPostDataSql());
+        return new DdlRepository.DatabaseDdlParts(split.preDataSql(), split.postDataSql());
     }
 
     public List<Table> getUserTables(Connect connect, CatalogNode database) throws Exception {

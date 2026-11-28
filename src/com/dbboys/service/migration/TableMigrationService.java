@@ -3,6 +3,7 @@ package com.dbboys.service.migration;
 import com.dbboys.core.DatabasePlatform;
 import com.dbboys.core.DatabasePlatformResolver;
 import com.dbboys.core.DdlRepository;
+import com.dbboys.core.ForeignKeyDdlSplitter;
 import com.dbboys.core.MetadataRepository;
 import com.dbboys.core.PlatformResolvers;
 import com.dbboys.core.SqlParser;
@@ -519,6 +520,14 @@ public class TableMigrationService {
             if (wildcard != null) {
                 return wildcard;
             }
+            if (object.kind() == MigrationObjectRef.Kind.FOREIGN_KEY
+                    && ctx.deferredForeignKeyNames.remove(normalizeConstraintName(object.name()))) {
+                log(ctx.listener, String.format(
+                        I18n.t("migration.log.foreign_key_deferred",
+                                "%s foreign key already created with deferred table constraints"),
+                        displayName));
+                return new ItemResult(object, ItemStatus.SUCCESS, 0, null, null, null);
+            }
             MigrationObjectRef.Kind kind = object.kind();
             // PACKAGE 需要源端能打印、目标端能执行
             if (kind == MigrationObjectRef.Kind.PACKAGE && request.migrateDdl() && !packagesSupported(ctx, ws)) {
@@ -891,7 +900,8 @@ public class TableMigrationService {
             // 原生 DDL 按 kind 分派回放：同族全保真；跨族非表对象尽力回放（不兼容由目标库报错记 FAILED）
             DdlRepository ddl = ctx.resolver.ddl(ws.sourceSessionConnect);
             return switch (object.kind()) {
-                case TABLE -> ddl.printTableForMigration(ws.sourceConn, objectName);
+                case TABLE -> separateNativeForeignKeys(ctx, object,
+                        ddl.printTableForMigration(ws.sourceConn, objectName));
                 case VIEW -> ddl.printView(ws.sourceConn, objectName);
                 case SEQUENCE -> ddl.printSequence(ws.sourceConn, objectName);
                 case SYNONYM -> ddl.printSynonym(ws.sourceConn, objectName);
@@ -921,24 +931,60 @@ public class TableMigrationService {
             log.debug("getTableComment failed for {}", objectName, e);
         }
         List<String> warnings = new ArrayList<>();
-        // 拆分建表：阶段 A 只建裸表（无主键），主键 ALTER 延迟到数据装载后（阶段 C1），
-        // 注释延迟到最后（阶段 C3），与"结构→数据→约束→索引→触发器→注释"的执行顺序一致
-        TypeMapper.DecomposedTableDdl decomposed = TypeMapper.buildCreateTableScriptDecomposed(
+        // 主键、唯一、CHECK 等随建表执行；外键由独立迁移对象或原生 DDL 拆分器在数据后执行。
+        String script = TypeMapper.buildCreateTableScript(
                 sourceTypeForMapping(ctx, ws, objectName),
                 ctx.targetMappingType == null ? ctx.request.target().getDbtype() : ctx.targetMappingType,
                 objectName, columns, primaryKeyColumns, tableComment, warnings,
-                mapping, globalTypes);
-        for (String constraintSql : decomposed.constraintStatements()) {
-            ctx.deferredConstraints.add(new DeferredTableDdl(object, constraintSql));
-        }
-        for (String commentSql : decomposed.commentStatements()) {
-            ctx.deferredComments.add(new DeferredTableDdl(object, commentSql));
-        }
+                mapping, globalTypes, "MYSQL".equalsIgnoreCase(targetTypeForDdl(ctx)));
         for (String warning : warnings) {
             log(ctx.listener, String.format(
                     I18n.t("migration.log.type_fallback", "%s type fallback: %s"), object.displayName(), warning));
         }
-        return decomposed.createTable();
+        return script;
+    }
+
+    /**
+     * 同构原生表 DDL 保留 PK/UNIQUE/CHECK；只把外键拆到数据装载后。
+     */
+    private String separateNativeForeignKeys(MigrationContext ctx,
+                                             MigrationObjectRef object,
+                                             String tableDdl) {
+        String targetType = targetTypeForDdl(ctx);
+        if (!ForeignKeyDdlSplitter.supportsSeparatedForeignKeys(targetType)) {
+            return tableDdl;
+        }
+        ForeignKeyDdlSplitter.Parts parts = ForeignKeyDdlSplitter.split(tableDdl);
+        for (SqlParserUtil.Segment segment : SqlParserUtil.split(parts.postDataSql())) {
+            String statement = segment.getText().trim();
+            if (!SqlParserUtil.isExecutableStatement(statement)) {
+                continue;
+            }
+            ctx.deferredConstraints.add(new DeferredTableDdl(object, statement));
+            String foreignKeyName = extractForeignConstraintName(statement);
+            if (!foreignKeyName.isBlank()) {
+                ctx.deferredForeignKeyNames.add(normalizeConstraintName(foreignKeyName));
+            }
+        }
+        return parts.preDataSql();
+    }
+
+    private static String extractForeignConstraintName(String statement) {
+        java.util.regex.Matcher matcher = java.util.regex.Pattern.compile(
+                "(?is)\\bADD\\s+CONSTRAINT\\s+"
+                        + "(\"(?:[^\"]|\"\")*\"|`(?:[^`]|``)*`|\\[[^\\]]*\\]|\\S+)"
+                        + "\\s+FOREIGN\\s+KEY\\b")
+                .matcher(statement);
+        return matcher.find() ? matcher.group(1) : "";
+    }
+
+    private static String normalizeConstraintName(String name) {
+        return name == null ? "" : name.trim()
+                .replace("\"", "")
+                .replace("`", "")
+                .replace("[", "")
+                .replace("]", "")
+                .toLowerCase(Locale.ROOT);
     }
 
     /**
@@ -1125,7 +1171,7 @@ public class TableMigrationService {
     }
 
     /** 标准外键 DDL（跨族尽力而为；目标库不兼容由执行报错记 FAILED）。规则仅在有显式动作时附加。 */
-    private static String buildAddForeignKeySql(ForeignKey fk, String targetType) {
+    public static String buildAddForeignKeySql(ForeignKey fk, String targetType) {
         StringBuilder sb = new StringBuilder("ALTER TABLE ").append(fk.getTableName());
         String name = fk.getName();
         if (isGbaseConstraintSyntax(targetType)) {
@@ -1692,6 +1738,8 @@ public class TableMigrationService {
         int total;
         /** 阶段 C1：数据装载完成后补建的表级约束（主键 ALTER），先于索引/外键/触发器执行。 */
         final List<DeferredTableDdl> deferredConstraints = new CopyOnWriteArrayList<>();
+        /** 已由表 DDL 延迟创建的外键名，避免独立外键对象重复执行。 */
+        final Set<String> deferredForeignKeyNames = ConcurrentHashMap.newKeySet();
         /** 阶段 C3：全部对象完成后最后执行的注释语句。 */
         final List<DeferredTableDdl> deferredComments = new CopyOnWriteArrayList<>();
         final AtomicInteger constraintCursor = new AtomicInteger();

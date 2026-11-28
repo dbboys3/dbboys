@@ -97,57 +97,68 @@ public abstract class PostgreSqlFamilyDdlRepository implements DdlRepository {
 
     @Override
     public String printDatabase(Connection conn, String databaseName, LongConsumer progressCallback) throws Exception {
+        DdlRepository.DatabaseDdlParts parts = exportDatabaseDdlParts(conn, databaseName, progressCallback);
+        if (parts.getPostDataSql().isBlank()) {
+            return parts.getPreDataSql();
+        }
+        return parts.getPreDataSql() + "\n\n" + parts.getPostDataSql();
+    }
+
+    @Override
+    public DdlRepository.DatabaseDdlParts exportDatabaseDdlParts(
+            Connection conn, String databaseName, LongConsumer progressCallback) throws Exception {
         String schema = databaseName != null && !databaseName.isBlank() ? databaseName : currentSchema(conn);
-        StringBuilder ddl = new StringBuilder();
+        StringBuilder pre = new StringBuilder();
+        StringBuilder post = new StringBuilder();
         long completed = 0;
 
-        ddl.append("-- ============================================================\n");
-        ddl.append("-- PostgreSQL Schema DDL Export: ").append(schema).append("\n");
-        ddl.append("-- ============================================================\n\n");
+        pre.append("-- ============================================================\n");
+        pre.append("-- PostgreSQL Schema DDL Export: ").append(schema).append("\n");
+        pre.append("-- ============================================================\n\n");
 
         // 默认模式（public）已存在，不生成创建语句；非默认模式才补 CREATE SCHEMA
         if (!defaultSchemaName().equalsIgnoreCase(schema)) {
-            ddl.append("CREATE SCHEMA ").append(quoteIdentifier(schema)).append(";\n\n");
+            pre.append("CREATE SCHEMA ").append(quoteIdentifier(schema)).append(";\n\n");
         }
 
         // User-defined types first: table columns may reference enums/composites/domains
         List<String> types = listUserDefinedTypes(conn, schema);
         for (String type : types) {
-            ddl.append(printType(conn, plainQualified(schema, type))).append("\n\n");
+            pre.append(printType(conn, plainQualified(schema, type))).append("\n\n");
             completed = notifyProgress(progressCallback, completed);
         }
         // Sequences second: table columns often use DEFAULT nextval('seq')
         List<String> sequences = listSequenceNames(conn, schema);
         for (String seq : sequences) {
-            ddl.append(printSequence(conn, plainQualified(schema, seq))).append("\n\n");
+            pre.append(printSequence(conn, plainQualified(schema, seq))).append("\n\n");
             completed = notifyProgress(progressCallback, completed);
         }
         // Tables
         List<String> tables = listSchemaObjects(conn, schema, "BASE TABLE");
         for (String table : tables) {
-            ddl.append(printTable(conn, plainQualified(schema, table))).append("\n\n");
+            pre.append(printTable(conn, plainQualified(schema, table))).append("\n\n");
             completed = notifyProgress(progressCallback, completed);
         }
         // Views
         List<String> views = listSchemaObjects(conn, schema, "VIEW");
         for (String view : views) {
-            ddl.append(printView(conn, plainQualified(schema, view))).append("\n\n");
+            pre.append(printView(conn, plainQualified(schema, view))).append("\n\n");
             completed = notifyProgress(progressCallback, completed);
         }
         // Routines by oid so every overload is exported, not just an arbitrary one
         List<Long> routineOids = listRoutineOids(conn, schema);
         for (Long oid : routineOids) {
-            ddl.append(printRoutineDefByOid(conn, oid)).append("\n\n");
+            pre.append(printRoutineDefByOid(conn, oid)).append("\n\n");
             completed = notifyProgress(progressCallback, completed);
         }
         // Triggers
         List<String> triggers = listTriggerNames(conn, schema);
         for (String trigger : triggers) {
-            ddl.append(printTrigger(conn, plainQualified(schema, trigger))).append("\n\n");
+            post.append(printTrigger(conn, plainQualified(schema, trigger))).append("\n\n");
             completed = notifyProgress(progressCallback, completed);
         }
 
-        return ddl.toString();
+        return new DdlRepository.DatabaseDdlParts(pre.toString(), post.toString());
     }
 
     @Override
@@ -222,6 +233,14 @@ public abstract class PostgreSqlFamilyDdlRepository implements DdlRepository {
             ddl.append(")");
         }
 
+        // UNIQUE/CHECK/EXCLUDE 与外键一起保留在表结构中；整库导出和迁移时只把外键拆到数据后。
+        List<String[]> tableConstraints = runner.query(SQL_TABLE_CONSTRAINTS, List.of(schema, table),
+                rs -> new String[]{rs.getString(1), rs.getString(2)});
+        for (String[] constraint : tableConstraints) {
+            ddl.append(",\n    CONSTRAINT ").append(quoteIdentifier(constraint[0]))
+                    .append(' ').append(constraint[1]);
+        }
+
         ddl.append("\n);\n");
 
         // Table comment
@@ -248,14 +267,6 @@ public abstract class PostgreSqlFamilyDdlRepository implements DdlRepository {
             if (indexDdl != null && !indexDdl.isBlank()) {
                 ddl.append("\n\n").append(indexDdl);
             }
-        }
-
-        List<String[]> constraints = runner.query(SQL_TABLE_CONSTRAINTS, List.of(schema, table),
-                rs -> new String[]{rs.getString(1), rs.getString(2)});
-        for (String[] constraint : constraints) {
-            ddl.append("\n\nALTER TABLE ").append(qualifyName(schema, table))
-                    .append(" ADD CONSTRAINT ").append(quoteIdentifier(constraint[0]))
-                    .append(' ').append(constraint[1]).append(';');
         }
 
         List<String> triggers = runner.query(SQL_TABLE_TRIGGERS, List.of(schema, table), rs -> rs.getString(1));

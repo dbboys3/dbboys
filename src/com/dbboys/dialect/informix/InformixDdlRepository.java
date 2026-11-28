@@ -947,10 +947,10 @@ public final class InformixDdlRepository implements DdlRepository {
         }
         ddl.append(getName(tableInfo.getName(),sqlmode)).append(" (\n");
 
-        // 迁移建表不带索引和约束：跳过对应元数据查询，后续 append 遇空清单自然不产出
-        ArrayList<CheckInfo> checks = skipIndexesAndConstraints ? new ArrayList<>() : getCheck(connection,tablename);
+        // 迁移建表保留 PK/UNIQUE/CHECK；索引、外键、触发器由独立迁移对象在数据后执行。
+        ArrayList<CheckInfo> checks = getCheck(connection,tablename);
         ArrayList<ColumnsInfo> columns = getColInfo(connection,tableInfo);
-        ArrayList<PrimaryKeyInfo> primaryKeys = skipIndexesAndConstraints ? new ArrayList<>() : getPrimaryKey(connection,columns,tablename,sqlmode);
+        ArrayList<PrimaryKeyInfo> primaryKeys = getPrimaryKey(connection,columns,tablename,sqlmode);
         ArrayList<Index> indexes = skipIndexesAndConstraints ? new ArrayList<>() : getIndexesInfo(connection,columns,tablename,sqlmode);
         ArrayList<FragmentInfo> tableFragments = getTableFragmentInfo(connection,tablename);
         ArrayList<String> triggers = skipIndexesAndConstraints ? new ArrayList<>() : getTriggerList(connection,tablename);

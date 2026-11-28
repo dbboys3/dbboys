@@ -53,10 +53,11 @@ public abstract class OracleFamilyDdlRepository implements DdlRepository {
     protected abstract void configureMetadataTransform(Connection conn) throws SQLException;
 
     /**
-     * When {@code false}, {@code GET_DDL('TABLE', ...)} omits inline PK/UK/CK and FK clauses so data can be loaded first
-     * (second file adds constraints and standalone indexes, similar to GBase export).
+     * Controls DBMS_METADATA table constraints. PK/UNIQUE/CHECK use the first flag,
+     * foreign keys use the second; data-import export keeps only foreign keys deferred.
      */
-    protected abstract void setEmbeddedTableConstraintsInMetadata(Connection conn, boolean include) throws SQLException;
+    protected abstract void setEmbeddedTableConstraintsInMetadata(
+            Connection conn, boolean constraints, boolean referentialConstraints) throws SQLException;
 
     /** Maps a logical object type to the dialect's {@code DBMS_METADATA.GET_DDL} type name. */
     protected String mapGetDdlObjectType(String objectType) {
@@ -97,19 +98,6 @@ public abstract class OracleFamilyDdlRepository implements DdlRepository {
                     + "((?:\\\"[^\\\"]+\\\"|[a-zA-Z][a-zA-Z0-9_$#]*)(?:\\s*\\.\\s*(?:\\\"[^\\\"]+\\\"|[a-zA-Z][a-zA-Z0-9_$#]*))*)"
                     + "(?=\\s*(?:\\(|is\\b|as\\b|;|[\\r\\n]|$))"
     );
-
-    private static final String SQL_CONSTRAINTS_PUC = """
-            SELECT constraint_name, constraint_type
-            FROM all_constraints
-            WHERE owner = ?
-              AND status = 'ENABLED'
-              AND constraint_type IN ('P','U','C')
-              AND (generated IS NULL OR generated = 'USER NAME')
-            ORDER BY CASE constraint_type
-                       WHEN 'P' THEN 1 WHEN 'U' THEN 2 WHEN 'C' THEN 3
-                     END,
-                     constraint_name
-            """;
 
     private static final String SQL_CONSTRAINTS_R = """
             SELECT constraint_name
@@ -807,7 +795,7 @@ public abstract class OracleFamilyDdlRepository implements DdlRepository {
                                                                  LongConsumer progressCallback) throws SQLException {
         String schema = databaseName != null ? databaseName.toUpperCase() : currentSchema(conn).toUpperCase();
         configureMetadataTransform(conn);
-        setEmbeddedTableConstraintsInMetadata(conn, true);
+        setEmbeddedTableConstraintsInMetadata(conn, true, false);
 
         StringBuilder pre = new StringBuilder();
         StringBuilder post = new StringBuilder();
@@ -816,9 +804,9 @@ public abstract class OracleFamilyDdlRepository implements DdlRepository {
         pre.append("-- ### Phase 1: objects suitable before bulk data load\n\n");
         completed = appendObjectsDdl(conn, pre, schema, "SEQUENCE", "Sequences", completed, progressCallback);
 
-        setEmbeddedTableConstraintsInMetadata(conn, false);
-        completed = appendObjectsDdl(conn, pre, schema, "TABLE", "Tables (columns only, no inline constraints)", completed, progressCallback);
-        setEmbeddedTableConstraintsInMetadata(conn, true);
+        completed = appendObjectsDdl(conn, pre, schema, "TABLE",
+                "Tables (all constraints except foreign keys)", completed, progressCallback);
+        setEmbeddedTableConstraintsInMetadata(conn, true, true);
 
         completed = appendObjectsDdl(conn, pre, schema, "VIEW", "Views", completed, progressCallback);
         completed = appendObjectsDdl(conn, pre, schema, "SYNONYM", "Synonyms", completed, progressCallback);
@@ -883,33 +871,12 @@ public abstract class OracleFamilyDdlRepository implements DdlRepository {
     private long appendConstraintsDdl(Connection conn, StringBuilder ddl, String schema,
                                     long completed, LongConsumer progressCallback) throws SQLException {
         SqlRunner runner = new SqlRunner(conn, QUERY_TIMEOUT);
-        List<String[]> pucRows = runner.query(SQL_CONSTRAINTS_PUC, List.of(schema),
-                rs -> new String[]{rs.getString(1), rs.getString(2)});
         List<String> refRows = runner.query(SQL_CONSTRAINTS_R, List.of(schema), rs -> rs.getString(1));
-        int n = pucRows.size() + refRows.size();
+        int n = refRows.size();
         if (n == 0) {
             return completed;
         }
-        ddl.append("-- ### Constraints (").append(n).append(")\n\n");
-        for (String[] row : pucRows) {
-            if (Thread.currentThread().isInterrupted()) {
-                throw new CancellationException("Export cancelled");
-            }
-            String consName = row[0];
-            String objDdl = getDdlSafe(conn, "CONSTRAINT", consName, schema);
-            if (!objDdl.isEmpty()) {
-                ddl.append(objDdl);
-                if (!objDdl.endsWith(";")) {
-                    ddl.append("\n;");
-                }
-                ddl.append("\n\n");
-            }
-            completed++;
-            if (progressCallback != null) {
-                progressCallback.accept(completed);
-            }
-        }
-        ddl.append("-- ### Referential constraints (foreign keys)\n\n");
+        ddl.append("-- ### Foreign keys (").append(n).append(")\n\n");
         for (String consName : refRows) {
             if (Thread.currentThread().isInterrupted()) {
                 throw new CancellationException("Export cancelled");

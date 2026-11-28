@@ -18,8 +18,7 @@ public final class DamengDdlRepository extends OracleFamilyDdlRepository {
     private static final Logger log = LogManager.getLogger(DamengDdlRepository.class);
 
     /**
-     * Export progress total when splitting DDL: pre-data phase + post-data (standalone indexes, constraints, triggers).
-     * Matches {@link #exportDatabaseDdlParts}; table count uses body-only DDL, indexes exclude constraint-backed ones.
+     * Export progress total: PK/UNIQUE/CHECK are part of table DDL; only foreign keys and triggers are post-data.
      */
     private static final String SQL_EXPORT_ITEM_COUNT_SPLIT = """
             SELECT
@@ -38,7 +37,7 @@ public final class DamengDdlRepository extends OracleFamilyDdlRepository {
                      AND c.index_name IS NOT NULL))
             + (SELECT COUNT(*) FROM all_constraints
                WHERE owner = ? AND status = 'ENABLED'
-                 AND constraint_type IN ('P','U','C','R')
+                 AND constraint_type = 'R'
                  AND (generated IS NULL OR generated = 'USER NAME'))
             + (SELECT COUNT(*) FROM all_objects WHERE owner = ? AND object_type = 'TRIGGER')
             AS cnt FROM dual
@@ -181,9 +180,10 @@ public final class DamengDdlRepository extends OracleFamilyDdlRepository {
     }
 
     @Override
-    protected void setEmbeddedTableConstraintsInMetadata(Connection conn, boolean include) throws SQLException {
-        setTransformParam(conn, "CONSTRAINTS", include);
-        setTransformParam(conn, "REF_CONSTRAINTS", include);
+    protected void setEmbeddedTableConstraintsInMetadata(
+            Connection conn, boolean constraints, boolean referentialConstraints) throws SQLException {
+        setTransformParam(conn, "CONSTRAINTS", constraints);
+        setTransformParam(conn, "REF_CONSTRAINTS", referentialConstraints);
     }
 
     @Override
@@ -192,10 +192,10 @@ public final class DamengDdlRepository extends OracleFamilyDdlRepository {
         String table = simpleObjectName(objectName).toUpperCase(Locale.ROOT);
         StringBuilder ddl = new StringBuilder();
 
-        setEmbeddedTableConstraintsInMetadata(conn, false);
+        setEmbeddedTableConstraintsInMetadata(conn, false, false);
         configureMetadataTransform(conn);
         ddl.append(getDdl(conn, "TABLE", table, schema)).append("\n\n");
-        setEmbeddedTableConstraintsInMetadata(conn, true);
+        setEmbeddedTableConstraintsInMetadata(conn, true, true);
         appendStandaloneIndexesForTable(conn, ddl, schema, table);
         appendConstraintsForTable(conn, ddl, schema, table);
         appendTriggersForTable(conn, ddl, schema, table);

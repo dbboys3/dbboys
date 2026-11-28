@@ -13,8 +13,7 @@ import java.util.function.LongConsumer;
 public final class OracleDdlRepository extends OracleFamilyDdlRepository {
 
     /**
-     * Export progress total when splitting DDL: pre-data phase + post-data (standalone indexes, constraints, triggers).
-     * Matches {@link #exportDatabaseDdlParts}; table count uses body-only DDL, indexes exclude constraint-backed ones.
+     * Export progress total: PK/UNIQUE/CHECK are part of table DDL; only foreign keys and triggers are post-data.
      */
     private static final String SQL_EXPORT_ITEM_COUNT_SPLIT = """
             SELECT
@@ -37,7 +36,7 @@ public final class OracleDdlRepository extends OracleFamilyDdlRepository {
                      AND c.index_name IS NOT NULL))
             + (SELECT COUNT(*) FROM all_constraints
                WHERE owner = ? AND status = 'ENABLED'
-                 AND constraint_type IN ('P','U','C','R')
+                 AND constraint_type = 'R'
                  AND (generated IS NULL OR generated = 'USER NAME'))
             + (SELECT COUNT(*) FROM all_objects WHERE owner = ? AND object_type = 'TRIGGER' AND secondary = 'N')
             AS cnt FROM dual
@@ -166,12 +165,14 @@ public final class OracleDdlRepository extends OracleFamilyDdlRepository {
     }
 
     @Override
-    protected void setEmbeddedTableConstraintsInMetadata(Connection conn, boolean include) throws SQLException {
-        String v = include ? "TRUE" : "FALSE";
+    protected void setEmbeddedTableConstraintsInMetadata(
+            Connection conn, boolean constraints, boolean referentialConstraints) throws SQLException {
+        String c = constraints ? "TRUE" : "FALSE";
+        String r = referentialConstraints ? "TRUE" : "FALSE";
         try (var stmt = conn.createStatement()) {
             stmt.execute("BEGIN " +
-                    "DBMS_METADATA.SET_TRANSFORM_PARAM(DBMS_METADATA.SESSION_TRANSFORM,'CONSTRAINTS'," + v + ");" +
-                    "DBMS_METADATA.SET_TRANSFORM_PARAM(DBMS_METADATA.SESSION_TRANSFORM,'REF_CONSTRAINTS'," + v + ");" +
+                    "DBMS_METADATA.SET_TRANSFORM_PARAM(DBMS_METADATA.SESSION_TRANSFORM,'CONSTRAINTS'," + c + ");" +
+                    "DBMS_METADATA.SET_TRANSFORM_PARAM(DBMS_METADATA.SESSION_TRANSFORM,'REF_CONSTRAINTS'," + r + ");" +
                     "END;");
         }
     }
@@ -182,10 +183,10 @@ public final class OracleDdlRepository extends OracleFamilyDdlRepository {
         String table = simpleObjectName(objectName).toUpperCase(java.util.Locale.ROOT);
         StringBuilder ddl = new StringBuilder();
 
-        setEmbeddedTableConstraintsInMetadata(conn, false);
+        setEmbeddedTableConstraintsInMetadata(conn, false, false);
         configureMetadataTransform(conn);
         ddl.append(getDdl(conn, "TABLE", table, schema)).append("\n\n");
-        setEmbeddedTableConstraintsInMetadata(conn, true);
+        setEmbeddedTableConstraintsInMetadata(conn, true, true);
         appendStandaloneIndexesForTable(conn, ddl, schema, table);
         appendConstraintsForTable(conn, ddl, schema, table);
         appendTriggersForTable(conn, ddl, schema, table);
@@ -197,10 +198,11 @@ public final class OracleDdlRepository extends OracleFamilyDdlRepository {
         return printTable(conn, objectName);
     }
 
-    /** 迁移用建表 DDL 保持原来的表结构（不含独立索引/约束/触发器，避免迁移阶段重复创建）。 */
+    /** 迁移用建表 DDL：PK/UNIQUE/CHECK 内联，外键/索引/触发器由独立迁移对象后置。 */
     @Override
     public String printTableForMigration(Connection conn, String objectName) throws SQLException {
         String schema = currentSchema(conn);
+        setEmbeddedTableConstraintsInMetadata(conn, true, false);
         configureMetadataTransform(conn);
         return getDdl(conn, "TABLE", simpleObjectName(objectName).toUpperCase(java.util.Locale.ROOT), schema);
     }

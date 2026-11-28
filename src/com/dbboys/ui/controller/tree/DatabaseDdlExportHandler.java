@@ -3,6 +3,7 @@ import com.dbboys.ui.dialog.SqlExportManager;
 
 import com.dbboys.app.AppState;
 import com.dbboys.core.DatabasePlatform;
+import com.dbboys.core.ForeignKeyDdlSplitter;
 import com.dbboys.infra.i18n.I18n;
 import com.dbboys.model.*;
 import com.dbboys.ui.treemodel.*;
@@ -298,6 +299,13 @@ public class DatabaseDdlExportHandler {
                 var ddlParts = platform == null
                         ? new com.dbboys.core.DdlRepository.DatabaseDdlParts("", "")
                         : platform.ddl().exportDatabaseDdlParts(conn, schema.getName(), null);
+                if (platform != null
+                        && ForeignKeyDdlSplitter.supportsSeparatedForeignKeys(exportBaseConnect.getDbtype())) {
+                    ForeignKeyDdlSplitter.Parts separated = ForeignKeyDdlSplitter.split(
+                            ddlParts.getPreDataSql(), ddlParts.getPostDataSql());
+                    ddlParts = new com.dbboys.core.DdlRepository.DatabaseDdlParts(
+                            separated.preDataSql(), separated.postDataSql());
+                }
                 Files.writeString(preDdlFile.toPath(), ddlParts.getPreDataSql(), StandardCharsets.UTF_8);
                 Files.writeString(postDdlFile.toPath(), ddlParts.getPostDataSql(), StandardCharsets.UTF_8);
 

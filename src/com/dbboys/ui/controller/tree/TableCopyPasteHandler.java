@@ -6,6 +6,7 @@ import com.dbboys.core.ConnectionServiceImpl;
 import com.dbboys.core.DatabasePlatform;
 import com.dbboys.core.DatabasePlatformResolver;
 import com.dbboys.core.DdlRepository;
+import com.dbboys.core.ForeignKeyDdlSplitter;
 import com.dbboys.core.PlatformResolvers;
 import com.dbboys.core.SqlParser;
 import com.dbboys.infra.i18n.I18n;
@@ -259,12 +260,16 @@ public final class TableCopyPasteHandler {
         HBox.setHgrow(whereField, Priority.ALWAYS);
 
         Label noteLabel = new Label(I18n.t("tablecopy.dialog.original_ddl", "源对象DDL（注释参考，不会执行）") + ":");
+        Label deferredNote = new Label(I18n.t("tablecopy.dialog.fk_trigger_after_data",
+                "外键和触发器将在数据迁移完成后创建；主键、唯一、CHECK 等其他约束随建表执行。"));
+        deferredNote.setWrapText(true);
 
         CustomInlineCssTextArea sqlArea = new CustomInlineCssTextArea();
         sqlArea.setEditable(true); // 粘贴弹窗的 DDL 可编辑（该类默认只读）
         // 默认边框（跟随主题边框色），把 DDL 编辑区与对话框背景区分开
         sqlArea.setStyle("-fx-border-color: -color-border-default;");
-        VBox content = new VBox(8, sourceLabel, targetLabel, optionsRow, noteLabel, sqlArea);
+        VBox content = new VBox(8, sourceLabel, targetLabel, optionsRow,
+                isTable ? deferredNote : new Label(), noteLabel, sqlArea);
         VBox.setVgrow(sqlArea, Priority.ALWAYS);
         StackPane contentStack = new StackPane(content, loadingIcon);
         contentStack.setAlignment(Pos.CENTER);
@@ -281,25 +286,34 @@ public final class TableCopyPasteHandler {
 
         // 源 DDL 注释参考块：确认执行时按前缀原样剔除（非表对象不能用整行注释剔除，过程体可能含 "--" 注释）
         final String[] commentedBlockHolder = new String[1];
+        final List<String>[] deferredStatementsHolder = new List[1];
+        final String[] generatedTargetNameHolder = new String[1];
 
         AppExecutor.runAsync(() -> {
             String originalDdl;
-            String convertedDdl;
+            ConvertedDdl convertedDdl;
             String indexDdl = null;
             try {
                 if (isTable) {
                     originalDdl = fetchOriginalDdl(src, name);
                     String targetName = resolveTargetTableName(dst, targetSchema, name);
-                    convertedDdl = buildConvertedDdl(src, dst, name, targetName, originalDdl);
-                    indexDdl = buildIndexDdl(src, dst, name, targetName, convertedDdl);
+                    convertedDdl = buildConvertedDdl(src, dst, name, targetName);
+                    indexDdl = buildIndexDdl(src, dst, name, targetName, convertedDdl.script());
                 } else {
                     // 其他对象：按源端 DDL 原样回放，不做类型转换（不兼容由目标库执行时报错）；
                     // 源 DDL 同时作为注释参考块显示（与表一致）
                     originalDdl = fetchObjectDdl(src, kind, name);
-                    convertedDdl = originalDdl;
+                    convertedDdl = new ConvertedDdl(originalDdl, List.of(), name);
                 }
                 // 模式限定词对齐目标：有模式的库改为目标模式名；informix/gbase8s/mysql 等无模式库直接去掉限定
-                convertedDdl = rewriteSchemaQualifiers(convertedDdl, dst, targetSchema);
+                List<String> rewrittenDeferred = new ArrayList<>();
+                for (String deferredSql : convertedDdl.deferredStatements()) {
+                    rewrittenDeferred.add(rewriteSchemaQualifiers(deferredSql, dst, targetSchema));
+                }
+                convertedDdl = new ConvertedDdl(
+                        rewriteSchemaQualifiers(convertedDdl.script(), dst, targetSchema),
+                        rewrittenDeferred,
+                        convertedDdl.targetTableName());
             } catch (Exception e) {
                 String msg = e.getMessage();
                 LOG.error("加载对象DDL失败: {}", msg, e);
@@ -314,8 +328,14 @@ public final class TableCopyPasteHandler {
                 return;
             }
             String original = originalDdl;
-            String converted = commentSqlModeLine(convertedDdl);
+            String converted = commentSqlModeLine(convertedDdl.script());
             String indexes = indexDdl;
+            String generatedTargetName = parseCreateTableName(convertedDdl.script());
+            if (generatedTargetName.isBlank()) {
+                generatedTargetName = convertedDdl.targetTableName();
+            }
+            deferredStatementsHolder[0] = convertedDdl.deferredStatements();
+            generatedTargetNameHolder[0] = generatedTargetName;
             String commentedBlock = commented(original) + "\n";
             commentedBlockHolder[0] = commentedBlock;
             Platform.runLater(() -> {
@@ -354,9 +374,21 @@ public final class TableCopyPasteHandler {
             return;
         }
         String finalDdlText = rewriteIndexStatementsForTarget(ddlText, lastSegment(name), ddlTargetName);
+        List<String> deferredStatements = deferredStatementsHolder[0] == null
+                ? List.of() : deferredStatementsHolder[0];
+        String generatedTargetName = generatedTargetNameHolder[0] == null
+                ? ddlTargetName : generatedTargetNameHolder[0];
+        List<String> finalDeferred = new ArrayList<>();
+        for (String deferredSql : deferredStatements) {
+            finalDeferred.add(retargetDeferredSql(
+                    deferredSql, generatedTargetName, ddlTargetName));
+        }
         AppExecutor.runAsync(() -> {
             try {
                 executeDdl(dst, finalDdlText);
+                if (!migrateData) {
+                    executeDdl(dst, String.join("\n", finalDeferred));
+                }
             } catch (Exception e) {
                 // 建表失败：弹出错误信息（不用系统通知）
                 String msg = e.getMessage();
@@ -376,7 +408,8 @@ public final class TableCopyPasteHandler {
                 refreshTableList(item, newName);
             });
             if (migrateData) {
-                submitDataMigration(src, dst, targetDatabase, targetSchema, name, ddlTargetName, where, item);
+                submitDataMigration(src, dst, targetDatabase, targetSchema, name, ddlTargetName,
+                        where, item, finalDeferred);
             }
         });
     }
@@ -442,7 +475,8 @@ public final class TableCopyPasteHandler {
             return;
         }
         String where = whereField.getText() == null ? "" : whereField.getText().trim();
-        submitDataMigration(src, dst, targetDatabase, targetSchema, srcTable, dstTable, where, item);
+        submitDataMigration(src, dst, targetDatabase, targetSchema, srcTable, dstTable, where, item,
+                List.of());
     }
 
     // ------------------------------------------------------------------
@@ -492,16 +526,62 @@ public final class TableCopyPasteHandler {
         }
     }
 
+    /** 建表脚本 + 数据完成后执行的外键/触发器。 */
+    private record ConvertedDdl(String script, List<String> deferredStatements,
+                                String targetTableName) {}
+
     /** DDL 转换基准：GBase 仅 mysql sqlmode 按 MySQL 处理，oracle sqlmode 忽略、按数据库类型转换。
-     *  srcTable 用于源端元数据读取（可带模式限定），dstTable 用于生成建表语句的表名。 */
-    private static String buildConvertedDdl(Connect src, Connect dst, String srcTable, String dstTable,
-                                            String originalDdl) throws Exception {
+     *  主键、唯一、CHECK 等约束随建表执行；外键和触发器在数据完成后执行。 */
+    private static ConvertedDdl buildConvertedDdl(Connect src, Connect dst,
+                                                  String srcTable, String dstTable) throws Exception {
         DatabasePlatform sourcePlatform = platform(src);
         try (Connection conn = new ConnectionServiceImpl().getConnectionWithSessionInit(src)) {
             String sourceType = sourceMappingType(src, srcTable, conn);
             String targetType = targetMappingType(dst);
+            String sourceDbName = sourceSchema != null && !sourceSchema.isBlank()
+                    ? sourceSchema : sourceCatalog;
+            List<String> triggerStatements = fetchTableTriggerDdl(
+                    conn, sourcePlatform, sourceDbName, srcTable);
+            List<com.dbboys.model.ForeignKey> sourceForeignKeys;
+            try {
+                sourceForeignKeys = sourcePlatform.metadata().getTableForeignKeys(conn, srcTable);
+            } catch (Exception e) {
+                LOG.debug("获取外键约束失败: {}", e.getMessage(), e);
+                sourceForeignKeys = List.of();
+            }
             if (sourceType != null && sourceType.equalsIgnoreCase(targetType)) {
-                return originalDdl;
+                String baseDdl = sourcePlatform.ddl().printTableForMigration(conn, srcTable);
+                if (baseDdl == null || baseDdl.isBlank() || baseDdl.trim().equals("--")) {
+                    throw new IllegalStateException(
+                            I18n.t("tablecopy.error.ddl_unsupported", "该数据库不支持导出此对象的DDL"));
+                }
+                if (!ForeignKeyDdlSplitter.supportsSeparatedForeignKeys(targetType)) {
+                    return new ConvertedDdl(baseDdl, triggerStatements, dstTable);
+                }
+                ForeignKeyDdlSplitter.Parts parts = ForeignKeyDdlSplitter.split(baseDdl);
+                List<String> deferred = new ArrayList<>(
+                        executableStatements(parts.postDataSql()));
+                java.util.Set<String> deferredForeignKeyNames = new java.util.HashSet<>();
+                for (String statement : deferred) {
+                    String name = extractForeignConstraintName(statement);
+                    if (!name.isBlank()) {
+                        deferredForeignKeyNames.add(normalizeDdlName(name));
+                    }
+                }
+                for (com.dbboys.model.ForeignKey foreignKey : sourceForeignKeys) {
+                    String name = normalizeDdlName(foreignKey.getName());
+                    if (foreignKey.getName() == null || foreignKey.getName().isBlank()
+                            || deferredForeignKeyNames.contains(name)) {
+                        continue;
+                    }
+                    String foreignKeySql = TableMigrationService.buildAddForeignKeySql(
+                            foreignKey, targetType);
+                    deferred.add(retargetDdlTable(
+                            foreignKeySql, foreignKey.getTableName(), dstTable));
+                    deferredForeignKeyNames.add(name);
+                }
+                deferred.addAll(triggerStatements);
+                return new ConvertedDdl(parts.preDataSql(), deferred, dstTable);
             }
             ArrayList<ColumnsInfo> columns = sourcePlatform.metadata().getColumns(conn, srcTable);
             List<String> primaryKeyColumns = sourcePlatform.metadata().getPrimaryKeyColumns(conn, srcTable);
@@ -523,8 +603,155 @@ public final class TableCopyPasteHandler {
                 }
                 script = sb + script;
             }
-            return script;
+            List<String> deferred = new ArrayList<>();
+            for (com.dbboys.model.ForeignKey foreignKey : sourceForeignKeys) {
+                String foreignKeySql = TableMigrationService.buildAddForeignKeySql(
+                        foreignKey, targetType);
+                deferred.add(retargetDdlTable(foreignKeySql,
+                        foreignKey.getTableName(), dstTable));
+            }
+            deferred.addAll(triggerStatements);
+            return new ConvertedDdl(script, deferred, dstTable);
         }
+    }
+
+    private static String extractForeignConstraintName(String statement) {
+        java.util.regex.Matcher matcher = java.util.regex.Pattern.compile(
+                "(?is)\\bADD\\s+CONSTRAINT\\s+"
+                        + "(\"(?:[^\"]|\"\")*\"|`(?:[^`]|``)*`|\\[[^\\]]*\\]|\\S+)"
+                        + "\\s+FOREIGN\\s+KEY\\b")
+                .matcher(statement);
+        return matcher.find() ? matcher.group(1) : "";
+    }
+
+    private static String normalizeDdlName(String name) {
+        return unquoteIdentifier(name).toLowerCase(java.util.Locale.ROOT);
+    }
+
+    private static List<String> fetchTableTriggerDdl(Connection conn,
+                                                     DatabasePlatform sourcePlatform,
+                                                     String databaseName,
+                                                     String tableName) {
+        List<String> result = new ArrayList<>();
+        String tableBare = lastSegment(tableName);
+        try {
+            for (com.dbboys.model.Trigger trigger
+                    : sourcePlatform.metadata().getTriggers(conn, databaseName)) {
+                if (trigger == null || trigger.getName() == null || trigger.getName().isBlank()) {
+                    continue;
+                }
+                String triggerTable = trigger.getTableName();
+                if (triggerTable == null || triggerTable.isBlank()
+                        || !lastSegment(triggerTable).equalsIgnoreCase(tableBare)) {
+                    continue;
+                }
+                String triggerDdl = sourcePlatform.ddl().printTrigger(conn, trigger.getName());
+                if (triggerDdl != null && !triggerDdl.isBlank() && !triggerDdl.trim().equals("--")) {
+                    result.add(triggerDdl);
+                }
+            }
+        } catch (Exception e) {
+            LOG.debug("获取表触发器失败: {}", e.getMessage(), e);
+        }
+        return result;
+    }
+
+    private static List<String> executableStatements(String script) {
+        List<String> statements = new ArrayList<>();
+        for (SqlParserUtil.Segment segment : SqlParserUtil.split(script)) {
+            String sql = segment.getText().trim();
+            if (SqlParserUtil.isExecutableStatement(sql)) {
+                statements.add(sql);
+            }
+        }
+        return statements;
+    }
+
+    private static String retargetDeferredSql(String sql, String oldTable, String newTable) {
+        String retargeted = retargetDdlTable(sql, oldTable, newTable);
+        java.util.regex.Matcher onMatcher = java.util.regex.Pattern.compile(
+                "(?i)\\bON\\s+").matcher(retargeted);
+        while (onMatcher.find()) {
+            int nameStart = onMatcher.end();
+            int nameEnd = scanDdlIdentifierEnd(retargeted, nameStart);
+            String actual = unquoteIdentifier(retargeted.substring(nameStart, nameEnd));
+            if (actual.equalsIgnoreCase(unquoteIdentifier(oldTable))) {
+                return retargeted.substring(0, nameStart) + newTable
+                        + retargeted.substring(nameEnd);
+            }
+        }
+        return retargeted;
+    }
+
+    private static String retargetDdlTable(String sql, String oldTable, String newTable) {
+        if (sql == null || oldTable == null || newTable == null || oldTable.equals(newTable)) {
+            return sql;
+        }
+        String prefix = "ALTER TABLE ";
+        if (!sql.regionMatches(true, 0, prefix, 0, prefix.length())) {
+            return sql;
+        }
+        int nameStart = prefix.length();
+        int nameEnd = scanDdlIdentifierEnd(sql, nameStart);
+        String actual = unquoteIdentifier(sql.substring(nameStart, nameEnd));
+        if (!actual.equalsIgnoreCase(unquoteIdentifier(oldTable))) {
+            return sql;
+        }
+        return sql.substring(0, nameStart) + newTable + sql.substring(nameEnd);
+    }
+
+    private static int scanDdlIdentifierEnd(String sql, int start) {
+        int i = start;
+        while (i < sql.length()) {
+            char first = sql.charAt(i);
+            if (first == '"' || first == '`') {
+                i++;
+                while (i < sql.length()) {
+                    if (sql.charAt(i) == first) {
+                        if (i + 1 < sql.length() && sql.charAt(i + 1) == first) {
+                            i += 2;
+                            continue;
+                        }
+                        i++;
+                        break;
+                    }
+                    i++;
+                }
+            } else if (first == '[') {
+                int end = sql.indexOf(']', i + 1);
+                i = end < 0 ? sql.length() : end + 1;
+            } else {
+                while (i < sql.length()
+                        && !Character.isWhitespace(sql.charAt(i))
+                        && sql.charAt(i) != '.') {
+                    i++;
+                }
+            }
+            if (i < sql.length() && sql.charAt(i) == '.') {
+                i++;
+                continue;
+            }
+            break;
+        }
+        return i;
+    }
+
+    private static String unquoteIdentifier(String identifier) {
+        String value = identifier == null ? "" : identifier.trim();
+        String[] parts = value.split("\\.", -1);
+        for (int i = 0; i < parts.length; i++) {
+            String part = parts[i];
+            if (part.length() >= 2
+                    && ((part.startsWith("\"") && part.endsWith("\""))
+                    || (part.startsWith("`") && part.endsWith("`"))
+                    || (part.startsWith("[") && part.endsWith("]")))) {
+                part = part.substring(1, part.length() - 1);
+            }
+            parts[i] = part.replace("\"\"", "\"")
+                    .replace("``", "`")
+                    .replace("]]", "]");
+        }
+        return String.join(".", parts);
     }
 
     /** 剔除注释行后，按目标平台 parser 切分并逐条执行（参照 TableMigrationService.executeScript）。 */
@@ -617,7 +844,8 @@ public final class TableCopyPasteHandler {
     private static void submitDataMigration(Connect src, Connect dst,
                                             String targetDatabase, String targetSchema,
                                             String srcTable, String dstTable, String where,
-                                            TreeItem<TreeData> treeItem) {
+                                            TreeItem<TreeData> treeItem,
+                                            List<String> deferredStatements) {
         // where 条件过滤源表数据（可带或不带 WHERE 关键字，由迁移引擎归一化）
         MigrationObjectRef ref = new MigrationObjectRef(sourceCatalog, sourceSchema,
                 MigrationObjectRef.Kind.TABLE, srcTable, where);
@@ -648,13 +876,31 @@ public final class TableCopyPasteHandler {
                 return;
             }
             long rows = summary.results().isEmpty() ? 0 : summary.results().get(0).rowsCopied();
-            // 数据迁移完成后先执行统计更新，再刷新这张表的元数据，保证行数等是最新的
-            String schemaName = treeItem == null ? targetSchema : TreeNavigator.getCurrentDatabase(treeItem).getName();
-            String doneMessage = I18n.t("tablecopy.notice.paste_done", "表数据迁移完成：%s（%d 行）")
-                    .formatted(dstTable, rows);
-            NotificationUtil.showMainNotification(doneMessage);
-            TreeViewUtil.tableService.updateStatisticsForTable(dst, dstTable, platform(dst), schemaName,
-                    () -> refreshTableAfterMigration(treeItem, lastSegment(dstTable)));
+            // 数据全部写入后才创建外键和触发器。
+            AppExecutor.runAsync(() -> {
+                try {
+                    if (deferredStatements != null && !deferredStatements.isEmpty()) {
+                        executeDdl(dst, String.join("\n", deferredStatements));
+                    }
+                } catch (Exception ex) {
+                    LOG.error("表数据迁移后创建外键/触发器失败", ex);
+                    Platform.runLater(() -> AlertUtil.CustomAlert(I18n.t("common.error", "错误"),
+                            I18n.t("tablecopy.error.deferred_ddl_failed",
+                                    "表数据迁移完成，但外键或触发器创建失败：%s")
+                                    .formatted(ex.getMessage())));
+                    return;
+                }
+                String schemaName = treeItem == null
+                        ? targetSchema : TreeNavigator.getCurrentDatabase(treeItem).getName();
+                String doneMessage = I18n.t("tablecopy.notice.paste_done", "表数据迁移完成：%s（%d 行）")
+                        .formatted(dstTable, rows);
+                Platform.runLater(() -> {
+                    NotificationUtil.showMainNotification(doneMessage);
+                    TreeViewUtil.tableService.updateStatisticsForTable(
+                            dst, dstTable, platform(dst), schemaName,
+                            () -> refreshTableAfterMigration(treeItem, lastSegment(dstTable)));
+                });
+            });
         });
         task.setOnFailed(e -> {
             Throwable ex = task.getException();
