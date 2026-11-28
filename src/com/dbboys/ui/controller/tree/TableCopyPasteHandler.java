@@ -298,6 +298,25 @@ public final class TableCopyPasteHandler {
         Button okButton = dialog.getButton(okType);
         okButton.setDisable(true);
 
+        if (isTable) {
+            AppExecutor.runAsync(() -> {
+                String sourceConnectionInfo = MigrationConnectInfo.dbTypeWithSqlMode(src);
+                String targetConnectionInfo = MigrationConnectInfo.dbTypeWithSqlMode(targetSession);
+                Platform.runLater(() -> {
+                    if (!dialog.getStage().isShowing()) {
+                        return;
+                    }
+                    if (!sourceConnectionInfo.isBlank()) {
+                        sourceLabel.setText(sourceLocationText() + " · " + sourceConnectionInfo);
+                    }
+                    if (!targetConnectionInfo.isBlank()) {
+                        targetLabel.setText(targetLocationText(dst, targetDatabase, targetSchema)
+                                + " · " + targetConnectionInfo);
+                    }
+                });
+            });
+        }
+
         // 源 DDL 注释参考块：确认执行时按前缀原样剔除（非表对象不能用整行注释剔除，过程体可能含 "--" 注释）
         final String[] commentedBlockHolder = new String[1];
         final String[] generatedTargetNameHolder = new String[1];
@@ -593,7 +612,8 @@ public final class TableCopyPasteHandler {
                             I18n.t("tablecopy.error.ddl_unsupported", "该数据库不支持导出此对象的DDL"));
                 }
                 if (!ForeignKeyDdlSplitter.supportsSeparatedForeignKeys(targetType)) {
-                    return new ConvertedDdl(baseDdl, triggerStatements, dstTable);
+                    return new ConvertedDdl(
+                            baseDdl, prepareDeferredStatements(triggerStatements), dstTable);
                 }
                 ForeignKeyDdlSplitter.Parts parts = ForeignKeyDdlSplitter.split(baseDdl);
                 List<String> deferred = new ArrayList<>(
@@ -618,7 +638,8 @@ public final class TableCopyPasteHandler {
                     deferredForeignKeyNames.add(name);
                 }
                 deferred.addAll(triggerStatements);
-                return new ConvertedDdl(parts.preDataSql(), deferred, dstTable);
+                return new ConvertedDdl(
+                        parts.preDataSql(), prepareDeferredStatements(deferred), dstTable);
             }
             ArrayList<ColumnsInfo> columns = sourcePlatform.metadata().getColumns(conn, srcTable);
             List<String> primaryKeyColumns = sourcePlatform.metadata().getPrimaryKeyColumns(conn, srcTable);
@@ -648,8 +669,41 @@ public final class TableCopyPasteHandler {
                         foreignKey.getTableName(), dstTable));
             }
             deferred.addAll(triggerStatements);
-            return new ConvertedDdl(script, deferred, dstTable);
+            return new ConvertedDdl(
+                    script, prepareDeferredStatements(deferred), dstTable);
         }
+    }
+
+    /**
+     * 后置 SQL 统一移除会话 SQLMODE 设置，并保证每个外键/触发器语句以分号结尾。
+     */
+    private static List<String> prepareDeferredStatements(List<String> statements) {
+        List<String> result = new ArrayList<>();
+        if (statements == null) {
+            return result;
+        }
+        for (String statement : statements) {
+            String cleaned = removeSqlModeLines(statement);
+            if (cleaned == null || cleaned.isBlank()) {
+                continue;
+            }
+            result.add(terminateDeferredStatement(cleaned.trim()));
+        }
+        return result;
+    }
+
+    private static String terminateDeferredStatement(String statement) {
+        if (statement.endsWith(";")) {
+            return statement;
+        }
+        if (statement.endsWith("/")) {
+            int slash = statement.lastIndexOf('/');
+            String beforeSlash = statement.substring(0, slash).stripTrailing();
+            return beforeSlash.endsWith(";")
+                    ? statement
+                    : beforeSlash + ";\n/";
+        }
+        return statement + ";";
     }
 
     private static String extractForeignConstraintName(String statement) {
@@ -1544,6 +1598,31 @@ public final class TableCopyPasteHandler {
             sb.append('\n');
         }
         return sb.toString();
+    }
+
+    /** 从后置 DDL 中直接删除 SET ENVIRONMENT SQLMODE 行，触发器也不应切换目标会话模式。 */
+    private static String removeSqlModeLines(String ddl) {
+        if (ddl == null || ddl.isBlank()) {
+            return ddl;
+        }
+        java.util.regex.Pattern sqlModePrefix = java.util.regex.Pattern.compile(
+                "(?i)^\\s*SET\\s+ENVIRONMENT\\s+SQLMODE\\b");
+        StringBuilder sb = new StringBuilder();
+        for (String line : ddl.split("\n", -1)) {
+            java.util.regex.Matcher matcher = sqlModePrefix.matcher(line);
+            if (!matcher.find()) {
+                sb.append(line).append('\n');
+                continue;
+            }
+            int semicolon = line.indexOf(';', matcher.end());
+            if (semicolon >= 0 && semicolon + 1 < line.length()) {
+                String remainder = line.substring(semicolon + 1).trim();
+                if (!remainder.isEmpty()) {
+                    sb.append(remainder).append('\n');
+                }
+            }
+        }
+        return sb.toString().trim();
     }
 
     /** 剔除注释行（弹窗确认后只执行非注释内容）。 */
