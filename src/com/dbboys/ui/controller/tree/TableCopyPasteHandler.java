@@ -845,9 +845,9 @@ public final class TableCopyPasteHandler {
         return String.join(".", parts);
     }
 
-    /** 剔除注释行后，按目标平台 parser 切分并逐条执行（参照 TableMigrationService.executeScript）。 */
+    /** 按目标有效 SQLMODE 解析并执行；SQLMODE 不可用时回退目标库类型。 */
     private static void executeDdl(Connect dst, String ddlText) throws Exception {
-        SqlParser parser = platform(dst).parser();
+        SqlParser parser = targetPasteParser(dst);
         try (Connection conn = new ConnectionServiceImpl().createConnection(dst);
              Statement stmt = conn.createStatement()) {
             switchPasteSchema(conn, dst);
@@ -871,6 +871,22 @@ public final class TableCopyPasteHandler {
                 executeStatement(stmt, currentSql.getSqlstr());
             }
         }
+    }
+
+    /**
+     * 粘贴 SQL 的语法解析以目标 SQLMODE 优先，其次目标库类型。
+     * 例如 Kingbase Oracle 模式使用 Oracle 解析规则，不影响实际连接仍由 Kingbase 驱动执行。
+     */
+    private static SqlParser targetPasteParser(Connect dst) {
+        String syntaxType = targetMappingType(dst);
+        if (syntaxType != null && !syntaxType.isBlank()) {
+            try {
+                return resolver().requirePlatform(syntaxType).parser();
+            } catch (Exception e) {
+                LOG.debug("target SQLMODE parser unavailable: {}", syntaxType, e);
+            }
+        }
+        return platform(dst).parser();
     }
 
     /**
