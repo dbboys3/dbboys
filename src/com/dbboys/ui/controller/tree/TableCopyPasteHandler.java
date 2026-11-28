@@ -238,6 +238,8 @@ public final class TableCopyPasteHandler {
     private static void showDdlDialog(TreeItem<TreeData> item, Connect src, Connect dst,
                                       String targetDatabase, String targetSchema,
                                       CopyKind kind, String name) {
+        Connect targetSession = buildPasteTargetSessionConnect(
+                dst, targetDatabase, targetSchema);
         boolean isTable = kind == CopyKind.TABLE;
         ImageView loadingIcon = IconFactory.imageView(IconPaths.LOADING_GIF, 12, 12, true);
 
@@ -297,9 +299,10 @@ public final class TableCopyPasteHandler {
             try {
                 if (isTable) {
                     originalDdl = fetchOriginalDdl(src, name);
-                    String targetName = resolveTargetTableName(dst, targetSchema, name);
-                    convertedDdl = buildConvertedDdl(src, dst, name, targetName);
-                    indexDdl = buildIndexDdl(src, dst, name, targetName, convertedDdl.script());
+                    String targetName = resolveTargetTableName(targetSession, targetSchema, name);
+                    convertedDdl = buildConvertedDdl(src, targetSession, name, targetName);
+                    indexDdl = buildIndexDdl(
+                            src, targetSession, name, targetName, convertedDdl.script());
                 } else {
                     // 其他对象：按源端 DDL 原样回放，不做类型转换（不兼容由目标库执行时报错）；
                     // 源 DDL 同时作为注释参考块显示（与表一致）
@@ -309,12 +312,27 @@ public final class TableCopyPasteHandler {
                 // 模式限定词对齐目标：有模式的库改为目标模式名；informix/gbase8s/mysql 等无模式库直接去掉限定
                 List<String> rewrittenDeferred = new ArrayList<>();
                 for (String deferredSql : convertedDdl.deferredStatements()) {
-                    rewrittenDeferred.add(rewriteSchemaQualifiers(deferredSql, dst, targetSchema));
+                    rewrittenDeferred.add(rewriteSchemaQualifiers(
+                            deferredSql, targetSession, targetSchema));
                 }
                 convertedDdl = new ConvertedDdl(
-                        rewriteSchemaQualifiers(convertedDdl.script(), dst, targetSchema),
+                        rewriteSchemaQualifiers(
+                                convertedDdl.script(), targetSession, targetSchema),
                         rewrittenDeferred,
                         convertedDdl.targetTableName());
+                if (isTable) {
+                    indexDdl = stripPasteSchemaQualifiers(
+                            indexDdl, targetSession, targetDatabase, targetSchema);
+                    convertedDdl = new ConvertedDdl(
+                            stripPasteSchemaQualifiers(
+                                    convertedDdl.script(), targetSession,
+                                    targetDatabase, targetSchema),
+                            convertedDdl.deferredStatements().stream()
+                                    .map(sql -> stripPasteSchemaQualifiers(
+                                            sql, targetSession, targetDatabase, targetSchema))
+                                    .toList(),
+                            convertedDdl.targetTableName());
+                }
             } catch (Exception e) {
                 String msg = e.getMessage();
                 LOG.error("加载对象DDL失败: {}", msg, e);
@@ -355,11 +373,15 @@ public final class TableCopyPasteHandler {
             return;
         }
         if (!isTable) {
-            executeObjectDdl(item, dst, kind, name,
+            executeObjectDdl(item, targetSession, kind, name,
                     stripLeadingCommentedBlock(sqlArea.getText(), commentedBlockHolder[0]));
             return;
         }
         String ddlText = stripCommentLines(sqlArea.getText());
+        if (isTable) {
+            ddlText = stripPasteSchemaQualifiers(
+                    ddlText, targetSession, targetDatabase, targetSchema);
+        }
         // 目标表名从（可能被用户修改过的）建表语句中提取：保留模式限定，与实际执行的 DDL 一致
         String ddlTargetName = parseCreateTableName(ddlText);
         // 展示/树刷新用裸名
@@ -386,9 +408,9 @@ public final class TableCopyPasteHandler {
         }
         AppExecutor.runAsync(() -> {
             try {
-                executeDdl(dst, finalDdlText);
+                executeDdl(targetSession, finalDdlText);
                 if (!migrateData) {
-                    executeDdl(dst, String.join("\n", finalDeferred));
+                    executeDdl(targetSession, String.join("\n", finalDeferred));
                 }
             } catch (Exception e) {
                 // 建表失败：弹出错误信息（不用系统通知）
@@ -409,7 +431,7 @@ public final class TableCopyPasteHandler {
                 refreshTableList(item, newName);
             });
             if (migrateData) {
-                submitDataMigration(src, dst, targetDatabase, targetSchema, name, ddlTargetName,
+                submitDataMigration(src, targetSession, targetDatabase, targetSchema, name, ddlTargetName,
                         where, item, finalDeferred);
             }
         });
@@ -758,7 +780,7 @@ public final class TableCopyPasteHandler {
     /** 剔除注释行后，按目标平台 parser 切分并逐条执行（参照 TableMigrationService.executeScript）。 */
     private static void executeDdl(Connect dst, String ddlText) throws Exception {
         SqlParser parser = platform(dst).parser();
-        try (Connection conn = new ConnectionServiceImpl().createConnection(dst);
+        try (Connection conn = new ConnectionServiceImpl().getConnectionWithSessionInit(dst);
              Statement stmt = conn.createStatement()) {
             Sql currentSql = new Sql();
             for (SqlParserUtil.Segment segment : SqlParserUtil.split(ddlText)) {
@@ -835,6 +857,35 @@ public final class TableCopyPasteHandler {
         } catch (Exception e) {
             return bare;
         }
+    }
+
+    /** 粘贴执行会话：按目标节点显式设置数据库/模式，配合无模式限定 DDL 执行。 */
+    private static Connect buildPasteTargetSessionConnect(Connect target,
+                                                          String targetDatabase,
+                                                          String targetSchema) {
+        Connect sessionConnect = new Connect(target);
+        DatabasePlatform platform = platform(target);
+        switch (platform.catalogModel()) {
+            case DATABASE -> {
+                if (targetDatabase != null && !targetDatabase.isBlank()) {
+                    platform.connection().setSessionCatalog(sessionConnect, targetDatabase);
+                }
+            }
+            case SCHEMA -> {
+                if (targetSchema != null && !targetSchema.isBlank()) {
+                    platform.connection().setSessionCatalog(sessionConnect, targetSchema);
+                }
+            }
+            case DATABASE_SCHEMA -> {
+                if (targetDatabase != null && !targetDatabase.isBlank()) {
+                    sessionConnect.setCatalog(targetDatabase);
+                }
+                if (targetSchema != null && !targetSchema.isBlank()) {
+                    sessionConnect.setSessionCatalog(targetSchema);
+                }
+            }
+        }
+        return sessionConnect;
     }
 
     // ------------------------------------------------------------------
@@ -1193,6 +1244,41 @@ public final class TableCopyPasteHandler {
         String result = ddl;
         for (String qualifier : sourceQualifierCandidates()) {
             result = rewriteQualifier(result, qualifier, strip ? null : replacement);
+        }
+        return result;
+    }
+
+    /**
+     * 表粘贴统一去掉源库、源模式、目标库、目标模式限定词，依赖目标会话当前位置执行。
+     * 只匹配已知限定词，避免误删普通表达式中的点号。
+     */
+    private static String stripPasteSchemaQualifiers(String ddl,
+                                                     Connect dst,
+                                                     String targetDatabase,
+                                                     String targetSchema) {
+        if (ddl == null || ddl.isBlank()) {
+            return ddl;
+        }
+        java.util.LinkedHashSet<String> candidates =
+                new java.util.LinkedHashSet<>(sourceQualifierCandidates());
+        if (targetDatabase != null && !targetDatabase.isBlank()) {
+            candidates.add(targetDatabase.trim());
+        }
+        boolean stripTargetSchema = true;
+        try {
+            // SQL Server 没有会话级 schema 切换，非默认模式必须保留目标模式限定。
+            stripTargetSchema = !platform(dst).ddlQualifiesTableWithSchema();
+        } catch (Exception ignored) {
+        }
+        if (stripTargetSchema && targetSchema != null && !targetSchema.isBlank()) {
+            candidates.add(targetSchema.trim());
+        }
+        String result = ddl;
+        for (String qualifier : candidates.stream()
+                .filter(s -> s != null && !s.isBlank())
+                .sorted(java.util.Comparator.comparingInt(String::length).reversed())
+                .toList()) {
+            result = rewriteQualifier(result, qualifier, null);
         }
         return result;
     }

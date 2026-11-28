@@ -462,7 +462,8 @@ public class TableMigrationService {
             // 同 kind 对象的 DROP/DDL 串行执行；数据复制在锁外并行
             synchronized (object.kind()) {
                 if (request.overwrite() && request.migrateDdl()) {
-                    String dropSql = buildDropSql(ctx, object);
+                    String dropSql = rewriteMigrationSchemaQualifiers(
+                            ctx, object, buildDropSql(ctx, object));
                     if (dropSql == null) {
                         log.debug("drop skipped for {}: no host table", displayName);
                     } else {
@@ -478,7 +479,8 @@ public class TableMigrationService {
                     }
                 }
                 if (request.migrateDdl()) {
-                    String script = buildDdlScript(ctx, ws, object);
+                    String script = rewriteMigrationSchemaQualifiers(
+                            ctx, object, buildDdlScript(ctx, ws, object));
                     executeScript(ctx, ws, script);
                     commitTarget(ctx, ws);
                     log(ctx.listener, String.format(
@@ -541,7 +543,8 @@ public class TableMigrationService {
             // 同 kind 对象的 DROP/DDL 串行执行
             synchronized (kind) {
                 if (request.overwrite() && request.migrateDdl()) {
-                    String dropSql = buildDropSql(ctx, object);
+                    String dropSql = rewriteMigrationSchemaQualifiers(
+                            ctx, object, buildDropSql(ctx, object));
                     if (dropSql == null) {
                         log.debug("drop skipped for {}: no host table", displayName);
                     } else {
@@ -557,7 +560,8 @@ public class TableMigrationService {
                     }
                 }
                 if (request.migrateDdl()) {
-                    String script = buildDdlScript(ctx, ws, object);
+                    String script = rewriteMigrationSchemaQualifiers(
+                            ctx, object, buildDdlScript(ctx, ws, object));
                     executeScript(ctx, ws, script);
                     commitTarget(ctx, ws);
                     log(ctx.listener, String.format(
@@ -973,7 +977,8 @@ public class TableMigrationService {
             if (!SqlParserUtil.isExecutableStatement(statement)) {
                 continue;
             }
-            ctx.deferredConstraints.add(new DeferredTableDdl(object, statement));
+            ctx.deferredConstraints.add(new DeferredTableDdl(
+                    object, rewriteMigrationSchemaQualifiers(ctx, object, statement)));
             String foreignKeyName = extractForeignConstraintName(statement);
             if (!foreignKeyName.isBlank()) {
                 ctx.deferredForeignKeyNames.add(normalizeConstraintName(foreignKeyName));
@@ -1033,6 +1038,116 @@ public class TableMigrationService {
         }
         return withoutDropIfExists(
                 ctx.targetPlatform.dropObjectSql(dropObjectType(object.kind()), object.name()));
+    }
+
+    /**
+     * 迁移 DDL 的模式限定处理：
+     * 可在会话中切换 schema 的目标库直接去掉源库/源模式；
+     * SQL Server 无会话级 schema 切换，把源模式替换为迁移选中的目标模式。
+     */
+    private String rewriteMigrationSchemaQualifiers(MigrationContext ctx,
+                                                    MigrationObjectRef object,
+                                                    String ddl) {
+        if (ddl == null || ddl.isBlank()) {
+            return ddl;
+        }
+        String sourceSchema = blankToNull(object.schema());
+        if (sourceSchema == null) {
+            try {
+                DatabasePlatform sourcePlatform = ctx.resolver.requirePlatform(ctx.request.source());
+                if (sourcePlatform.catalogModel() == DatabasePlatform.CatalogModel.SCHEMA) {
+                    sourceSchema = blankToNull(object.catalog());
+                }
+            } catch (Exception ignored) {
+            }
+        }
+        if (sourceSchema == null) {
+            sourceSchema = firstQualifier(object.name());
+        }
+        if (sourceSchema == null) {
+            sourceSchema = firstQualifier(object.parent());
+        }
+
+        String targetSchema = blankToNull(ctx.request.targetSchema());
+        String targetDatabase = blankToNull(ctx.request.targetDatabase());
+        boolean replaceTargetSchema = ctx.targetPlatform != null
+                && ctx.targetPlatform.ddlQualifiesTableWithSchema()
+                && targetSchema != null;
+        String sourceSchemaCandidate = sourceSchema;
+
+        java.util.LinkedHashSet<String> strip = new java.util.LinkedHashSet<>();
+        addQualifier(strip, object.catalog());
+        addQualifier(strip, firstQualifier(object.name()));
+        addQualifier(strip, firstQualifier(object.parent()));
+        addQualifier(strip, targetDatabase);
+        if (!replaceTargetSchema) {
+            addQualifier(strip, sourceSchema);
+            addQualifier(strip, targetSchema);
+        } else {
+            strip.removeIf(value -> value != null
+                    && sourceSchemaCandidate != null
+                    && value.equalsIgnoreCase(sourceSchemaCandidate));
+        }
+
+        String result = ddl;
+        for (String qualifier : strip.stream()
+                .sorted(java.util.Comparator.comparingInt(String::length).reversed())
+                .toList()) {
+            result = rewriteQualifier(result, qualifier, null);
+        }
+        if (replaceTargetSchema && sourceSchemaCandidate != null
+                && !sourceSchemaCandidate.equalsIgnoreCase(targetSchema)) {
+            result = rewriteQualifier(result, sourceSchemaCandidate, targetSchema);
+        }
+        return result;
+    }
+
+    private static void addQualifier(java.util.Set<String> qualifiers, String qualifier) {
+        if (qualifier != null && !qualifier.isBlank()) {
+            qualifiers.add(qualifier.trim());
+        }
+    }
+
+    private static String firstQualifier(String qualifiedName) {
+        if (qualifiedName == null) {
+            return null;
+        }
+        String value = qualifiedName.trim();
+        int dot = value.indexOf('.');
+        return dot > 0 ? value.substring(0, dot) : null;
+    }
+
+    private static String rewriteQualifier(String ddl, String qualifier, String replacement) {
+        if (ddl == null || qualifier == null || qualifier.isBlank()) {
+            return ddl;
+        }
+        java.util.regex.Pattern pattern = java.util.regex.Pattern.compile(
+                "(?i)(?<![\\w$#\"'`\\[])([\"'`\\[]?)("
+                        + java.util.regex.Pattern.quote(qualifier.trim())
+                        + ")([\"'`\\]]?)\\.");
+        java.util.regex.Matcher matcher = pattern.matcher(ddl);
+        StringBuilder result = new StringBuilder();
+        while (matcher.find()) {
+            String text = replacement == null
+                    ? ""
+                    : matcher.group(1) + adjustQualifierCase(matcher.group(2), replacement)
+                    + matcher.group(3) + ".";
+            matcher.appendReplacement(result, java.util.regex.Matcher.quoteReplacement(text));
+        }
+        matcher.appendTail(result);
+        return result.toString();
+    }
+
+    private static String adjustQualifierCase(String matched, String replacement) {
+        boolean upper = !matched.isEmpty() && matched.equals(matched.toUpperCase(Locale.ROOT));
+        boolean lower = !matched.isEmpty() && matched.equals(matched.toLowerCase(Locale.ROOT));
+        if (upper && !lower) {
+            return replacement.toUpperCase(Locale.ROOT);
+        }
+        if (lower && !upper) {
+            return replacement.toLowerCase(Locale.ROOT);
+        }
+        return replacement;
     }
 
     private static String withoutDropIfExists(String dropSql) {
