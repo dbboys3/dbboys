@@ -207,7 +207,7 @@ public interface MetadataRepository {
 
     // ---- 外键（数据迁移用：通用 JDBC 元数据实现，方言可覆盖提速） ----
 
-    /** 单表外键清单：列按 KEY_SEQ 有序；库/模式按当前会话候选值探测（同主键读取）。无名外键跳过。 */
+    /** 单表自身的外键清单：列按 KEY_SEQ 有序；库/模式按当前会话候选值探测。无名外键跳过。 */
     default List<ForeignKey> getTableForeignKeys(Connection conn, String tableName) throws SQLException {
         if (conn == null || tableName == null || tableName.isBlank()) {
             return List.of();
@@ -247,7 +247,7 @@ public interface MetadataRepository {
         Map<String, ForeignKey> byName = new LinkedHashMap<>();
         Map<String, TreeMap<Short, String>> fkColumnsByName = new LinkedHashMap<>();
         Map<String, TreeMap<Short, String>> pkColumnsByName = new LinkedHashMap<>();
-        try (ResultSet rs = metaData.getExportedKeys(catalog, schema, tableName)) {
+        try (ResultSet rs = metaData.getImportedKeys(catalog, schema, tableName)) {
             while (rs.next()) {
                 String fkName = rs.getString("FK_NAME");
                 String fkTable = rs.getString("FKTABLE_NAME");

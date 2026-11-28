@@ -7,6 +7,7 @@ import com.dbboys.model.ColumnsInfo;
 import com.dbboys.model.DBPackage;
 import com.dbboys.model.Database;
 import com.dbboys.model.Function;
+import com.dbboys.model.ForeignKey;
 import com.dbboys.model.Index;
 import com.dbboys.model.Queue;
 import com.dbboys.model.Schema;
@@ -25,8 +26,10 @@ import java.math.BigInteger;
 import java.sql.Connection;
 import java.sql.SQLException;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 
 /**
  * Shared metadata implementation for the Oracle family of dialects (Oracle, Dameng).
@@ -302,6 +305,57 @@ public abstract class OracleFamilyMetadataRepository implements MetadataReposito
             where upper(c.owner) = upper(?)
               and upper(c.table_name) = upper(?)
             order by c.column_id
+            """;
+
+    private static final String SQL_FOREIGN_KEYS_BY_OWNER = """
+            select c.constraint_name,
+                   c.table_name,
+                   r.table_name as ref_table_name,
+                   cc.column_name,
+                   rcc.column_name as ref_column_name,
+                   cc.position,
+                   c.delete_rule
+            from all_constraints c
+            join all_constraints r
+              on r.owner = c.r_owner
+             and r.constraint_name = c.r_constraint_name
+            join all_cons_columns cc
+              on cc.owner = c.owner
+             and cc.constraint_name = c.constraint_name
+            join all_cons_columns rcc
+              on rcc.owner = r.owner
+             and rcc.constraint_name = r.constraint_name
+             and rcc.position = cc.position
+            where upper(c.owner) = upper(?)
+              and c.constraint_type = 'R'
+              and c.status = 'ENABLED'
+            order by c.constraint_name, cc.position
+            """;
+
+    private static final String SQL_FOREIGN_KEYS_BY_TABLE = """
+            select c.constraint_name,
+                   c.table_name,
+                   r.table_name as ref_table_name,
+                   cc.column_name,
+                   rcc.column_name as ref_column_name,
+                   cc.position,
+                   c.delete_rule
+            from all_constraints c
+            join all_constraints r
+              on r.owner = c.r_owner
+             and r.constraint_name = c.r_constraint_name
+            join all_cons_columns cc
+              on cc.owner = c.owner
+             and cc.constraint_name = c.constraint_name
+            join all_cons_columns rcc
+              on rcc.owner = r.owner
+             and rcc.constraint_name = r.constraint_name
+             and rcc.position = cc.position
+            where upper(c.owner) = upper(?)
+              and c.table_name = ?
+              and c.constraint_type = 'R'
+              and c.status = 'ENABLED'
+            order by c.constraint_name, cc.position
             """;
 
     private static final String SQL_INDEX_COUNT = """
@@ -849,6 +903,74 @@ public abstract class OracleFamilyMetadataRepository implements MetadataReposito
             return columnsInfo;
         });
         return new ArrayList<>(rows);
+    }
+
+    /**
+     * Oracle JDBC 的 getExportedKeys 在部分驱动/owner 组合下返回空；迁移直接读数据字典，
+     * 并保留列顺序、宿主表、引用表和删除规则。
+     */
+    @Override
+    public List<ForeignKey> getTableForeignKeys(Connection conn, String tableName) throws SQLException {
+        QualifiedObjectName objectName = parseObjectName(tableName);
+        String owner = resolveOwner(conn, objectName.owner());
+        return readForeignKeys(conn, SQL_FOREIGN_KEYS_BY_TABLE,
+                List.of(owner, objectName.objectName()));
+    }
+
+    /** 迁移对象列表/数量使用同一条数据字典查询，避免“显示为 0、实际存在外键”。 */
+    @Override
+    public List<ForeignKey> getForeignKeys(Connection conn, String databaseName) throws SQLException {
+        String owner = resolveBrowsedSchemaOwner(conn, databaseName);
+        return readForeignKeys(conn, SQL_FOREIGN_KEYS_BY_OWNER, List.of(owner));
+    }
+
+    private List<ForeignKey> readForeignKeys(Connection conn, String sql, List<Object> params)
+            throws SQLException {
+        List<ForeignKeyRow> rows = runner(conn).query(sql, params, rs -> new ForeignKeyRow(
+                rs.getString("constraint_name"),
+                rs.getString("table_name"),
+                rs.getString("ref_table_name"),
+                rs.getString("column_name"),
+                rs.getString("ref_column_name"),
+                rs.getInt("position"),
+                rs.getString("delete_rule")));
+        LinkedHashMap<String, ForeignKey> byName = new LinkedHashMap<>();
+        Map<String, List<ForeignKeyRow>> rowsByName = new LinkedHashMap<>();
+        for (ForeignKeyRow row : rows) {
+            String name = row.name();
+            if (name == null || name.isBlank()) {
+                continue;
+            }
+            byName.computeIfAbsent(name, ignored -> {
+                ForeignKey foreignKey = new ForeignKey(name);
+                foreignKey.setTableName(row.tableName());
+                foreignKey.setRefTableName(row.refTableName());
+                foreignKey.setDeleteRule(foreignKeyRule(row.deleteRule()));
+                return foreignKey;
+            });
+            rowsByName.computeIfAbsent(name, ignored -> new ArrayList<>()).add(row);
+        }
+        for (Map.Entry<String, ForeignKey> entry : byName.entrySet()) {
+            List<ForeignKeyRow> columns = rowsByName.getOrDefault(entry.getKey(), List.of());
+            columns.sort(java.util.Comparator.comparingInt(ForeignKeyRow::position));
+            entry.getValue().setColumns(String.join(", ",
+                    columns.stream().map(ForeignKeyRow::columnName).toList()));
+            entry.getValue().setRefColumns(String.join(", ",
+                    columns.stream().map(ForeignKeyRow::refColumnName).toList()));
+        }
+        return new ArrayList<>(byName.values());
+    }
+
+    private static String foreignKeyRule(String rule) {
+        if (rule == null || rule.isBlank() || "NO ACTION".equalsIgnoreCase(rule.trim())) {
+            return null;
+        }
+        return rule.trim();
+    }
+
+    private record ForeignKeyRow(String name, String tableName, String refTableName,
+                                 String columnName, String refColumnName,
+                                 int position, String deleteRule) {
     }
 
     @Override
