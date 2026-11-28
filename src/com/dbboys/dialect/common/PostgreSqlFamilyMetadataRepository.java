@@ -233,6 +233,12 @@ public abstract class PostgreSqlFamilyMetadataRepository implements MetadataRepo
             JOIN pg_catalog.pg_class ic ON ic.oid = i.indexrelid
             JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
             WHERE n.nspname = ?
+              AND NOT EXISTS (
+                  SELECT 1
+                  FROM pg_catalog.pg_constraint con
+                  WHERE con.conindid = i.indexrelid
+                    AND con.contype IN ('p', 'u')
+              )
             ORDER BY ic.relname
             """;
 
@@ -242,6 +248,12 @@ public abstract class PostgreSqlFamilyMetadataRepository implements MetadataRepo
             JOIN pg_catalog.pg_class c ON c.oid = i.indrelid
             JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
             WHERE n.nspname = ?
+              AND NOT EXISTS (
+                  SELECT 1
+                  FROM pg_catalog.pg_constraint con
+                  WHERE con.conindid = i.indexrelid
+                    AND con.contype IN ('p', 'u')
+              )
             """;
 
     private static final String SQL_INDEX_SIZE = """
@@ -252,6 +264,12 @@ public abstract class PostgreSqlFamilyMetadataRepository implements MetadataRepo
             JOIN pg_catalog.pg_class c ON c.oid = i.indrelid
             JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
             WHERE n.nspname = ?
+              AND NOT EXISTS (
+                  SELECT 1
+                  FROM pg_catalog.pg_constraint con
+                  WHERE con.conindid = i.indexrelid
+                    AND con.contype IN ('p', 'u')
+              )
             """;
 
     private static final String SQL_INDEX_DETAIL = """
@@ -270,6 +288,12 @@ public abstract class PostgreSqlFamilyMetadataRepository implements MetadataRepo
             JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
             WHERE n.nspname = ?
               AND ic.relname = ?
+              AND NOT EXISTS (
+                  SELECT 1
+                  FROM pg_catalog.pg_constraint con
+                  WHERE con.conindid = i.indexrelid
+                    AND con.contype IN ('p', 'u')
+              )
             """;
 
     // ------------------------------------------------------------------
