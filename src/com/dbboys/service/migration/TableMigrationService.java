@@ -903,7 +903,7 @@ public class TableMigrationService {
                 case TABLE -> separateNativeForeignKeys(ctx, object,
                         ddl.printTableForMigration(ws.sourceConn, objectName));
                 case VIEW -> ddl.printView(ws.sourceConn, objectName);
-                case SEQUENCE -> ddl.printSequence(ws.sourceConn, objectName);
+                case SEQUENCE -> buildSequenceDdl(ctx, ws, ddl, objectName);
                 case SYNONYM -> ddl.printSynonym(ws.sourceConn, objectName);
                 case TRIGGER -> ddl.printTrigger(ws.sourceConn, objectName);
                 case FUNCTION -> ddl.printFunction(ws.sourceConn, objectName);
@@ -942,6 +942,19 @@ public class TableMigrationService {
                     I18n.t("migration.log.type_fallback", "%s type fallback: %s"), object.displayName(), warning));
         }
         return script;
+    }
+
+    /** 跨库序列按目标方言重建；同族仍使用源端原生 DDL。 */
+    private String buildSequenceDdl(MigrationContext ctx, WorkerSession ws,
+                                    DdlRepository ddl, String objectName) throws Exception {
+        String sourceDdl = ddl.printSequence(ws.sourceConn, objectName);
+        String sourceType = sourceTypeForMapping(ctx, ws, objectName);
+        // 序列语法按目标产品而非 sqlmode 映射名选择：GBase 8s 的 MySQL 模式仍使用 8s 序列语法。
+        String targetType = ctx.request.target().getDbtype();
+        if (sourceType != null && sourceType.equalsIgnoreCase(targetType)) {
+            return sourceDdl;
+        }
+        return SequenceDdlConverter.convert(sourceDdl, objectName, targetType);
     }
 
     /**
