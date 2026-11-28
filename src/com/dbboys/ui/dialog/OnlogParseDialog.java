@@ -4,6 +4,8 @@ import com.dbboys.dialect.gbase8s.onlog.OnlogExtractor;
 import com.dbboys.dialect.gbase8s.onlog.OnlogParser;
 import com.dbboys.infra.i18n.I18n;
 import com.dbboys.ui.component.CustomUserTextField;
+import com.dbboys.ui.icon.IconFactory;
+import com.dbboys.ui.icon.IconPaths;
 import javafx.application.Platform;
 import javafx.concurrent.Task;
 import javafx.geometry.Insets;
@@ -16,6 +18,7 @@ import javafx.scene.control.DialogPane;
 import javafx.scene.control.Label;
 import javafx.scene.control.ProgressBar;
 import javafx.scene.control.TextArea;
+import javafx.scene.control.Tooltip;
 import javafx.scene.layout.ColumnConstraints;
 import javafx.scene.layout.GridPane;
 import javafx.scene.layout.HBox;
@@ -273,8 +276,14 @@ public class OnlogParseDialog {
     }
 
     private static Button browseButton(Window owner, CustomUserTextField target) {
-        Button button = new Button();
-        button.textProperty().bind(I18n.bind("onlog.dialog.browse", "浏览"));
+        // 与安装/卸载向导的浏览按钮一致：文件夹图标 + 提示
+        Button button = new Button("");
+        button.setGraphic(IconFactory.group(IconPaths.TREECELL_CONNECT_FOLDER_OPEN, 0.6, 0.6));
+        button.getStyleClass().add("small");
+        button.setFocusTraversable(false);
+        Tooltip tooltip = new Tooltip();
+        tooltip.textProperty().bind(I18n.bind("onlog.dialog.browse", "浏览"));
+        button.setTooltip(tooltip);
         button.setOnAction(e -> {
             FileChooser chooser = new FileChooser();
             chooser.getExtensionFilters().add(
