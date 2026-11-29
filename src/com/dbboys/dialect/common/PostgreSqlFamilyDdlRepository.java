@@ -427,7 +427,8 @@ public abstract class PostgreSqlFamilyDdlRepository implements DdlRepository {
         List<String> fields = runner.query("""
                 SELECT a.attname, pg_catalog.format_type(a.atttypid, a.atttypmod) AS data_type
                 FROM pg_catalog.pg_attribute a
-                JOIN pg_catalog.pg_type t ON t.oid = a.attrelid
+            JOIN pg_catalog.pg_class c ON c.oid = a.attrelid
+            JOIN pg_catalog.pg_type t ON t.typrelid = c.oid
                 JOIN pg_catalog.pg_namespace n ON n.oid = t.typnamespace
                 WHERE n.nspname = ? AND t.typname = ?
                   AND a.attnum > 0 AND NOT a.attisdropped

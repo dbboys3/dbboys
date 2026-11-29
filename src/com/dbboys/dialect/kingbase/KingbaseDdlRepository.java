@@ -37,6 +37,8 @@ public final class KingbaseDdlRepository extends PostgreSqlFamilyDdlRepository {
         try {
             String schema = parseSchema(objectName, conn);
             String name = parseObjectName(objectName);
+            schema = normalizeIdentifierPart(schema);
+            name = normalizeIdentifierPart(name);
             String spec = getMetadataDdl(conn, "PACKAGE", name, schema);
             String body = getMetadataDdl(conn, "PACKAGE BODY", name, schema);
             if (spec == null || spec.isBlank()) {
@@ -61,6 +63,8 @@ public final class KingbaseDdlRepository extends PostgreSqlFamilyDdlRepository {
     public String printType(Connection conn, String objectName) throws Exception {
         String schema = parseSchema(objectName, conn);
         String name = parseObjectName(objectName);
+        schema = normalizeIdentifierPart(schema);
+        name = normalizeIdentifierPart(name);
         String ddl = getMetadataDdl(conn, "OBJECT TYPE", name, schema);
         if (ddl == null || ddl.isBlank()) {
             ddl = getMetadataDdl(conn, "TYPE", name, schema);
@@ -68,7 +72,11 @@ public final class KingbaseDdlRepository extends PostgreSqlFamilyDdlRepository {
         if (ddl != null && !ddl.isBlank()) {
             return ddl;
         }
-        return super.printType(conn, objectName);
+        String fallback = super.printType(conn, schema + "." + name);
+        if (isFailureDdl(fallback)) {
+            log.warn("Kingbase type DDL unavailable for {}.{}: {}", schema, name, fallback);
+        }
+        return fallback;
     }
 
     static String combinePackageDdl(String spec, String body) {
@@ -161,6 +169,27 @@ public final class KingbaseDdlRepository extends PostgreSqlFamilyDdlRepository {
         return name;
     }
 
+    private static String normalizeIdentifierPart(String identifier) {
+        if (identifier == null) {
+            return "";
+        }
+        String value = identifier.trim();
+        if (value.length() >= 2 && value.startsWith("\"") && value.endsWith("\"")) {
+            value = value.substring(1, value.length() - 1).replace("\"\"", "\"");
+        }
+        return value;
+    }
+
+    private static boolean isFailureDdl(String ddl) {
+        if (ddl == null || ddl.isBlank()) {
+            return true;
+        }
+        String normalized = ddl.stripLeading().toUpperCase(Locale.ROOT);
+        return normalized.startsWith("-- ERROR")
+                || normalized.startsWith("-- TYPE ")
+                || normalized.contains("NOT EXPORTED");
+    }
+
     private String getMetadataDdl(Connection conn, String objectType,
                                   String objectName, String schema) {
         try {
@@ -170,7 +199,7 @@ public final class KingbaseDdlRepository extends PostgreSqlFamilyDdlRepository {
                     List.of(objectType, objectName, schema),
                     rs -> rs.getString(1));
         } catch (Exception e) {
-            log.debug("DBMS_METADATA.GET_DDL({}, {}.{}) unavailable: {}",
+            log.info("DBMS_METADATA.GET_DDL({}, {}.{}) unavailable: {}",
                     objectType, schema, objectName, e.getMessage());
             return null;
         }
