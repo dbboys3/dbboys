@@ -348,6 +348,8 @@ public class TreeObjectCrudHandler {
             deleteDatabaseObject(TreeViewUtil.procedureService, selectedItem, "procedure", false);
         }else if(treeData instanceof DBPackage){
             deleteDatabaseObject(TreeViewUtil.packageService, selectedItem, "package", false);
+        }else if(treeData instanceof Type){
+            deleteDatabaseObject(TreeViewUtil.objectTypeService, selectedItem, "type", false);
         }else if(treeData instanceof User){
             deleteDatabaseObject(TreeViewUtil.databaseService, selectedItem, "user", false);
         }
@@ -557,6 +559,7 @@ public class TreeObjectCrudHandler {
             case "function" -> I18n.t("backsql.object.function", "函数");
             case "procedure" -> I18n.t("backsql.object.procedure", "存储过程");
             case "package" -> I18n.t("backsql.object.package", "包");
+            case "type" -> I18n.t("backsql.object.type", "类型");
             case "user" -> I18n.t("backsql.object.user", "用户");
             default -> I18n.t("backsql.object.default", "对象");
         };
@@ -573,6 +576,7 @@ public class TreeObjectCrudHandler {
             case "trigger", "triggers" -> "backsql.confirm.delete_trigger.title";
             case "function" -> "backsql.confirm.delete_function.title";
             case "procedure" -> "backsql.confirm.delete_procedure.title";
+            case "type" -> "backsql.confirm.delete_type.title";
             case "user" -> "backsql.confirm.delete_user.title";
             default -> "backsql.error.title";
         };
@@ -589,6 +593,7 @@ public class TreeObjectCrudHandler {
             case "trigger", "triggers" -> "backsql.confirm.delete_trigger.content";
             case "function" -> "backsql.confirm.delete_function.content";
             case "procedure" -> "backsql.confirm.delete_procedure.content";
+            case "type" -> "backsql.confirm.delete_type.content";
             case "user" -> "backsql.confirm.delete_user.content";
             default -> null;
         };

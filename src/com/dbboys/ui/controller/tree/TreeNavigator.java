@@ -428,6 +428,7 @@ public class TreeNavigator {
                 || treeData instanceof Function
                 || treeData instanceof Procedure
                 || treeData instanceof DBPackage
+                || treeData instanceof Type
                 || treeData instanceof User)) {
             return false;
         }
@@ -553,6 +554,7 @@ public class TreeNavigator {
                     || value instanceof Function
                     || value instanceof Procedure
                     || value instanceof DBPackage
+                    || value instanceof Type
                     || value instanceof User)) {
                 return false;
             }
@@ -616,6 +618,9 @@ public class TreeNavigator {
         if (treeData instanceof DBPackage) {
             return TreeViewUtil.packageService;
         }
+        if (treeData instanceof Type) {
+            return TreeViewUtil.objectTypeService;
+        }
         if (treeData instanceof User) {
             return TreeViewUtil.databaseService;
         }
@@ -646,6 +651,9 @@ public class TreeNavigator {
         }
         if (treeData instanceof DBPackage) {
             return "package";
+        }
+        if (treeData instanceof Type) {
+            return "type";
         }
         if (treeData instanceof User) {
             return "user";

@@ -1814,6 +1814,7 @@ public class TreeContextMenuBuilder {
                 }
                 else if(selectedItem.getValue() instanceof Type) {
                     treeview_menu.getItems().add(copyItem);
+                    treeview_menu.getItems().add(deleteItem);
                     treeview_menu.getItems().add(ddlMenu);
                 }
                 else if(selectedItem.getValue() instanceof Queue) {

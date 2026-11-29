@@ -2,8 +2,6 @@ package com.dbboys.dialect.kingbase;
 
 import com.dbboys.dialect.common.PostgreSqlFamilyDdlRepository;
 import com.dbboys.infra.db.SqlRunner;
-import org.apache.logging.log4j.LogManager;
-import org.apache.logging.log4j.Logger;
 
 import java.sql.Connection;
 import java.sql.SQLException;
@@ -17,7 +15,6 @@ import java.util.regex.Pattern;
  * only KingbaseES-specific hook values remain here.
  */
 public final class KingbaseDdlRepository extends PostgreSqlFamilyDdlRepository {
-    private static final Logger log = LogManager.getLogger(KingbaseDdlRepository.class);
     private static final Pattern LEADING_COMMENTS = Pattern.compile(
             "(?is)^\\s*(?:(?:--[^\\r\\n]*(?:\\r?\\n|$))|(?:/\\*.*?\\*/\\s*))*");
     private static final Pattern PACKAGE_END_NAME = Pattern.compile(
@@ -54,7 +51,6 @@ public final class KingbaseDdlRepository extends PostgreSqlFamilyDdlRepository {
             }
             return combined;
         } catch (Exception e) {
-            log.warn("Failed to print Kingbase package {}", objectName, e);
             return "-- Error: " + e.getMessage();
         }
     }
@@ -73,9 +69,6 @@ public final class KingbaseDdlRepository extends PostgreSqlFamilyDdlRepository {
             return ddl;
         }
         String fallback = super.printType(conn, schema + "." + name);
-        if (isFailureDdl(fallback)) {
-            log.warn("Kingbase type DDL unavailable for {}.{}: {}", schema, name, fallback);
-        }
         return fallback;
     }
 
@@ -180,16 +173,6 @@ public final class KingbaseDdlRepository extends PostgreSqlFamilyDdlRepository {
         return value;
     }
 
-    private static boolean isFailureDdl(String ddl) {
-        if (ddl == null || ddl.isBlank()) {
-            return true;
-        }
-        String normalized = ddl.stripLeading().toUpperCase(Locale.ROOT);
-        return normalized.startsWith("-- ERROR")
-                || normalized.startsWith("-- TYPE ")
-                || normalized.contains("NOT EXPORTED");
-    }
-
     private String getMetadataDdl(Connection conn, String objectType,
                                   String objectName, String schema) {
         try {
@@ -199,8 +182,6 @@ public final class KingbaseDdlRepository extends PostgreSqlFamilyDdlRepository {
                     List.of(objectType, objectName, schema),
                     rs -> rs.getString(1));
         } catch (Exception e) {
-            log.info("DBMS_METADATA.GET_DDL({}, {}.{}) unavailable: {}",
-                    objectType, schema, objectName, e.getMessage());
             return null;
         }
     }
@@ -218,7 +199,6 @@ public final class KingbaseDdlRepository extends PostgreSqlFamilyDdlRepository {
                     new String[]{rs.getString(1), rs.getString(2)});
             return source == null ? new String[]{null, null} : source;
         } catch (SQLException e) {
-            log.debug("sys_package fallback for {}.{} failed: {}", schema, name, e.getMessage());
             return new String[]{null, null};
         }
     }
