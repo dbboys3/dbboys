@@ -1888,7 +1888,7 @@ public class TableMigrationService {
             }
             closeSource();
             Connect sessionConnect = buildSourceSessionConnect(ctx.request.source(), group, ctx.resolver);
-            sourceConn = MigrationConnections.create(sessionConnect);
+            sourceConn = MigrationConnections.createSource(sessionConnect);
             if (sourceConn == null) {
                 throw new SQLException("cannot open source connection");
             }
