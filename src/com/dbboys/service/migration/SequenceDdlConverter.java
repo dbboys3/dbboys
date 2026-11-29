@@ -32,7 +32,14 @@ public final class SequenceDdlConverter {
      * GBase 8s、openGauss、GBase 8c 的 Oracle 兼容模式统一使用无引号 Oracle 序列语法。
      */
     public static String convertForOracleCompatibility(String sourceDdl, String fallbackName) {
-        return convert(sourceDdl, fallbackName, "ORACLE", false);
+        if (sourceDdl == null || sourceDdl.isBlank()) {
+            return sourceDdl;
+        }
+        SequenceSpec spec = parse(sourceDdl, fallbackName);
+        if (spec.name().isBlank()) {
+            return sourceDdl;
+        }
+        return buildOracleCompatibility(spec);
     }
 
     public static String convert(String sourceDdl, String fallbackName, String targetDbType) {
@@ -48,7 +55,10 @@ public final class SequenceDdlConverter {
         if (is(target, "GENERAL JDBC")) {
             return sourceDdl;
         }
-        if (is(target, "MYSQL") || is(target, "SQLITE")) {
+        if (is(target, "MYSQL")) {
+            return sourceDdl;
+        }
+        if (is(target, "SQLITE")) {
             throw new IllegalArgumentException("target database does not support sequences: " + targetDbType);
         }
 
@@ -100,6 +110,31 @@ public final class SequenceDdlConverter {
         }
         ddl.append(spec.order() ? " ORDER" : " NOORDER");
         ddl.append(spec.cycle() ? " CYCLE" : " NOCYCLE");
+        return ddl.append(';').toString();
+    }
+
+    private static String buildOracleCompatibility(SequenceSpec spec) {
+        StringBuilder ddl = new StringBuilder("CREATE SEQUENCE ")
+                .append(unquotedUpper(spec.name()));
+        if (spec.minValue() != null) {
+            ddl.append(" MINVALUE ").append(spec.minValue());
+        } else if (Boolean.FALSE.equals(spec.minSpecified())) {
+            ddl.append(" NOMINVALUE");
+        }
+        if (spec.maxValue() != null) {
+            ddl.append(" MAXVALUE ").append(spec.maxValue());
+        } else if (Boolean.FALSE.equals(spec.maxSpecified())) {
+            ddl.append(" NOMAXVALUE");
+        }
+        if (spec.increment() != null) {
+            ddl.append(" INCREMENT BY ").append(spec.increment());
+        }
+        if (spec.start() != null) {
+            ddl.append(" START WITH ").append(spec.start());
+        }
+        if (Boolean.TRUE.equals(spec.cacheSpecified())) {
+            ddl.append(" CACHE ").append(spec.cache());
+        }
         return ddl.append(';').toString();
     }
 
