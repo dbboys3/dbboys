@@ -67,10 +67,20 @@ public abstract class OracleFamilySqlParser extends CommonSqlParser {
 
     @Override
     protected String multiLineEndPattern() {
-        return "(?i)\\bend\\s+(procedure|function)\\s*;?"
-                + "|(?i)\\bend\\s*;\\s*/"
+        return "(?i)\\bend\\s*;\\s*/"
                 + "|(?i)\\bend\\b\\s+([a-zA-Z_][a-zA-Z0-9_$.]*)\\s*/"
                 + "|(?m:^\\s*/\\s*$)";
+    }
+
+    /** 命名 PL/SQL 对象必须由 SQL*Plus 行级 / 结束，不能让裸 END; 提前完成。 */
+    @Override
+    protected String effectiveMultiLineEndPattern() {
+        return multiLineEndPattern();
+    }
+
+    @Override
+    protected boolean containsNamedBlockEnd(String addSql, String blockName) {
+        return false;
     }
 
     @Override
@@ -84,7 +94,7 @@ public abstract class OracleFamilySqlParser extends CommonSqlParser {
         }
         if (TYPE_DECLARATION_PATTERN.matcher(normalized).find()) {
             Matcher typeMatcher = TYPE_DECLARATION_PATTERN.matcher(normalized);
-            if (typeMatcher.find() && !" body".equalsIgnoreCase(
+            if (typeMatcher.find() && !"body".equalsIgnoreCase(
                     typeMatcher.group(1) != null ? typeMatcher.group(1).trim() : "")) {
                 return false;
             }
@@ -165,16 +175,8 @@ public abstract class OracleFamilySqlParser extends CommonSqlParser {
 
     @Override
     protected boolean usesPlainBlockEnd(String sqlType, String normalizedSql) {
-        if ("CALL_BLOCK".equals(sqlType)) {
-            return true;
-        }
-        if (!"MULTI_LINE_SQL".equals(sqlType)) {
-            return false;
-        }
-        String lower = stripProtectedContent(normalizedSql).trim().toLowerCase(Locale.ROOT);
-        return ORACLE_PLAIN_BLOCK_OBJECT_HEAD_PATTERN.matcher(lower).find()
-                || lower.startsWith("create procedure if not exists ")
-                || lower.startsWith("create function if not exists ");
+        // 匿名 BEGIN/DECLARE 块仍可按 END; 结束；CREATE 命名对象必须等待 /。
+        return "CALL_BLOCK".equals(sqlType);
     }
 
     @Override
