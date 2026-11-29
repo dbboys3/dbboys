@@ -32,7 +32,10 @@ public interface DatabasePlatform {
     }
 
     default boolean isSystemDatabase(String databaseName) {
-        return false;
+        if (databaseName == null || databaseName.isBlank()) {
+            return false;
+        }
+        return systemDatabaseNames().contains(databaseName.trim().toLowerCase(java.util.Locale.ROOT));
     }
 
     default boolean supportsPackages() {

@@ -627,8 +627,12 @@ public class MigrationDialogController {
                 sessionConnect.setCatalog(dbName);
                 sessionConnect.setSessionCatalog("");
                 try (Connection conn = BackgroundSqlService.getConnectionService().getConnectionWithSessionInit(sessionConnect)) {
+                    DatabasePlatform sessionPlatform =
+                            PlatformResolvers.get().requirePlatform(sessionConnect);
                     for (Schema schema : PlatformResolvers.get().metadata(sessionConnect).getSchemas(conn)) {
-                        names.add(schema.getName());
+                        if (!sessionPlatform.isSystemDatabase(schema.getName())) {
+                            names.add(schema.getName());
+                        }
                     }
                 }
             } catch (Exception e) {
@@ -798,8 +802,12 @@ public class MigrationDialogController {
                 sessionConnect.setCatalog(dbName);
                 sessionConnect.setSessionCatalog("");
                 try (Connection conn = BackgroundSqlService.getConnectionService().getConnectionWithSessionInit(sessionConnect)) {
+                    DatabasePlatform sessionPlatform =
+                            PlatformResolvers.get().requirePlatform(sessionConnect);
                     for (Schema schema : PlatformResolvers.get().metadata(sessionConnect).getSchemas(conn)) {
-                        names.add(schema.getName());
+                        if (!sessionPlatform.isSystemDatabase(schema.getName())) {
+                            names.add(schema.getName());
+                        }
                     }
                 }
             } catch (Exception e) {
