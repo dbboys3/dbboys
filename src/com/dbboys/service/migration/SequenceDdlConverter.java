@@ -28,6 +28,13 @@ public final class SequenceDdlConverter {
     private SequenceDdlConverter() {
     }
 
+    /**
+     * GBase 8s、openGauss、GBase 8c 的 Oracle 兼容模式统一使用无引号 Oracle 序列语法。
+     */
+    public static String convertForOracleCompatibility(String sourceDdl, String fallbackName) {
+        return convert(sourceDdl, fallbackName, "ORACLE", false);
+    }
+
     public static String convert(String sourceDdl, String fallbackName, String targetDbType) {
         return convert(sourceDdl, fallbackName, targetDbType, isOracleFamily(targetDbType));
     }

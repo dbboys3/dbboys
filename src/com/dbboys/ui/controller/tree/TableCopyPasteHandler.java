@@ -349,10 +349,14 @@ public final class TableCopyPasteHandler {
                         String sourceSequenceDdl =
                                 SqlModeDdlSupport.removeSetEnvironmentSqlMode(originalDdl);
                         convertedDdl = new ConvertedDdl(
-                                SequenceDdlConverter.convert(
-                                        sourceSequenceDdl, name, pasteTargetType,
-                                        MigrationConnectInfo.usesOracleQuotedIdentifiers(
-                                                targetSession, pasteTargetType)),
+                                MigrationConnectInfo.isOracleCompatibilityMode(
+                                        targetSession, pasteTargetType)
+                                        ? SequenceDdlConverter.convertForOracleCompatibility(
+                                                sourceSequenceDdl, name)
+                                        : SequenceDdlConverter.convert(
+                                                sourceSequenceDdl, name, pasteTargetType,
+                                                MigrationConnectInfo.usesOracleQuotedIdentifiers(
+                                                        targetSession, pasteTargetType)),
                                 List.of(), name);
                     } else {
                         convertedDdl = new ConvertedDdl(originalDdl, List.of(), name);

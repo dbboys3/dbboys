@@ -1160,6 +1160,9 @@ public class TableMigrationService {
                 ctx.sourceEffectiveType)) {
             return sourceDdl;
         }
+        if (MigrationConnectInfo.isOracleCompatibilityMode(ctx.request.target(), targetType)) {
+            return SequenceDdlConverter.convertForOracleCompatibility(sourceDdl, objectName);
+        }
         return SequenceDdlConverter.convert(
                 sourceDdl, objectName, targetType, oracleTargetUsesQuotes(ctx));
     }
