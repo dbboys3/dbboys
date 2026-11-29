@@ -7,6 +7,7 @@ import java.sql.Connection;
 import java.sql.SQLException;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 import java.util.function.LongConsumer;
 
 /**
@@ -363,7 +364,7 @@ public abstract class PostgreSqlFamilyDdlRepository implements DdlRepository {
         String func = parseObjectName(objectName);
 
         String sql = """
-                SELECT pg_catalog.pg_get_functiondef(p.oid) AS funcdef
+                SELECT pg_catalog.pg_get_functiondef(p.oid)::text AS funcdef
                 FROM pg_catalog.pg_proc p
                 JOIN pg_catalog.pg_namespace n ON n.oid = p.pronamespace
                 WHERE p.proname = ? AND n.nspname = ?
@@ -376,7 +377,7 @@ public abstract class PostgreSqlFamilyDdlRepository implements DdlRepository {
         if (funcDef == null || funcDef.isBlank()) {
             return "-- Function " + qualifyName(schema, func) + " not found";
         }
-        return funcDef + ";";
+        return terminateRoutineDdl(normalizeFunctionDefinition(funcDef));
     }
 
     @Override
@@ -641,9 +642,70 @@ public abstract class PostgreSqlFamilyDdlRepository implements DdlRepository {
 
     private String printRoutineDefByOid(Connection conn, long oid) throws SQLException {
         SqlRunner runner = new SqlRunner(conn, QUERY_TIMEOUT);
-        String funcDef = runner.queryOne("SELECT pg_catalog.pg_get_functiondef(" + oid + ")", null,
+        String funcDef = runner.queryOne(
+                "SELECT pg_catalog.pg_get_functiondef(" + oid + ")::text", null,
                 rs -> rs.getString(1));
-        return funcDef == null || funcDef.isBlank() ? "" : funcDef + ";";
+        return funcDef == null || funcDef.isBlank()
+                ? "" : terminateRoutineDdl(normalizeFunctionDefinition(funcDef));
+    }
+
+    static String normalizeFunctionDefinition(String value) {
+        if (value == null || value.isBlank()) {
+            return value;
+        }
+        String trimmed = value.trim();
+        String tuple = trimmed.endsWith(";")
+                ? trimmed.substring(0, trimmed.length() - 1).trim() : trimmed;
+        if (!tuple.startsWith("(") || !tuple.endsWith(")")) {
+            return trimmed;
+        }
+        List<String> fields = parseRecordFields(tuple.substring(1, tuple.length() - 1));
+        if (fields.size() < 2) {
+            return trimmed;
+        }
+        String candidate = fields.get(1).trim();
+        String upper = candidate.toUpperCase(Locale.ROOT);
+        return upper.contains("CREATE") && (upper.contains("FUNCTION")
+                || upper.contains("PROCEDURE") || upper.contains("PACKAGE"))
+                ? candidate : trimmed;
+    }
+
+    private static List<String> parseRecordFields(String record) {
+        List<String> fields = new ArrayList<>();
+        StringBuilder current = new StringBuilder();
+        boolean quoted = false;
+        for (int i = 0; i < record.length(); i++) {
+            char ch = record.charAt(i);
+            if (quoted) {
+                if (ch == '\\' && i + 1 < record.length()) {
+                    current.append(record.charAt(++i));
+                } else if (ch == '"') {
+                    if (i + 1 < record.length() && record.charAt(i + 1) == '"') {
+                        current.append('"');
+                        i++;
+                    } else {
+                        quoted = false;
+                    }
+                } else {
+                    current.append(ch);
+                }
+            } else if (ch == '"') {
+                quoted = true;
+            } else if (ch == ',') {
+                fields.add(current.toString());
+                current.setLength(0);
+            } else {
+                current.append(ch);
+            }
+        }
+        fields.add(current.toString());
+        return fields;
+    }
+
+    private static String terminateRoutineDdl(String ddl) {
+        String terminated = ddl.stripTrailing();
+        return terminated.endsWith(";") || terminated.endsWith("/")
+                ? terminated : terminated + ";";
     }
 
     private List<String> listTriggerNames(Connection conn, String schema) throws SQLException {
