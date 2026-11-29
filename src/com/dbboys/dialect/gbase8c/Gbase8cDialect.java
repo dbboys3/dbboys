@@ -51,6 +51,19 @@ public final class Gbase8cDialect implements DatabasePlatform, ConnectionSupport
             ]""";
 
     private static final Set<String> SYS_DBS = Set.of("template0", "template1", "postgres");
+    private static final Set<String> SYSTEM_SCHEMA_NAMES = Set.of(
+            "blockchain", "compat_tools", "coverage", "cstore", "db4ai",
+            "dbe_perf", "dbe_pldebugger", "dbe_pldeveloper", "dbe_sql_util",
+            "dbms_alert", "dbms_application_info", "dbms_assert", "dbms_debug",
+            "dbms_job", "dbms_lob", "dbms_lock", "dbms_metadata",
+            "dbms_obfuscation_toolkit", "dbms_output", "dbms_pipe", "dbms_random",
+            "dbms_rls", "dbms_rowid", "dbms_snapshot", "dbms_sql", "dbms_stats",
+            "dbms_utility", "dbms_xmldom", "dbms_xmlparser", "information_schema",
+            "dolphin_catalog", "performance_schema", "oracle", "pg_catalog",
+            "pg_toast", "pkg_service", "plunit",
+            "plvchr", "plvdate", "plvlex", "plvstr", "plvsubst", "snapshot",
+            "sqladvisor", "sys", "utl_encode", "utl_file", "utl_i18n",
+            "utl_match", "utl_raw", "utl_smtp", "utl_tcp", "utl_url", "wmsys");
 
     private final MetadataRepository metadataRepository = new Gbase8cMetadataRepository();
     private final SqlexeRepository sqlexeRepository = new Gbase8cSqlexeRepository();
@@ -386,7 +399,7 @@ public final class Gbase8cDialect implements DatabasePlatform, ConnectionSupport
         return SYS_DBS.contains(lower)
                 || lower.startsWith("pg_")
                 || lower.startsWith("sys_")
-                || "information_schema".equals(lower);
+                || SYSTEM_SCHEMA_NAMES.contains(lower);
     }
 
     @Override
