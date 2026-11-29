@@ -57,7 +57,13 @@ public final class KingbaseDialect implements DatabasePlatform, ConnectionSuppor
                 {"propName":"reWriteBatchedInserts","propValue":""}
             ]""";
 
-    private static final Set<String> SYS_DBS = Set.of("template0", "template1", "test", "security");
+    private static final Set<String> SYS_DBS = Set.of(
+            "template0", "template1", "test", "security",
+            "anon", "dbms_job", "dbms_scheduler", "dbms_sql",
+            "information_schema", "kdb_schedule", "perf", "pg_bitmapindex",
+            "pg_catalog", "pg_temp_1", "pg_toast", "pg_toast_temp_1",
+            "src_restrict", "sys", "sys_catalog", "sys_hm", "sysaudit",
+            "sysmac", "wmsys", "xlog_record_read");
 
     private final MetadataRepository metadataRepository = new KingbaseMetadataRepository();
     private final SqlexeRepository sqlexeRepository = new KingbaseSqlexeRepository();

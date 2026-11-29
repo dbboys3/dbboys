@@ -113,6 +113,7 @@ public class DatabaseService implements MetaObjectService {
         List<Schema> exportSchemas = new ArrayList<>();
         for (Schema s : schemas) {
             if (platform == null || !platform.isSystemDatabase(s.getName())) {
+                s.setParentDb(database.getName());
                 exportSchemas.add(s);
             }
         }
@@ -151,7 +152,7 @@ public class DatabaseService implements MetaObjectService {
                 && !(database instanceof com.dbboys.model.Schema)) {
             // DATABASE_SCHEMA 库节点：汇总所有非系统模式的导出片段
             return separateForeignKeys(connect, withMetaSession(connect, database,
-                    conn -> exportAllSchemaDdlParts(conn, connect, progressListener)));
+                    conn -> exportAllSchemaDdlParts(conn, connect, database.getName(), progressListener)));
         }
         return separateForeignKeys(connect, withMetaSession(connect, database, conn -> {
             var ddlRepository = platformResolver.ddl(connect);
@@ -168,12 +169,14 @@ public class DatabaseService implements MetaObjectService {
 
     /** 汇总 DATABASE_SCHEMA 库下所有非系统模式的导出片段（pre/post 分别拼接）。 */
     private DdlRepository.DatabaseDdlParts exportAllSchemaDdlParts(Connection conn, Connect connect,
+                                                                   String databaseName,
                                                                    BiConsumer<Long, Long> progressListener) throws Exception {
         var platform = platformResolver.getPlatform(connect.getDbtype());
         List<Schema> schemas = platformResolver.metadata(connect).getSchemas(conn);
         List<Schema> exportSchemas = new ArrayList<>();
         for (Schema s : schemas) {
             if (platform == null || !platform.isSystemDatabase(s.getName())) {
+                s.setParentDb(databaseName);
                 exportSchemas.add(s);
             }
         }
@@ -217,7 +220,7 @@ public class DatabaseService implements MetaObjectService {
             if (allSchemas) {
                 // DATABASE_SCHEMA 库节点：汇总所有非系统模式的导出片段
                 return separateForeignKeys(sessionConnect,
-                        exportAllSchemaDdlParts(conn, sessionConnect, progressListener));
+                        exportAllSchemaDdlParts(conn, sessionConnect, database.getName(), progressListener));
             }
             var ddlRepository = platformResolver.ddl(sessionConnect);
             long total = ddlRepository.countDatabaseExportItems(conn, database.getName());
