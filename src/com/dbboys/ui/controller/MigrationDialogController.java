@@ -1053,14 +1053,17 @@ public class MigrationDialogController {
     private static int countObjects(MetadataRepository meta, Connection conn, String dbName,
                                     MigrationObjectRef.Kind kind) throws Exception {
         try {
+            boolean filterProcedureType = (kind == MigrationObjectRef.Kind.FUNCTION
+                    || kind == MigrationObjectRef.Kind.PROCEDURE)
+                    && meta.hasSysProcTypeColumn(conn);
             return switch (kind) {
                 case TABLE -> meta.getUserTablesCount(conn);
                 case VIEW -> meta.getViewCount(conn);
                 case SEQUENCE -> meta.getSequenceCount(conn);
                 case SYNONYM -> meta.getSynonymCount(conn);
                 case TRIGGER -> meta.getTriggerCount(conn);
-                case FUNCTION -> meta.getFunctionCount(conn, false);
-                case PROCEDURE -> meta.getProcedureCount(conn, false);
+                case FUNCTION -> meta.getFunctionCount(conn, filterProcedureType);
+                case PROCEDURE -> meta.getProcedureCount(conn, filterProcedureType);
                 case PACKAGE -> meta.getPackageCount(conn);
                 case TYPE -> meta.getObjectTypeCount(conn, dbName);
                 case INDEX -> meta.getIndexCount(conn, dbName);
@@ -1440,14 +1443,15 @@ public class MigrationDialogController {
     private static List<? extends TreeData> fetchObjects(MetadataRepository meta, Connection conn,
                                                          String dbName,
                                                          MigrationObjectRef.Kind kind) throws Exception {
+        boolean filterProcedureType = meta.hasSysProcTypeColumn(conn);
         return switch (kind) {
             case TABLE -> meta.getUserTables(conn, dbName);
             case VIEW -> meta.getViews(conn, dbName);
             case SEQUENCE -> meta.getSequences(conn, dbName);
             case SYNONYM -> meta.getSynonyms(conn, dbName);
             case TRIGGER -> meta.getTriggers(conn, dbName);
-            case FUNCTION -> meta.getFunctions(conn, dbName, false);
-            case PROCEDURE -> meta.getProcedures(conn, dbName, false);
+            case FUNCTION -> meta.getFunctions(conn, dbName, filterProcedureType);
+            case PROCEDURE -> meta.getProcedures(conn, dbName, filterProcedureType);
             case PACKAGE -> meta.getPackages(conn, dbName);
             case TYPE -> meta.getObjectTypes(conn, dbName);
             case INDEX -> meta.getIndexes(conn, dbName);

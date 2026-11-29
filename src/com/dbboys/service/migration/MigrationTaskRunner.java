@@ -245,6 +245,7 @@ public final class MigrationTaskRunner {
         try (Connection conn = BackgroundSqlService.getConnectionService()
                 .getConnectionWithSessionInit(sessionConnect)) {
             MetadataRepository meta = PlatformResolvers.get().metadata(sessionConnect);
+            boolean filterProcedureType = meta.hasSysProcTypeColumn(conn);
             if (all || kind == MigrationObjectRef.Kind.TABLE) {
                 addObjects(result, meta.getUserTables(conn, dbName), catalog, schema,
                         MigrationObjectRef.Kind.TABLE);
@@ -266,11 +267,11 @@ public final class MigrationTaskRunner {
                         MigrationObjectRef.Kind.TRIGGER);
             }
             if ((all || kind == MigrationObjectRef.Kind.FUNCTION) && platform.supportsFunctionsFolder()) {
-                addObjects(result, meta.getFunctions(conn, dbName, false), catalog, schema,
+                addObjects(result, meta.getFunctions(conn, dbName, filterProcedureType), catalog, schema,
                         MigrationObjectRef.Kind.FUNCTION);
             }
             if ((all || kind == MigrationObjectRef.Kind.PROCEDURE) && platform.supportsProceduresFolder()) {
-                addObjects(result, meta.getProcedures(conn, dbName, false), catalog, schema,
+                addObjects(result, meta.getProcedures(conn, dbName, filterProcedureType), catalog, schema,
                         MigrationObjectRef.Kind.PROCEDURE);
             }
             if ((all || kind == MigrationObjectRef.Kind.PACKAGE) && platform.supportsPackages()) {
