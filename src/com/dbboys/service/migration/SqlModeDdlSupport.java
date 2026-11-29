@@ -2,7 +2,10 @@ package com.dbboys.service.migration;
 
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
+import java.util.Collection;
+import java.util.LinkedHashSet;
 import java.util.Locale;
+import java.util.Set;
 
 /**
  * GBase 8s 导出的对象 DDL 可能带有会话级 SQLMODE 设置。
@@ -12,6 +15,16 @@ public final class SqlModeDdlSupport {
 
     private static final Pattern SQL_MODE_PREFIX = Pattern.compile(
             "(?i)^\\s*SET\\s+ENVIRONMENT\\s+SQLMODE\\b");
+    private static final Pattern CREATE_QUALIFIED_OBJECT = Pattern.compile(
+            "(?is)\\bCREATE\\s+(?:OR\\s+REPLACE\\s+)?"
+                    + "(?:EDITIONABLE\\s+|EDITIONING\\s+|NONEDITIONABLE\\s+)?"
+                    + "(?:TABLE|VIEW|SEQUENCE|SYNONYM|TRIGGER|FUNCTION|PROCEDURE|"
+                    + "PACKAGE(?:\\s+BODY)?|TYPE(?:\\s+BODY)?|INDEX)\\s+"
+                    + "(?:IF\\s+NOT\\s+EXISTS\\s+)?"
+                    + "(?<OWNER>\"(?:[^\"]|\"\")+\"|`(?:[^`]|``)+`|\\[[^\\]]+\\]|"
+                    + "[A-Za-z_][A-Za-z0-9_$#]*)\\s*\\.\\s*"
+                    + "(?:\"(?:[^\"]|\"\")+\"|`(?:[^`]|``)+`|\\[[^\\]]+\\]|"
+                    + "[A-Za-z_][A-Za-z0-9_$#]*)");
 
     private SqlModeDdlSupport() {
     }
@@ -36,6 +49,49 @@ public final class SqlModeDdlSupport {
             }
         }
         return result.toString().trim();
+    }
+
+    /**
+     * Removes source owner qualifiers from DDL, including the owner embedded in
+     * CREATE PACKAGE/TYPE/PROCEDURE headers. Known owners supplement the owner
+     * extracted from the DDL itself.
+     */
+    public static String removeOwnerQualifiers(String ddl, Collection<String> knownOwners) {
+        if (ddl == null || ddl.isBlank()) {
+            return ddl;
+        }
+        Set<String> owners = new LinkedHashSet<>();
+        String extractedOwner = extractCreateOwnerQualifier(ddl);
+        if (extractedOwner != null && !extractedOwner.isBlank()) {
+            owners.add(extractedOwner);
+        }
+        if (knownOwners != null) {
+            for (String owner : knownOwners) {
+                String normalized = unquoteIdentifier(owner);
+                if (normalized != null && !normalized.isBlank()) {
+                    owners.add(normalized);
+                }
+            }
+        }
+        String result = ddl;
+        for (String owner : owners) {
+            result = removeQualifier(result, owner);
+        }
+        return result;
+    }
+
+    static String extractCreateOwnerQualifier(String ddl) {
+        if (ddl == null || ddl.isBlank()) {
+            return null;
+        }
+        Matcher matcher = CREATE_QUALIFIED_OBJECT.matcher(ddl);
+        return matcher.find() ? unquoteIdentifier(matcher.group("OWNER")) : null;
+    }
+
+    public static boolean shouldRemoveOracleEdition(String sourceDbType,
+                                                    String targetDbType) {
+        return "ORACLE".equalsIgnoreCase(sourceDbType)
+                && !"ORACLE".equalsIgnoreCase(targetDbType);
     }
 
     /**
@@ -193,5 +249,36 @@ public final class SqlModeDdlSupport {
         return "EDITIONABLE".equalsIgnoreCase(word)
                 || "NONEDITIONABLE".equalsIgnoreCase(word)
                 || "EDITIONING".equalsIgnoreCase(word);
+    }
+
+    private static String removeQualifier(String ddl, String qualifier) {
+        Pattern pattern = Pattern.compile(
+                "(?i)(?<![\\w$#\"'`\\[])([\"'`\\[]?)("
+                        + Pattern.quote(qualifier)
+                        + ")([\"'`\\]]?)\\.");
+        Matcher matcher = pattern.matcher(ddl);
+        StringBuilder result = new StringBuilder();
+        while (matcher.find()) {
+            matcher.appendReplacement(result, "");
+        }
+        matcher.appendTail(result);
+        return result.toString();
+    }
+
+    private static String unquoteIdentifier(String identifier) {
+        if (identifier == null) {
+            return null;
+        }
+        String normalized = identifier.trim();
+        if (normalized.length() >= 2) {
+            char first = normalized.charAt(0);
+            char last = normalized.charAt(normalized.length() - 1);
+            if ((first == '"' && last == '"')
+                    || (first == '`' && last == '`')
+                    || (first == '[' && last == ']')) {
+                normalized = normalized.substring(1, normalized.length() - 1);
+            }
+        }
+        return normalized;
     }
 }

@@ -301,24 +301,22 @@ public final class TableCopyPasteHandler {
         Button okButton = dialog.getButton(okType);
         okButton.setDisable(true);
 
-        if (isTable) {
-            AppExecutor.runAsync(() -> {
-                String sourceConnectionInfo = MigrationConnectInfo.dbTypeWithSqlMode(src);
-                String targetConnectionInfo = MigrationConnectInfo.dbTypeWithSqlMode(targetSession);
-                Platform.runLater(() -> {
-                    if (!dialog.getStage().isShowing()) {
-                        return;
-                    }
-                    if (!sourceConnectionInfo.isBlank()) {
-                        sourceLabel.setText(sourceLocationText() + " · " + sourceConnectionInfo);
-                    }
-                    if (!targetConnectionInfo.isBlank()) {
-                        targetLabel.setText(targetLocationText(dst, targetDatabase, targetSchema)
-                                + " · " + targetConnectionInfo);
-                    }
-                });
+        AppExecutor.runAsync(() -> {
+            String sourceConnectionInfo = MigrationConnectInfo.dbTypeWithSqlMode(src);
+            String targetConnectionInfo = MigrationConnectInfo.dbTypeWithSqlMode(targetSession);
+            Platform.runLater(() -> {
+                if (!dialog.getStage().isShowing()) {
+                    return;
+                }
+                if (!sourceConnectionInfo.isBlank()) {
+                    sourceLabel.setText(sourceLocationText() + " · " + sourceConnectionInfo);
+                }
+                if (!targetConnectionInfo.isBlank()) {
+                    targetLabel.setText(targetLocationText(dst, targetDatabase, targetSchema)
+                            + " · " + targetConnectionInfo);
+                }
             });
-        }
+        });
 
         // 源 DDL 注释参考块：确认执行时按前缀原样剔除（非表对象不能用整行注释剔除，过程体可能含 "--" 注释）
         final String[] commentedBlockHolder = new String[1];
@@ -356,6 +354,13 @@ public final class TableCopyPasteHandler {
                         convertedDdl = new ConvertedDdl(originalDdl, List.of(), name);
                     }
                 }
+                indexDdl = normalizePasteDdlForTarget(indexDdl, src, targetSession);
+                convertedDdl = new ConvertedDdl(
+                        normalizePasteDdlForTarget(convertedDdl.script(), src, targetSession),
+                        convertedDdl.deferredStatements().stream()
+                                .map(sql -> normalizePasteDdlForTarget(sql, src, targetSession))
+                                .toList(),
+                        convertedDdl.targetTableName());
                 // 模式限定词对齐目标：有模式的库改为目标模式名；informix/gbase8s/mysql 等无模式库直接去掉限定
                 List<String> rewrittenDeferred = new ArrayList<>();
                 for (String deferredSql : convertedDdl.deferredStatements()) {
@@ -739,6 +744,40 @@ public final class TableCopyPasteHandler {
     private static String normalizeGbaseOracleDdl(String ddl) {
         return SqlModeDdlSupport.removeOracleDoubleQuotedIdentifiers(
                 SqlModeDdlSupport.removeOracleEditionModifiers(ddl));
+    }
+
+    private static String normalizePasteDdlForTarget(String ddl, Connect src, Connect target) {
+        if (ddl == null || ddl.isBlank()) {
+            return ddl;
+        }
+        String normalized = SqlModeDdlSupport.removeSetEnvironmentSqlMode(ddl);
+        if (SqlModeDdlSupport.shouldRemoveOracleEdition(
+                src == null ? null : src.getDbtype(),
+                target == null ? null : target.getDbtype())) {
+            normalized = SqlModeDdlSupport.removeOracleEditionModifiers(normalized);
+        }
+        try {
+            if (target != null && platform(target).ddlQualifiesTableWithSchema()) {
+                return normalized;
+            }
+        } catch (Exception ignored) {
+        }
+        java.util.LinkedHashSet<String> owners = new java.util.LinkedHashSet<>();
+        if (sourceOwner != null && !sourceOwner.isBlank()) {
+            owners.add(sourceOwner);
+        }
+        if (src != null) {
+            owners.add(src.getUsername());
+        }
+        try {
+            if (src != null
+                    && platform(src).catalogModel() == DatabasePlatform.CatalogModel.SCHEMA
+                    && sourceCatalog != null && !sourceCatalog.isBlank()) {
+                owners.add(sourceCatalog);
+            }
+        } catch (Exception ignored) {
+        }
+        return SqlModeDdlSupport.removeOwnerQualifiers(normalized, owners);
     }
 
     private static String extractForeignConstraintName(String statement) {

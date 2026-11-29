@@ -1274,6 +1274,19 @@ public class TableMigrationService {
                 && targetSchema != null;
         String sourceSchemaCandidate = sourceSchema;
 
+        String result = ddl;
+        if (!replaceTargetSchema) {
+            java.util.LinkedHashSet<String> owners = new java.util.LinkedHashSet<>();
+            addQualifier(owners, object.catalog());
+            addQualifier(owners, object.schema());
+            addQualifier(owners, firstQualifier(object.name()));
+            addQualifier(owners, firstQualifier(object.parent()));
+            if (ctx.request.source() != null) {
+                addQualifier(owners, ctx.request.source().getUsername());
+            }
+            result = SqlModeDdlSupport.removeOwnerQualifiers(result, owners);
+        }
+
         java.util.LinkedHashSet<String> strip = new java.util.LinkedHashSet<>();
         addQualifier(strip, object.catalog());
         addQualifier(strip, firstQualifier(object.name()));
@@ -1288,7 +1301,6 @@ public class TableMigrationService {
                     && value.equalsIgnoreCase(sourceSchemaCandidate));
         }
 
-        String result = ddl;
         for (String qualifier : strip.stream()
                 .sorted(java.util.Comparator.comparingInt(String::length).reversed())
                 .toList()) {
@@ -1452,9 +1464,15 @@ public class TableMigrationService {
 
     private static String normalizeDdlForTarget(MigrationContext ctx, String ddl) {
         String normalized = SqlModeDdlSupport.removeSetEnvironmentSqlMode(ddl);
-        if (MigrationConnectInfo.isGbaseOracleMode(
-                ctx.request.target(), targetTypeForDdl(ctx))) {
+        boolean gbaseOracleMode = MigrationConnectInfo.isGbaseOracleMode(
+                ctx.request.target(), targetTypeForDdl(ctx));
+        if (SqlModeDdlSupport.shouldRemoveOracleEdition(
+                ctx.request.source() == null ? null : ctx.request.source().getDbtype(),
+                ctx.request.target() == null ? null : ctx.request.target().getDbtype())
+                || gbaseOracleMode) {
             normalized = SqlModeDdlSupport.removeOracleEditionModifiers(normalized);
+        }
+        if (gbaseOracleMode) {
             normalized = SqlModeDdlSupport.removeOracleDoubleQuotedIdentifiers(normalized);
         }
         return normalized;
