@@ -957,7 +957,7 @@ public class TableMigrationService {
                 case FOREIGN_KEY -> buildForeignKeyDdl(ctx, ws, object);
                 case ALL -> throw new SQLException("wildcard object has no DDL");
             };
-            return SqlModeDdlSupport.removeSetEnvironmentSqlMode(script);
+            return normalizeDdlForTarget(ctx, script);
         }
         // 仅全局类型映射时不打 mapping_applied 日志（避免每张表刷屏）
         if (applyMapping) {
@@ -981,12 +981,13 @@ public class TableMigrationService {
                 sourceMappingType,
                 ctx.targetMappingType == null ? ctx.request.target().getDbtype() : ctx.targetMappingType,
                 objectName, columns, primaryKeyColumns, tableComment, warnings,
-                mapping, globalTypes, "MYSQL".equalsIgnoreCase(targetTypeForDdl(ctx)));
+                mapping, globalTypes, "MYSQL".equalsIgnoreCase(targetTypeForDdl(ctx)),
+                oracleTargetUsesQuotes(ctx));
         for (String warning : warnings) {
             log(ctx.listener, String.format(
                     I18n.t("migration.log.type_fallback", "%s type fallback: %s"), object.displayName(), warning));
         }
-        return script;
+        return normalizeDdlForTarget(ctx, script);
     }
 
     /** 跨库序列按目标 SQLMODE/方言重建；源库类型与目标有效类型一致时保持原生 DDL。 */
@@ -999,7 +1000,8 @@ public class TableMigrationService {
         if (!MigrationConnectInfo.requiresTypeMapping(sourceType, targetType)) {
             return sourceDdl;
         }
-        return SequenceDdlConverter.convert(sourceDdl, objectName, targetType);
+        return SequenceDdlConverter.convert(
+                sourceDdl, objectName, targetType, oracleTargetUsesQuotes(ctx));
     }
 
     /**
@@ -1224,7 +1226,8 @@ public class TableMigrationService {
         }
         for (ForeignKey fk : ctx.sourceMeta.getTableForeignKeys(ws.sourceConn, hostTable)) {
             if (fk.getName() != null && fk.getName().equalsIgnoreCase(object.name())) {
-                return buildAddForeignKeySql(fk, targetTypeForDdl(ctx));
+                return buildAddForeignKeySql(
+                        fk, targetTypeForDdl(ctx), oracleTargetUsesQuotes(ctx));
             }
         }
         throw new SQLException("foreign key " + object.name() + " not found on table " + hostTable);
@@ -1257,7 +1260,8 @@ public class TableMigrationService {
 
                 tableName = ctx.request.targetTableName(tableName);
                 return IndexDdlConverter.convert(
-                        index, indexName, tableName, columns, targetType);
+                        index, indexName, tableName, columns, targetType,
+                        oracleTargetUsesQuotes(ctx));
             }
         } catch (Exception e) {
             log.debug("build index ddl failed for {}, fallback to native", object.name(), e);
@@ -1273,6 +1277,20 @@ public class TableMigrationService {
         return ctx.targetMappingType == null || ctx.targetMappingType.isBlank()
                 ? ctx.request.target().getDbtype()
                 : ctx.targetMappingType;
+    }
+
+    private static boolean oracleTargetUsesQuotes(MigrationContext ctx) {
+        return MigrationConnectInfo.usesOracleQuotedIdentifiers(
+                ctx.request.target(), targetTypeForDdl(ctx));
+    }
+
+    private static String normalizeDdlForTarget(MigrationContext ctx, String ddl) {
+        String normalized = SqlModeDdlSupport.removeSetEnvironmentSqlMode(ddl);
+        if (MigrationConnectInfo.isGbaseOracleMode(
+                ctx.request.target(), targetTypeForDdl(ctx))) {
+            normalized = SqlModeDdlSupport.removeOracleDoubleQuotedIdentifiers(normalized);
+        }
+        return normalized;
     }
 
     private static String indexNameForTarget(String indexName, String targetType) {
@@ -1304,14 +1322,29 @@ public class TableMigrationService {
 
     /** 标准外键 DDL（跨族尽力而为；目标库不兼容由执行报错记 FAILED）。规则仅在有显式动作时附加。 */
     public static String buildAddForeignKeySql(ForeignKey fk, String targetType) {
+        return buildAddForeignKeySql(fk, targetType, true);
+    }
+
+    public static String buildAddForeignKeySql(ForeignKey fk, String targetType,
+                                               boolean oracleQuoteIdentifiers) {
         boolean oracle = "ORACLE".equalsIgnoreCase(targetType);
-        String tableName = oracle ? quoteOracleIdentifier(fk.getTableName()) : fk.getTableName();
+        boolean quoteOracle = oracle && oracleQuoteIdentifiers;
+        String tableName = oracle
+                ? (quoteOracle ? quoteOracleIdentifier(fk.getTableName())
+                : unquotedOracleIdentifier(fk.getTableName())) : fk.getTableName();
         String refTableName = oracle
-                ? quoteOracleIdentifier(fk.getRefTableName()) : fk.getRefTableName();
-        String columns = oracle ? quoteOracleColumnList(fk.getColumns()) : fk.getColumns();
-        String refColumns = oracle ? quoteOracleColumnList(fk.getRefColumns()) : fk.getRefColumns();
+                ? (quoteOracle ? quoteOracleIdentifier(fk.getRefTableName())
+                : unquotedOracleIdentifier(fk.getRefTableName())) : fk.getRefTableName();
+        String columns = oracle
+                ? (quoteOracle ? quoteOracleColumnList(fk.getColumns())
+                : unquotedOracleColumnList(fk.getColumns())) : fk.getColumns();
+        String refColumns = oracle
+                ? (quoteOracle ? quoteOracleColumnList(fk.getRefColumns())
+                : unquotedOracleColumnList(fk.getRefColumns())) : fk.getRefColumns();
         StringBuilder sb = new StringBuilder("ALTER TABLE ").append(tableName);
-        String name = oracle ? quoteOracleIdentifier(fk.getName()) : fk.getName();
+        String name = oracle
+                ? (quoteOracle ? quoteOracleIdentifier(fk.getName())
+                : unquotedOracleIdentifier(fk.getName())) : fk.getName();
         if (isGbaseConstraintSyntax(targetType)) {
             sb.append(" ADD CONSTRAINT FOREIGN KEY (").append(columns).append(")")
                     .append(" REFERENCES ").append(refTableName)
@@ -1347,6 +1380,17 @@ public class TableMigrationService {
                 .collect(java.util.stream.Collectors.joining(", "));
     }
 
+    private static String unquotedOracleColumnList(String columns) {
+        if (columns == null || columns.isBlank()) {
+            return columns;
+        }
+        return java.util.Arrays.stream(columns.split(","))
+                .map(String::trim)
+                .filter(s -> !s.isEmpty())
+                .map(TableMigrationService::unquotedOracleIdentifier)
+                .collect(java.util.stream.Collectors.joining(", "));
+    }
+
     private static String quoteOracleIdentifier(String identifier) {
         if (identifier == null || identifier.isBlank()) {
             return identifier;
@@ -1363,6 +1407,16 @@ public class TableMigrationService {
             quoted.append('"').append(parts[i].toUpperCase(Locale.ROOT)).append('"');
         }
         return quoted.toString();
+    }
+
+    private static String unquotedOracleIdentifier(String identifier) {
+        if (identifier == null || identifier.isBlank()) {
+            return identifier;
+        }
+        return identifier.trim()
+                .replace("\"", "")
+                .replace("`", "")
+                .toUpperCase(Locale.ROOT);
     }
 
     /** PACKAGE 仅在源端可打印且目标端可执行时才支持。 */

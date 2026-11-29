@@ -29,6 +29,11 @@ public final class SequenceDdlConverter {
     }
 
     public static String convert(String sourceDdl, String fallbackName, String targetDbType) {
+        return convert(sourceDdl, fallbackName, targetDbType, isOracleFamily(targetDbType));
+    }
+
+    public static String convert(String sourceDdl, String fallbackName, String targetDbType,
+                                 boolean quoteOracleIdentifiers) {
         if (sourceDdl == null || sourceDdl.isBlank()) {
             return sourceDdl;
         }
@@ -48,7 +53,7 @@ public final class SequenceDdlConverter {
             return buildPostgres(spec);
         }
         if (isOracleFamily(target)) {
-            return buildOracle(spec);
+            return buildOracle(spec, quoteOracleIdentifiers);
         }
         if (is(target, "SQLSERVER")) {
             return buildSqlServer(spec);
@@ -62,9 +67,9 @@ public final class SequenceDdlConverter {
         return sourceDdl;
     }
 
-    private static String buildOracle(SequenceSpec spec) {
+    private static String buildOracle(SequenceSpec spec, boolean quoteIdentifiers) {
         StringBuilder ddl = new StringBuilder("CREATE SEQUENCE ")
-                .append(quoteOracle(spec.name()));
+                .append(quoteIdentifiers ? quoteOracle(spec.name()) : unquotedUpper(spec.name()));
         if (spec.minValue() != null) {
             ddl.append(" MINVALUE ").append(spec.minValue());
         } else if (Boolean.FALSE.equals(spec.minSpecified())) {
@@ -297,6 +302,10 @@ public final class SequenceDdlConverter {
 
     private static String quoteOracle(String name) {
         return "\"" + name.toUpperCase(Locale.ROOT).replace("\"", "\"\"") + "\"";
+    }
+
+    private static String unquotedUpper(String name) {
+        return name.toUpperCase(Locale.ROOT);
     }
 
     private static String quoteDb2(String name) {

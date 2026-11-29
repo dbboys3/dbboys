@@ -840,10 +840,21 @@ public final class TypeMapper {
             String tableName, List<ColumnsInfo> columns, List<String> primaryKeyColumns,
             String tableComment, List<String> warnings, TableMapping mapping,
             Map<String, String> globalTypeOverrides, boolean mysqlQuoteIdentifiers) {
+        return buildCreateTableScript(sourceDbType, targetDbType, tableName, columns,
+                primaryKeyColumns, tableComment, warnings, mapping, globalTypeOverrides,
+                mysqlQuoteIdentifiers, is(targetDbType, "ORACLE"));
+    }
+
+    public static String buildCreateTableScript(String sourceDbType, String targetDbType,
+            String tableName, List<ColumnsInfo> columns, List<String> primaryKeyColumns,
+            String tableComment, List<String> warnings, TableMapping mapping,
+            Map<String, String> globalTypeOverrides, boolean mysqlQuoteIdentifiers,
+            boolean oracleQuoteIdentifiers) {
         // 多语句用 ";\n" 分隔，整体以 ";" 结尾
         return String.join(";\n", buildStatements(sourceDbType, targetDbType, tableName, columns,
                 primaryKeyColumns, tableComment, warnings, mapping, globalTypeOverrides,
-                mysqlQuoteIdentifiers, true, new ArrayList<>())) + ";";
+                mysqlQuoteIdentifiers, oracleQuoteIdentifiers,
+                true, new ArrayList<>())) + ";";
     }
 
     /**
@@ -859,7 +870,7 @@ public final class TypeMapper {
         List<String> pkStatements = new ArrayList<>();
         List<String> statements = buildStatements(sourceDbType, targetDbType, tableName, columns,
                 primaryKeyColumns, tableComment, warnings, mapping, globalTypeOverrides,
-                false, false, pkStatements);
+                false, is(targetDbType, "ORACLE"), false, pkStatements);
         String createTable = statements.get(0) + ";";
         List<String> constraintStatements = new ArrayList<>();
         for (String pk : pkStatements) {
@@ -881,7 +892,7 @@ public final class TypeMapper {
             String tableName, List<ColumnsInfo> columns, List<String> primaryKeyColumns,
             String tableComment, List<String> warnings, TableMapping mapping,
             Map<String, String> globalTypeOverrides, boolean mysqlQuoteIdentifiers,
-            boolean inlinePrimaryKey, List<String> pkOut) {
+            boolean oracleQuoteIdentifiers, boolean inlinePrimaryKey, List<String> pkOut) {
         boolean mysql = is(targetDbType, "MYSQL");
         boolean pg = isPostgresFamily(targetDbType);
         boolean oracleFamily = isOracleFamily(targetDbType);
@@ -889,8 +900,10 @@ public final class TypeMapper {
         boolean sqlite = is(targetDbType, "SQLITE");
         boolean ansi = !(mysql || pg || oracleFamily || gbaseFamily || sqlite);
         boolean quoteMysqlIdentifiers = mysql && mysqlQuoteIdentifiers;
-        boolean quoteOracleIdentifiers = is(targetDbType, "ORACLE");
-        String outputTableName = quoteOracleIdentifiers ? quoteOracleName(tableName)
+        boolean oracleTarget = is(targetDbType, "ORACLE");
+        boolean quoteOracleIdentifiers = oracleQuoteIdentifiers && oracleTarget;
+        String outputTableName = oracleTarget
+                ? (quoteOracleIdentifiers ? quoteOracleName(tableName) : unquotedOracleName(tableName))
                 : quoteMysqlIdentifiers ? quoteMysqlName(tableName) : tableName;
         if (ansi && !is(targetDbType, "GENERAL JDBC")) {
             warnings.add("未知目标平台 " + targetDbType + "，按 ANSI 近似语法生成建表脚本");
@@ -942,7 +955,8 @@ public final class TypeMapper {
         List<ColumnsInfo> commentedColumns = new ArrayList<>();
         for (ColumnsInfo column : columns) {
             String col = colName(column);
-            String outputCol = quoteOracleIdentifiers ? quoteOracleName(col)
+            String outputCol = oracleTarget
+                    ? (quoteOracleIdentifiers ? quoteOracleName(col) : unquotedOracleName(col))
                     : quoteMysqlIdentifiers ? quoteMysqlName(col) : col;
             GenericType gt = normalize(sourceDbType, column);
             boolean auto = column.isIsAutoincrement();
@@ -1020,8 +1034,10 @@ public final class TypeMapper {
 
         // 主键：内联到建表语句，或输出为独立 ALTER 供数据装载后补建
         if (primaryKeyColumns != null && !primaryKeyColumns.isEmpty()) {
-            List<String> outputPk = quoteOracleIdentifiers
-                    ? primaryKeyColumns.stream().map(TypeMapper::quoteOracleName).toList()
+            List<String> outputPk = oracleTarget
+                    ? primaryKeyColumns.stream()
+                    .map(quoteOracleIdentifiers ? TypeMapper::quoteOracleName
+                            : TypeMapper::unquotedOracleName).toList()
                     : quoteMysqlIdentifiers
                     ? primaryKeyColumns.stream().map(TypeMapper::quoteMysqlName).toList()
                     : primaryKeyColumns;
@@ -1056,7 +1072,9 @@ public final class TypeMapper {
                 }
                 for (ColumnsInfo c : commentedColumns) {
                     statements.add("COMMENT ON COLUMN " + outputTableName + "."
-                            + (quoteOracleIdentifiers ? quoteOracleName(c.getColName())
+                            + (oracleTarget
+                            ? (quoteOracleIdentifiers ? quoteOracleName(c.getColName())
+                            : unquotedOracleName(c.getColName()))
                             : quoteMysqlIdentifiers ? quoteMysqlName(c.getColName()) : c.getColName())
                             + " IS '" + escapeQuotes(c.getColComm()) + "'");
                 }
@@ -1121,5 +1139,17 @@ public final class TypeMapper {
                     .append('"');
         }
         return sb.toString();
+    }
+
+    private static String unquotedOracleName(String name) {
+        if (name == null || name.isBlank()) {
+            return name == null ? "" : name;
+        }
+        return name.trim()
+                .replace("`", "")
+                .replace("\"", "")
+                .replace("]", "")
+                .replace("[", "")
+                .toUpperCase(Locale.ROOT);
     }
 }

@@ -22,6 +22,7 @@ import com.dbboys.model.TreeData;
 import com.dbboys.service.BackgroundSqlService;
 import com.dbboys.service.migration.MigrationConnectInfo;
 import com.dbboys.service.migration.IndexDdlConverter;
+import com.dbboys.service.migration.SqlModeDdlSupport;
 import com.dbboys.service.migration.TableMigrationService;
 import com.dbboys.service.migration.TypeMapper;
 import com.dbboys.ui.component.CustomInlineCssTextArea;
@@ -325,6 +326,9 @@ public final class TableCopyPasteHandler {
             String originalDdl;
             ConvertedDdl convertedDdl;
             String indexDdl = null;
+            String pasteTargetType = targetMappingType(targetSession);
+            boolean gbaseOracleMode = MigrationConnectInfo.isGbaseOracleMode(
+                    targetSession, pasteTargetType);
             try {
                 if (isTable) {
                     originalDdl = fetchOriginalDdl(src, name);
@@ -359,6 +363,16 @@ public final class TableCopyPasteHandler {
                             convertedDdl.deferredStatements().stream()
                                     .map(sql -> stripPasteSchemaQualifiers(
                                             sql, targetSession, targetDatabase, targetSchema))
+                                    .toList(),
+                            convertedDdl.targetTableName());
+                }
+                if (gbaseOracleMode) {
+                    indexDdl = SqlModeDdlSupport.removeOracleDoubleQuotedIdentifiers(indexDdl);
+                    convertedDdl = new ConvertedDdl(
+                            SqlModeDdlSupport.removeOracleDoubleQuotedIdentifiers(
+                                    convertedDdl.script()),
+                            convertedDdl.deferredStatements().stream()
+                                    .map(SqlModeDdlSupport::removeOracleDoubleQuotedIdentifiers)
                                     .toList(),
                             convertedDdl.targetTableName());
                 }
@@ -593,6 +607,8 @@ public final class TableCopyPasteHandler {
         try (Connection conn = new ConnectionServiceImpl().getConnectionWithSessionInit(src)) {
             String sourceType = sourceMappingType(src);
             String targetType = targetMappingType(dst);
+            boolean oracleQuoteIdentifiers =
+                    MigrationConnectInfo.usesOracleQuotedIdentifiers(dst, targetType);
             String sourceDbName = sourceSchema != null && !sourceSchema.isBlank()
                     ? sourceSchema : sourceCatalog;
             List<String> triggerStatements = fetchTableTriggerDdl(
@@ -632,7 +648,7 @@ public final class TableCopyPasteHandler {
                         continue;
                     }
                     String foreignKeySql = TableMigrationService.buildAddForeignKeySql(
-                            foreignKey, targetType);
+                            foreignKey, targetType, oracleQuoteIdentifiers);
                     deferred.add(retargetDdlTable(
                             foreignKeySql, foreignKey.getTableName(), dstTable));
                     deferredForeignKeyNames.add(name);
@@ -652,7 +668,8 @@ public final class TableCopyPasteHandler {
             List<String> warnings = new ArrayList<>();
             String script = TypeMapper.buildCreateTableScript(
                     sourceType, targetType, dstTable, columns, primaryKeyColumns, tableComment,
-                    warnings, null, null, "MYSQL".equalsIgnoreCase(targetType));
+                    warnings, null, null, "MYSQL".equalsIgnoreCase(targetType),
+                    oracleQuoteIdentifiers);
             if (!warnings.isEmpty()) {
                 // 类型回退说明作为注释行放在最前，确认执行时会被剔除
                 StringBuilder sb = new StringBuilder();
@@ -664,7 +681,7 @@ public final class TableCopyPasteHandler {
             List<String> deferred = new ArrayList<>();
             for (com.dbboys.model.ForeignKey foreignKey : sourceForeignKeys) {
                 String foreignKeySql = TableMigrationService.buildAddForeignKeySql(
-                        foreignKey, targetType);
+                        foreignKey, targetType, oracleQuoteIdentifiers);
                 deferred.add(retargetDdlTable(foreignKeySql,
                         foreignKey.getTableName(), dstTable));
             }
@@ -1140,6 +1157,8 @@ public final class TableCopyPasteHandler {
     private static String buildIndexDdl(Connect src, Connect dst, String srcTable, String dstTable,
                                         String convertedDdl) {
         String targetType = targetMappingType(dst);
+        boolean oracleQuoteIdentifiers =
+                MigrationConnectInfo.usesOracleQuotedIdentifiers(dst, targetType);
         String dbName = sourceSchema != null && !sourceSchema.isBlank() ? sourceSchema : sourceCatalog;
         List<Index> indexes;
         List<String> pkColumns;
@@ -1191,7 +1210,8 @@ public final class TableCopyPasteHandler {
                     ? indexName
                     : dstTableBare + "_" + indexName;
             sb.append(IndexDdlConverter.convert(
-                            index, targetIndexName, dstTable, columns, targetType))
+                            index, targetIndexName, dstTable, columns, targetType,
+                            oracleQuoteIdentifiers))
                     .append('\n');
         }
         return sb.toString();

@@ -113,6 +113,19 @@ public final class MigrationConnectInfo {
                 && !source.equalsIgnoreCase(target);
     }
 
+    /** Oracle 目标是否使用大写双引号；GBase 8s Oracle 模式只借用语法，标识符不加双引号。 */
+    public static boolean usesOracleQuotedIdentifiers(Connect target, String effectiveType) {
+        return "ORACLE".equalsIgnoreCase(effectiveType)
+                && target != null
+                && !"GBASE 8S".equalsIgnoreCase(target.getDbtype());
+    }
+
+    public static boolean isGbaseOracleMode(Connect target, String effectiveType) {
+        return "ORACLE".equalsIgnoreCase(effectiveType)
+                && target != null
+                && "GBASE 8S".equalsIgnoreCase(target.getDbtype());
+    }
+
     /** 探测当前 sqlmode；不支持/失败返回 null。连接属性中显式配置的 SQLMODE 优先。 */
     public static String probeSqlMode(Connect connect) {
         String configuredMode = SqlModeCapability.sqlModeFromProps(connect);

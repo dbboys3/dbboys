@@ -56,13 +56,21 @@ public final class IndexDdlConverter {
 
     public static String convert(Index index, String indexName, String tableName,
                                  String columns, String targetDbType) {
+        return convert(index, indexName, tableName, columns, targetDbType,
+                isOracleFamily(targetDbType));
+    }
+
+    public static String convert(Index index, String indexName, String tableName,
+                                 String columns, String targetDbType,
+                                 boolean quoteOracleIdentifiers) {
         if (indexName == null || indexName.isBlank()
                 || tableName == null || tableName.isBlank()
                 || columns == null || columns.isBlank()) {
             throw new IllegalArgumentException("index name, table and columns are required");
         }
         String target = targetDbType == null ? "" : targetDbType.trim().toUpperCase(Locale.ROOT);
-        String targetColumns = convertColumnIdentifiers(columns, targetDbType);
+        String targetColumns = convertColumnIdentifiers(
+                columns, targetDbType, quoteOracleIdentifiers);
         boolean unique = index != null && (index.isUnique() || isUniqueType(index.getIdxtype()));
         boolean clustered = index != null && isClustered(index);
 
@@ -84,7 +92,10 @@ public final class IndexDdlConverter {
         }
         if (isOracleFamily(target)) {
             return "CREATE " + (unique ? "UNIQUE " : "") + "INDEX "
-                    + quoteUpperDouble(indexName) + " ON " + quoteUpperDouble(tableName)
+                    + (quoteOracleIdentifiers
+                    ? quoteUpperDouble(indexName) : unquotedUpper(indexName))
+                    + " ON " + (quoteOracleIdentifiers
+                    ? quoteUpperDouble(tableName) : unquotedUpper(tableName))
                     + " (" + targetColumns + ");";
         }
         if (is(target, "DB2")) {
@@ -111,6 +122,11 @@ public final class IndexDdlConverter {
      * 例如 GBase MySQL 模式的 {@code `tabname`} → Oracle 模式的 {@code "TABNAME"}。
      */
     private static String convertColumnIdentifiers(String columns, String targetDbType) {
+        return convertColumnIdentifiers(columns, targetDbType, isOracleFamily(targetDbType));
+    }
+
+    private static String convertColumnIdentifiers(String columns, String targetDbType,
+                                                   boolean quoteOracleIdentifiers) {
         String target = targetDbType == null ? ""
                 : targetDbType.trim().toUpperCase(Locale.ROOT);
         boolean quoteOracleWords = isOracleFamily(target);
@@ -127,14 +143,16 @@ public final class IndexDdlConverter {
             } else if (ch == '`' || ch == '"') {
                 QuotedToken identifier = readQuotedToken(columns, i, ch);
                 if (identifier != null) {
-                    result.append(quoteColumnIdentifier(identifier.value(), targetDbType));
+                    result.append(quoteColumnIdentifier(
+                            identifier.value(), targetDbType, quoteOracleIdentifiers));
                     i = identifier.nextIndex();
                     continue;
                 }
             } else if (ch == '[') {
                 QuotedToken identifier = readQuotedToken(columns, i, ']');
                 if (identifier != null) {
-                    result.append(quoteColumnIdentifier(identifier.value(), targetDbType));
+                    result.append(quoteColumnIdentifier(
+                            identifier.value(), targetDbType, quoteOracleIdentifiers));
                     i = identifier.nextIndex();
                     continue;
                 }
@@ -147,7 +165,8 @@ public final class IndexDdlConverter {
                 if (isIndexExpressionKeyword(word)) {
                     result.append(word);
                 } else {
-                    result.append(quoteUpperDouble(word));
+                    result.append(quoteOracleIdentifiers
+                            ? quoteUpperDouble(word) : unquotedUpper(word));
                 }
                 i = end;
                 continue;
@@ -193,7 +212,8 @@ public final class IndexDdlConverter {
         return null;
     }
 
-    private static String quoteColumnIdentifier(String identifier, String targetDbType) {
+    private static String quoteColumnIdentifier(String identifier, String targetDbType,
+                                                boolean quoteOracleIdentifiers) {
         String target = targetDbType == null ? "" : targetDbType.trim().toUpperCase(Locale.ROOT);
         if (is(target, "MYSQL")) {
             return quoteMysql(identifier);
@@ -202,7 +222,8 @@ public final class IndexDdlConverter {
             return quoteLowerDouble(identifier);
         }
         if (isOracleFamily(target)) {
-            return quoteUpperDouble(identifier);
+            return quoteOracleIdentifiers
+                    ? quoteUpperDouble(identifier) : unquotedUpper(identifier);
         }
         if (is(target, "DB2")) {
             return quoteUpperDouble(identifier);
