@@ -114,6 +114,26 @@ public final class MigrationConnectInfo {
     }
 
     /**
+     * 非表对象原生回放：源/目标实际数据库必须相同，且目标有效类型与源库类型兼容。
+     * 仅 SQLMODE 相同但实际数据库不同的场景仍必须转换。
+     */
+    public static boolean canReplayNativeObjectDdl(Connect source, Connect target,
+                                                   String targetEffectiveType) {
+        if (source == null || target == null) {
+            return false;
+        }
+        String sourceDb = source.getDbtype() == null ? "" : source.getDbtype().trim();
+        String targetDb = target.getDbtype() == null ? "" : target.getDbtype().trim();
+        if (sourceDb.isEmpty() || targetDb.isEmpty()
+                || !sourceDb.equalsIgnoreCase(targetDb)) {
+            return false;
+        }
+        String effective = targetEffectiveType == null || targetEffectiveType.isBlank()
+                ? targetDb : targetEffectiveType.trim();
+        return !requiresTypeMapping(sourceDb, effective);
+    }
+
+    /**
      * 表 DDL 原生回放必须同时满足：
      * 1. 源/目标实际数据库类型相同；
      * 2. 源库类型与目标有效 SQLMODE/库类型一致。

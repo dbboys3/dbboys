@@ -22,6 +22,7 @@ import com.dbboys.model.TreeData;
 import com.dbboys.service.BackgroundSqlService;
 import com.dbboys.service.migration.MigrationConnectInfo;
 import com.dbboys.service.migration.IndexDdlConverter;
+import com.dbboys.service.migration.SequenceDdlConverter;
 import com.dbboys.service.migration.SqlModeDdlSupport;
 import com.dbboys.service.migration.TableMigrationService;
 import com.dbboys.service.migration.TypeMapper;
@@ -340,7 +341,19 @@ public final class TableCopyPasteHandler {
                     // 其他对象：按源端 DDL 原样回放，不做类型转换（不兼容由目标库执行时报错）；
                     // 源 DDL 同时作为注释参考块显示（与表一致）
                     originalDdl = fetchObjectDdl(src, kind, name);
-                    convertedDdl = new ConvertedDdl(originalDdl, List.of(), name);
+                    if (kind == CopyKind.SEQUENCE && !MigrationConnectInfo.canReplayNativeObjectDdl(
+                            src, targetSession, pasteTargetType)) {
+                        String sourceSequenceDdl =
+                                SqlModeDdlSupport.removeSetEnvironmentSqlMode(originalDdl);
+                        convertedDdl = new ConvertedDdl(
+                                SequenceDdlConverter.convert(
+                                        sourceSequenceDdl, name, pasteTargetType,
+                                        MigrationConnectInfo.usesOracleQuotedIdentifiers(
+                                                targetSession, pasteTargetType)),
+                                List.of(), name);
+                    } else {
+                        convertedDdl = new ConvertedDdl(originalDdl, List.of(), name);
+                    }
                 }
                 // 模式限定词对齐目标：有模式的库改为目标模式名；informix/gbase8s/mysql 等无模式库直接去掉限定
                 List<String> rewrittenDeferred = new ArrayList<>();

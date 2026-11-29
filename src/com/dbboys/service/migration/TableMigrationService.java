@@ -993,9 +993,9 @@ public class TableMigrationService {
                                     DdlRepository ddl, String objectName) throws Exception {
         String sourceDdl = SqlModeDdlSupport.removeSetEnvironmentSqlMode(
                 ddl.printSequence(ws.sourceConn, objectName));
-        String sourceType = sourceMappingType(ctx);
         String targetType = targetTypeForDdl(ctx);
-        if (!MigrationConnectInfo.requiresTypeMapping(sourceType, targetType)) {
+        if (MigrationConnectInfo.canReplayNativeObjectDdl(
+                ctx.request.source(), ctx.request.target(), targetType)) {
             return sourceDdl;
         }
         return SequenceDdlConverter.convert(
