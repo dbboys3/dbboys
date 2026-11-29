@@ -27,4 +27,10 @@ public final class Gbase8cDdlRepository extends OpenGaussFamilyDdlRepository {
                         : !Gbase8cMetadataRepository.isSystemView(name))
                 .toList();
     }
+
+    @Override
+    protected boolean includeRoutineInExport(String routineName, String routineType) {
+        return !"f".equalsIgnoreCase(routineType)
+                || !Gbase8cMetadataRepository.isSystemFunction(routineName);
+    }
 }

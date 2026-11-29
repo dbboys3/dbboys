@@ -86,6 +86,11 @@ public abstract class PostgreSqlFamilyDdlRepository implements DdlRepository {
         return SQL_SEQUENCE_DDL;
     }
 
+    /** Whether a routine is part of the user-facing metadata list and should be exported. */
+    protected boolean includeRoutineInExport(String routineName, String routineType) {
+        return true;
+    }
+
     // ------------------------------------------------------------------
     // Export helpers
     // ------------------------------------------------------------------
@@ -96,17 +101,21 @@ public abstract class PostgreSqlFamilyDdlRepository implements DdlRepository {
         long typeCount = listUserDefinedTypes(conn, schema).size();
         long tableCount = listSchemaObjects(conn, schema, "BASE TABLE").size();
         long viewCount = listSchemaObjects(conn, schema, "VIEW").size();
+        long routineCount = listRoutineOids(conn, schema).size();
+        long indexCount = 0;
+        for (String table : listSchemaObjects(conn, schema, "BASE TABLE")) {
+            indexCount += listTableIndexes(conn, schema, table).size();
+        }
         String sql = """
                 SELECT
                     (SELECT COUNT(*) FROM information_schema.sequences WHERE sequence_schema = ?)
-                  + (SELECT COUNT(*) FROM pg_catalog.pg_proc p JOIN pg_catalog.pg_namespace n ON n.oid = p.pronamespace
-                     WHERE n.nspname = ? AND p.prokind IN ('f', 'p'))
                   + (SELECT COUNT(DISTINCT trigger_name) FROM information_schema.triggers WHERE trigger_schema = ?)
                 AS cnt
                 """;
         SqlRunner runner = new SqlRunner(conn, QUERY_TIMEOUT);
-        Long cnt = runner.queryOne(sql, List.of(schema, schema, schema), rs -> rs.getLong(1));
-        return typeCount + tableCount + viewCount + (cnt == null ? 0 : cnt);
+        Long cnt = runner.queryOne(sql, List.of(schema, schema), rs -> rs.getLong(1));
+        return typeCount + tableCount + viewCount + routineCount + indexCount
+                + (cnt == null ? 0 : cnt);
     }
 
     @Override
@@ -157,6 +166,10 @@ public abstract class PostgreSqlFamilyDdlRepository implements DdlRepository {
         for (String table : tables) {
             pre.append(printTable(conn, plainQualified(schema, table))).append("\n\n");
             completed = notifyProgress(progressCallback, completed);
+            for (String index : listTableIndexes(conn, schema, table)) {
+                post.append(printIndex(conn, plainQualified(schema, index))).append("\n\n");
+                completed = notifyProgress(progressCallback, completed);
+            }
         }
         // Views
         List<String> views = listSchemaObjects(conn, schema, "VIEW");
@@ -280,8 +293,7 @@ public abstract class PostgreSqlFamilyDdlRepository implements DdlRepository {
         StringBuilder ddl = new StringBuilder(printTable(conn, objectName));
         SqlRunner runner = new SqlRunner(conn, QUERY_TIMEOUT);
 
-        List<String> indexes = runner.query(SQL_TABLE_STANDALONE_INDEXES, List.of(schema, table), rs -> rs.getString(1));
-        for (String index : indexes) {
+        for (String index : listTableIndexes(conn, schema, table)) {
             String indexDdl = printIndex(conn, plainQualified(schema, index));
             if (indexDdl != null && !indexDdl.isBlank()) {
                 ddl.append("\n\n").append(indexDdl);
@@ -618,6 +630,11 @@ public abstract class PostgreSqlFamilyDdlRepository implements DdlRepository {
         return runner.query(sql, List.of(schema, tableType), rs -> rs.getString("table_name"));
     }
 
+    protected List<String> listTableIndexes(Connection conn, String schema, String table) throws SQLException {
+        SqlRunner runner = new SqlRunner(conn, QUERY_TIMEOUT);
+        return runner.query(SQL_TABLE_STANDALONE_INDEXES, List.of(schema, table), rs -> rs.getString(1));
+    }
+
     private List<String> listSequenceNames(Connection conn, String schema) throws SQLException {
         String sql = """
                 SELECT sequence_name
@@ -631,14 +648,23 @@ public abstract class PostgreSqlFamilyDdlRepository implements DdlRepository {
 
     private List<Long> listRoutineOids(Connection conn, String schema) throws SQLException {
         String sql = """
-                SELECT p.oid
+                SELECT p.oid, p.proname, p.prokind
                 FROM pg_catalog.pg_proc p
                 JOIN pg_catalog.pg_namespace n ON n.oid = p.pronamespace
                 WHERE n.nspname = ? AND p.prokind IN ('f', 'p')
                 ORDER BY p.proname, p.oid
                 """;
         SqlRunner runner = new SqlRunner(conn, QUERY_TIMEOUT);
-        return runner.query(sql, List.of(schema), rs -> rs.getLong(1));
+        return runner.query(sql, List.of(schema),
+                        rs -> new RoutineExportRef(rs.getLong("oid"),
+                                rs.getString("proname"), rs.getString("prokind")))
+                .stream()
+                .filter(routine -> includeRoutineInExport(routine.name(), routine.type()))
+                .map(RoutineExportRef::oid)
+                .toList();
+    }
+
+    private record RoutineExportRef(long oid, String name, String type) {
     }
 
     private String printRoutineDefByOid(Connection conn, long oid) throws SQLException {
