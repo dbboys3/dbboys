@@ -12,6 +12,7 @@ import com.dbboys.core.SqlexeRepository;
 import com.dbboys.dialect.common.OpenGaussCompatModes;
 import com.dbboys.dialect.common.PostgreSqlFamilyDialectSql;
 import com.dbboys.ui.icon.IconPaths;
+import com.dbboys.model.CatalogNode;
 import com.dbboys.model.Connect;
 
 import java.sql.Connection;
@@ -348,6 +349,15 @@ public final class Gbase8cDialect implements DatabasePlatform, ConnectionSupport
     public String createDatabaseSql(String databaseName, String charsetOption, String storageSpace, String compatMode) {
         return OpenGaussCompatModes.appendCompatMode(
                 createDatabaseSql(databaseName, charsetOption, storageSpace), compatMode);
+    }
+
+    @Override
+    public String buildBootstrapSql(CatalogNode database) {
+        if (database == null || database.getName() == null || database.getName().isBlank()
+                || database instanceof com.dbboys.model.Schema) {
+            return "";
+        }
+        return createDatabaseSql(database.getName(), "", "", database.getDbSqlmode()) + ";\n\n";
     }
 
     @Override

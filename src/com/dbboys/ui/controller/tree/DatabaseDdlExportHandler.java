@@ -242,12 +242,10 @@ public class DatabaseDdlExportHandler {
         if (createDatabaseFile.exists()) {
             createDatabaseFile.delete();
         }
-        String createSql = platform == null
-                ? "CREATE DATABASE \"" + database.getName().replace("\"", "\"\"") + "\""
-                : platform.createDatabaseSql(database.getName(), "", "");
+        String createSql = buildCreateDatabaseScript(platform, database);
         Files.writeString(createDatabaseFile.toPath(),
                 "-- Database export: " + database.getName() + "\n"
-                        + createSql + ";\n",
+                        + createSql + "\n",
                 StandardCharsets.UTF_8);
 
         List<Schema> exportSchemas = new ArrayList<>();
@@ -376,6 +374,20 @@ public class DatabaseDdlExportHandler {
             return "";
         }
         return platform.buildBootstrapSql(database);
+    }
+
+    private static String buildCreateDatabaseScript(DatabasePlatform platform, CatalogNode database) {
+        if (database == null || database.getName() == null || database.getName().isBlank()) {
+            return "";
+        }
+        String sql = platform == null ? "" : platform.buildBootstrapSql(database);
+        if (sql == null || sql.isBlank()) {
+            sql = platform == null
+                    ? "CREATE DATABASE \"" + database.getName().replace("\"", "\"\"") + "\""
+                    : platform.createDatabaseSql(database.getName(), "", "");
+        }
+        String trimmed = sql.trim();
+        return trimmed.endsWith(";") ? trimmed : trimmed + ";";
     }
 
     private static String buildDatabaseExportFailureMessage(List<String> failures) {

@@ -91,6 +91,14 @@ public abstract class PostgreSqlFamilyDdlRepository implements DdlRepository {
         return true;
     }
 
+    /** PostgreSQL creates non-default schemas explicitly; public already exists. */
+    protected String schemaBootstrapSql(String schema) {
+        if (schema == null || schema.isBlank() || defaultSchemaName().equalsIgnoreCase(schema)) {
+            return "";
+        }
+        return "CREATE SCHEMA " + quoteIdentifier(schema) + ";\n\n";
+    }
+
     // ------------------------------------------------------------------
     // Export helpers
     // ------------------------------------------------------------------
@@ -144,10 +152,7 @@ public abstract class PostgreSqlFamilyDdlRepository implements DdlRepository {
         pre.append("-- PostgreSQL Schema DDL Export: ").append(schema).append("\n");
         pre.append("-- ============================================================\n\n");
 
-        // 默认模式（public）已存在，不生成创建语句；非默认模式才补 CREATE SCHEMA
-        if (!defaultSchemaName().equalsIgnoreCase(schema)) {
-            pre.append("CREATE SCHEMA ").append(quoteIdentifier(schema)).append(";\n\n");
-        }
+        pre.append(schemaBootstrapSql(schema));
 
         // User-defined types first: table columns may reference enums/composites/domains
         List<String> types = listUserDefinedTypes(conn, schema);

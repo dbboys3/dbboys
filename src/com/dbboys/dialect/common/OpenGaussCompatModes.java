@@ -27,11 +27,23 @@ public final class OpenGaussCompatModes {
 
     /** 把兼容模式选项（如 "A(兼容Oracle)"）拼成 DBCOMPATIBILITY 子句；空选项原样返回。 */
     public static String appendCompatMode(String createDatabaseSql, String compatMode) {
-        String mode = compatMode == null ? "" : compatMode.replaceAll("\\([^()]*\\)", "").trim();
+        String mode = normalizeCreateDatabaseMode(compatMode);
         if (mode.isEmpty()) {
             return createDatabaseSql;
         }
         return createDatabaseSql + " DBCOMPATIBILITY = '" + mode + "'";
+    }
+
+    /** 接受数据库元数据中的 oracle/mysql/postgres/teradata 或建库选项 A/PG/B/C。 */
+    public static String normalizeCreateDatabaseMode(String compatMode) {
+        String mode = compatMode == null ? "" : compatMode.replaceAll("\\([^()]*\\)", "").trim();
+        return switch (mode.toUpperCase(Locale.ROOT)) {
+            case "A", "ORACLE", "ORA" -> "A";
+            case "PG", "POSTGRES", "POSTGRESQL" -> "PG";
+            case "B", "M", "MYSQL" -> "B";
+            case "C", "TERADATA" -> "C";
+            default -> "";
+        };
     }
 
     /** datcompatibility 原值 → 界面展示名：A→oracle、B/M→mysql、PG→postgres、C→teradata。 */
