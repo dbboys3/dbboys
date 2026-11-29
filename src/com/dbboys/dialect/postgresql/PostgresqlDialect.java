@@ -1,15 +1,12 @@
 package com.dbboys.dialect.postgresql;
 
-import com.dbboys.core.ChangeDatabaseFailureKind;
-import com.dbboys.core.ConnectionSupport;
 import com.dbboys.core.DatabasePlatform;
 import com.dbboys.core.DdlRepository;
 import com.dbboys.core.InstanceAdminRepository;
-import com.dbboys.core.InstanceTabCapability;
 import com.dbboys.core.MetadataRepository;
-import com.dbboys.core.ReconnectFallbackCapability;
 import com.dbboys.core.SqlParser;
 import com.dbboys.core.SqlexeRepository;
+import com.dbboys.dialect.common.PostgreSqlFamilyDialect;
 import com.dbboys.ui.icon.IconPaths;
 import com.dbboys.model.Connect;
 import com.dbboys.model.Database;
@@ -31,8 +28,7 @@ import java.util.Set;
  * Implements the main {@link DatabasePlatform} contract along with
  * {@link ConnectionSupport} and {@link InstanceTabCapability}.
  */
-public final class PostgresqlDialect implements DatabasePlatform, ConnectionSupport, InstanceTabCapability,
-        ReconnectFallbackCapability {
+public final class PostgresqlDialect extends PostgreSqlFamilyDialect {
 
     private static final String DB_TYPE = "POSTGRESQL";
     private static final String DRIVER_CLASS = "org.postgresql.Driver";
@@ -72,11 +68,6 @@ public final class PostgresqlDialect implements DatabasePlatform, ConnectionSupp
         return new IconInfo(IconPaths.POSTGRESQL_LOGO, 0.55, 0.55);
     }
 
-    @Override
-    public ConnectionSupport connection() {
-        return this;
-    }
-
     // ==================================================================
     // ConnectionSupport
     // ==================================================================
@@ -99,19 +90,6 @@ public final class PostgresqlDialect implements DatabasePlatform, ConnectionSupp
     }
 
     @Override
-    public void sessionInit(Connection conn, Connect connect) throws Exception {
-        String sessionCatalog = getSessionCatalog(connect);
-        if (sessionCatalog != null && !sessionCatalog.isBlank()) {
-            metadataRepository.setDatabase(conn, sessionCatalog);
-        }
-    }
-
-    @Override
-    public boolean supportsSessionInit() {
-        return true;
-    }
-
-    @Override
     public String defaultPort() {
         return "5432";
     }
@@ -131,58 +109,9 @@ public final class PostgresqlDialect implements DatabasePlatform, ConnectionSupp
         return DEFAULT_CONNECTION_PROPS;
     }
 
-    @Override
-    public void setSessionCatalog(Connect connect, String catalogName) {
-        if (connect == null) {
-            return;
-        }
-        connect.setSessionCatalog(catalogName);
-        connect.setCatalog(catalogName);
-    }
-
-    @Override
-    public String testConnectionSql() {
-        return "SELECT 1";
-    }
-
-    @Override
-    public ChangeDatabaseFailureKind classifyChangeDatabaseFailure(SQLException e) {
-        if (e == null) {
-            return ChangeDatabaseFailureKind.OTHER;
-        }
-        String state = e.getSQLState();
-        if (state != null && state.startsWith("08")) {
-            return ChangeDatabaseFailureKind.DISCONNECTED;
-        }
-        if ("25P01".equals(state)) {
-            return ChangeDatabaseFailureKind.RETRY_WITH_NEW_CONNECTION;
-        }
-        return ChangeDatabaseFailureKind.OTHER;
-    }
-
-    // ==================================================================
-    // ReconnectFallbackCapability
-    // ==================================================================
-
-    @Override
-    public String reconnectFallbackDatabaseName() {
-        return defaultDatabase();
-    }
-
-    @Override
-    public String reconnectFallbackDatabaseName(Connect connect) {
-        String catalog = connect == null ? null : connect.getCatalog();
-        return catalog == null || catalog.isBlank() ? reconnectFallbackDatabaseName() : catalog;
-    }
-
     // ==================================================================
     // DatabasePlatform overrides
     // ==================================================================
-
-    @Override
-    public CatalogModel catalogModel() {
-        return CatalogModel.DATABASE_SCHEMA; // 库-模式-表：实例有多个库，库下再挂模式
-    }
 
     @Override
     public boolean supportsPackages() {
@@ -194,145 +123,6 @@ public final class PostgresqlDialect implements DatabasePlatform, ConnectionSupp
         return false;
     }
 
-    @Override
-    public boolean supportsObjectQueuesFolder() {
-        return false;
-    }
-
-    @Override
-    public boolean supportsSchedulerJobsFolder() {
-        return false;
-    }
-
-    @Override
-    public boolean supportsRecycleBinFolder() {
-        return false;
-    }
-
-    @Override
-    public boolean supportsSynonymsFolder() {
-        return false;
-    }
-
-    @Override
-    public boolean supportsFunctionsFolder() {
-        return true;
-    }
-
-    @Override
-    public boolean supportsProceduresFolder() {
-        return true;
-    }
-
-    @Override
-    public boolean supportsSequencesFolder() {
-        return true;
-    }
-
-    @Override
-    public boolean supportsSystemTablesFolder() {
-        return true;
-    }
-
-    @Override
-    public boolean supportsEditableAutoIncrement() {
-        return true;
-    }
-
-    @Override
-    public String autoIncrementClause() {
-        return "GENERATED BY DEFAULT AS IDENTITY";
-    }
-
-    @Override
-    public String addColumnsSql(String tableName, java.util.List<String> columnDefs) {
-        if (columnDefs == null || columnDefs.isEmpty()) {
-            return "";
-        }
-        List<String> clauses = new ArrayList<>();
-        for (String def : columnDefs) {
-            clauses.add("ADD COLUMN " + def);
-        }
-        return "ALTER TABLE " + tableName + " " + String.join(", ", clauses);
-    }
-
-    @Override
-    public String dropColumnsSql(String tableName, java.util.List<String> columnNames) {
-        if (columnNames == null || columnNames.isEmpty()) {
-            return "";
-        }
-        List<String> clauses = new ArrayList<>();
-        for (String name : columnNames) {
-            clauses.add("DROP COLUMN " + name);
-        }
-        return "ALTER TABLE " + tableName + " " + String.join(", ", clauses);
-    }
-
-    @Override
-    public String dropColumnSql(String tableName, String columnName) {
-        return "ALTER TABLE " + tableName + " DROP COLUMN " + columnName;
-    }
-
-    @Override
-    public String renameColumnSql(String tableName, String oldName, String newName) {
-        return "ALTER TABLE " + tableName + " RENAME COLUMN " + oldName + " TO " + newName;
-    }
-
-    @Override
-    public String renameTableSql(String oldName, String newName) {
-        return "ALTER TABLE " + oldName + " RENAME TO " + newName;
-    }
-
-    @Override
-    public String modifyColumnsSql(String tableName, java.util.List<String> columnDefs) {
-        if (columnDefs == null || columnDefs.isEmpty()) {
-            return "";
-        }
-        List<String> actions = new ArrayList<>();
-        for (String def : columnDefs) {
-            if (def == null || def.isBlank()) {
-                continue;
-            }
-            int firstSpace = def.indexOf(' ');
-            if (firstSpace <= 0) {
-                continue;
-            }
-            String columnName = def.substring(0, firstSpace).trim();
-            String rest = def.substring(firstSpace).trim();
-            if (rest.isEmpty()) {
-                continue;
-            }
-
-            boolean notNull = rest.contains(" NOT NULL");
-            if (notNull) {
-                rest = rest.replace(" NOT NULL", " ");
-            }
-            String identityClause = " GENERATED BY DEFAULT AS IDENTITY";
-            boolean identity = rest.endsWith(identityClause);
-            if (identity) {
-                rest = rest.substring(0, rest.length() - identityClause.length()).trim();
-            }
-            String defaultValue = null;
-            int defaultIndex = rest.indexOf(" DEFAULT ");
-            if (defaultIndex >= 0) {
-                defaultValue = rest.substring(defaultIndex + " DEFAULT ".length()).trim();
-                rest = rest.substring(0, defaultIndex).trim();
-            }
-            String type = normalizeSerialType(rest.trim());
-            if (type.isEmpty()) {
-                continue;
-            }
-
-            actions.add("ALTER COLUMN " + columnName + " TYPE " + type);
-            actions.add("ALTER COLUMN " + columnName + (notNull ? " SET NOT NULL" : " DROP NOT NULL"));
-            actions.add("ALTER COLUMN " + columnName
-                    + (defaultValue != null ? " SET DEFAULT " + defaultValue : " DROP DEFAULT"));
-            actions.add("ALTER COLUMN " + columnName
-                    + (identity ? " ADD GENERATED BY DEFAULT AS IDENTITY" : " DROP IDENTITY IF EXISTS"));
-        }
-        return actions.isEmpty() ? "" : "ALTER TABLE " + tableName + " " + String.join(", ", actions);
-    }
-
     private static String normalizeSerialType(String type) {
         return switch (type.toUpperCase(Locale.ROOT).trim()) {
             case "SERIAL" -> "INTEGER";
@@ -340,77 +130,6 @@ public final class PostgresqlDialect implements DatabasePlatform, ConnectionSupp
             case "SMALLSERIAL" -> "SMALLINT";
             default -> type;
         };
-    }
-
-    @Override
-    public boolean canCreateDatabase() {
-        return true;
-    }
-
-    @Override
-    public boolean canDropDatabase() {
-        return true;
-    }
-
-    @Override
-    public boolean supportsCreateDatabaseStorageSpace() {
-        return false;
-    }
-
-    @Override
-    public boolean supportsCreateDatabaseCharset() {
-        return false;
-    }
-
-    @Override
-    public List<String> createDatabaseCharsetOptions() {
-        return List.of();
-    }
-
-    @Override
-    public String createDatabaseSql(String databaseName, String charsetOption, String storageSpace) {
-        String name = databaseName == null ? "" : databaseName.trim().replace("\"", "\"\"");
-        String sql = "CREATE DATABASE \"" + name + "\"";
-        if (charsetOption != null && !charsetOption.isBlank()) {
-            sql += " WITH ENCODING '" + charsetOption.trim().replace("'", "''") + "'";
-        }
-        return sql;
-    }
-
-    @Override
-    public boolean createSchemaWithPassword() {
-        return false; // CREATE SCHEMA 没有密码概念
-    }
-
-    @Override
-    public String createSchemaSql(String schemaName) {
-        String name = schemaName == null ? "" : schemaName.trim().replace("\"", "\"\"");
-        return "CREATE SCHEMA \"" + name + "\"";
-    }
-
-    @Override
-    public boolean supportsDatabaseExport() {
-        return true;
-    }
-
-    @Override
-    public boolean supportsDatabaseImport() {
-        return true;
-    }
-
-    @Override
-    public boolean supportsDatabaseImportScript() {
-        return true;
-    }
-
-    @Override
-    public boolean supportsTableTypeModification() {
-        return false;
-    }
-
-    @Override
-    public boolean prefersTableCountFromTableListQuery() {
-        return true;
     }
 
     @Override
@@ -427,51 +146,6 @@ public final class PostgresqlDialect implements DatabasePlatform, ConnectionSupp
         return SYS_DBS.contains(lower)
                 || lower.startsWith("pg_")
                 || "information_schema".equals(lower);
-    }
-
-    @Override
-    public String getImportDdlDataMenuI18nKey() {
-        return "metadata.menu.import_ddl_schema";
-    }
-
-    @Override
-    public String getImportDdlDataMenuDefaultText() {
-        return "导入模式";
-    }
-
-    @Override
-    public String getExportDdlDataMenuI18nKey() {
-        return "metadata.menu.export_ddl_schema";
-    }
-
-    @Override
-    public String getExportDdlDataMenuDefaultText() {
-        return "导出模式";
-    }
-
-    @Override
-    public String getExportNoticeI18nKey() {
-        return "metadata.export.ddl_schema.notice.completed";
-    }
-
-    @Override
-    public String getExportNoticeDefaultText() {
-        return "模式已导出到：%s";
-    }
-
-    @Override
-    public String getExportTaskNameI18nKey() {
-        return "metadata.export.ddl_schema.task_name";
-    }
-
-    @Override
-    public String getExportTaskNameDefaultText() {
-        return "导出模式\"%s\"";
-    }
-
-    @Override
-    public String metadataTooltipCatalogLabel() {
-        return "SCHEMA";
     }
 
     @Override
@@ -528,110 +202,8 @@ public final class PostgresqlDialect implements DatabasePlatform, ConnectionSupp
                     new TooltipFieldDef("OWNER", "owner"),
                     new TooltipFieldDef("PROCNAME", "name")
             );
-            default -> DatabasePlatform.super.tooltipFields(type);
+            default -> defaultTooltipFields(type);
         };
-    }
-
-    @Override
-    public String metadataTreeDragTableSelectSql(String qualifiedTable) {
-        return "select * from " + qualifiedTable + ";";
-    }
-
-    @Override
-    public String renameObjectSql(String objectType, String oldName, String newName) {
-        // PostgreSQL uses ALTER ... RENAME TO
-        String type = objectType.toUpperCase();
-        if ("TABLE".equals(type)) {
-            return "ALTER TABLE " + oldName + " RENAME TO " + newName;
-        }
-        if ("INDEX".equals(type)) {
-            return "ALTER INDEX " + oldName + " RENAME TO " + newName;
-        }
-        if ("VIEW".equals(type)) {
-            return "ALTER VIEW " + oldName + " RENAME TO " + newName;
-        }
-        if ("SEQUENCE".equals(type)) {
-            return "ALTER SEQUENCE " + oldName + " RENAME TO " + newName;
-        }
-        if ("USER".equals(type) || "SCHEMA".equals(type)) {
-            // 节点是模式（schema），不是角色：ALTER SCHEMA 而非 ALTER USER
-            return "ALTER SCHEMA " + oldName + " RENAME TO " + newName;
-        }
-        return "ALTER " + type + " " + oldName + " RENAME TO " + newName;
-    }
-
-    @Override
-    public String dropObjectSql(String objectType, String objectName) {
-        String type = objectType == null ? "" : objectType.toUpperCase();
-        // PostgreSQL：DROP DATABASE 没有 CASCADE；删模式用 DROP SCHEMA
-        if ("DATABASE".equals(type)) {
-            return "DROP DATABASE IF EXISTS " + objectName;
-        }
-        if ("USER".equals(type) || "SCHEMA".equals(type)) {
-            return "DROP SCHEMA IF EXISTS " + objectName + " CASCADE";
-        }
-        return "DROP " + type + " IF EXISTS " + objectName + " CASCADE";
-    }
-
-    @Override
-    public String dropTriggerSql(String triggerName, String tableName) {
-        String onTable = tableName == null || tableName.isBlank() ? "" : " ON " + tableName;
-        return "DROP TRIGGER IF EXISTS " + triggerName + onTable + " CASCADE";
-    }
-
-    @Override
-    public String gatherSchemaSql(String schemaName) {
-        return "ANALYZE";
-    }
-
-    @Override
-    public String gatherTableFolderSql(String schemaName) {
-        return "ANALYZE";
-    }
-
-    @Override
-    public String gatherTableSql(String schemaName, String tableName) {
-        return "ANALYZE " + tableName;
-    }
-
-    @Override
-    public String gatherTableHighSql(String schemaName, String tableName, String indexColumns) {
-        return "ANALYZE " + tableName;
-    }
-
-    @Override
-    public String gatherProcedureFolderSql(String schemaName) {
-        return null; // PostgreSQL has no procedure statistics
-    }
-
-    @Override
-    public String gatherProcedureSql(String schemaName, String procedureName) {
-        return null; // PostgreSQL has no procedure statistics
-    }
-
-    @Override
-    public String truncateTableSql(String tableName) {
-        return "TRUNCATE TABLE " + tableName + " CASCADE";
-    }
-
-    @Override
-    public String toggleIndexSql(String indexName, boolean enabled) {
-        return null; // PostgreSQL does not support enable/disable index
-    }
-
-    @Override
-    public String toggleTriggerSql(String triggerName, boolean enabled) {
-        if (triggerName == null || triggerName.isBlank()) {
-            return "";
-        }
-        // PostgreSQL needs ALTER TABLE <table> ENABLE/DISABLE TRIGGER, but the SPI only
-        // passes the trigger name: resolve the table at runtime inside a DO block.
-        String action = enabled ? "ENABLE" : "DISABLE";
-        String name = triggerName.replace("'", "''");
-        return "DO $$ BEGIN EXECUTE format('ALTER TABLE %I.%I " + action + " TRIGGER %I', "
-                + "(SELECT event_object_schema FROM information_schema.triggers WHERE trigger_name = '" + name + "' LIMIT 1), "
-                + "(SELECT event_object_table FROM information_schema.triggers WHERE trigger_name = '" + name + "' LIMIT 1), "
-                + "'" + name + "'); END $$;";
     }
 
     @Override

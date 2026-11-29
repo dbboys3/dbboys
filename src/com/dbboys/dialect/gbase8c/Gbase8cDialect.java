@@ -1,15 +1,13 @@
 package com.dbboys.dialect.gbase8c;
 
-import com.dbboys.core.ChangeDatabaseFailureKind;
-import com.dbboys.core.ConnectionSupport;
 import com.dbboys.core.DatabasePlatform;
 import com.dbboys.core.DdlRepository;
 import com.dbboys.core.InstanceAdminRepository;
 import com.dbboys.core.MetadataRepository;
-import com.dbboys.core.ReconnectFallbackCapability;
 import com.dbboys.core.SqlParser;
 import com.dbboys.core.SqlexeRepository;
 import com.dbboys.dialect.common.OpenGaussCompatModes;
+import com.dbboys.dialect.common.PostgreSqlFamilyDialect;
 import com.dbboys.dialect.common.PostgreSqlFamilyDialectSql;
 import com.dbboys.ui.icon.IconPaths;
 import com.dbboys.model.CatalogNode;
@@ -29,8 +27,7 @@ import java.util.Set;
  * from the jar's META-INF/services declaration (official V6 driver:
  * com.gbase8c.Driver with the jdbc:gbase8c:// URL prefix).
  */
-public final class Gbase8cDialect implements DatabasePlatform, ConnectionSupport,
-        ReconnectFallbackCapability {
+public final class Gbase8cDialect extends PostgreSqlFamilyDialect {
 
     private static final String DB_TYPE = "GBASE 8C";
     /** 官方 V6 驱动（gbase8c-jdbc）的驱动类；兜底默认值，实际以 jar 内声明为准。 */
@@ -84,14 +81,9 @@ public final class Gbase8cDialect implements DatabasePlatform, ConnectionSupport
 
     @Override
     public List<TooltipFieldDef> databaseTooltipFields() {
-        List<TooltipFieldDef> fields = new java.util.ArrayList<>(DatabasePlatform.super.databaseTooltipFields());
+        List<TooltipFieldDef> fields = new java.util.ArrayList<>(defaultDatabaseTooltipFields());
         fields.add(new TooltipFieldDef("SQLMODE", "dbSqlmode"));
         return fields;
-    }
-
-    @Override
-    public ConnectionSupport connection() {
-        return this;
     }
 
     // ==================================================================
@@ -127,19 +119,6 @@ public final class Gbase8cDialect implements DatabasePlatform, ConnectionSupport
     }
 
     @Override
-    public void sessionInit(Connection conn, Connect connect) throws Exception {
-        String sessionCatalog = getSessionCatalog(connect);
-        if (sessionCatalog != null && !sessionCatalog.isBlank()) {
-            metadataRepository.setDatabase(conn, sessionCatalog);
-        }
-    }
-
-    @Override
-    public boolean supportsSessionInit() {
-        return true;
-    }
-
-    @Override
     public String defaultPort() {
         return "15400";
     }
@@ -161,58 +140,9 @@ public final class Gbase8cDialect implements DatabasePlatform, ConnectionSupport
         return DEFAULT_CONNECTION_PROPS;
     }
 
-    @Override
-    public void setSessionCatalog(Connect connect, String catalogName) {
-        if (connect == null) {
-            return;
-        }
-        connect.setSessionCatalog(catalogName);
-        connect.setCatalog(catalogName);
-    }
-
-    @Override
-    public String testConnectionSql() {
-        return "SELECT 1";
-    }
-
-    @Override
-    public ChangeDatabaseFailureKind classifyChangeDatabaseFailure(SQLException e) {
-        if (e == null) {
-            return ChangeDatabaseFailureKind.OTHER;
-        }
-        String state = e.getSQLState();
-        if (state != null && state.startsWith("08")) {
-            return ChangeDatabaseFailureKind.DISCONNECTED;
-        }
-        if ("25P01".equals(state)) {
-            return ChangeDatabaseFailureKind.RETRY_WITH_NEW_CONNECTION;
-        }
-        return ChangeDatabaseFailureKind.OTHER;
-    }
-
-    // ==================================================================
-    // ReconnectFallbackCapability
-    // ==================================================================
-
-    @Override
-    public String reconnectFallbackDatabaseName() {
-        return defaultDatabase();
-    }
-
-    @Override
-    public String reconnectFallbackDatabaseName(Connect connect) {
-        String catalog = connect == null ? null : connect.getCatalog();
-        return catalog == null || catalog.isBlank() ? reconnectFallbackDatabaseName() : catalog;
-    }
-
     // ==================================================================
     // DatabasePlatform overrides
     // ==================================================================
-
-    @Override
-    public CatalogModel catalogModel() {
-        return CatalogModel.DATABASE_SCHEMA; // 库-模式-表：实例有多个库，库下再挂模式
-    }
 
     @Override
     public boolean supportsPackages() {
@@ -225,116 +155,6 @@ public final class Gbase8cDialect implements DatabasePlatform, ConnectionSupport
     }
 
     @Override
-    public boolean supportsObjectQueuesFolder() {
-        return false;
-    }
-
-    @Override
-    public boolean supportsSchedulerJobsFolder() {
-        return false;
-    }
-
-    @Override
-    public boolean supportsRecycleBinFolder() {
-        return false;
-    }
-
-    @Override
-    public boolean supportsSynonymsFolder() {
-        return false;
-    }
-
-    @Override
-    public boolean supportsFunctionsFolder() {
-        return true;
-    }
-
-    @Override
-    public boolean supportsProceduresFolder() {
-        return true;
-    }
-
-    @Override
-    public boolean supportsSequencesFolder() {
-        return true;
-    }
-
-    @Override
-    public boolean supportsSystemTablesFolder() {
-        return true;
-    }
-
-    @Override
-    public boolean supportsEditableAutoIncrement() {
-        return true;
-    }
-
-    @Override
-    public String autoIncrementClause() {
-        return "GENERATED BY DEFAULT AS IDENTITY";
-    }
-
-    @Override
-    public String addColumnsSql(String tableName, List<String> columnDefs) {
-        return PostgreSqlFamilyDialectSql.addColumnsSql(tableName, columnDefs);
-    }
-
-    @Override
-    public String dropColumnsSql(String tableName, List<String> columnNames) {
-        return PostgreSqlFamilyDialectSql.dropColumnsSql(tableName, columnNames);
-    }
-
-    @Override
-    public String dropColumnSql(String tableName, String columnName) {
-        return PostgreSqlFamilyDialectSql.dropColumnSql(tableName, columnName);
-    }
-
-    @Override
-    public String renameColumnSql(String tableName, String oldName, String newName) {
-        return PostgreSqlFamilyDialectSql.renameColumnSql(tableName, oldName, newName);
-    }
-
-    @Override
-    public String renameTableSql(String oldName, String newName) {
-        return PostgreSqlFamilyDialectSql.renameTableSql(oldName, newName);
-    }
-
-    @Override
-    public String modifyColumnsSql(String tableName, List<String> columnDefs) {
-        return PostgreSqlFamilyDialectSql.modifyColumnsSql(tableName, columnDefs);
-    }
-
-    @Override
-    public boolean canCreateDatabase() {
-        return true;
-    }
-
-    @Override
-    public boolean canDropDatabase() {
-        return true;
-    }
-
-    @Override
-    public boolean supportsCreateDatabaseStorageSpace() {
-        return false;
-    }
-
-    @Override
-    public boolean supportsCreateDatabaseCharset() {
-        return false;
-    }
-
-    @Override
-    public List<String> createDatabaseCharsetOptions() {
-        return List.of();
-    }
-
-    @Override
-    public String createDatabaseSql(String databaseName, String charsetOption, String storageSpace) {
-        return PostgreSqlFamilyDialectSql.createDatabaseSql(databaseName, charsetOption);
-    }
-
-    @Override
     public boolean supportsCreateDatabaseCompatMode() {
         return true;
     }
@@ -343,56 +163,6 @@ public final class Gbase8cDialect implements DatabasePlatform, ConnectionSupport
     @Override
     public List<String> createDatabaseCompatModeOptions() {
         return OpenGaussCompatModes.createDatabaseOptions();
-    }
-
-    @Override
-    public String createDatabaseSql(String databaseName, String charsetOption, String storageSpace, String compatMode) {
-        return OpenGaussCompatModes.appendCompatMode(
-                createDatabaseSql(databaseName, charsetOption, storageSpace), compatMode);
-    }
-
-    @Override
-    public String buildBootstrapSql(CatalogNode database) {
-        if (database == null || database.getName() == null || database.getName().isBlank()
-                || database instanceof com.dbboys.model.Schema) {
-            return "";
-        }
-        return createDatabaseSql(database.getName(), "", "", database.getDbSqlmode()) + ";\n\n";
-    }
-
-    @Override
-    public boolean createSchemaWithPassword() {
-        return false; // CREATE SCHEMA 没有密码概念
-    }
-
-    @Override
-    public String createSchemaSql(String schemaName) {
-        return PostgreSqlFamilyDialectSql.createSchemaSql(schemaName);
-    }
-
-    @Override
-    public boolean supportsDatabaseExport() {
-        return true;
-    }
-
-    @Override
-    public boolean supportsDatabaseImport() {
-        return true;
-    }
-
-    @Override
-    public boolean supportsDatabaseImportScript() {
-        return true;
-    }
-
-    @Override
-    public boolean supportsTableTypeModification() {
-        return false;
-    }
-
-    @Override
-    public boolean prefersTableCountFromTableListQuery() {
-        return true;
     }
 
     @Override
@@ -410,116 +180,6 @@ public final class Gbase8cDialect implements DatabasePlatform, ConnectionSupport
                 || lower.startsWith("pg_")
                 || lower.startsWith("sys_")
                 || SYSTEM_SCHEMA_NAMES.contains(lower);
-    }
-
-    @Override
-    public String getImportDdlDataMenuI18nKey() {
-        return "metadata.menu.import_ddl_schema";
-    }
-
-    @Override
-    public String getImportDdlDataMenuDefaultText() {
-        return "导入模式";
-    }
-
-    @Override
-    public String getExportDdlDataMenuI18nKey() {
-        return "metadata.menu.export_ddl_schema";
-    }
-
-    @Override
-    public String getExportDdlDataMenuDefaultText() {
-        return "导出模式";
-    }
-
-    @Override
-    public String getExportNoticeI18nKey() {
-        return "metadata.export.ddl_schema.notice.completed";
-    }
-
-    @Override
-    public String getExportNoticeDefaultText() {
-        return "模式已导出到：%s";
-    }
-
-    @Override
-    public String getExportTaskNameI18nKey() {
-        return "metadata.export.ddl_schema.task_name";
-    }
-
-    @Override
-    public String getExportTaskNameDefaultText() {
-        return "导出模式\"%s\"";
-    }
-
-    @Override
-    public String metadataTooltipCatalogLabel() {
-        return "SCHEMA";
-    }
-
-    @Override
-    public String metadataTreeDragTableSelectSql(String qualifiedTable) {
-        return "select * from " + qualifiedTable + ";";
-    }
-
-    @Override
-    public String renameObjectSql(String objectType, String oldName, String newName) {
-        return PostgreSqlFamilyDialectSql.renameObjectSql(objectType, oldName, newName);
-    }
-
-    @Override
-    public String dropObjectSql(String objectType, String objectName) {
-        return PostgreSqlFamilyDialectSql.dropObjectSql(objectType, objectName);
-    }
-
-    @Override
-    public String dropTriggerSql(String triggerName, String tableName) {
-        return PostgreSqlFamilyDialectSql.dropTriggerSql(triggerName, tableName);
-    }
-
-    @Override
-    public String gatherSchemaSql(String schemaName) {
-        return "ANALYZE";
-    }
-
-    @Override
-    public String gatherTableFolderSql(String schemaName) {
-        return "ANALYZE";
-    }
-
-    @Override
-    public String gatherTableSql(String schemaName, String tableName) {
-        return "ANALYZE " + tableName;
-    }
-
-    @Override
-    public String gatherTableHighSql(String schemaName, String tableName, String indexColumns) {
-        return "ANALYZE " + tableName;
-    }
-
-    @Override
-    public String gatherProcedureFolderSql(String schemaName) {
-        return null; // no procedure statistics
-    }
-
-    @Override
-    public String gatherProcedureSql(String schemaName, String procedureName) {
-        return null; // no procedure statistics
-    }
-
-    @Override
-    public String truncateTableSql(String tableName) {
-        return PostgreSqlFamilyDialectSql.truncateTableSql(tableName);
-    }
-
-    @Override
-    public String toggleIndexSql(String indexName, boolean enabled) {
-        return null; // enable/disable index is not supported
-    }
-
-    @Override
-    public String toggleTriggerSql(String triggerName, boolean enabled) {
-        return PostgreSqlFamilyDialectSql.toggleTriggerSql(triggerName, enabled);
     }
 
     @Override
