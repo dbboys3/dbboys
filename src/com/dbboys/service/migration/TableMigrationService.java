@@ -289,7 +289,7 @@ public class TableMigrationService {
      * 单池执行全部迁移，连接数与线程数一致：
      * 写线程（各 1 目标连接）先并行做完全部表结构 DDL（阶段 A），读线程（各 1 源连接，不持目标连接）
      * 等 DDL 完成后产批（阶段 B），写线程消费队列；全部表数据写完（读线程尽、队列空、无在写批次）
-     * 后写线程再并行做非表对象 DDL（阶段 C）。
+     * 后写线程再做非表对象 DDL（阶段 C）；同一表的索引、外键约束和触发器固定由同一写线程串行执行。
      * 对象结果缺失且工作线程发生过致命错误（如目标连接打不开）时抛出，整体失败。
      */
     private void runMigration(MigrationContext ctx,
@@ -307,11 +307,28 @@ public class TableMigrationService {
         AtomicInteger ddlCursor = new AtomicInteger();      // 阶段 A：表结构 DDL 游标（写线程）
         AtomicInteger ddlInFlight = new AtomicInteger();    // 阶段 A：在执行的 DDL 数（读线程放行判定）
         AtomicInteger dataCursor = new AtomicInteger();     // 阶段 B：读线程取表游标
-        AtomicInteger otherCursor = new AtomicInteger();    // 阶段 C：非表对象游标（写线程）
         AtomicInteger readersRunning = new AtomicInteger(readers);
         AtomicInteger activeWriters = new AtomicInteger();  // 正在写批次的写线程数（阶段 C 屏障）
         Set<Integer> ddlFailed = ConcurrentHashMap.newKeySet(); // 表结构 DDL 失败的表下标
         AtomicReference<Exception> workerFatal = new AtomicReference<>();
+        Map<String, Integer> tablePostLanes = buildTableLanes(tableObjects, writers);
+        List<List<PostDdlWork>> tablePostWorksByLane = new ArrayList<>(writers);
+        List<List<PostDdlWork>> standaloneWorksByLane = new ArrayList<>(writers);
+        for (int i = 0; i < writers; i++) {
+            tablePostWorksByLane.add(new ArrayList<>());
+            standaloneWorksByLane.add(new ArrayList<>());
+        }
+        for (int i = 0; i < otherObjects.size(); i++) {
+            MigrationObjectRef object = otherObjects.get(i);
+            PostDdlWork work = new PostDdlWork(
+                    tableCount + i, otherGroups.get(i), object);
+            if (isTableDependentKind(object.kind())) {
+                int lane = dependencyLane(object, tablePostLanes, writers);
+                tablePostWorksByLane.get(lane).add(work);
+            } else {
+                standaloneWorksByLane.get(i % writers).add(work);
+            }
+        }
         ExecutorService pool = Executors.newFixedThreadPool(readers + writers, new ThreadFactory() {
             private final AtomicInteger seq = new AtomicInteger();
 
@@ -324,9 +341,23 @@ public class TableMigrationService {
         });
         try {
             for (int w = 0; w < writers; w++) {
-                pool.submit(() -> runWriter(ctx, tableGroups, tableObjects, ddlCursor, ddlInFlight, ddlFailed,
-                        dataQueue, readersRunning, activeWriters, otherGroups, otherObjects, otherCursor,
-                        results, workerFatal));
+                int lane = w;
+                pool.submit(() -> runWriter(
+                        ctx,
+                        lane,
+                        tableGroups,
+                        tableObjects,
+                        ddlCursor,
+                        ddlInFlight,
+                        ddlFailed,
+                        dataQueue,
+                        readersRunning,
+                        activeWriters,
+                        tablePostLanes,
+                        tablePostWorksByLane.get(lane),
+                        standaloneWorksByLane.get(lane),
+                        results,
+                        workerFatal));
             }
             for (int r = 0; r < readers; r++) {
                 pool.submit(() -> runReader(ctx, tableGroups, tableObjects, dataCursor, dataQueue,
@@ -346,6 +377,175 @@ public class TableMigrationService {
         if (results.size() < ctx.total && workerFatal.get() != null) {
             throw workerFatal.get();
         }
+    }
+
+    static int writerLaneForTable(int tableIndex, int writerCount) {
+        return Math.floorMod(tableIndex, Math.max(1, writerCount));
+    }
+
+    static Map<String, Integer> buildTableLanes(List<MigrationObjectRef> tables, int writerCount) {
+        Map<String, Integer> lanes = new java.util.HashMap<>();
+        Map<String, Integer> bareLanes = new java.util.HashMap<>();
+        if (tables == null) {
+            return lanes;
+        }
+        for (int i = 0; i < tables.size(); i++) {
+            MigrationObjectRef table = tables.get(i);
+            int lane = writerLaneForTable(i, writerCount);
+            lanes.putIfAbsent(tableOwnerKey(table, table.name()), lane);
+            String bareKey = "||" + normalizeOwnerPart(table.name());
+            Integer previous = bareLanes.putIfAbsent(bareKey, lane);
+            if (previous != null && previous != lane) {
+                bareLanes.put(bareKey, -1);
+            }
+        }
+        for (Map.Entry<String, Integer> entry : bareLanes.entrySet()) {
+            if (entry.getValue() >= 0) {
+                lanes.putIfAbsent(entry.getKey(), entry.getValue());
+            }
+        }
+        return lanes;
+    }
+
+    static int dependencyLane(MigrationObjectRef dependency,
+                              Map<String, Integer> tableLanes,
+                              int writerCount) {
+        String key = tableOwnerKey(dependency, dependency.parent());
+        Integer lane = tableLanes == null ? null : tableLanes.get(key);
+        if (lane == null && tableLanes != null) {
+            lane = tableLanes.get("||" + normalizeOwnerPart(dependency.parent()));
+        }
+        if (lane != null) {
+            return lane;
+        }
+        return Math.floorMod(key.hashCode(), Math.max(1, writerCount));
+    }
+
+    static List<List<Integer>> partitionTableIndexes(List<MigrationObjectRef> tables,
+                                                      int writerCount,
+                                                      Map<String, Integer> tableLanes) {
+        List<List<Integer>> partitions = new ArrayList<>(writerCount);
+        for (int i = 0; i < writerCount; i++) {
+            partitions.add(new ArrayList<>());
+        }
+        if (tables == null) {
+            return partitions;
+        }
+        for (int i = 0; i < tables.size(); i++) {
+            MigrationObjectRef table = tables.get(i);
+            int lane = tableLanes.getOrDefault(
+                    tableOwnerKey(table, table.name()),
+                    writerLaneForTable(i, writerCount));
+            partitions.get(lane).add(i);
+        }
+        return partitions;
+    }
+
+    private static boolean isTableDependentKind(MigrationObjectRef.Kind kind) {
+        return kind == MigrationObjectRef.Kind.INDEX
+                || kind == MigrationObjectRef.Kind.FOREIGN_KEY
+                || kind == MigrationObjectRef.Kind.TRIGGER;
+    }
+
+    private static String tableOwnerKey(MigrationObjectRef object, String tableName) {
+        String catalog = normalizeOwnerPart(object == null ? null : object.catalog());
+        String schema = normalizeOwnerPart(object == null ? null : object.schema());
+        return catalog + "|" + schema + "|" + normalizeOwnerPart(tableName);
+    }
+
+    private static String normalizeOwnerPart(String value) {
+        if (value == null || value.isBlank()) {
+            return "";
+        }
+        String normalized = value.trim();
+        int dot = normalized.lastIndexOf('.');
+        if (dot >= 0) {
+            normalized = normalized.substring(dot + 1);
+        }
+        normalized = normalized.trim();
+        if (normalized.length() >= 2) {
+            char first = normalized.charAt(0);
+            char last = normalized.charAt(normalized.length() - 1);
+            if ((first == '"' && last == '"')
+                    || (first == '`' && last == '`')
+                    || (first == '[' && last == ']')) {
+                normalized = normalized.substring(1, normalized.length() - 1);
+            }
+        }
+        return normalized.toLowerCase(Locale.ROOT);
+    }
+
+    private void runPostDdlWorks(MigrationContext ctx, WorkerSession ws,
+                                 List<PostDdlWork> works,
+                                 MigrationObjectRef.Kind kind,
+                                 List<ItemResult> results,
+                                 AtomicReference<Exception> workerFatal) {
+        if (works == null || works.isEmpty()) {
+            return;
+        }
+        for (PostDdlWork work : works) {
+            if (workerFatal.get() != null) {
+                return;
+            }
+            checkCancelled(ctx.backSqlTask);
+            if (kind == null || work.object().kind() == kind) {
+                runPostDdlWork(ctx, ws, work, results);
+            }
+        }
+    }
+
+    private void runPostDdlWork(MigrationContext ctx, WorkerSession ws,
+                                PostDdlWork work, List<ItemResult> results) {
+        MigrationObjectRef object = work.object();
+        if (ctx.listener != null) {
+            ctx.listener.onItemStart(work.index(), ctx.total, object.name());
+        }
+        ItemResult result;
+        try {
+            ws.ensureSource(work.group());
+            result = produceObjectDdlOnly(ctx, ws, object);
+        } catch (CancellationException e) {
+            throw e;
+        } catch (Exception e) {
+            String reason = errorMessage(e);
+            log(ctx.listener, String.format(
+                    I18n.t("migration.log.failed", "%s failed: %s"),
+                    object.displayName(), reason));
+            result = new ItemResult(object, ItemStatus.FAILED, 0, reason, null, null);
+        }
+        results.add(result);
+        if (ctx.listener != null) {
+            ctx.listener.onItemDone(work.index(), ctx.total, result);
+        }
+    }
+
+    private void executeDeferredForLane(MigrationContext ctx, WorkerSession ws,
+                                        List<DeferredTableDdl> deferred,
+                                        Map<String, Integer> tableLanes,
+                                        int writerLane,
+                                        List<ItemResult> results,
+                                        AtomicReference<Exception> workerFatal) {
+        for (DeferredTableDdl ddl : deferred) {
+            if (workerFatal.get() != null) {
+                return;
+            }
+            int ownerLane = dependencyLane(
+                    new MigrationObjectRef(
+                            ddl.table().catalog(),
+                            ddl.table().schema(),
+                            MigrationObjectRef.Kind.TABLE,
+                            ddl.table().name(),
+                            null,
+                            ddl.table().name()),
+                    tableLanes,
+                    ctx.request.writeThreadCount());
+            if (writerLane == ownerLane) {
+                executeDeferredDdl(ctx, ws, ddl, results);
+            }
+        }
+    }
+
+    private record PostDdlWork(int index, GroupKey group, MigrationObjectRef object) {
     }
 
     /** 用户定义类型先于表创建，避免表字段引用类型时目标端尚不存在该类型。 */
@@ -672,16 +872,18 @@ public class TableMigrationService {
     /**
      * 写线程主循环（每线程独立目标连接 + 按分组缓存的源连接）：阶段 A 并行做全部表结构 DDL
      * （TypeMapper 路径只建裸表，主键不内联）→ 阶段 B 消费数据队列 →
-     * 阶段 C（全部表数据完成后）：C1 补建表级约束（主键 ALTER，先于 FK/索引）→
-     * C2 并行做非表对象 DDL → C3 注释语句。
+     * 阶段 C（全部表数据完成后）：按宿主表分组执行延迟约束、索引、外键、触发器；
+     * 同一张表的后置对象只由该 writer lane 串行处理。
      * 管道已失败（读/写首错）的批次直接丢弃；全部工作完成后退出。
      */
-    private void runWriter(MigrationContext ctx, List<GroupKey> tableGroups, List<MigrationObjectRef> tableObjects,
+    private void runWriter(MigrationContext ctx, int writerLane,
+                           List<GroupKey> tableGroups, List<MigrationObjectRef> tableObjects,
                            AtomicInteger ddlCursor, AtomicInteger ddlInFlight, Set<Integer> ddlFailed,
                            BlockingQueue<RowBatch> dataQueue, AtomicInteger readersRunning,
                            AtomicInteger activeWriters,
-                           List<GroupKey> otherGroups, List<MigrationObjectRef> otherObjects,
-                           AtomicInteger otherCursor,
+                           Map<String, Integer> tablePostLanes,
+                           List<PostDdlWork> tablePostWorks,
+                           List<PostDdlWork> standaloneWorks,
                            List<ItemResult> results, AtomicReference<Exception> workerFatal) {
         try (WorkerSession ws = new WorkerSession(ctx)) {
             // —— 阶段 A：并行做全部表结构 DDL；读线程等游标耗尽且无在执行后放行 ——
@@ -743,61 +945,16 @@ public class TableMigrationService {
                         }
                         // —— 阶段 C：全部表数据已完成 ——
                         checkCancelled(ctx.backSqlTask);
-                        // C1：先补建数据装载后的表级约束（主键），全部完成才处理索引/外键/触发器（FK 依赖 PK）
-                        int di = ctx.constraintCursor.getAndIncrement();
-                        if (di < ctx.deferredConstraints.size()) {
-                            ctx.constraintInFlight.incrementAndGet();
-                            try {
-                                executeDeferredDdl(ctx, ws, ctx.deferredConstraints.get(di), results);
-                            } finally {
-                                ctx.constraintInFlight.decrementAndGet();
-                            }
-                            continue;
-                        }
-                        if (ctx.constraintInFlight.get() > 0) {
-                            continue; // 等其他写线程完成在执行的约束
-                        }
-                        // C2：并行做非表对象 DDL；游标取尽后进入 C3
-                        int oi = otherCursor.getAndIncrement();
-                        if (oi >= otherObjects.size()) {
-                            // C3：注释语句最后执行
-                            int ci = ctx.commentCursor.getAndIncrement();
-                            if (ci < ctx.deferredComments.size()) {
-                                ctx.commentInFlight.incrementAndGet();
-                                try {
-                                    executeDeferredDdl(ctx, ws, ctx.deferredComments.get(ci), results);
-                                } finally {
-                                    ctx.commentInFlight.decrementAndGet();
-                                }
-                                continue;
-                            }
-                            if (ctx.commentInFlight.get() == 0) {
-                                return;
-                            }
-                            continue;
-                        }
-                        MigrationObjectRef object = otherObjects.get(oi);
-                        int index = tableObjects.size() + oi; // 全任务清单下标（阶段拆分保持了先后顺序）
-                        if (ctx.listener != null) {
-                            ctx.listener.onItemStart(index, ctx.total, object.name());
-                        }
-                        ItemResult result;
-                        try {
-                            ws.ensureSource(otherGroups.get(oi));
-                            result = produceObjectDdlOnly(ctx, ws, object);
-                        } catch (CancellationException e) {
-                            throw e;
-                        } catch (Exception e) {
-                            String reason = errorMessage(e);
-                            log(ctx.listener, String.format(
-                                    I18n.t("migration.log.failed", "%s failed: %s"), object.displayName(), reason));
-                            result = new ItemResult(object, ItemStatus.FAILED, 0, reason, null, null);
-                        }
-                        results.add(result);
-                        if (ctx.listener != null) {
-                            ctx.listener.onItemDone(index, ctx.total, result);
-                        }
-                        continue;
+                        // 同一宿主表的延迟约束、索引、外键和触发器只由当前 lane 的执行。
+                        executeDeferredForLane(ctx, ws, ctx.deferredConstraints,
+                                tablePostLanes, writerLane, results, workerFatal);
+                        runPostDdlWorks(ctx, ws, tablePostWorks, null,
+                                results, workerFatal);
+                        runPostDdlWorks(ctx, ws, standaloneWorks, null,
+                                results, workerFatal);
+                        executeDeferredForLane(ctx, ws, ctx.deferredComments,
+                                tablePostLanes, writerLane, results, workerFatal);
+                        return;
                     }
                     TablePipe pipe = batch.pipe;
                     activeWriters.incrementAndGet();
@@ -1974,10 +2131,6 @@ public class TableMigrationService {
         final Set<String> deferredForeignKeyNames = ConcurrentHashMap.newKeySet();
         /** 阶段 C3：全部对象完成后最后执行的注释语句。 */
         final List<DeferredTableDdl> deferredComments = new CopyOnWriteArrayList<>();
-        final AtomicInteger constraintCursor = new AtomicInteger();
-        final AtomicInteger constraintInFlight = new AtomicInteger();
-        final AtomicInteger commentCursor = new AtomicInteger();
-        final AtomicInteger commentInFlight = new AtomicInteger();
     }
 
     /** 数据装载后延迟执行的表级 DDL（约束/注释），失败时归因到所属表。 */

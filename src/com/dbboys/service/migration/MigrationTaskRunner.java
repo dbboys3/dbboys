@@ -145,6 +145,7 @@ public final class MigrationTaskRunner {
                 item.setChecksum(record.getChecksum());
                 restored.add(item);
             }
+            moveTypeItemsToTop(restored);
             task.getRunItems().setAll(restored);
             return;
         }
@@ -173,6 +174,7 @@ public final class MigrationTaskRunner {
                 for (MigrationObjectRef ref : expanded) {
                     pendingItems.add(new MigrationRunItem(ref.kind(), ref.name()));
                 }
+                moveTypeItemsToTop(pendingItems);
                 task.getRunItems().setAll(pendingItems);
             });
         });
@@ -189,6 +191,14 @@ public final class MigrationTaskRunner {
             }
         }
         return null;
+    }
+
+    static void moveTypeItemsToTop(List<MigrationRunItem> items) {
+        if (items == null || items.size() < 2) {
+            return;
+        }
+        items.sort(java.util.Comparator.comparingInt(item ->
+                item != null && item.getKind() == MigrationObjectRef.Kind.TYPE ? 0 : 1));
     }
 
     // ==================================================================
@@ -345,6 +355,7 @@ public final class MigrationTaskRunner {
         for (MigrationObjectRef ref : objects) {
             pendingItems.add(new MigrationRunItem(ref.kind(), ref.name()));
         }
+        moveTypeItemsToTop(pendingItems);
         task.getRunItems().setAll(pendingItems);
 
         task.getLastRunLog().clear();
