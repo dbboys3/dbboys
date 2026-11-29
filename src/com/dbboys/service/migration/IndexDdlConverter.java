@@ -17,11 +17,11 @@ public final class IndexDdlConverter {
     private static final String IDENTIFIER =
             "(?:\"(?:[^\"]|\"\")*\"|`(?:[^`]|``)*`|\\[[^\\]]*\\]|[A-Za-z0-9_$#]+)";
     private static final Pattern CREATE_INDEX = Pattern.compile(
-            "(?is)^\\s*CREATE\\s+(UNIQUE\\s+)?(?:(CLUSTERED|NONCLUSTERED|CLUSTER)\\s+)?"
+            "(?is)\\bCREATE\\s+(UNIQUE\\s+)?(?:(CLUSTERED|NONCLUSTERED|CLUSTER)\\s+)?"
                     + "INDEX\\s+(?:CONCURRENTLY\\s+)?(?:IF\\s+NOT\\s+EXISTS\\s+)?"
                     + "(" + IDENTIFIER + "(?:\\s*\\.\\s*" + IDENTIFIER + ")?)\\s+ON\\s+"
                     + "(?:ONLY\\s+)?(" + IDENTIFIER + "(?:\\s*\\.\\s*" + IDENTIFIER + ")?)"
-                    + "\\s+(?:USING\\s+[A-Za-z0-9_]+\\s*)?\\(");
+                    + "\\s*(?:USING\\s+[A-Za-z0-9_]+\\s*)?\\(");
 
     private IndexDdlConverter() {
     }

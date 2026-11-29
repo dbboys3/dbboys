@@ -16,7 +16,7 @@ import java.util.regex.Pattern;
 public final class SequenceDdlConverter {
 
     private static final Pattern SEQUENCE_NAME = Pattern.compile(
-            "(?is)^\\s*CREATE\\s+SEQUENCE\\s+"
+            "(?is)\\bCREATE\\s+SEQUENCE\\s+"
                     + "((?:\"(?:[^\"]|\"\")*\"|`(?:[^`]|``)*`|\\[[^\\]]*\\]|[A-Za-z0-9_$#]+)"
                     + "(?:\\s*\\.\\s*(?:\"(?:[^\"]|\"\")*\"|`(?:[^`]|``)*`|\\[[^\\]]*\\]|[A-Za-z0-9_$#]+))*)");
     private static final Pattern START_WITH = Pattern.compile("(?i)\\bSTART\\s+WITH\\s+([+-]?\\d+)");

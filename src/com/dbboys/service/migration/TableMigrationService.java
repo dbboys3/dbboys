@@ -902,7 +902,7 @@ public class TableMigrationService {
             // 无自定义映射且源库类型等于目标 SQLMODE/库类型时回放原生建表 DDL；否则走 TypeMapper 转换
             // 原生 DDL 按 kind 分派回放：同族全保真；跨族非表对象尽力回放（不兼容由目标库报错记 FAILED）
             DdlRepository ddl = ctx.resolver.ddl(ws.sourceSessionConnect);
-            return switch (object.kind()) {
+            String script = switch (object.kind()) {
                 case TABLE -> separateNativeForeignKeys(ctx, object,
                         ddl.printTableForMigration(ws.sourceConn, objectName));
                 case VIEW -> ddl.printView(ws.sourceConn, objectName);
@@ -916,6 +916,7 @@ public class TableMigrationService {
                 case FOREIGN_KEY -> buildForeignKeyDdl(ctx, ws, object);
                 case ALL -> throw new SQLException("wildcard object has no DDL");
             };
+            return SqlModeDdlSupport.removeSetEnvironmentSqlMode(script);
         }
         // 仅全局类型映射时不打 mapping_applied 日志（避免每张表刷屏）
         if (applyMapping) {
@@ -950,7 +951,8 @@ public class TableMigrationService {
     /** 跨库序列按目标 SQLMODE/方言重建；源库类型与目标有效类型一致时保持原生 DDL。 */
     private String buildSequenceDdl(MigrationContext ctx, WorkerSession ws,
                                     DdlRepository ddl, String objectName) throws Exception {
-        String sourceDdl = ddl.printSequence(ws.sourceConn, objectName);
+        String sourceDdl = SqlModeDdlSupport.removeSetEnvironmentSqlMode(
+                ddl.printSequence(ws.sourceConn, objectName));
         String sourceType = sourceMappingType(ctx);
         String targetType = targetTypeForDdl(ctx);
         if (!MigrationConnectInfo.requiresTypeMapping(sourceType, targetType)) {
@@ -1220,6 +1222,7 @@ public class TableMigrationService {
         }
         String sourceDdl = ctx.resolver.ddl(ws.sourceSessionConnect)
                 .printIndex(ws.sourceConn, object.name());
+        sourceDdl = SqlModeDdlSupport.removeSetEnvironmentSqlMode(sourceDdl);
         return IndexDdlConverter.convertDdl(
                 sourceDdl, object.name(), fallbackTableName, targetType);
     }
@@ -1366,6 +1369,7 @@ public class TableMigrationService {
 
     /** 用目标平台 parser 切分 DDL 脚本文本并逐条 execute（参照 DatabaseService.importSqlScriptSync）。 */
     private void executeScript(MigrationContext ctx, WorkerSession ws, String scriptText) throws Exception {
+        scriptText = SqlModeDdlSupport.removeSetEnvironmentSqlMode(scriptText);
         if (scriptText == null || scriptText.isBlank()) {
             throw new SQLException("empty DDL script");
         }
