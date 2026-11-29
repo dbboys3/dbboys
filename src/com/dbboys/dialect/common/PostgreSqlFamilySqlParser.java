@@ -39,16 +39,17 @@ public abstract class PostgreSqlFamilySqlParser extends CommonSqlParser {
             return true;
         }
 
-        // TYPE declarations without BODY are single-statement (e.g. CREATE TYPE ... AS ENUM)
+        // CREATE TYPE declarations are delimited by their outer semicolon. Their
+        // attribute/method lists may contain semicolons, but SqlParserUtil already
+        // tracks parenthesis depth. Treating composite/object declarations as
+        // routine blocks makes them consume every following statement in an
+        // import script. Only CREATE TYPE BODY has a BEGIN/END-style body.
         if (Pattern.compile(
                 "(?is)^\\s*create\\s+(?:or\\s+replace\\s+)?type\\b"
         ).matcher(normalized).find()) {
-            String lowerNormalized = normalized.toLowerCase(java.util.Locale.ROOT);
-            if (!lowerNormalized.contains(" as") && !lowerNormalized.contains(" is")
-                    && !Pattern.compile("(?im)^\\s*(as|is)\\b").matcher(normalized).find()) {
-                return false;
-            }
-            return true;
+            return Pattern.compile(
+                    "(?is)^\\s*create\\s+(?:or\\s+replace\\s+)?type\\s+body\\b"
+            ).matcher(normalized).find();
         }
 
         // Check CREATE [OR REPLACE] [FUNCTION|PROCEDURE]

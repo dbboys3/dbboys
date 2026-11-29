@@ -2,6 +2,9 @@ package com.dbboys.dialect.gbase8c;
 
 import com.dbboys.dialect.common.OpenGaussFamilyMetadataRepository;
 import com.dbboys.model.Function;
+import com.dbboys.model.Table;
+import com.dbboys.model.Type;
+import com.dbboys.model.View;
 
 import java.sql.Connection;
 import java.sql.SQLException;
@@ -13,6 +16,9 @@ import java.util.Set;
  * GBase 8c metadata repository. All shared logic lives in {@link OpenGaussFamilyMetadataRepository}.
  */
 public final class Gbase8cMetadataRepository extends OpenGaussFamilyMetadataRepository {
+
+    private static final Set<String> SYSTEM_TABLES = Set.of("all_db_links");
+    private static final Set<String> SYSTEM_VIEWS = Set.of("dual");
 
     private static final Set<String> SYSTEM_FUNCTIONS = Set.of(
             "bitand", "chartorowid", "cosh", "decode",
@@ -47,6 +53,52 @@ public final class Gbase8cMetadataRepository extends OpenGaussFamilyMetadataRepo
                 .filter(function -> function != null
                         && !isSystemFunction(function.getName()))
                 .toList();
+    }
+
+    @Override
+    public int getUserTablesCount(Connection conn) throws SQLException {
+        return getUserTables(conn, currentSchema(conn)).size();
+    }
+
+    @Override
+    public List<Table> getUserTables(Connection conn, String databaseName) throws SQLException {
+        return super.getUserTables(conn, databaseName).stream()
+                .filter(table -> table != null && !isSystemTable(table.getName()))
+                .toList();
+    }
+
+    @Override
+    public int getViewCount(Connection conn) throws SQLException {
+        return getViews(conn, currentSchema(conn)).size();
+    }
+
+    @Override
+    public List<View> getViews(Connection conn, String databaseName) throws SQLException {
+        return super.getViews(conn, databaseName).stream()
+                .filter(view -> view != null && !isSystemView(view.getName()))
+                .toList();
+    }
+
+    @Override
+    public List<Type> getObjectTypes(Connection conn, String databaseName) throws SQLException {
+        return super.getObjectTypes(conn, databaseName).stream()
+                .filter(type -> type != null && !isSystemObjectType(type.getName()))
+                .toList();
+    }
+
+    static boolean isSystemObjectType(String typeName) {
+        return typeName != null
+                && "objecttab".equals(typeName.trim().toLowerCase(Locale.ROOT));
+    }
+
+    static boolean isSystemTable(String tableName) {
+        return tableName != null
+                && SYSTEM_TABLES.contains(tableName.trim().toLowerCase(Locale.ROOT));
+    }
+
+    static boolean isSystemView(String viewName) {
+        return viewName != null
+                && SYSTEM_VIEWS.contains(viewName.trim().toLowerCase(Locale.ROOT));
     }
 
     static boolean isSystemFunction(String functionName) {

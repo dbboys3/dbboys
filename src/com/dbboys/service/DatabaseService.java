@@ -474,17 +474,24 @@ public class DatabaseService implements MetaObjectService {
         }
 
         BackgroundSqlTask effectiveTask = backSqlTask == null ? new BackgroundSqlTask() : backSqlTask;
-        String scriptText = readSqlScript(file);
-        if (scriptText.isBlank()) {
-            throw new IOException(I18n.t("metadata.import_sql.error.empty_file", "SQL脚本为空：%s")
-                    .formatted(file.getName()));
-        }
+        try {
+            String scriptText = readSqlScript(file);
+            if (scriptText.isBlank()) {
+                throw new IOException(I18n.t("metadata.import_sql.error.empty_file", "SQL脚本为空：%s")
+                        .formatted(file.getName()));
+            }
 
-        AtomicInteger executedCount = new AtomicInteger();
-        SqlParser parser = SqlParserSelector.resolve(platformResolver, connect, null);
-        AtomicInteger totalStatements = new AtomicInteger(Math.max(0, parser.countExecutableStatements(scriptText)));
-        updateImportSqlProgress(effectiveTask, 0, totalStatements.get());
-        return executeStatements(connect, parser, scriptText, file.getName(), effectiveTask, executedCount, totalStatements);
+            AtomicInteger executedCount = new AtomicInteger();
+            SqlParser parser = SqlParserSelector.resolve(platformResolver, connect, null);
+            AtomicInteger totalStatements = new AtomicInteger(Math.max(0, parser.countExecutableStatements(scriptText)));
+            updateImportSqlProgress(effectiveTask, 0, totalStatements.get());
+            return executeStatements(connect, parser, scriptText, file.getName(), effectiveTask, executedCount, totalStatements);
+        } catch (CancellationException e) {
+            throw e;
+        } catch (Exception e) {
+            logSynchronousImportSqlError(connect, file, effectiveTask, e);
+            throw e;
+        }
     }
 
     private CompletableFuture<Integer> startImportSqlCountTask(String scriptText,
@@ -688,6 +695,44 @@ public class DatabaseService implements MetaObjectService {
         String databaseName = connect == null ? "" : connect.getEffectiveCatalog();
         String fileName = file == null ? "" : file.getAbsolutePath();
         log.error("Import SQL script failed. connect={}, database={}, file={}", connectName, databaseName, fileName, e);
+    }
+
+    private void logSynchronousImportSqlError(Connect connect,
+                                              File file,
+                                              BackgroundSqlTask task,
+                                              Exception e) {
+        String connectName = connect == null ? "" : connect.getName();
+        String driver = connect == null ? "" : connect.getDbtype();
+        String catalog = connect == null ? "" : connect.getCatalog();
+        String sessionCatalog = connect == null ? "" : connect.getSessionCatalog();
+        String fileName = file == null ? "" : file.getAbsolutePath();
+        String failedSql = task == null || task.getSql() == null ? "" : task.getSql();
+        if (failedSql.length() > 4000) {
+            failedSql = failedSql.substring(0, 4000) + "...";
+        }
+        String sqlState = "";
+        int errorCode = 0;
+        Throwable current = e;
+        while (current != null) {
+            if (current instanceof SQLException sqlException) {
+                sqlState = sqlException.getSQLState();
+                errorCode = sqlException.getErrorCode();
+                break;
+            }
+            current = current.getCause();
+        }
+        log.error(
+                "Synchronous SQL import failed. connect={}, driver={}, catalog={}, sessionCatalog={}, file={}, sqlState={}, errorCode={}, failedSql={}",
+                connectName,
+                driver,
+                catalog,
+                sessionCatalog,
+                fileName,
+                sqlState,
+                errorCode,
+                failedSql,
+                e
+        );
     }
 
     private void showImportError(String message) {

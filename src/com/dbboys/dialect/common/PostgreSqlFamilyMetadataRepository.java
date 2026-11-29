@@ -388,7 +388,7 @@ public abstract class PostgreSqlFamilyMetadataRepository implements MetadataRepo
                   SELECT 1
                   FROM pg_catalog.pg_class c
                   WHERE c.oid = t.typrelid
-                    AND c.relkind IN ('r', 'p', 'v', 'm', 'f')
+                    AND c.relkind IN ('r', 'p', 'v', 'm', 'f', 'S', 'z')
               )
             ORDER BY t.typname
             """;

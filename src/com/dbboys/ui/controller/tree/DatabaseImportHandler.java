@@ -108,6 +108,7 @@ public class DatabaseImportHandler {
     private static final class DatabaseImportRuntime {
         private final AtomicBoolean cancelRequested = new AtomicBoolean(false);
         private final AtomicReference<ExecutorService> executorRef = new AtomicReference<>();
+        private final AtomicReference<String> currentPhase = new AtomicReference<>("");
         private final Set<BackgroundSqlTask> activeTasks = ConcurrentHashMap.newKeySet();
 
         private void registerTask(BackgroundSqlTask task) {
@@ -183,6 +184,7 @@ public class DatabaseImportHandler {
         String importSummary = buildDatabaseImportTaskTitle(queuedDatabaseName, null);
         BackgroundSqlTask backSqlTask = new BackgroundSqlTask();
         DatabaseImportRuntime runtime = new DatabaseImportRuntime();
+        runtime.currentPhase.set(I18n.t("metadata.import_ddl_data.progress.validating", "校验目录"));
         backSqlTask.setConnect(baseConnect);
         backSqlTask.setBeginTime(beginTime);
         backSqlTask.setConnectName(baseConnect.getName());
@@ -191,6 +193,15 @@ public class DatabaseImportHandler {
         backSqlTask.setProgress(I18n.t("metadata.import_ddl_data.progress.validating", "校验目录"));
         BackgroundSqlService.backSqlTaskList.add(backSqlTask);
         BackgroundSqlService.updateBackSqlUIOnStart();
+        log.info(
+                "Database import started. connection={}, driver={}, catalog={}, sessionCatalog={}, directory={}, databaseLevel={}",
+                baseConnect.getName(),
+                baseConnect.getDbtype(),
+                baseConnect.getCatalog(),
+                baseConnect.getSessionCatalog(),
+                dir.getAbsolutePath(),
+                databaseLevelImport
+        );
 
         AtomicReference<DatabaseImportBundle> bundleRef = new AtomicReference<>();
         Task<Integer> bgTask = new Task<>() {
@@ -228,10 +239,12 @@ public class DatabaseImportHandler {
                     throw e;
                 } catch (SQLException e) {
                     runtime.cancel();
+                    logDatabaseImportFailure(baseConnect, dir, bundleRef.get(), runtime, backSqlTask, e);
                     BackgroundSqlService.handleBackgroundSqlError(backSqlTask, e);
                     throw e;
                 } catch (Exception e) {
                     runtime.cancel();
+                    logDatabaseImportFailure(baseConnect, dir, bundleRef.get(), runtime, backSqlTask, e);
                     String message = e.getMessage();
                     if (message == null || message.isBlank()) {
                         message = I18n.t("metadata.import_ddl_data.error.unknown", "导入数据库失败，请检查目录内容或数据库连接");
@@ -320,6 +333,7 @@ public class DatabaseImportHandler {
                 backSqlTask,
                 preDdlConnect,
                 database.getName(),
+                runtime,
                 formatDatabaseImportFlowStep(
                         database.getName(),
                         1,
@@ -349,6 +363,7 @@ public class DatabaseImportHandler {
                     backSqlTask,
                     databaseConnect,
                     database.getName(),
+                    runtime,
                     formatDatabaseImportFlowStep(
                             database.getName(),
                             flowTotalSteps,
@@ -392,6 +407,7 @@ public class DatabaseImportHandler {
                     backSqlTask,
                     bootstrapConnect,
                     db.getName(),
+                    runtime,
                     formatDatabaseImportFlowStep(
                             db.getName(),
                             step,
@@ -421,6 +437,7 @@ public class DatabaseImportHandler {
                     backSqlTask,
                     schemaConnect,
                     schema.getName(),
+                    runtime,
                     formatDatabaseImportFlowStep(
                             schema.getName(),
                             step,
@@ -452,6 +469,7 @@ public class DatabaseImportHandler {
                         backSqlTask,
                         schemaConnect,
                         schema.getName(),
+                        runtime,
                         formatDatabaseImportFlowStep(
                                 schema.getName(),
                                 step,
@@ -526,6 +544,7 @@ public class DatabaseImportHandler {
                 backSqlTask,
                 databaseConnect,
                 database.getName(),
+                runtime,
                 formatDatabaseImportFlowStep(
                         database.getName(),
                         2,
@@ -933,6 +952,7 @@ public class DatabaseImportHandler {
     private static void updateDatabaseImportTask(BackgroundSqlTask backSqlTask,
                                                  Connect connect,
                                                  String databaseName,
+                                                 DatabaseImportRuntime runtime,
                                                  String phaseLabel) {
         throwIfDatabaseImportCancelled(backSqlTask);
         if (backSqlTask == null) {
@@ -941,6 +961,9 @@ public class DatabaseImportHandler {
         if (connect != null) {
             backSqlTask.setConnect(connect);
             backSqlTask.setConnectName(connect.getName());
+        }
+        if (runtime != null) {
+            runtime.currentPhase.set(phaseLabel == null ? "" : phaseLabel.trim());
         }
         backSqlTask.setDatabaseName(databaseName);
         // 「SQL任务」列与进度在 JavaFX 线程更新，否则 TableView 对 sql 列可能仍停留在上一阶段（如「导入 DDL」）
@@ -1009,6 +1032,59 @@ public class DatabaseImportHandler {
                 I18n.t("metadata.import_ddl_data.error.title", "导入数据库失败"),
                 message
         ));
+    }
+
+    private static void logDatabaseImportFailure(Connect connect,
+                                                 File directory,
+                                                 DatabaseImportBundle bundle,
+                                                 DatabaseImportRuntime runtime,
+                                                 BackgroundSqlTask task,
+                                                 Exception error) {
+        String databaseName = bundle == null
+                ? (task == null ? "" : task.getDatabaseName())
+                : bundle.databaseName;
+        Connect currentConnect = task != null && task.getConnect() != null
+                ? task.getConnect() : connect;
+        String phase = runtime == null ? "" : runtime.currentPhase.get();
+        String failedSql = task == null ? "" : task.getSql();
+        String bundlePath = directory == null ? "" : directory.getAbsolutePath();
+        String connectName = currentConnect == null ? "" : currentConnect.getName();
+        String driver = currentConnect == null ? "" : currentConnect.getDbtype();
+        String catalog = currentConnect == null ? "" : currentConnect.getCatalog();
+        String sessionCatalog = currentConnect == null ? "" : currentConnect.getSessionCatalog();
+        String sqlState = "";
+        int errorCode = 0;
+        Throwable current = error;
+        while (current != null) {
+            if (current instanceof SQLException sqlException) {
+                sqlState = sqlException.getSQLState();
+                errorCode = sqlException.getErrorCode();
+                break;
+            }
+            current = current.getCause();
+        }
+        log.error(
+                "Database import failed. connection={}, driver={}, catalog={}, sessionCatalog={}, database={}, bundle={}, phase={}, sqlState={}, errorCode={}, failedSql={}",
+                connectName,
+                driver,
+                catalog,
+                sessionCatalog,
+                databaseName,
+                bundlePath,
+                phase,
+                sqlState,
+                errorCode,
+                abbreviateForLog(failedSql),
+                error
+        );
+    }
+
+    private static String abbreviateForLog(String value) {
+        if (value == null) {
+            return "";
+        }
+        String normalized = value.replaceAll("\\s+", " ").trim();
+        return normalized.length() <= 4000 ? normalized : normalized.substring(0, 4000) + "...";
     }
 
     /**

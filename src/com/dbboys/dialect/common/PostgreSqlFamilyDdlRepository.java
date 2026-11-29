@@ -93,24 +93,20 @@ public abstract class PostgreSqlFamilyDdlRepository implements DdlRepository {
     @Override
     public long countDatabaseExportItems(Connection conn, String databaseName) throws Exception {
         String schema = databaseName != null && !databaseName.isBlank() ? databaseName : currentSchema(conn);
+        long typeCount = listUserDefinedTypes(conn, schema).size();
+        long tableCount = listSchemaObjects(conn, schema, "BASE TABLE").size();
+        long viewCount = listSchemaObjects(conn, schema, "VIEW").size();
         String sql = """
                 SELECT
-                    (SELECT COUNT(*) FROM pg_catalog.pg_type t
-                     JOIN pg_catalog.pg_namespace n ON n.oid = t.typnamespace
-                     WHERE n.nspname = ? AND t.typtype IN ('e', 'c', 'd')
-                       AND NOT EXISTS (SELECT 1 FROM pg_catalog.pg_class c
-                                       WHERE c.oid = t.typrelid AND c.relkind IN ('r','p','v','m','f')))
-                  + (SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = ? AND table_type = 'BASE TABLE')
-                  + (SELECT COUNT(*) FROM information_schema.views WHERE table_schema = ?)
-                  + (SELECT COUNT(*) FROM information_schema.sequences WHERE sequence_schema = ?)
+                    (SELECT COUNT(*) FROM information_schema.sequences WHERE sequence_schema = ?)
                   + (SELECT COUNT(*) FROM pg_catalog.pg_proc p JOIN pg_catalog.pg_namespace n ON n.oid = p.pronamespace
                      WHERE n.nspname = ? AND p.prokind IN ('f', 'p'))
                   + (SELECT COUNT(DISTINCT trigger_name) FROM information_schema.triggers WHERE trigger_schema = ?)
                 AS cnt
                 """;
         SqlRunner runner = new SqlRunner(conn, QUERY_TIMEOUT);
-        Long cnt = runner.queryOne(sql, List.of(schema, schema, schema, schema, schema, schema), rs -> rs.getLong(1));
-        return cnt == null ? 0 : cnt;
+        Long cnt = runner.queryOne(sql, List.of(schema, schema, schema), rs -> rs.getLong(1));
+        return typeCount + tableCount + viewCount + (cnt == null ? 0 : cnt);
     }
 
     @Override
@@ -496,7 +492,7 @@ public abstract class PostgreSqlFamilyDdlRepository implements DdlRepository {
         return ddl.toString();
     }
 
-    private List<String> listUserDefinedTypes(Connection conn, String schema) throws SQLException {
+    protected List<String> listUserDefinedTypes(Connection conn, String schema) throws SQLException {
         String sql = """
                 SELECT t.typname
                 FROM pg_catalog.pg_type t
@@ -505,7 +501,7 @@ public abstract class PostgreSqlFamilyDdlRepository implements DdlRepository {
                   AND t.typtype IN ('e', 'c', 'd')
                   AND NOT EXISTS (
                       SELECT 1 FROM pg_catalog.pg_class c
-                      WHERE c.oid = t.typrelid AND c.relkind IN ('r','p','v','m','f')
+                      WHERE c.oid = t.typrelid AND c.relkind IN ('r','p','v','m','f','S','z')
                   )
                 ORDER BY t.typname
                 """;
@@ -611,7 +607,7 @@ public abstract class PostgreSqlFamilyDdlRepository implements DdlRepository {
         return completed + 1;
     }
 
-    private List<String> listSchemaObjects(Connection conn, String schema, String tableType) throws SQLException {
+    protected List<String> listSchemaObjects(Connection conn, String schema, String tableType) throws SQLException {
         String sql = """
                 SELECT table_name
                 FROM information_schema.tables
