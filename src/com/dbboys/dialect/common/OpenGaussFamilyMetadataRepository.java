@@ -18,6 +18,22 @@ import java.util.List;
  */
 public abstract class OpenGaussFamilyMetadataRepository extends PostgreSqlFamilyMetadataRepository {
 
+    private static final String SQL_SEQUENCES = """
+            SELECT
+                s.sequence_schema,
+                s.sequence_name,
+                s.data_type,
+                s.minimum_value::text AS min_value,
+                s.maximum_value::text AS max_value,
+                s.increment::text AS increment,
+                COALESCE(s.start_value::text, '') AS start_value,
+                '1' AS cache_size,
+                s.cycle_option
+            FROM information_schema.sequences s
+            WHERE s.sequence_schema = ?
+            ORDER BY s.sequence_name
+            """;
+
     private static final String SQL_DATABASES_WITH_COMPAT = """
             SELECT
                 d.datname,
@@ -33,6 +49,11 @@ public abstract class OpenGaussFamilyMetadataRepository extends PostgreSqlFamily
 
     private static final String SQL_CURRENT_DBCOMPATIBILITY =
             "SELECT datcompatibility FROM pg_database WHERE datname = current_database()";
+
+    @Override
+    protected String sequenceListSql() {
+        return SQL_SEQUENCES;
+    }
 
     @Override
     public List<Database> getDatabases(Connection conn) throws SQLException {

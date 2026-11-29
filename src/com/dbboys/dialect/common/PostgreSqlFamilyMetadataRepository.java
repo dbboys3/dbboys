@@ -339,6 +339,10 @@ public abstract class PostgreSqlFamilyMetadataRepository implements MetadataRepo
             WHERE sequence_schema = ?
             """;
 
+    protected String sequenceListSql() {
+        return SQL_SEQUENCES;
+    }
+
     // ------------------------------------------------------------------
     // Synonyms — PostgreSQL does not support synonyms
     // ------------------------------------------------------------------
@@ -761,7 +765,7 @@ public abstract class PostgreSqlFamilyMetadataRepository implements MetadataRepo
     @Override
     public List<Sequence> getSequences(Connection conn, String databaseName) throws SQLException {
         SqlRunner runner = new SqlRunner(conn, DEFAULT_QUERY_TIMEOUT_SECONDS);
-        return runner.query(SQL_SEQUENCES, List.of(databaseName), rs -> {
+        return runner.query(sequenceListSql(), List.of(databaseName), rs -> {
             Sequence seq = new Sequence(rs.getString("sequence_name"));
             seq.setDatabase(rs.getString("sequence_schema"));
             seq.setMinValue(new BigInteger(rs.getString("min_value") != null

@@ -57,12 +57,34 @@ public abstract class PostgreSqlFamilyDdlRepository implements DdlRepository {
             ORDER BY t.tgname
             """;
 
+    private static final String SQL_SEQUENCE_DDL = """
+            SELECT
+                sequence_name,
+                data_type,
+                start_value::text AS start_value,
+                minimum_value::text AS min_value,
+                maximum_value::text AS max_value,
+                increment::text AS increment,
+                CASE WHEN cycle_option = 'YES' THEN 'CYCLE' ELSE 'NO CYCLE' END AS cycle_option,
+                COALESCE(ps.seqcache::text, '1') AS cache_size
+            FROM information_schema.sequences s
+            LEFT JOIN pg_catalog.pg_class c ON c.relname = s.sequence_name AND c.relkind = 'S'
+            LEFT JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace AND n.nspname = s.sequence_schema
+            LEFT JOIN pg_catalog.pg_sequence ps ON ps.seqrelid = c.oid
+            WHERE s.sequence_schema = ? AND s.sequence_name = ?
+            """;
+
     // ------------------------------------------------------------------
     // Dialect hooks
     // ------------------------------------------------------------------
 
     /** Default schema name when the connection does not report one. */
     protected abstract String defaultSchemaName();
+
+    /** Sequence metadata query. openGauss products override this because they lack pg_sequence. */
+    protected String sequenceDdlSql() {
+        return SQL_SEQUENCE_DDL;
+    }
 
     // ------------------------------------------------------------------
     // Export helpers
@@ -326,25 +348,8 @@ public abstract class PostgreSqlFamilyDdlRepository implements DdlRepository {
         String schema = parseSchema(objectName, conn);
         String sequence = parseObjectName(objectName);
 
-        String sql = """
-                SELECT
-                    sequence_name,
-                    data_type,
-                    start_value::text AS start_value,
-                    minimum_value::text AS min_value,
-                    maximum_value::text AS max_value,
-                    increment::text AS increment,
-                    CASE WHEN cycle_option = 'YES' THEN 'CYCLE' ELSE 'NO CYCLE' END AS cycle_option,
-                    COALESCE(ps.seqcache::text, '1') AS cache_size
-                FROM information_schema.sequences s
-                LEFT JOIN pg_catalog.pg_class c ON c.relname = s.sequence_name AND c.relkind = 'S'
-                LEFT JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace AND n.nspname = s.sequence_schema
-                LEFT JOIN pg_catalog.pg_sequence ps ON ps.seqrelid = c.oid
-                WHERE s.sequence_schema = ? AND s.sequence_name = ?
-                """;
-
         SqlRunner runner = new SqlRunner(conn, QUERY_TIMEOUT);
-        return runner.queryOne(sql, List.of(schema, sequence), rs -> {
+        return runner.queryOne(sequenceDdlSql(), List.of(schema, sequence), rs -> {
             StringBuilder ddl = new StringBuilder();
             ddl.append("CREATE SEQUENCE ").append(qualifyName(schema, rs.getString("sequence_name")));
             ddl.append("\n    START WITH ").append(rs.getString("start_value"));
