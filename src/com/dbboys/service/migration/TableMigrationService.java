@@ -235,6 +235,8 @@ public class TableMigrationService {
             SessionHolder.closeQuietly(targetConn);
 
             Map<GroupKey, List<MigrationObjectRef>> groups = groupObjects(request.objects());
+            GroupKey sourceGroup = groups.isEmpty() ? null : groups.keySet().iterator().next();
+            ctx.sourceEffectiveType = resolveSourceEffectiveType(ctx, sourceGroup);
             List<GroupKey> flatGroups = new ArrayList<>(total);
             List<MigrationObjectRef> flatObjects = new ArrayList<>(total);
             for (Map.Entry<GroupKey, List<MigrationObjectRef>> entry : groups.entrySet()) {
@@ -1093,7 +1095,8 @@ public class TableMigrationService {
         boolean useNativeTableDdl = object.kind() == MigrationObjectRef.Kind.TABLE
                 && !applyMapping && !applyGlobal
                 && MigrationConnectInfo.canReplayNativeTableDdl(
-                        ctx.request.source(), ctx.request.target(), ctx.targetMappingType);
+                        ctx.request.source(), ctx.request.target(), ctx.targetMappingType,
+                        ctx.sourceEffectiveType);
         if (object.kind() != MigrationObjectRef.Kind.TABLE || useNativeTableDdl) {
             // 无自定义映射且源库类型等于目标 SQLMODE/库类型时回放原生建表 DDL；否则走 TypeMapper 转换
             // 原生 DDL 按 kind 分派回放：同族全保真；跨族非表对象尽力回放（不兼容由目标库报错记 FAILED）
@@ -1153,7 +1156,8 @@ public class TableMigrationService {
                 ddl.printSequence(ws.sourceConn, objectName));
         String targetType = targetTypeForDdl(ctx);
         if (MigrationConnectInfo.canReplayNativeObjectDdl(
-                ctx.request.source(), ctx.request.target(), targetType)) {
+                ctx.request.source(), ctx.request.target(), targetType,
+                ctx.sourceEffectiveType)) {
             return sourceDdl;
         }
         return SequenceDdlConverter.convert(
@@ -1495,6 +1499,22 @@ public class TableMigrationService {
     /** 类型映射的源端类型只取源连接的数据库类型，不使用源表 SQLMODE。 */
     private static String sourceMappingType(MigrationContext ctx) {
         return MigrationConnectInfo.sourceMappingType(ctx.request.source());
+    }
+
+    /** 源端语义转换基准：按当前源库连接探测 SQLMODE，失败时回退源库类型。 */
+    private String resolveSourceEffectiveType(MigrationContext ctx, GroupKey group) {
+        if (group == null) {
+            return sourceMappingType(ctx);
+        }
+        Connect sourceSessionConnect = buildSourceSessionConnect(
+                ctx.request.source(), group, ctx.resolver);
+        try (Connection sourceConn = MigrationConnections.createSource(sourceSessionConnect)) {
+            return MigrationConnectInfo.resolveSourceEffectiveType(
+                    sourceSessionConnect, sourceConn);
+        } catch (Exception e) {
+            log.debug("resolve source effective type failed", e);
+            return sourceMappingType(ctx);
+        }
     }
 
     /** 目标端类型映射基准：目标库支持 sqlmode 时以探测到的当前 sqlmode 为准
@@ -2142,6 +2162,8 @@ public class TableMigrationService {
         SqlParser targetParser;
         /** 目标端类型映射基准：支持 sqlmode 的平台以探测到的 sqlmode 为准，否则=目标连接 dbtype。 */
         String targetMappingType;
+        /** 源端语义基准：当前源库 SQLMODE；字段类型映射仍使用 source dbtype。 */
+        String sourceEffectiveType;
         int total;
         /** 阶段 C1：数据装载完成后补建的表级约束（主键 ALTER），先于索引/外键/触发器执行。 */
         final List<DeferredTableDdl> deferredConstraints = new CopyOnWriteArrayList<>();

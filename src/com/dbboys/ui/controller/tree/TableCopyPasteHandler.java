@@ -302,8 +302,10 @@ public final class TableCopyPasteHandler {
         okButton.setDisable(true);
 
         AppExecutor.runAsync(() -> {
-            String sourceConnectionInfo = MigrationConnectInfo.dbTypeWithSqlMode(src);
-            String targetConnectionInfo = MigrationConnectInfo.dbTypeWithSqlMode(targetSession);
+            String sourceConnectionInfo = MigrationConnectInfo.dbTypeWithLiveSqlMode(
+                    src, sourceCatalog, sourceSchema);
+            String targetConnectionInfo = MigrationConnectInfo.dbTypeWithLiveSqlMode(
+                    targetSession, targetDatabase, targetSchema);
             Platform.runLater(() -> {
                 if (!dialog.getStage().isShowing()) {
                     return;
@@ -341,7 +343,9 @@ public final class TableCopyPasteHandler {
                     // 源 DDL 同时作为注释参考块显示（与表一致）
                     originalDdl = fetchObjectDdl(src, kind, name);
                     if (kind == CopyKind.SEQUENCE && !MigrationConnectInfo.canReplayNativeObjectDdl(
-                            src, targetSession, pasteTargetType)) {
+                            src, targetSession, pasteTargetType,
+                            MigrationConnectInfo.resolveSourceEffectiveType(
+                                    src, sourceCatalog, sourceSchema))) {
                         String sourceSequenceDdl =
                                 SqlModeDdlSupport.removeSetEnvironmentSqlMode(originalDdl);
                         convertedDdl = new ConvertedDdl(
@@ -625,6 +629,7 @@ public final class TableCopyPasteHandler {
         try (Connection conn = new ConnectionServiceImpl().getConnectionWithSessionInit(src)) {
             String sourceType = sourceMappingType(src);
             String targetType = targetMappingType(dst);
+            String sourceEffectiveType = MigrationConnectInfo.resolveSourceEffectiveType(src, conn);
             boolean oracleQuoteIdentifiers =
                     MigrationConnectInfo.usesOracleQuotedIdentifiers(dst, targetType);
             String sourceDbName = sourceSchema != null && !sourceSchema.isBlank()
@@ -639,7 +644,8 @@ public final class TableCopyPasteHandler {
                 sourceForeignKeys = List.of();
             }
             if (sourceType != null && targetType != null
-                    && MigrationConnectInfo.canReplayNativeTableDdl(src, dst, targetType)) {
+                    && MigrationConnectInfo.canReplayNativeTableDdl(
+                            src, dst, targetType, sourceEffectiveType)) {
                 String baseDdl = sourcePlatform.ddl().printTableForMigration(conn, srcTable);
                 if (baseDdl == null || baseDdl.isBlank() || baseDdl.trim().equals("--")) {
                     throw new IllegalStateException(
@@ -1215,10 +1221,10 @@ public final class TableCopyPasteHandler {
         String dbName = sourceSchema != null && !sourceSchema.isBlank() ? sourceSchema : sourceCatalog;
         List<Index> indexes;
         List<String> pkColumns;
-        String sourceType;
+        String sourceEffectiveType;
         DatabasePlatform sourcePlatform = platform(src);
         try (Connection conn = new ConnectionServiceImpl().getConnectionWithSessionInit(src)) {
-            sourceType = sourceMappingType(src);
+            sourceEffectiveType = MigrationConnectInfo.resolveSourceEffectiveType(src, conn);
             indexes = sourcePlatform.metadata().getIndexes(conn, dbName);
             pkColumns = sourcePlatform.metadata().getPrimaryKeyColumns(conn, srcTable);
         } catch (Exception e) {
@@ -1226,7 +1232,8 @@ public final class TableCopyPasteHandler {
             return "-- " + I18n.t("tablecopy.error.index_generate_failed", "索引DDL生成失败：%s")
                     .formatted(e.getMessage()) + "\n";
         }
-        boolean nativeDdl = !MigrationConnectInfo.requiresTypeMapping(sourceType, targetType);
+        boolean nativeDdl = MigrationConnectInfo.canReplayNativeTableDdl(
+                src, dst, targetType, sourceEffectiveType);
         if (convertedDdl != null && tableDdlAlreadyHasIndexes(convertedDdl, targetType, nativeDdl)) {
             return "";
         }
@@ -1277,7 +1284,8 @@ public final class TableCopyPasteHandler {
 
     /** 粘贴目标方言：显式或探测到的 SQLMODE 优先，否则使用目标连接数据库类型。 */
     private static String targetMappingType(Connect dst) {
-        return MigrationConnectInfo.resolveTargetMappingType(dst, null);
+        return MigrationConnectInfo.resolveTargetMappingType(
+                dst, dst.getCatalog(), dst.getSessionCatalog());
     }
 
     /** 用户在弹窗中改名建表语句时，同步修正生成索引语句里的目标表名/索引名。

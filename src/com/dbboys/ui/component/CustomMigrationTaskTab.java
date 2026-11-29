@@ -273,8 +273,13 @@ public class CustomMigrationTaskTab extends CustomTab {
         if (source == null && target == null) {
             return;
         }
+        MigrationObjectRef sourceObject = task.getObjectRefs() == null || task.getObjectRefs().isEmpty()
+                ? null : task.getObjectRefs().get(0);
         com.dbboys.app.AppExecutor.runAsync(() -> {
-            String sourceText = source == null ? "" : MigrationConnectInfo.dbTypeWithSqlMode(source);
+            String sourceText = source == null ? "" : MigrationConnectInfo.dbTypeWithLiveSqlMode(
+                    source,
+                    sourceObject == null ? null : sourceObject.catalog(),
+                    sourceObject == null ? null : sourceObject.schema());
             String targetText = target == null ? "" : MigrationConnectInfo.dbTypeWithLiveSqlMode(
                     target, task.getTargetDatabase(), task.getTargetSchema());
             javafx.application.Platform.runLater(() -> {

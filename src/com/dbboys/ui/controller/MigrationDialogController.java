@@ -344,6 +344,7 @@ public class MigrationDialogController {
                 loadSourceSchemas(n);
             }
             reloadTypeCounts();
+            refreshSourceDbTypeLabel();
         });
         sourceSchemaChoiceBox.getSelectionModel().selectedItemProperty().addListener(
                 (obs, o, n) -> reloadTypeCounts());
@@ -1383,11 +1384,16 @@ public class MigrationDialogController {
         if (source == null) {
             return;
         }
+        String sourceDatabase = sourceDbChoiceBox.getValue();
+        String sourceSchema = sourceSchemaChoiceBox.getValue();
         int generation = ++sourceDbTypeProbeGeneration;
         AppExecutor.runAsync(() -> {
-            String text = MigrationConnectInfo.dbTypeWithSqlMode(source);
+            String text = MigrationConnectInfo.dbTypeWithLiveSqlMode(
+                    source, sourceDatabase, sourceSchema);
             Platform.runLater(() -> {
-                if (generation != sourceDbTypeProbeGeneration) {
+                if (generation != sourceDbTypeProbeGeneration
+                        || sourceChoiceBox.getValue() != source
+                        || !Objects.equals(sourceDatabase, sourceDbChoiceBox.getValue())) {
                     return;
                 }
                 sourceDbTypeValue.setText(text);

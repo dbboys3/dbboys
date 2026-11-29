@@ -31,8 +31,8 @@ public final class MigrationConnectInfo {
     }
 
     /**
-     * 迁移页展示用的目标类型：优先读取当前目标库会话的实时 SQLMODE，
-     * 避免连接属性中残留的旧 SQLMODE 覆盖用户刚切换的目标库。
+     * 迁移页展示用：优先读取当前源/目标库会话的实时 SQLMODE，
+     * 避免连接属性中残留的旧 SQLMODE 覆盖用户刚切换的库。
      */
     public static String dbTypeWithLiveSqlMode(Connect connect,
                                                String databaseName,
@@ -86,6 +86,21 @@ public final class MigrationConnectInfo {
     }
 
     /**
+     * 源端语义类型：DDL 原生回放等语义判断使用源库当前 SQLMODE；
+     * 字段类型映射仍使用 {@link #sourceMappingType(Connect)}。
+     */
+    public static String resolveSourceEffectiveType(Connect connect, Connection conn) {
+        return resolveEffectiveType(connect, conn);
+    }
+
+    /** 按源端选择的库/模式探测语义类型。 */
+    public static String resolveSourceEffectiveType(Connect connect,
+                                                    String databaseName,
+                                                    String schemaName) {
+        return resolveEffectiveTypeByScope(connect, databaseName, schemaName);
+    }
+
+    /**
      * 迁移/粘贴类型映射的目标端有效类型：显式 SQLMODE、探测 SQLMODE、数据库类型依次兜底。
      * conn 可传入已打开的目标连接，避免重复创建临时连接。
      */
@@ -100,6 +115,12 @@ public final class MigrationConnectInfo {
     public static String resolveTargetMappingType(Connect connect,
                                                   String databaseName,
                                                   String schemaName) {
+        return resolveEffectiveTypeByScope(connect, databaseName, schemaName);
+    }
+
+    private static String resolveEffectiveTypeByScope(Connect connect,
+                                                      String databaseName,
+                                                      String schemaName) {
         if (connect == null) {
             return null;
         }
@@ -158,6 +179,14 @@ public final class MigrationConnectInfo {
      */
     public static boolean canReplayNativeObjectDdl(Connect source, Connect target,
                                                    String targetEffectiveType) {
+        String sourceDb = source == null || source.getDbtype() == null
+                ? "" : source.getDbtype().trim();
+        return canReplayNativeObjectDdl(source, target, targetEffectiveType, sourceDb);
+    }
+
+    public static boolean canReplayNativeObjectDdl(Connect source, Connect target,
+                                                   String targetEffectiveType,
+                                                   String sourceEffectiveType) {
         if (source == null || target == null) {
             return false;
         }
@@ -167,9 +196,11 @@ public final class MigrationConnectInfo {
                 || !sourceDb.equalsIgnoreCase(targetDb)) {
             return false;
         }
+        String sourceEffective = sourceEffectiveType == null || sourceEffectiveType.isBlank()
+                ? sourceDb : sourceEffectiveType.trim();
         String effective = targetEffectiveType == null || targetEffectiveType.isBlank()
                 ? targetDb : targetEffectiveType.trim();
-        return !requiresTypeMapping(sourceDb, effective);
+        return !requiresTypeMapping(sourceEffective, effective);
     }
 
     /**
@@ -179,6 +210,14 @@ public final class MigrationConnectInfo {
      */
     public static boolean canReplayNativeTableDdl(Connect source, Connect target,
                                                   String targetEffectiveType) {
+        String sourceDbType = source == null || source.getDbtype() == null
+                ? "" : source.getDbtype().trim();
+        return canReplayNativeTableDdl(source, target, targetEffectiveType, sourceDbType);
+    }
+
+    public static boolean canReplayNativeTableDdl(Connect source, Connect target,
+                                                  String targetEffectiveType,
+                                                  String sourceEffectiveType) {
         if (source == null || target == null) {
             return false;
         }
@@ -188,9 +227,11 @@ public final class MigrationConnectInfo {
                 || !sourceDbType.equalsIgnoreCase(targetDbType)) {
             return false;
         }
+        String sourceEffective = sourceEffectiveType == null || sourceEffectiveType.isBlank()
+                ? sourceDbType : sourceEffectiveType.trim();
         String effectiveType = targetEffectiveType == null || targetEffectiveType.isBlank()
                 ? targetDbType : targetEffectiveType.trim();
-        return !requiresTypeMapping(sourceDbType, effectiveType);
+        return !requiresTypeMapping(sourceEffective, effectiveType);
     }
 
     /** Oracle 目标是否使用大写双引号；GBase 8s Oracle 模式只借用语法，标识符不加双引号。 */
