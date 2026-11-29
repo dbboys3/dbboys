@@ -30,6 +30,24 @@ public final class KingbaseDdlRepository extends PostgreSqlFamilyDdlRepository {
     }
 
     @Override
+    protected List<String> listSchemaObjects(Connection conn, String schema, String tableType) throws SQLException {
+        return super.listSchemaObjects(conn, schema, tableType).stream()
+                .filter(name -> !"VIEW".equalsIgnoreCase(tableType)
+                        || !KingbaseMetadataRepository.isSystemViewName(name))
+                .toList();
+    }
+
+    @Override
+    protected boolean includeRoutineInExport(String routineName, String routineType,
+                                             List<String> triggerNames) {
+        if (!"f".equalsIgnoreCase(routineType)) {
+            return true;
+        }
+        return !KingbaseMetadataRepository.isSystemFunctionName(routineName)
+                && !KingbaseMetadataRepository.isTriggerGeneratedFunction(routineName, triggerNames);
+    }
+
+    @Override
     public String printPackage(Connection conn, String objectName) {
         try {
             String schema = parseSchema(objectName, conn);

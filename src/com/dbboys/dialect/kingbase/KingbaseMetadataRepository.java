@@ -169,6 +169,14 @@ public final class KingbaseMetadataRepository extends PostgreSqlFamilyMetadataRe
         return name != null && systemNames.contains(name.trim().toLowerCase(Locale.ROOT));
     }
 
+    static boolean isSystemFunctionName(String name) {
+        return isSystemObjectName(name, SYSTEM_FUNCTIONS);
+    }
+
+    static boolean isSystemViewName(String name) {
+        return isSystemObjectName(name, SYSTEM_VIEWS);
+    }
+
     private static String typeKind(String typtype) {
         return switch (typtype == null ? "" : typtype) {
             case "d" -> "DOMAIN";
@@ -178,8 +186,8 @@ public final class KingbaseMetadataRepository extends PostgreSqlFamilyMetadataRe
         };
     }
 
-    private static boolean isTriggerGeneratedFunction(String functionName,
-                                                       Collection<String> triggerNames) {
+    static boolean isTriggerGeneratedFunction(String functionName,
+                                              Collection<String> triggerNames) {
         if (functionName == null || triggerNames == null || triggerNames.isEmpty()) {
             return false;
         }

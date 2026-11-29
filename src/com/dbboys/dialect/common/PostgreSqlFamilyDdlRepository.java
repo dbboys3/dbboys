@@ -91,6 +91,11 @@ public abstract class PostgreSqlFamilyDdlRepository implements DdlRepository {
         return true;
     }
 
+    protected boolean includeRoutineInExport(String routineName, String routineType,
+                                             List<String> triggerNames) {
+        return includeRoutineInExport(routineName, routineType);
+    }
+
     /** PostgreSQL creates non-default schemas explicitly; public already exists. */
     protected String schemaBootstrapSql(String schema) {
         if (schema == null || schema.isBlank() || defaultSchemaName().equalsIgnoreCase(schema)) {
@@ -652,6 +657,7 @@ public abstract class PostgreSqlFamilyDdlRepository implements DdlRepository {
     }
 
     private List<Long> listRoutineOids(Connection conn, String schema) throws SQLException {
+        List<String> triggerNames = listTriggerNames(conn, schema);
         String sql = """
                 SELECT p.oid, p.proname, p.prokind
                 FROM pg_catalog.pg_proc p
@@ -664,7 +670,7 @@ public abstract class PostgreSqlFamilyDdlRepository implements DdlRepository {
                         rs -> new RoutineExportRef(rs.getLong("oid"),
                                 rs.getString("proname"), rs.getString("prokind")))
                 .stream()
-                .filter(routine -> includeRoutineInExport(routine.name(), routine.type()))
+                .filter(routine -> includeRoutineInExport(routine.name(), routine.type(), triggerNames))
                 .map(RoutineExportRef::oid)
                 .toList();
     }

@@ -12,6 +12,7 @@ import com.dbboys.core.SqlParser;
 import com.dbboys.core.SqlexeRepository;
 import com.dbboys.dialect.common.PostgreSqlFamilyDialectSql;
 import com.dbboys.ui.icon.IconPaths;
+import com.dbboys.model.CatalogNode;
 import com.dbboys.model.Connect;
 import com.dbboys.model.Database;
 import com.dbboys.model.HealthCheck;
@@ -303,6 +304,15 @@ public final class KingbaseDialect implements DatabasePlatform, ConnectionSuppor
     @Override
     public String createDatabaseSql(String databaseName, String charsetOption, String storageSpace) {
         return PostgreSqlFamilyDialectSql.createDatabaseSql(databaseName, charsetOption);
+    }
+
+    @Override
+    public String buildBootstrapSql(CatalogNode database) {
+        if (database == null || database.getName() == null || database.getName().isBlank()
+                || database instanceof com.dbboys.model.Schema) {
+            return "";
+        }
+        return createDatabaseSql(database.getName(), "", "") + ";\n\n";
     }
 
     @Override
