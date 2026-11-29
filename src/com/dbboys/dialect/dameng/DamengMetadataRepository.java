@@ -3,6 +3,7 @@ package com.dbboys.dialect.dameng;
 import com.dbboys.dialect.common.OracleFamilyMetadataRepository;
 import com.dbboys.infra.db.SqlRunner;
 import com.dbboys.model.SysTable;
+import com.dbboys.model.Trigger;
 
 import java.sql.Connection;
 import java.sql.SQLException;
@@ -286,6 +287,83 @@ public final class DamengMetadataRepository extends OracleFamilyMetadataReposito
     @Override
     protected String sqlTriggerDetail() {
         return SQL_TRIGGER_DETAIL;
+    }
+
+    @Override
+    public int getTriggerCount(Connection conn) throws SQLException {
+        return getTriggers(conn, currentSchema(conn)).size();
+    }
+
+    @Override
+    public List<Trigger> getTriggers(Connection conn, String databaseName) throws SQLException {
+        String owner = currentSchema(conn);
+        SqlRunner runner = new SqlRunner(conn, 30);
+        return runner.query(sqlTriggers(), List.of(owner), rs -> {
+            String triggerName = rs.getString("trigger_name");
+            if (isDamengInternalTrigger(triggerName)) {
+                return null;
+            }
+            Trigger trigger = new Trigger(triggerName);
+            trigger.setDatabase(owner);
+            trigger.setTableName(blankToEmpty(rs.getString("table_name")));
+            trigger.setTriggerType(blankToEmpty(rs.getString("trigger_type")));
+            trigger.setIsdisabled(isDamengTriggerDisabled(rs.getString("status")));
+            trigger.setTriggerMode("O");
+            return trigger;
+        }).stream().filter(java.util.Objects::nonNull).toList();
+    }
+
+    @Override
+    public Trigger getTrigger(Connection conn, String databaseName, String triggerName) throws SQLException {
+        String owner = currentSchema(conn);
+        String baseName = triggerName == null ? "" : triggerName.trim();
+        int dot = baseName.lastIndexOf('.');
+        if (dot >= 0) {
+            baseName = baseName.substring(dot + 1);
+        }
+        baseName = baseName.replace("\"", "");
+        SqlRunner runner = new SqlRunner(conn, 30);
+        String resolvedName = baseName;
+        return runner.queryOne(sqlTriggerDetail(), List.of(owner, resolvedName), rs -> {
+            String name = rs.getString("trigger_name");
+            if (isDamengInternalTrigger(name)) {
+                return null;
+            }
+            Trigger trigger = new Trigger(name);
+            trigger.setDatabase(owner);
+            trigger.setTableName(blankToEmpty(rs.getString("table_name")));
+            trigger.setTriggerType(blankToEmpty(rs.getString("trigger_type")));
+            trigger.setIsdisabled(isDamengTriggerDisabled(rs.getString("status")));
+            trigger.setTriggerMode("O");
+            return trigger;
+        });
+    }
+
+    static boolean isDamengInternalTrigger(String triggerName) {
+        if (triggerName == null || triggerName.isBlank()) {
+            return false;
+        }
+        String upper = triggerName.trim().toUpperCase(Locale.ROOT);
+        return upper.startsWith("SREF_CON_TRIG")
+                || upper.startsWith("REF_CON_TRIG")
+                || upper.startsWith("MTRG$_")
+                || upper.startsWith("TRIG_ARR$")
+                || upper.startsWith("BM$_TRG_")
+                || upper.startsWith("TRIG_MDRT$TMP")
+                || upper.startsWith("TRIG_HNSW$TMP")
+                || upper.startsWith("TRIG_IVFFLAT$TMP")
+                || upper.startsWith("ASYN$INDEX_TRIGGER_");
+    }
+
+    static boolean isDamengTriggerDisabled(String status) {
+        if (status == null || status.isBlank()) {
+            return true;
+        }
+        return switch (status.trim().toUpperCase(Locale.ROOT)) {
+            case "ENABLED", "ENABLE", "Y", "YES", "TRUE", "1", "VALID", "ON" -> false;
+            case "DISABLED", "DISABLE", "N", "NO", "FALSE", "0", "INVALID", "OFF" -> true;
+            default -> true;
+        };
     }
 
     @Override
