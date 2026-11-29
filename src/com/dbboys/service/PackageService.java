@@ -3,7 +3,9 @@ package com.dbboys.service;
 import com.dbboys.core.DatabasePlatformResolver;
 import com.dbboys.core.MetaObjectService;
 import com.dbboys.core.MetaObjectService.DdlFetcher;
-import com.dbboys.dialect.oracle.OracleSqlParser;
+import com.dbboys.core.SqlParser;
+import com.dbboys.core.SqlParserSelector;
+import com.dbboys.dialect.common.OracleFamilySqlParser;
 import com.dbboys.model.Connect;
 import com.dbboys.model.DBPackage;
 import com.dbboys.model.Database;
@@ -40,8 +42,13 @@ public class PackageService implements MetaObjectService {
         return (connect, conn, objectName) -> platformResolver.ddl(connect).printPackage(conn, objectName);
     }
 
-    public String getChildrenDDL(String packageDDL,String objectName) throws SQLException {
-        return new OracleSqlParser().printPackageFunction(packageDDL, objectName);
+    public String getChildrenDDL(Connect connect, String packageDDL, String objectName) throws SQLException {
+        SqlParser parser = SqlParserSelector.resolve(platformResolver, connect, null);
+        if (parser instanceof OracleFamilySqlParser oracleFamilyParser) {
+            return oracleFamilyParser.printPackageFunction(packageDDL, objectName);
+        }
+        throw new UnsupportedOperationException(
+                "Package parsing requires an Oracle-compatible SQLMODE");
     }
 
 }

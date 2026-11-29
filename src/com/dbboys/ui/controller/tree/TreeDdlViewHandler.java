@@ -98,7 +98,9 @@ public class TreeDdlViewHandler {
                         ddlText = TreeViewUtil.packageService.getDDL(connectParam, database, data.getName());
                     } else if (data instanceof PackageFunction || data instanceof PackageProcedure) {
                         ddlText = TreeViewUtil.packageService.getChildrenDDL(
-                                ((DBPackage) item.getParent().getValue()).getDDL(), data.getName());
+                                connectParam,
+                                ((DBPackage) item.getParent().getValue()).getDDL(),
+                                data.getName());
                     }
 
                     if (isCancelled() || Thread.currentThread().isInterrupted()) {

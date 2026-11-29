@@ -93,19 +93,8 @@ public abstract class OracleFamilySqlParser extends CommonSqlParser {
             return true;
         }
         if (TYPE_DECLARATION_PATTERN.matcher(normalized).find()) {
-            Matcher typeMatcher = TYPE_DECLARATION_PATTERN.matcher(normalized);
-            if (typeMatcher.find() && !"body".equalsIgnoreCase(
-                    typeMatcher.group(1) != null ? typeMatcher.group(1).trim() : "")) {
-                return false;
-            }
-            String lowerNormalized = normalized.toLowerCase(Locale.ROOT);
-            if (lowerNormalized.contains(" as") || lowerNormalized.contains(" is")) {
-                return true;
-            }
-            if (Pattern.compile("(?im)^\\s*(as|is)\\b").matcher(normalized).find()) {
-                return true;
-            }
-            return false;
+            // TYPE specification and TYPE BODY are SQL*Plus blocks terminated by /.
+            return true;
         }
         if (PACKAGE_DECLARATION_PATTERN.matcher(normalized).find()) {
             String lowerNormalized = normalized.toLowerCase(Locale.ROOT);

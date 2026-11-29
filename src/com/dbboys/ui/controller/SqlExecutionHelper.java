@@ -6,6 +6,7 @@ import com.dbboys.core.SqlErrorPosition;
 import com.dbboys.core.SqlErrorPositionCapability;
 import com.dbboys.core.SqlModeCapability;
 import com.dbboys.core.SqlParser;
+import com.dbboys.core.SqlParserSelector;
 import com.dbboys.core.SqlexeRepository;
 import com.dbboys.app.AppContext;
 import com.dbboys.ui.component.CustomResultsetTab;
@@ -106,14 +107,13 @@ public class SqlExecutionHelper {
 
         ctrl.sqlUsedTime = 0;
         ctrl.sqlEditCodeArea.clearErrorLines();
-        SqlParser platformParser = platformResolver.requirePlatform(ctrl.sqlConnect).parser();
-        ctrl.isSingleSql = platformParser.isSingleStatement(ctrl.sqlText);
+        SqlParser parser = SqlParserSelector.resolve(
+                platformResolver, ctrl.sqlConnect, ctrl.sqlSqlModeChoiceBox.getValue());
+        ctrl.isSingleSql = parser.isSingleStatement(ctrl.sqlText);
         ctrl.clearUpdateResults();
         ctrl.sqlTask = new Task<>() {
             @Override
             protected Void call() throws Exception {
-                // For GBase 8S, resolve parser per-statement based on current sqlmode
-                SqlParser parser = resolveGbaseParser(platformParser, ctrl.sqlSqlModeChoiceBox.getValue());
                 SimpleDateFormat sdf = new SimpleDateFormat("yyyy-MM-dd HH:mm:ss.SSS");
                 ctrl.sqlExecutionSuccess = false;
                 ctrl.sqlExecutionResult = "";
@@ -708,7 +708,8 @@ public class SqlExecutionHelper {
     }
 
     private String validateExplainSql(String sqlText) {
-        SqlParser parser = platformResolver.requirePlatform(ctrl.sqlConnect).parser();
+        SqlParser parser = SqlParserSelector.resolve(
+                platformResolver, ctrl.sqlConnect, ctrl.sqlSqlModeChoiceBox.getValue());
         if (!parser.isSingleStatement(sqlText)) {
             return "sql.explain.single_only";
         }
@@ -738,6 +739,7 @@ public class SqlExecutionHelper {
                 }
                 try {
                     capability.changeSqlMode(sqlConnect.getConn(), sqlmode);
+                    Platform.runLater(() -> sqlConnect.setSqlmode(sqlmode));
                 } catch (UnsupportedOperationException e) {
                     Platform.runLater(() -> AlertUtil.CustomAlert(I18n.t("common.error"), I18n.t("sql.explain.not_supported")));
                     throw new Exception("ERROR", e);
@@ -837,24 +839,6 @@ public class SqlExecutionHelper {
             normalized = normalized.substring(0, normalized.length() - 1).trim();
         }
         return normalized;
-    }
-
-    /**
-     * For GBase 8S, maps the UI sqlmode choice to the correct family parser.
-     * For all other dialects, returns the platform parser unchanged.
-     */
-    private static SqlParser resolveGbaseParser(SqlParser platformParser, String sqlmode) {
-        if (!(platformParser instanceof com.dbboys.dialect.gbase8s.Gbase8sSqlParser gbase)) {
-            return platformParser;
-        }
-        if (sqlmode == null || sqlmode.isBlank()) {
-            return platformParser; // default → Informix family
-        }
-        return switch (sqlmode) {
-            case "sqlmode=oracle" -> new com.dbboys.dialect.oracle.OracleSqlParser();
-            case "sqlmode=mysql"  -> new com.dbboys.dialect.mysql.MysqlSqlParser();
-            default               -> platformParser; // sqlmode=gbase or unknown → Informix family
-        };
     }
 
     /**

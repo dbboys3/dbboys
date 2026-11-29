@@ -67,13 +67,18 @@ public class SqlFormatter {
     private static final String FORMAT_INDENT = "  ";
 
     public static String formatSql(String sql) {
+        return formatSql(sql, FORMAT_PARSER);
+    }
+
+    public static String formatSql(String sql, SqlParser parser) {
         if (sql == null || sql.isBlank()) {
             return sql == null ? "" : sql.trim();
         }
 
         Map<String, String> placeholders = new LinkedHashMap<>();
         String protectedSql = protectFormatSql(sql, placeholders);
-        List<String> statements = splitStatementsForFormat(protectedSql);
+        List<String> statements = splitStatementsForFormat(protectedSql,
+                parser == null ? FORMAT_PARSER : parser);
 
         StringBuilder result = new StringBuilder(protectedSql.length() + 32);
         for (String statement : statements) {
@@ -115,13 +120,13 @@ public class SqlFormatter {
 
     private static final SqlParser FORMAT_PARSER = new DefaultSqlParser();
 
-    private static List<String> splitStatementsForFormat(String sql) {
+    private static List<String> splitStatementsForFormat(String sql, SqlParser parser) {
         List<String> statements = new ArrayList<>();
         Sql currentSql = new Sql();
         for (Segment segment : SqlParserUtil.split(sql)) {
             String remainingChunk = segment.getText();
             while (remainingChunk != null && !remainingChunk.isBlank()) {
-                currentSql = FORMAT_PARSER.modifySql(currentSql, remainingChunk);
+                currentSql = parser.modifySql(currentSql, remainingChunk);
                 if (!currentSql.getSqlEnd()) {
                     break;
                 }

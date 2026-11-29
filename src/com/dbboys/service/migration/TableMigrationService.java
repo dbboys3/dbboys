@@ -7,6 +7,7 @@ import com.dbboys.core.ForeignKeyDdlSplitter;
 import com.dbboys.core.MetadataRepository;
 import com.dbboys.core.PlatformResolvers;
 import com.dbboys.core.SqlParser;
+import com.dbboys.core.SqlParserSelector;
 import com.dbboys.infra.i18n.I18n;
 import com.dbboys.infra.util.SqlParserUtil;
 import com.dbboys.model.BackgroundSqlTask;
@@ -227,9 +228,9 @@ public class TableMigrationService {
                 throw new SQLException("cannot open target connection");
             }
             ctx.targetPlatform = ctx.resolver.requirePlatform(targetSessionConnect);
-            ctx.targetParser = ctx.targetPlatform.parser();
             // 目标端类型映射基准：支持 sqlmode 的平台（GBase 8S）以探测到的 sqlmode 为准
             ctx.targetMappingType = resolveTargetMappingType(targetSessionConnect, targetConn);
+            ctx.targetParser = resolveTargetParser(targetSessionConnect, ctx.targetMappingType);
             // 主目标连接用完即关（不参与展示/取消；工作线程连接均在 SessionHolder 跟踪中）
             SessionHolder.closeQuietly(targetConn);
 
@@ -1275,6 +1276,16 @@ public class TableMigrationService {
         return ctx.targetMappingType == null || ctx.targetMappingType.isBlank()
                 ? ctx.request.target().getDbtype()
                 : ctx.targetMappingType;
+    }
+
+    /** 迁移 SQL 解析器：目标有效 SQLMODE 优先，解析器不可用时回退实际目标库。 */
+    static SqlParser resolveTargetParser(Connect target, String targetEffectiveType) {
+        return resolveTargetParser(PlatformResolvers.get(), target, targetEffectiveType);
+    }
+
+    static SqlParser resolveTargetParser(com.dbboys.core.DatabasePlatformResolver resolver,
+                                         Connect target, String targetEffectiveType) {
+        return SqlParserSelector.resolve(resolver, target, targetEffectiveType);
     }
 
     private static boolean oracleTargetUsesQuotes(MigrationContext ctx) {

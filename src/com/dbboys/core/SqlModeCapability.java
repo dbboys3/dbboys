@@ -16,8 +16,8 @@ import java.util.Locale;
 public interface SqlModeCapability {
 
     /**
-     * 读取连接属性中显式配置的 sqlmode（JDBC URL 属性 SQLMODE，值为 gbase/oracle/mysql）。
-     * 返回 "sqlmode=xxx" 形式；未配置/值为空/不识别时返回 null。
+     * 读取连接属性中显式配置的 SQLMODE（JDBC URL 属性 SQLMODE）。
+     * 返回 "sqlmode=xxx" 形式；未配置、值为空或 none 时返回 null。
      * 显式配置的优先级高于会话探测结果。
      */
     static String sqlModeFromProps(Connect connect) {
@@ -31,7 +31,7 @@ public interface SqlModeCapability {
                 if ("SQLMODE".equalsIgnoreCase(jsonObject.optString("propName"))) {
                     String value = jsonObject.optString("propValue", "")
                             .trim().toLowerCase(Locale.ROOT);
-                    if (value.equals("gbase") || value.equals("oracle") || value.equals("mysql")) {
+                    if (!value.isEmpty() && !"none".equals(value)) {
                         return "sqlmode=" + value;
                     }
                 }

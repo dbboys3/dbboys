@@ -9,6 +9,7 @@ import com.dbboys.core.DdlRepository;
 import com.dbboys.core.ForeignKeyDdlSplitter;
 import com.dbboys.core.PlatformResolvers;
 import com.dbboys.core.SqlParser;
+import com.dbboys.core.SqlParserSelector;
 import com.dbboys.infra.i18n.I18n;
 import com.dbboys.infra.util.SqlParserUtil;
 import com.dbboys.model.CatalogNode;
@@ -914,13 +915,9 @@ public final class TableCopyPasteHandler {
     private static SqlParser targetPasteParser(Connect dst) {
         String syntaxType = targetMappingType(dst);
         if (syntaxType != null && !syntaxType.isBlank()) {
-            try {
-                return resolver().requirePlatform(syntaxType).parser();
-            } catch (Exception e) {
-                LOG.debug("target SQLMODE parser unavailable: {}", syntaxType, e);
-            }
+            return SqlParserSelector.resolve(resolver(), dst, syntaxType);
         }
-        return platform(dst).parser();
+        return SqlParserSelector.resolve(resolver(), dst, null);
     }
 
     /**

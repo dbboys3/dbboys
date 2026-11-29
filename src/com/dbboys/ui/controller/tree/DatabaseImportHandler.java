@@ -8,6 +8,7 @@ import com.dbboys.infra.util.ConnectionPropertyUtil;
 import com.dbboys.model.*;
 import com.dbboys.core.DatabasePlatform;
 import com.dbboys.core.SqlParser;
+import com.dbboys.core.SqlParserSelector;
 import com.dbboys.ui.treemodel.*;
 import com.dbboys.ui.dialog.AlertUtil;
 import com.dbboys.ui.notification.NotificationUtil;
@@ -702,7 +703,8 @@ public class DatabaseImportHandler {
                     .formatted(dir == null ? "" : dir.getAbsolutePath()));
         }
 
-        SqlParser parser = TreeObjectCrudHandler.resolvePlatformResolver().requirePlatform(connect).parser();
+        SqlParser parser = SqlParserSelector.resolve(
+                TreeObjectCrudHandler.resolvePlatformResolver(), connect, null);
         if (databaseLevelImport) {
             File createDatabaseFile = new File(dir, "00_create_database.sql");
             String createSql = createDatabaseFile.isFile() ? readBundleScript(createDatabaseFile) : "";

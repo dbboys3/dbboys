@@ -6,6 +6,7 @@ import com.dbboys.core.ForeignKeyDdlSplitter;
 import com.dbboys.core.MetaObjectService;
 import com.dbboys.core.DdlRepository;
 import com.dbboys.core.SqlParser;
+import com.dbboys.core.SqlParserSelector;
 import com.dbboys.infra.db.LocalDbRepository;
 import com.dbboys.infra.i18n.I18n;
 import com.dbboys.service.BackgroundSqlService;
@@ -399,7 +400,7 @@ public class DatabaseService implements MetaObjectService {
 
                     AtomicInteger executedCount = new AtomicInteger();
                     AtomicInteger totalStatements = new AtomicInteger(-1);
-                    SqlParser parser = platformResolver.requirePlatform(connect).parser();
+                    SqlParser parser = SqlParserSelector.resolve(platformResolver, connect, null);
                     CompletableFuture<Integer> countFuture = startImportSqlCountTask(
                             scriptText,
                             backSqlTask,
@@ -480,7 +481,7 @@ public class DatabaseService implements MetaObjectService {
         }
 
         AtomicInteger executedCount = new AtomicInteger();
-        SqlParser parser = platformResolver.requirePlatform(connect).parser();
+        SqlParser parser = SqlParserSelector.resolve(platformResolver, connect, null);
         AtomicInteger totalStatements = new AtomicInteger(Math.max(0, parser.countExecutableStatements(scriptText)));
         updateImportSqlProgress(effectiveTask, 0, totalStatements.get());
         return executeStatements(connect, parser, scriptText, file.getName(), effectiveTask, executedCount, totalStatements);

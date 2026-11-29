@@ -2,6 +2,7 @@ package com.dbboys.ui.component;
 import com.dbboys.ui.util.KeywordsHighlightUtil;
 
 import com.dbboys.core.DatabasePlatformResolver;
+import com.dbboys.core.SqlParserSelector;
 import com.dbboys.app.AppContext;
 import com.dbboys.app.AppState;
 import com.dbboys.infra.i18n.I18n;
@@ -590,7 +591,7 @@ public class CustomTableInfoTab extends CustomTab {
                 "执行",
                 "tableinfo.save_changes.dialog.cancel",
                 "取消",
-                SqlFormatter.formatSql(sqlContent.toString())
+                SqlFormatter.formatSql(sqlContent.toString(), SqlParserSelector.resolve(connect))
         );
     }
 
@@ -686,7 +687,8 @@ public class CustomTableInfoTab extends CustomTab {
             Platform.runLater(() -> {
                 CustomInfoStackPane ddlCodeareaStackPane = new CustomInfoStackPane(new CustomInfoCodeArea());
                 String previewDdl = String.join(System.lineSeparator(), generateCreateTableSQL());
-                ddlCodeareaStackPane.codeArea.replaceText((SqlFormatter.formatSql(previewDdl)));
+                ddlCodeareaStackPane.codeArea.replaceText(SqlFormatter.formatSql(
+                        previewDdl, SqlParserSelector.resolve(connect)));
                 Platform.runLater(() -> {
                     ddlCodeareaStackPane.codeArea.setStyleSpans(0,KeywordsHighlightUtil.applyHighlighting(ddlCodeareaStackPane.codeArea.getText()));
                 });

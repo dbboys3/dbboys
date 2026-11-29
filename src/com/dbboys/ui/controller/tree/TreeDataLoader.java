@@ -4,6 +4,7 @@ import com.dbboys.ui.treemodel.*;
 import com.dbboys.core.ConnectionService;
 import com.dbboys.core.DatabasePlatform;
 import com.dbboys.core.SqlParser;
+import com.dbboys.core.SqlParserSelector;
 import com.dbboys.dialect.common.OracleFamilySqlParser;
 import com.dbboys.core.DatabasePlatformResolver;
 import com.dbboys.infra.i18n.I18n;
@@ -290,13 +291,16 @@ public class TreeDataLoader {
                         if (!packageDDL.isEmpty()) {
                             ((DBPackage) treeItem.getValue()).setDDL(packageDDL);
 
-                            SqlParser parser = TreeMenuCapabilities.resolvePlatformResolver()
-                                    .requirePlatform(TreeNavigator.getMetaConnect(treeItem)).parser();
+                            SqlParser parser = SqlParserSelector.resolve(
+                                    TreeMenuCapabilities.resolvePlatformResolver(),
+                                    TreeNavigator.getMetaConnect(treeItem),
+                                    null);
                             List<SqlParserUtil.PackageMember> members;
                             if (parser instanceof OracleFamilySqlParser oracleParser) {
                                 members = oracleParser.parsePackageMembers(packageDDL);
                             } else {
-                                members = new com.dbboys.dialect.oracle.OracleSqlParser().parsePackageMembers(packageDDL);
+                                throw new IllegalStateException(
+                                        "Package parsing requires an Oracle-compatible SQLMODE");
                             }
 
                             Platform.runLater(() -> {
