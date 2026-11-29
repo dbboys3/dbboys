@@ -130,6 +130,12 @@ public class MigrationDialogController {
     private String picksScopeKey;
     /** 数量加载代数：丢弃过期的后台回调。 */
     private int countGeneration;
+    /** 索引/外键/触发器按宿主表过滤的加载代数与当前范围缓存。 */
+    private int parentSelectionGeneration;
+    private String parentSelectionScopeKey;
+    private boolean suppressParentSelectionSync;
+    private final Map<MigrationObjectRef.Kind, Map<String, String>> parentObjectCache =
+            new EnumMap<>(MigrationObjectRef.Kind.class);
 
     /**
      * 打开任务编辑器。taskOrNull=null 为新建；返回配置好的任务（不落库，由调用方持久化），
@@ -858,6 +864,9 @@ public class MigrationDialogController {
     private void rebuildTypeRows(DatabasePlatform platform) {
         typeSelections.clear();
         typeRowsBox.getChildren().clear();
+        parentSelectionGeneration++;
+        parentSelectionScopeKey = null;
+        parentObjectCache.clear();
         for (MigrationObjectRef.Kind kind : allKinds()) {
             TypeSelection ts = new TypeSelection(kind);
             ts.checkBox = new CheckBox();
@@ -872,6 +881,10 @@ public class MigrationDialogController {
                     (obs, o, n) -> {
                         refreshMappingEditButton();
                         updateSelectedLabel(ts);
+                        if (ts.kind == MigrationObjectRef.Kind.TABLE
+                                && !applyingEcho && !suppressParentSelectionSync) {
+                            syncParentedSelectionsToTables();
+                        }
                     });
             // 数量未加载前显示 0，源范围选定后后台刷新真实数量
             ts.countLabel = new Label("(0)");
@@ -926,6 +939,9 @@ public class MigrationDialogController {
                     ts.custom = false;
                     ts.customObjects.clear();
                 }
+                parentSelectionGeneration++;
+                parentObjectCache.clear();
+                parentSelectionScopeKey = null;
                 picksScopeKey = scopeKey;
             }
         }
@@ -1025,16 +1041,177 @@ public class MigrationDialogController {
         if (picked == null) {
             return;
         }
+        java.util.Set<String> previousTables = ts.kind == MigrationObjectRef.Kind.TABLE
+                ? normalizedTableNames(ts.customObjects.keySet()) : java.util.Set.of();
         ts.customObjects.clear();
         for (MigrationObjectRef ref : picked) {
             ts.customObjects.put(ref.name(), slotValue(ref));
         }
         ts.custom = true;
         if (!picked.isEmpty()) {
-            ts.checkBox.setSelected(true);
+            suppressParentSelectionSync = true;
+            try {
+                ts.checkBox.setSelected(true);
+            } finally {
+                suppressParentSelectionSync = false;
+            }
         }
         updateSelectedLabel(ts);
         refreshMappingEditButton();
+        if (ts.kind == MigrationObjectRef.Kind.TABLE
+                && !previousTables.equals(normalizedTableNames(ts.customObjects.keySet()))) {
+            syncParentedSelectionsToTables();
+        }
+    }
+
+    /**
+     * 表选择变化后，索引/外键/触发器改为按宿主表过滤的显式选择。
+     * 类型复选框仍由用户控制：未勾选的类型不会迁移，但会预置对应表的默认对象。
+     */
+    private void syncParentedSelectionsToTables() {
+        TypeSelection tableSelection = typeSelectionFor(MigrationObjectRef.Kind.TABLE);
+        List<TypeSelection> parented = new ArrayList<>();
+        for (MigrationObjectRef.Kind kind : List.of(
+                MigrationObjectRef.Kind.INDEX,
+                MigrationObjectRef.Kind.FOREIGN_KEY,
+                MigrationObjectRef.Kind.TRIGGER)) {
+            TypeSelection ts = typeSelectionFor(kind);
+            if (ts != null) {
+                parented.add(ts);
+            }
+        }
+        if (tableSelection == null || parented.isEmpty()) {
+            return;
+        }
+        int generation = ++parentSelectionGeneration;
+        if (!tableSelection.checkBox.isSelected()) {
+            for (TypeSelection ts : parented) {
+                ts.custom = true;
+                ts.customObjects.clear();
+                updateSelectedLabel(ts);
+            }
+            refreshMappingEditButton();
+            return;
+        }
+        if (!tableSelection.custom) {
+            // 表为“全部”时，三类对象也使用当前范围的类型级全量选择。
+            for (TypeSelection ts : parented) {
+                ts.custom = false;
+                ts.customObjects.clear();
+                updateSelectedLabel(ts);
+            }
+            refreshMappingEditButton();
+            return;
+        }
+
+        java.util.Set<String> selectedTables =
+                normalizedTableNames(tableSelection.customObjects.keySet());
+        if (selectedTables.isEmpty() || !sourceScopeComplete()) {
+            for (TypeSelection ts : parented) {
+                ts.custom = true;
+                ts.customObjects.clear();
+                updateSelectedLabel(ts);
+            }
+            refreshMappingEditButton();
+            return;
+        }
+
+        Connect source = sourceChoiceBox.getValue();
+        String catalog = currentSourceCatalog();
+        String schema = currentSourceSchema();
+        String scopeKey = scopeKey(catalog, schema);
+        boolean cacheMatches = Objects.equals(scopeKey, parentSelectionScopeKey)
+                && parentObjectCache.keySet().containsAll(List.of(
+                        MigrationObjectRef.Kind.INDEX,
+                        MigrationObjectRef.Kind.FOREIGN_KEY,
+                        MigrationObjectRef.Kind.TRIGGER));
+        if (cacheMatches) {
+            applyParentedSelections(parented, selectedTables, parentObjectCache);
+            return;
+        }
+
+        AppExecutor.runAsync(() -> {
+            Map<MigrationObjectRef.Kind, Map<String, String>> loaded =
+                    new EnumMap<>(MigrationObjectRef.Kind.class);
+            try {
+                for (MigrationObjectRef.Kind kind : List.of(
+                        MigrationObjectRef.Kind.INDEX,
+                        MigrationObjectRef.Kind.FOREIGN_KEY,
+                        MigrationObjectRef.Kind.TRIGGER)) {
+                    loaded.put(kind, loadObjectParents(source, catalog, schema, kind));
+                }
+            } catch (Exception e) {
+                log.warn("load parented migration objects failed", e);
+            }
+            Platform.runLater(() -> {
+                if (generation != parentSelectionGeneration
+                        || !Objects.equals(scopeKey,
+                        scopeKey(currentSourceCatalog(), currentSourceSchema()))) {
+                    return;
+                }
+                parentSelectionScopeKey = scopeKey;
+                parentObjectCache.clear();
+                parentObjectCache.putAll(loaded);
+                applyParentedSelections(parented, selectedTables, loaded);
+            });
+        });
+    }
+
+    private void applyParentedSelections(List<TypeSelection> parented,
+                                         java.util.Set<String> selectedTables,
+                                         Map<MigrationObjectRef.Kind, Map<String, String>> parentMaps) {
+        for (TypeSelection ts : parented) {
+            Map<String, String> filtered = new LinkedHashMap<>();
+            for (Map.Entry<String, String> entry
+                    : parentMaps.getOrDefault(ts.kind, Map.of()).entrySet()) {
+                if (selectedTables.contains(normalizedTableName(entry.getValue()))) {
+                    filtered.put(entry.getKey(), entry.getValue());
+                }
+            }
+            ts.custom = true;
+            ts.customObjects.clear();
+            ts.customObjects.putAll(filtered);
+            updateSelectedLabel(ts);
+        }
+        refreshMappingEditButton();
+    }
+
+    private static java.util.Set<String> normalizedTableNames(
+            java.util.Collection<String> tableNames) {
+        java.util.Set<String> result = new java.util.LinkedHashSet<>();
+        if (tableNames != null) {
+            for (String tableName : tableNames) {
+                String normalized = normalizedTableName(tableName);
+                if (!normalized.isEmpty()) {
+                    result.add(normalized);
+                }
+            }
+        }
+        return result;
+    }
+
+    private static String normalizedTableName(String tableName) {
+        if (tableName == null || tableName.isBlank()) {
+            return "";
+        }
+        String value = tableName.trim();
+        int dot = value.lastIndexOf('.');
+        if (dot >= 0) {
+            value = value.substring(dot + 1).trim();
+        }
+        if (value.length() >= 2) {
+            char first = value.charAt(0);
+            char last = value.charAt(value.length() - 1);
+            if ((first == '"' && last == '"')
+                    || (first == '`' && last == '`')
+                    || (first == '[' && last == ']')) {
+                value = value.substring(1, value.length() - 1);
+            }
+        }
+        return value.replace("\"\"", "\"")
+                .replace("``", "`")
+                .replace("]]", "]")
+                .toLowerCase(Locale.ROOT);
     }
 
     private void updateSelectedLabel(TypeSelection ts) {
