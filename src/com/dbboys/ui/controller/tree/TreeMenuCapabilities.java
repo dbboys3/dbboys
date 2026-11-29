@@ -12,6 +12,15 @@ import java.util.List;
 
 class TreeMenuCapabilities {
 
+    static boolean supportsImplementedInstanceManagement(Connect connect) {
+        if (connect == null || connect.getDbtype() == null) {
+            return false;
+        }
+        String dbType = connect.getDbtype().trim().toUpperCase(java.util.Locale.ROOT)
+                .replaceAll("[\\s_-]+", "");
+        return "GBASE8S".equals(dbType) || "INFORMIX".equals(dbType);
+    }
+
     static boolean isTableType(String tableTypeCode, String expectedType) {
         if (tableTypeCode == null || expectedType == null) {
             return false;

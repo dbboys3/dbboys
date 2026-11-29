@@ -155,7 +155,7 @@ public class TreeContextMenuBuilder {
         CustomShortcutMenuItem instanceStopItem = MenuItemUtil.createMenuItemI18n("metadata.menu.instance_start_stop",
                 IconFactory.groupFixedColor(IconPaths.METADATA_INSTANCE_STOP_ITEM, 0.65, 0.65, IconFactory.stopColor()));
         Menu instanceManagementMenu = new CustomMenu();
-        instanceManagementMenu.textProperty().bind(I18n.bind("metadata.menu.instance_management", "实例管理"));
+        instanceManagementMenu.setText(I18n.t("metadata.menu.instance_management", "实例管理"));
         instanceManagementMenu.setGraphic(IconFactory.group(IconPaths.METADATA_CONNECT_INFO_ITEM, 0.55, 0.55));
 
         Menu ddlMenu = new CustomMenu();
@@ -1499,8 +1499,17 @@ public class TreeContextMenuBuilder {
                     //treeview_menu.getItems().add(refreshItem);
                     treeview_menu.getItems().add(renameItem);
                     treeview_menu.getItems().add(deleteItem);
-                    if (TreeMenuCapabilities.resolvePlatformResolver().admin(connect).supportsAdminFeatures(connect)) {
-                        treeview_menu.getItems().add(separator2);
+                    boolean instanceManagementImplemented =
+                            TreeMenuCapabilities.supportsImplementedInstanceManagement(connect);
+                    instanceManagementMenu.textProperty().unbind();
+                    instanceManagementMenu.setText(instanceManagementImplemented
+                            ? I18n.t("metadata.menu.instance_management", "实例管理")
+                            : I18n.t("metadata.menu.instance_management.coding", "实例管理(coding...)"));
+                    instanceManagementMenu.getItems().clear();
+                    boolean instanceManagementEnabled = instanceManagementImplemented
+                            && TreeMenuCapabilities.resolvePlatformResolver().admin(connect).supportsAdminFeatures(connect);
+                    instanceManagementMenu.setDisable(!instanceManagementEnabled);
+                    if (instanceManagementEnabled) {
                         List<MenuItem> adminItems = new ArrayList<>();
                         adminItems.add(TreeViewUtil.connectInfoItem);
                         if (TreeMenuCapabilities.supportsHealthCheck(connect)) adminItems.add(healthCheckItem);
@@ -1509,8 +1518,9 @@ public class TreeContextMenuBuilder {
                         if (TreeMenuCapabilities.supportsConfigManagement(connect)) adminItems.add(onconfigItem);
                         if (TreeMenuCapabilities.supportsStartStop(connect)) adminItems.add(instanceStopItem);
                         instanceManagementMenu.getItems().setAll(adminItems);
-                        treeview_menu.getItems().add(instanceManagementMenu);
                     }
+                    treeview_menu.getItems().add(separator2);
+                    treeview_menu.getItems().add(instanceManagementMenu);
 
 
 

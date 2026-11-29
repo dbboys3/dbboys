@@ -102,10 +102,8 @@ public class PopupWindowUtil {
 
     //适配列表
     private static final double COMPATIBILITY_FEATURES_COLUMN_WIDTH = 2000;
-    /** 默认宽度需容纳功能列与其它两列最小宽度 */
     private static final double COMPATIBILITY_POPUP_WIDTH = 960;
     private static final double COMPATIBILITY_POPUP_HEIGHT = 460;
-    /** 适配列表固定行高（相对原 58px 提高 20%） */
     private static final double COMPATIBILITY_TABLE_FIXED_ROW_HEIGHT = 30;
     private static final Stage compatibilityPopupStage = new Stage();
     private static final CustomTableView<CompatibilityRow> compatibilityTableView = new CustomTableView<>();
@@ -137,17 +135,11 @@ public class PopupWindowUtil {
             new CompatibilityFeatureDef("main.compatibility.feature.execute_sql", "执行SQL"),
             new CompatibilityFeatureDef("main.compatibility.feature.execution_plan", "执行计划"),
             new CompatibilityFeatureDef("main.compatibility.feature.import_export", "导入导出"),
-            new CompatibilityFeatureDef("main.compatibility.feature.instance_info", "实例信息"),
-            new CompatibilityFeatureDef("main.compatibility.feature.instance_space", "空间管理"),
-            new CompatibilityFeatureDef("main.compatibility.feature.instance_log", "日志管理"),
-            new CompatibilityFeatureDef("main.compatibility.feature.instance_params", "参数管理"),
-            new CompatibilityFeatureDef("main.compatibility.feature.instance_inspection", "一键巡检"),
-            new CompatibilityFeatureDef("main.compatibility.feature.instance_start_stop", "实例启停")
+            new CompatibilityFeatureDef("main.compatibility.feature.ddl_export", "DDL导出"),
+            new CompatibilityFeatureDef("main.compatibility.feature.db_compat_mode", "兼容模式建库"),
+            new CompatibilityFeatureDef("main.compatibility.feature.sql_mode", "SQL模式"),
+            new CompatibilityFeatureDef("main.compatibility.feature.instance_management", "实例管理")
     );
-    private static final List<String> COMPATIBILITY_FEATURE_LABELS = COMPATIBILITY_FEATURE_DEFS.stream()
-            .map(CompatibilityFeatureDef::fallback)
-            .toList();
-
     private record CompatibilityFeatureDef(String key, String fallback) {}
 
     private record CompatibilityFeature(String key, String label, boolean supported) {
@@ -735,12 +727,9 @@ public class PopupWindowUtil {
                         "main.compatibility.feature.execute_sql",
                         "main.compatibility.feature.execution_plan",
                         "main.compatibility.feature.import_export",
-                        "main.compatibility.feature.instance_info",
-                        "main.compatibility.feature.instance_space",
-                        "main.compatibility.feature.instance_log",
-                        "main.compatibility.feature.instance_params",
-                        "main.compatibility.feature.instance_inspection",
-                        "main.compatibility.feature.instance_start_stop")),
+                        "main.compatibility.feature.ddl_export",
+                        "main.compatibility.feature.instance_management",
+                        "main.compatibility.feature.sql_mode")),
                 new CompatibilityRow("INFORMIX", "11.5 / 12.1", compatibilityFeaturesByKey(
                         "main.compatibility.feature.install",
                         "main.compatibility.feature.uninstall",
@@ -750,12 +739,8 @@ public class PopupWindowUtil {
                         "main.compatibility.feature.execute_sql",
                         "main.compatibility.feature.execution_plan",
                         "main.compatibility.feature.import_export",
-                        "main.compatibility.feature.instance_info",
-                        "main.compatibility.feature.instance_space",
-                        "main.compatibility.feature.instance_log",
-                        "main.compatibility.feature.instance_params",
-                        "main.compatibility.feature.instance_inspection",
-                        "main.compatibility.feature.instance_start_stop")),
+                        "main.compatibility.feature.ddl_export",
+                        "main.compatibility.feature.instance_management")),
                 new CompatibilityRow("ORACLE", "11g / 19C", compatibilityFeaturesByKey(
                         "main.compatibility.feature.install",
                         "main.compatibility.feature.uninstall",
@@ -765,11 +750,7 @@ public class PopupWindowUtil {
                         "main.compatibility.feature.execute_sql",
                         "main.compatibility.feature.execution_plan",
                         "main.compatibility.feature.import_export",
-                        "main.compatibility.feature.instance_info",
-                        "main.compatibility.feature.instance_space",
-                        "main.compatibility.feature.instance_log",
-                        "main.compatibility.feature.instance_params",
-                        "main.compatibility.feature.instance_inspection")),
+                        "main.compatibility.feature.ddl_export")),
                 new CompatibilityRow("MYSQL", "5.7 / 8.0", compatibilityFeaturesByKey(
                         "main.compatibility.feature.install",
                         "main.compatibility.feature.uninstall",
@@ -779,11 +760,7 @@ public class PopupWindowUtil {
                         "main.compatibility.feature.execute_sql",
                         "main.compatibility.feature.execution_plan",
                         "main.compatibility.feature.import_export",
-                        "main.compatibility.feature.instance_info",
-                        "main.compatibility.feature.instance_space",
-                        "main.compatibility.feature.instance_log",
-                        "main.compatibility.feature.instance_params",
-                        "main.compatibility.feature.instance_inspection")),
+                        "main.compatibility.feature.ddl_export")),
                 new CompatibilityRow("POSTGRESQL", "14", compatibilityFeaturesByKey(
                         "main.compatibility.feature.install",
                         "main.compatibility.feature.uninstall",
@@ -793,11 +770,7 @@ public class PopupWindowUtil {
                         "main.compatibility.feature.execute_sql",
                         "main.compatibility.feature.execution_plan",
                         "main.compatibility.feature.import_export",
-                        "main.compatibility.feature.instance_info",
-                        "main.compatibility.feature.instance_space",
-                        "main.compatibility.feature.instance_log",
-                        "main.compatibility.feature.instance_params",
-                        "main.compatibility.feature.instance_inspection")),
+                        "main.compatibility.feature.ddl_export")),
                 new CompatibilityRow("OPENGAUSS", "7.0", compatibilityFeaturesByKey(
                         "main.compatibility.feature.install",
                         "main.compatibility.feature.uninstall",
@@ -806,7 +779,10 @@ public class PopupWindowUtil {
                         "main.compatibility.feature.metadata_change",
                         "main.compatibility.feature.execute_sql",
                         "main.compatibility.feature.execution_plan",
-                        "main.compatibility.feature.import_export")),
+                        "main.compatibility.feature.import_export",
+                        "main.compatibility.feature.ddl_export",
+                        "main.compatibility.feature.db_compat_mode",
+                        "main.compatibility.feature.sql_mode")),
                 new CompatibilityRow("KINGBASE", "V9", compatibilityFeaturesByKey(
                         "main.compatibility.feature.install",
                         "main.compatibility.feature.uninstall",
@@ -816,11 +792,8 @@ public class PopupWindowUtil {
                         "main.compatibility.feature.execute_sql",
                         "main.compatibility.feature.execution_plan",
                         "main.compatibility.feature.import_export",
-                        "main.compatibility.feature.instance_info",
-                        "main.compatibility.feature.instance_space",
-                        "main.compatibility.feature.instance_log",
-                        "main.compatibility.feature.instance_params",
-                        "main.compatibility.feature.instance_inspection")),
+                        "main.compatibility.feature.ddl_export",
+                        "main.compatibility.feature.sql_mode")),
                 new CompatibilityRow("GBASE 8C", "V6", compatibilityFeaturesByKey(
                         "main.compatibility.feature.install",
                         "main.compatibility.feature.uninstall",
@@ -829,7 +802,10 @@ public class PopupWindowUtil {
                         "main.compatibility.feature.metadata_change",
                         "main.compatibility.feature.execute_sql",
                         "main.compatibility.feature.execution_plan",
-                        "main.compatibility.feature.import_export")),
+                        "main.compatibility.feature.import_export",
+                        "main.compatibility.feature.ddl_export",
+                        "main.compatibility.feature.db_compat_mode",
+                        "main.compatibility.feature.sql_mode")),
                 new CompatibilityRow("DAMENG", "8", compatibilityFeaturesByKey(
                         "main.compatibility.feature.install",
                         "main.compatibility.feature.uninstall",
@@ -839,25 +815,32 @@ public class PopupWindowUtil {
                         "main.compatibility.feature.execute_sql",
                         "main.compatibility.feature.execution_plan",
                         "main.compatibility.feature.import_export",
-                        "main.compatibility.feature.instance_info",
-                        "main.compatibility.feature.instance_space",
-                        "main.compatibility.feature.instance_log",
-                        "main.compatibility.feature.instance_params",
-                        "main.compatibility.feature.instance_inspection")),
+                        "main.compatibility.feature.ddl_export",
+                        "main.compatibility.feature.sql_mode")),
                 new CompatibilityRow("SQLSERVER", "2019", compatibilityFeaturesByKey(
                         "main.compatibility.feature.metadata_list",
                         "main.compatibility.feature.metadata_detail",
                         "main.compatibility.feature.metadata_change",
                         "main.compatibility.feature.execute_sql",
                         "main.compatibility.feature.execution_plan",
-                        "main.compatibility.feature.import_export")),
+                        "main.compatibility.feature.import_export",
+                        "main.compatibility.feature.ddl_export")),
                 new CompatibilityRow("SQLITE", "3.46.0.0", compatibilityFeaturesByKey(
                         "main.compatibility.feature.metadata_list",
                         "main.compatibility.feature.metadata_detail",
                         "main.compatibility.feature.metadata_change",
                         "main.compatibility.feature.execute_sql",
                         "main.compatibility.feature.execution_plan",
-                        "main.compatibility.feature.import_export")),
+                        "main.compatibility.feature.import_export",
+                        "main.compatibility.feature.ddl_export")),
+                new CompatibilityRow("DB2", "9.7", compatibilityFeaturesByKey(
+                        "main.compatibility.feature.metadata_list",
+                        "main.compatibility.feature.metadata_detail",
+                        "main.compatibility.feature.metadata_change",
+                        "main.compatibility.feature.execute_sql",
+                        "main.compatibility.feature.execution_plan",
+                        "main.compatibility.feature.import_export",
+                        "main.compatibility.feature.ddl_export")),
                 new CompatibilityRow("GENERAL JDBC", "JDBC 4.x", compatibilityFeaturesByKey(
                         "main.compatibility.feature.metadata_list",
                         "main.compatibility.feature.execute_sql"))
@@ -877,58 +860,4 @@ public class PopupWindowUtil {
         return features;
     }
 
-    private static List<CompatibilityRow> buildCompatibilityRows() {
-        return List.of(
-                new CompatibilityRow("GBASE 8S", "8.7 / 8.8", compatibilityFeatures(
-                        "元数据列表", "元数据详细信息", "元数据变更", "执行SQL", "执行计划", "导入导出",
-                        "实例信息", "空间管理", "日志管理", "参数管理", "一键巡检", "实例启停")),
-                new CompatibilityRow("INFORMIX", "11.5 / 12.1", compatibilityFeatures(
-                        "元数据列表", "元数据详细信息", "元数据变更", "执行SQL", "执行计划", "导入导出",
-                        "实例信息", "空间管理", "日志管理", "参数管理", "一键巡检", "实例启停")),
-                new CompatibilityRow("ORACLE", "11g / 19C", compatibilityFeatures(
-                        "安装", "卸载",
-                        "元数据列表", "元数据详细信息", "元数据变更", "执行SQL", "执行计划", "导入导出",
-                        "实例信息", "空间管理", "日志管理", "参数管理", "一键巡检")),
-                new CompatibilityRow("MYSQL", "5.7 / 8.0", compatibilityFeatures(
-                        "安装", "卸载",
-                        "元数据列表", "元数据详细信息", "元数据变更", "执行SQL", "执行计划", "导入导出",
-                        "实例信息", "空间管理", "日志管理", "参数管理", "一键巡检")),
-                new CompatibilityRow("POSTGRESQL", "14", compatibilityFeatures(
-                        "元数据列表", "元数据详细信息", "元数据变更", "执行SQL", "执行计划", "导入导出")),
-                new CompatibilityRow("OPENGAUSS", "7.0", compatibilityFeatures(
-                        "安装", "卸载",
-                        "元数据列表", "元数据详细信息", "元数据变更", "执行SQL", "执行计划", "导入导出")),
-                new CompatibilityRow("KINGBASE", "V9", compatibilityFeatures(
-                        "安装", "卸载",
-                        "元数据列表", "元数据详细信息", "元数据变更", "执行SQL", "执行计划", "导入导出",
-                        "实例信息", "空间管理", "日志管理", "参数管理", "一键巡检")),
-                new CompatibilityRow("GBASE 8C", "V6", compatibilityFeatures(
-                        "安装", "卸载",
-                        "元数据列表", "元数据详细信息", "元数据变更", "执行SQL", "执行计划", "导入导出")),
-                new CompatibilityRow("DAMENG", "8", compatibilityFeatures(
-                        "安装", "卸载",
-                        "元数据列表", "元数据详细信息", "元数据变更", "执行SQL", "执行计划", "导入导出",
-                        "实例信息", "空间管理", "日志管理", "参数管理", "一键巡检")),
-                new CompatibilityRow("SQLSERVER", "2019", compatibilityFeatures(
-                        "元数据列表", "元数据详细信息", "元数据变更", "执行SQL", "执行计划", "导入导出")),
-                new CompatibilityRow("SQLITE", "3.46.0.0", compatibilityFeatures(
-                        "元数据列表", "元数据详细信息", "元数据变更", "执行SQL", "执行计划", "导入导出")),
-                new CompatibilityRow("GENERAL JDBC", "JDBC 4.x", compatibilityFeatures(
-                        "元数据列表", "执行SQL"))
-        );
-    }
-
-    private static List<CompatibilityFeature> compatibilityFeatures(String... labels) {
-        List<CompatibilityFeature> features = new ArrayList<>();
-        List<String> supportedLabels = labels == null ? List.of() : List.of(labels);
-        boolean supportsInstallLifecycle = supportedLabels.contains("实例启停");
-        for (String label : COMPATIBILITY_FEATURE_LABELS) {
-            boolean supported = supportedLabels.contains(label);
-            if (("安装".equals(label) || "卸载".equals(label)) && supportsInstallLifecycle) {
-                supported = true;
-            }
-            features.add(new CompatibilityFeature(label, supported));
-        }
-        return features;
-    }
 }
