@@ -889,7 +889,9 @@ public final class TypeMapper {
         boolean sqlite = is(targetDbType, "SQLITE");
         boolean ansi = !(mysql || pg || oracleFamily || gbaseFamily || sqlite);
         boolean quoteMysqlIdentifiers = mysql && mysqlQuoteIdentifiers;
-        String outputTableName = quoteMysqlIdentifiers ? quoteMysqlName(tableName) : tableName;
+        boolean quoteOracleIdentifiers = is(targetDbType, "ORACLE");
+        String outputTableName = quoteOracleIdentifiers ? quoteOracleName(tableName)
+                : quoteMysqlIdentifiers ? quoteMysqlName(tableName) : tableName;
         if (ansi && !is(targetDbType, "GENERAL JDBC")) {
             warnings.add("未知目标平台 " + targetDbType + "，按 ANSI 近似语法生成建表脚本");
         }
@@ -940,7 +942,8 @@ public final class TypeMapper {
         List<ColumnsInfo> commentedColumns = new ArrayList<>();
         for (ColumnsInfo column : columns) {
             String col = colName(column);
-            String outputCol = quoteMysqlIdentifiers ? quoteMysqlName(col) : col;
+            String outputCol = quoteOracleIdentifiers ? quoteOracleName(col)
+                    : quoteMysqlIdentifiers ? quoteMysqlName(col) : col;
             GenericType gt = normalize(sourceDbType, column);
             boolean auto = column.isIsAutoincrement();
             String override = mapping == null ? null : mapping.overrideType(col);
@@ -1017,7 +1020,9 @@ public final class TypeMapper {
 
         // 主键：内联到建表语句，或输出为独立 ALTER 供数据装载后补建
         if (primaryKeyColumns != null && !primaryKeyColumns.isEmpty()) {
-            List<String> outputPk = quoteMysqlIdentifiers
+            List<String> outputPk = quoteOracleIdentifiers
+                    ? primaryKeyColumns.stream().map(TypeMapper::quoteOracleName).toList()
+                    : quoteMysqlIdentifiers
                     ? primaryKeyColumns.stream().map(TypeMapper::quoteMysqlName).toList()
                     : primaryKeyColumns;
             // SQLITE 不支持 ALTER 加主键，只能内联
@@ -1051,7 +1056,8 @@ public final class TypeMapper {
                 }
                 for (ColumnsInfo c : commentedColumns) {
                     statements.add("COMMENT ON COLUMN " + outputTableName + "."
-                            + (quoteMysqlIdentifiers ? quoteMysqlName(c.getColName()) : c.getColName())
+                            + (quoteOracleIdentifiers ? quoteOracleName(c.getColName())
+                            : quoteMysqlIdentifiers ? quoteMysqlName(c.getColName()) : c.getColName())
                             + " IS '" + escapeQuotes(c.getColComm()) + "'");
                 }
             } else if (!mysql) {
@@ -1091,6 +1097,28 @@ public final class TypeMapper {
                 sb.append('.');
             }
             sb.append('`').append(parts[i].toLowerCase(Locale.ROOT)).append('`');
+        }
+        return sb.toString();
+    }
+
+    /** Oracle 目标标识符：保留点分段，统一大写并使用双引号。 */
+    private static String quoteOracleName(String name) {
+        if (name == null || name.isBlank()) {
+            return name == null ? "" : name;
+        }
+        String normalized = name.trim()
+                .replace("`", "")
+                .replace("\"", "")
+                .replace("]", "")
+                .replace("[", "");
+        String[] parts = normalized.split("\\.");
+        StringBuilder sb = new StringBuilder();
+        for (int i = 0; i < parts.length; i++) {
+            if (i > 0) {
+                sb.append('.');
+            }
+            sb.append('"').append(parts[i].toUpperCase(Locale.ROOT).replace("\"", "\"\""))
+                    .append('"');
         }
         return sb.toString();
     }

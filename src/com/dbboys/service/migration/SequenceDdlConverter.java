@@ -296,7 +296,7 @@ public final class SequenceDdlConverter {
     }
 
     private static String quoteOracle(String name) {
-        return "\"" + name.replace("\"", "\"\"") + "\"";
+        return "\"" + name.toUpperCase(Locale.ROOT).replace("\"", "\"\"") + "\"";
     }
 
     private static String quoteDb2(String name) {

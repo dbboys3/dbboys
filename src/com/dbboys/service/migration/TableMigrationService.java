@@ -1304,12 +1304,18 @@ public class TableMigrationService {
 
     /** 标准外键 DDL（跨族尽力而为；目标库不兼容由执行报错记 FAILED）。规则仅在有显式动作时附加。 */
     public static String buildAddForeignKeySql(ForeignKey fk, String targetType) {
-        StringBuilder sb = new StringBuilder("ALTER TABLE ").append(fk.getTableName());
-        String name = fk.getName();
+        boolean oracle = "ORACLE".equalsIgnoreCase(targetType);
+        String tableName = oracle ? quoteOracleIdentifier(fk.getTableName()) : fk.getTableName();
+        String refTableName = oracle
+                ? quoteOracleIdentifier(fk.getRefTableName()) : fk.getRefTableName();
+        String columns = oracle ? quoteOracleColumnList(fk.getColumns()) : fk.getColumns();
+        String refColumns = oracle ? quoteOracleColumnList(fk.getRefColumns()) : fk.getRefColumns();
+        StringBuilder sb = new StringBuilder("ALTER TABLE ").append(tableName);
+        String name = oracle ? quoteOracleIdentifier(fk.getName()) : fk.getName();
         if (isGbaseConstraintSyntax(targetType)) {
-            sb.append(" ADD CONSTRAINT FOREIGN KEY (").append(fk.getColumns()).append(")")
-                    .append(" REFERENCES ").append(fk.getRefTableName())
-                    .append(" (").append(fk.getRefColumns()).append(")");
+            sb.append(" ADD CONSTRAINT FOREIGN KEY (").append(columns).append(")")
+                    .append(" REFERENCES ").append(refTableName)
+                    .append(" (").append(refColumns).append(")");
             if (name != null && !name.isBlank()) {
                 sb.append(" CONSTRAINT ").append(name);
             }
@@ -1317,9 +1323,9 @@ public class TableMigrationService {
             if (name != null && !name.isBlank()) {
                 sb.append(" ADD CONSTRAINT ").append(name);
             }
-            sb.append(" FOREIGN KEY (").append(fk.getColumns()).append(")")
-                    .append(" REFERENCES ").append(fk.getRefTableName())
-                    .append(" (").append(fk.getRefColumns()).append(")");
+            sb.append(" FOREIGN KEY (").append(columns).append(")")
+                    .append(" REFERENCES ").append(refTableName)
+                    .append(" (").append(refColumns).append(")");
         }
         if (fk.getDeleteRule() != null) {
             sb.append(" ON DELETE ").append(fk.getDeleteRule());
@@ -1328,6 +1334,35 @@ public class TableMigrationService {
             sb.append(" ON UPDATE ").append(fk.getUpdateRule());
         }
         return sb.toString();
+    }
+
+    private static String quoteOracleColumnList(String columns) {
+        if (columns == null || columns.isBlank()) {
+            return columns;
+        }
+        return java.util.Arrays.stream(columns.split(","))
+                .map(String::trim)
+                .filter(s -> !s.isEmpty())
+                .map(TableMigrationService::quoteOracleIdentifier)
+                .collect(java.util.stream.Collectors.joining(", "));
+    }
+
+    private static String quoteOracleIdentifier(String identifier) {
+        if (identifier == null || identifier.isBlank()) {
+            return identifier;
+        }
+        String[] parts = identifier.trim()
+                .replace("\"", "")
+                .replace("`", "")
+                .split("\\.");
+        StringBuilder quoted = new StringBuilder();
+        for (int i = 0; i < parts.length; i++) {
+            if (i > 0) {
+                quoted.append('.');
+            }
+            quoted.append('"').append(parts[i].toUpperCase(Locale.ROOT)).append('"');
+        }
+        return quoted.toString();
     }
 
     /** PACKAGE 仅在源端可打印且目标端可执行时才支持。 */

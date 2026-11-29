@@ -108,9 +108,12 @@ public final class IndexDdlConverter {
 
     /**
      * 转换列清单中的标识符引用符，同时保留函数、排序、表达式和单引号字面量。
-     * 例如 GBase MySQL 模式的 {@code `tabname`} → Kingbase Oracle 模式的 {@code "TABNAME"}。
+     * 例如 GBase MySQL 模式的 {@code `tabname`} → Oracle 模式的 {@code "TABNAME"}。
      */
     private static String convertColumnIdentifiers(String columns, String targetDbType) {
+        String target = targetDbType == null ? ""
+                : targetDbType.trim().toUpperCase(Locale.ROOT);
+        boolean quoteOracleWords = isOracleFamily(target);
         StringBuilder result = new StringBuilder();
         for (int i = 0; i < columns.length();) {
             char ch = columns.charAt(i);
@@ -135,11 +138,39 @@ public final class IndexDdlConverter {
                     i = identifier.nextIndex();
                     continue;
                 }
+            } else if (quoteOracleWords && isIdentifierStart(ch)) {
+                int end = i + 1;
+                while (end < columns.length() && isIdentifierPart(columns.charAt(end))) {
+                    end++;
+                }
+                String word = columns.substring(i, end);
+                if (isIndexExpressionKeyword(word)) {
+                    result.append(word);
+                } else {
+                    result.append(quoteUpperDouble(word));
+                }
+                i = end;
+                continue;
             }
             result.append(ch);
             i++;
         }
         return result.toString();
+    }
+
+    private static boolean isIdentifierStart(char ch) {
+        return Character.isLetter(ch) || ch == '_';
+    }
+
+    private static boolean isIdentifierPart(char ch) {
+        return Character.isLetterOrDigit(ch) || ch == '_' || ch == '$' || ch == '#';
+    }
+
+    private static boolean isIndexExpressionKeyword(String word) {
+        return switch (word.toUpperCase(Locale.ROOT)) {
+            case "ASC", "DESC", "NULLS", "FIRST", "LAST" -> true;
+            default -> false;
+        };
     }
 
     private static QuotedToken readQuotedToken(String text, int start, char close) {
@@ -170,7 +201,10 @@ public final class IndexDdlConverter {
         if (isPostgresFamily(target)) {
             return quoteLowerDouble(identifier);
         }
-        if (isOracleFamily(target) || is(target, "DB2")) {
+        if (isOracleFamily(target)) {
+            return quoteUpperDouble(identifier);
+        }
+        if (is(target, "DB2")) {
             return quoteUpperDouble(identifier);
         }
         if (is(target, "SQLSERVER")) {
