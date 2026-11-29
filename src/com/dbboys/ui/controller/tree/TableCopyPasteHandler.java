@@ -380,12 +380,11 @@ public final class TableCopyPasteHandler {
                             convertedDdl.targetTableName());
                 }
                 if (gbaseOracleMode) {
-                    indexDdl = SqlModeDdlSupport.removeOracleDoubleQuotedIdentifiers(indexDdl);
+                    indexDdl = normalizeGbaseOracleDdl(indexDdl);
                     convertedDdl = new ConvertedDdl(
-                            SqlModeDdlSupport.removeOracleDoubleQuotedIdentifiers(
-                                    convertedDdl.script()),
+                            normalizeGbaseOracleDdl(convertedDdl.script()),
                             convertedDdl.deferredStatements().stream()
-                                    .map(SqlModeDdlSupport::removeOracleDoubleQuotedIdentifiers)
+                                    .map(TableCopyPasteHandler::normalizeGbaseOracleDdl)
                                     .toList(),
                             convertedDdl.targetTableName());
                 }
@@ -734,6 +733,11 @@ public final class TableCopyPasteHandler {
                     : beforeSlash + ";\n/";
         }
         return statement + ";";
+    }
+
+    private static String normalizeGbaseOracleDdl(String ddl) {
+        return SqlModeDdlSupport.removeOracleDoubleQuotedIdentifiers(
+                SqlModeDdlSupport.removeOracleEditionModifiers(ddl));
     }
 
     private static String extractForeignConstraintName(String statement) {

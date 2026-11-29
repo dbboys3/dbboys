@@ -1286,6 +1286,7 @@ public class TableMigrationService {
         String normalized = SqlModeDdlSupport.removeSetEnvironmentSqlMode(ddl);
         if (MigrationConnectInfo.isGbaseOracleMode(
                 ctx.request.target(), targetTypeForDdl(ctx))) {
+            normalized = SqlModeDdlSupport.removeOracleEditionModifiers(normalized);
             normalized = SqlModeDdlSupport.removeOracleDoubleQuotedIdentifiers(normalized);
         }
         return normalized;

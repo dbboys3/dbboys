@@ -100,6 +100,69 @@ public final class SqlModeDdlSupport {
         return result.toString();
     }
 
+    /** 移除 Oracle ADG edition 修饰词，字符串、标识符和注释内容保持不变。 */
+    public static String removeOracleEditionModifiers(String ddl) {
+        if (ddl == null || ddl.isBlank()) {
+            return ddl;
+        }
+        StringBuilder result = new StringBuilder(ddl.length());
+        for (int i = 0; i < ddl.length();) {
+            char ch = ddl.charAt(i);
+            if (ch == '\'') {
+                int end = scanSingleQuoted(ddl, i);
+                result.append(ddl, i, end);
+                i = end;
+                continue;
+            }
+            if (ch == '"') {
+                int end = scanDoubleQuoted(ddl, i);
+                result.append(ddl, i, end);
+                i = end;
+                continue;
+            }
+            if (ch == '-' && i + 1 < ddl.length() && ddl.charAt(i + 1) == '-') {
+                int end = ddl.indexOf('\n', i + 2);
+                end = end < 0 ? ddl.length() : end + 1;
+                result.append(ddl, i, end);
+                i = end;
+                continue;
+            }
+            if (ch == '/' && i + 1 < ddl.length() && ddl.charAt(i + 1) == '*') {
+                int end = ddl.indexOf("*/", i + 2);
+                end = end < 0 ? ddl.length() : end + 2;
+                result.append(ddl, i, end);
+                i = end;
+                continue;
+            }
+            if (Character.isLetter(ch) || ch == '_') {
+                int end = i + 1;
+                while (end < ddl.length()
+                        && (Character.isLetterOrDigit(ddl.charAt(end))
+                        || ddl.charAt(end) == '_' || ddl.charAt(end) == '$'
+                        || ddl.charAt(end) == '#')) {
+                    end++;
+                }
+                String word = ddl.substring(i, end);
+                if (isEditionModifier(word)) {
+                    while (result.length() > 0) {
+                        char last = result.charAt(result.length() - 1);
+                        if (last != ' ' && last != '\t') {
+                            break;
+                        }
+                        result.setLength(result.length() - 1);
+                    }
+                } else {
+                    result.append(word);
+                }
+                i = end;
+                continue;
+            }
+            result.append(ch);
+            i++;
+        }
+        return result.toString();
+    }
+
     private static int scanSingleQuoted(String text, int start) {
         for (int i = start + 1; i < text.length(); i++) {
             if (text.charAt(i) == '\'') {
@@ -111,5 +174,24 @@ public final class SqlModeDdlSupport {
             }
         }
         return text.length();
+    }
+
+    private static int scanDoubleQuoted(String text, int start) {
+        for (int i = start + 1; i < text.length(); i++) {
+            if (text.charAt(i) == '"') {
+                if (i + 1 < text.length() && text.charAt(i + 1) == '"') {
+                    i++;
+                } else {
+                    return i + 1;
+                }
+            }
+        }
+        return text.length();
+    }
+
+    private static boolean isEditionModifier(String word) {
+        return "EDITIONABLE".equalsIgnoreCase(word)
+                || "NONEDITIONABLE".equalsIgnoreCase(word)
+                || "EDITIONING".equalsIgnoreCase(word);
     }
 }
