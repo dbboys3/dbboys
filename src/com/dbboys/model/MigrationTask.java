@@ -31,6 +31,7 @@ import java.util.concurrent.CopyOnWriteArrayList;
  * </pre>
  */
 public class MigrationTask extends TreeData {
+    public static final String OBJECT_TOTALS_KEY = "OBJECT_TOTALS";
 
     /** 运行状态（瞬时不落库）。 */
     public enum RunState { IDLE, RUNNING }
@@ -226,6 +227,64 @@ public class MigrationTask extends TreeData {
     public String getRunCountsJson() { return runCountsJson.get(); }
     public StringProperty runCountsJsonProperty() { return runCountsJson; }
     public void setRunCountsJson(String runCountsJson) { this.runCountsJson.set(runCountsJson); }
+
+    /** 保存任务配置时写入各类型对象总数，复用 c_run_counts 字段中的 OBJECT_TOTALS 键。 */
+    public void setObjectTotals(java.util.Map<MigrationObjectRef.Kind, Integer> totals) {
+        org.json.JSONObject root = parseObject(runCountsJson.get());
+        org.json.JSONObject saved = new org.json.JSONObject();
+        if (totals != null) {
+            for (java.util.Map.Entry<MigrationObjectRef.Kind, Integer> entry : totals.entrySet()) {
+                if (entry.getKey() != null) {
+                    saved.put(entry.getKey().name(), Math.max(0,
+                            entry.getValue() == null ? 0 : entry.getValue()));
+                }
+            }
+        }
+        root.put(OBJECT_TOTALS_KEY, saved);
+        setRunCountsJson(root.toString());
+    }
+
+    /** 配置时保存的类型总数；没有保存记录返回 -1。 */
+    public int getObjectTotal(MigrationObjectRef.Kind kind) {
+        if (kind == null) {
+            return -1;
+        }
+        org.json.JSONObject saved = parseObject(runCountsJson.get())
+                .optJSONObject(OBJECT_TOTALS_KEY);
+        return saved == null || !saved.has(kind.name())
+                ? -1 : Math.max(0, saved.optInt(kind.name(), 0));
+    }
+
+    /** 运行结果落库时保留配置阶段保存的 OBJECT_TOTALS。 */
+    public static String preserveObjectTotals(String runCountsJson, String previousJson) {
+        org.json.JSONObject current = parseObject(runCountsJson);
+        org.json.JSONObject previous = parseObject(previousJson);
+        if (previous.has(OBJECT_TOTALS_KEY)) {
+            current.put(OBJECT_TOTALS_KEY, previous.get(OBJECT_TOTALS_KEY));
+        }
+        return current.toString();
+    }
+
+    /** 重置最近运行结果，仅保留任务配置阶段保存的对象总数。 */
+    public static String objectTotalsOnly(String runCountsJson) {
+        org.json.JSONObject previous = parseObject(runCountsJson);
+        org.json.JSONObject result = new org.json.JSONObject();
+        if (previous.has(OBJECT_TOTALS_KEY)) {
+            result.put(OBJECT_TOTALS_KEY, previous.get(OBJECT_TOTALS_KEY));
+        }
+        return result.toString();
+    }
+
+    private static org.json.JSONObject parseObject(String json) {
+        if (json == null || json.isBlank()) {
+            return new org.json.JSONObject();
+        }
+        try {
+            return new org.json.JSONObject(json);
+        } catch (Exception ignored) {
+            return new org.json.JSONObject();
+        }
+    }
 
     /** 编码按类型成功/失败计数：key=Kind 名或 TOTAL，value=[成功数,失败数]。 */
     public static String encodeRunCounts(java.util.Map<String, long[]> counts) {

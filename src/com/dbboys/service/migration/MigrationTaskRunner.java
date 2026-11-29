@@ -451,7 +451,8 @@ public final class MigrationTaskRunner {
         } else if (task.getLastRunResult() == MigrationTask.RunResult.FAILED) {
             counts.put("FAILED", new long[]{1, 0});
         }
-        String countsJson = MigrationTask.encodeRunCounts(counts);
+        String countsJson = MigrationTask.preserveObjectTotals(
+                MigrationTask.encodeRunCounts(counts), task.getRunCountsJson());
         String endTime = RUN_TIME_FORMAT.format(System.currentTimeMillis());
         LocalDbRepository.updateMigrationTaskRunInfo(task.getId(), startTime, endTime, countsJson);
         // 同步任务对象上的最近结果字段
@@ -494,8 +495,9 @@ public final class MigrationTaskRunner {
         task.setLastRunResult(MigrationTask.RunResult.NONE);
         task.setLastStartTime("");
         task.setLastEndTime("");
-        task.setRunCountsJson("{}");
-        LocalDbRepository.updateMigrationTaskRunInfo(task.getId(), "", "", "{}");
+        String objectTotals = MigrationTask.objectTotalsOnly(task.getRunCountsJson());
+        task.setRunCountsJson(objectTotals);
+        LocalDbRepository.updateMigrationTaskRunInfo(task.getId(), "", "", objectTotals);
         LocalDbRepository.deleteMigrationTaskRunItemsByTask(task.getId());
     }
 

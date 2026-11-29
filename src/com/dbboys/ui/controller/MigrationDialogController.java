@@ -131,6 +131,8 @@ public class MigrationDialogController {
     private String picksScopeKey;
     /** 数量加载代数：丢弃过期的后台回调。 */
     private int countGeneration;
+    /** 编辑任务打开时只恢复原选择；数量需用户点击刷新按钮后才查询。 */
+    private boolean manualCountRefreshOnly;
     /** 索引/外键/触发器按宿主表过滤的加载代数与当前范围缓存。 */
     private int parentSelectionGeneration;
     private String parentSelectionScopeKey;
@@ -148,6 +150,7 @@ public class MigrationDialogController {
         startRequested = false;
         mappings = new LinkedHashMap<>();
         picksScopeKey = null;
+        manualCountRefreshOnly = taskOrNull != null && taskOrNull.getId() != 0;
 
         dialogStage = new Stage();
         DialogPane dialogPane = buildDialogPane(connects == null ? List.of() : connects);
@@ -269,6 +272,20 @@ public class MigrationDialogController {
 
         // ---- 中部：对象类型选择 ----
         Label objectsLabel = boundLabel("migration.label.objects", "Objects to Migrate");
+        Button refreshCountsButton = new Button();
+        refreshCountsButton.setGraphic(IconFactory.group(IconPaths.METADATA_REFRESH_ITEM, 0.7));
+        refreshCountsButton.getStyleClass().add("small");
+        Tooltip refreshCountsTip = new Tooltip();
+        refreshCountsTip.textProperty().bind(
+                I18n.bind("migration.editor.refresh_counts", "Refresh object counts"));
+        refreshCountsButton.setTooltip(refreshCountsTip);
+        refreshCountsButton.setOnAction(e -> {
+            if (sourceScopeComplete()) {
+                reloadTypeCounts(true);
+            }
+        });
+        HBox objectsHeader = new HBox(8, objectsLabel, refreshCountsButton);
+        objectsHeader.setAlignment(Pos.CENTER_LEFT);
         typeRowsBox = new VBox(6);
         typeRowsBox.setPadding(new Insets(4, 0, 0, 12));
 
@@ -304,7 +321,7 @@ public class MigrationDialogController {
         VBox optionsBox = new VBox(6, optionsLabel, optionsRow);
         optionsBox.setPadding(new Insets(6, 0, 0, 0));
 
-        VBox middleBox = new VBox(6, objectsLabel, typeRowsBox, optionsBox);
+        VBox middleBox = new VBox(6, objectsHeader, typeRowsBox, optionsBox);
         VBox.setVgrow(middleBox, Priority.ALWAYS);
         // 类型行与"迁移对象"之间多加 5px 间距
         VBox.setMargin(middleBox, new Insets(5, 0, 0, 0));
@@ -429,6 +446,11 @@ public class MigrationDialogController {
                     ts.customObjects.put(ref.name(), slotValue(ref));
                 }
             }
+            // 编辑回显不触发数量查询，但选中数量和对象必须立即按任务原有 refs 显示。
+            for (TypeSelection ts : typeSelections) {
+                applyLocalTypeTotal(ts);
+            }
+            refreshMappingEditButton();
         } finally {
             applyingEcho = false;
         }
@@ -935,6 +957,17 @@ public class MigrationDialogController {
 
     /** 源范围变化后后台加载各类型对象数量；scope 变更会使旧的自定义挑选失效。 */
     private void reloadTypeCounts() {
+        reloadTypeCounts(false);
+    }
+
+    private void reloadTypeCounts(boolean manual) {
+        if (manualCountRefreshOnly && !manual) {
+            for (TypeSelection ts : typeSelections) {
+                setCountLoading(ts, false);
+                updateSelectedLabel(ts);
+            }
+            return;
+        }
         String catalog = currentSourceCatalog();
         String schema = currentSourceSchema();
         boolean complete = sourceScopeComplete();
@@ -1244,6 +1277,40 @@ public class MigrationDialogController {
         ts.selectedLabel.setText(String.format(
                 I18n.t("migration.editor.selected_count", "Selected %d/%d"),
                 selected, ts.count));
+    }
+
+    /** 编辑任务时类别总数取本地保存的最近运行计数，不访问源库。 */
+    private void applyLocalTypeTotal(TypeSelection selection) {
+        if (selection == null) {
+            return;
+        }
+        selection.count = localTypeTotal(selection.kind);
+        selection.countLabel.setText("(" + selection.count + ")");
+        updateSelectedLabel(selection);
+    }
+
+    private int localTypeTotal(MigrationObjectRef.Kind kind) {
+        if (editingTask == null) {
+            return 0;
+        }
+        int savedTotal = editingTask.getObjectTotal(kind);
+        if (savedTotal >= 0) {
+            return savedTotal;
+        }
+        if (editingTask.getRunCountsJson() == null || editingTask.getRunCountsJson().isBlank()) {
+            return 0;
+        }
+        try {
+            org.json.JSONObject root = new org.json.JSONObject(editingTask.getRunCountsJson());
+            org.json.JSONObject counts = root.optJSONObject(kind.name());
+            if (counts == null) {
+                return 0;
+            }
+            long total = counts.optLong("s", 0) + counts.optLong("f", 0);
+            return (int) Math.min(Integer.MAX_VALUE, Math.max(0, total));
+        } catch (Exception ignored) {
+            return 0;
+        }
     }
 
     // ==================================================================
@@ -1600,6 +1667,12 @@ public class MigrationDialogController {
         task.setWriteThreadCount(parseThreadCount(writeThreadCountField));
         task.setObjectRefs(collectObjectRefs());
         task.setMappings(mappings);
+        Map<MigrationObjectRef.Kind, Integer> objectTotals =
+                new EnumMap<>(MigrationObjectRef.Kind.class);
+        for (TypeSelection selection : typeSelections) {
+            objectTotals.put(selection.kind, Math.max(0, selection.count));
+        }
+        task.setObjectTotals(objectTotals);
         resultTask = task;
         startRequested = startAfter;
         dialogStage.close();
