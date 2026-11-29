@@ -5,6 +5,7 @@ import com.dbboys.infra.db.SqlRunner;
 import com.dbboys.model.DBPackage;
 import com.dbboys.model.Function;
 import com.dbboys.model.Trigger;
+import com.dbboys.model.Type;
 import com.dbboys.model.View;
 
 import java.sql.Connection;
@@ -35,6 +36,24 @@ public final class KingbaseMetadataRepository extends PostgreSqlFamilyMetadataRe
             JOIN sys_namespace n ON n.oid = p.pkgnamespace
             WHERE n.nspname = ?
             ORDER BY p.pkgname
+            """;
+
+    private static final String SQL_OBJECT_TYPES = """
+            SELECT
+                t.typname,
+                pg_catalog.pg_get_userbyid(t.typowner) AS owner,
+                t.typtype
+            FROM pg_catalog.pg_type t
+            JOIN pg_catalog.pg_namespace n ON n.oid = t.typnamespace
+            WHERE n.nspname = ?
+              AND t.typtype IN ('e', 'c', 'd')
+              AND NOT EXISTS (
+                  SELECT 1
+                  FROM pg_catalog.pg_class c
+                  WHERE c.oid = t.typrelid
+                    AND c.relkind IN ('r', 'p', 'v', 'm', 'f', 'S')
+              )
+            ORDER BY t.typname
             """;
 
     private static final Set<String> SYSTEM_FUNCTIONS = Set.of(
@@ -98,6 +117,25 @@ public final class KingbaseMetadataRepository extends PostgreSqlFamilyMetadataRe
         });
     }
 
+    @Override
+    public int getObjectTypeCount(Connection conn, String databaseName) throws SQLException {
+        return getObjectTypes(conn, databaseName).size();
+    }
+
+    @Override
+    public List<Type> getObjectTypes(Connection conn, String databaseName) throws SQLException {
+        String schema = databaseName == null || databaseName.isBlank()
+                ? currentSchema(conn) : databaseName;
+        SqlRunner runner = new SqlRunner(conn, 30);
+        return runner.query(SQL_OBJECT_TYPES, List.of(schema), rs -> {
+            Type type = new Type(rs.getString("typname"));
+            type.setDatabase(schema);
+            type.setOwner(blankToEmpty(rs.getString("owner")));
+            type.setTypeKind(typeKind(rs.getString("typtype")));
+            return type;
+        });
+    }
+
     static List<View> filterSystemViews(List<View> views) {
         if (views == null || views.isEmpty()) {
             return List.of();
@@ -129,6 +167,15 @@ public final class KingbaseMetadataRepository extends PostgreSqlFamilyMetadataRe
 
     private static boolean isSystemObjectName(String name, Set<String> systemNames) {
         return name != null && systemNames.contains(name.trim().toLowerCase(Locale.ROOT));
+    }
+
+    private static String typeKind(String typtype) {
+        return switch (typtype == null ? "" : typtype) {
+            case "d" -> "DOMAIN";
+            case "e" -> "ENUM";
+            case "c" -> "COMPOSITE";
+            default -> "";
+        };
     }
 
     private static boolean isTriggerGeneratedFunction(String functionName,
