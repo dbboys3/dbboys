@@ -62,47 +62,124 @@ public final class IndexDdlConverter {
             throw new IllegalArgumentException("index name, table and columns are required");
         }
         String target = targetDbType == null ? "" : targetDbType.trim().toUpperCase(Locale.ROOT);
+        String targetColumns = convertColumnIdentifiers(columns, targetDbType);
         boolean unique = index != null && (index.isUnique() || isUniqueType(index.getIdxtype()));
         boolean clustered = index != null && isClustered(index);
 
         if (is(target, "MYSQL")) {
             return "CREATE " + (unique ? "UNIQUE " : "") + "INDEX "
                     + quoteMysql(indexName) + " ON " + quoteMysql(tableName)
-                    + " (" + columns + ") USING BTREE;";
+                    + " (" + targetColumns + ") USING BTREE;";
         }
         if (isPostgresFamily(target)) {
             return "CREATE " + (unique ? "UNIQUE " : "") + "INDEX "
                     + quoteLowerDouble(indexName) + " ON " + quoteLowerDouble(tableName)
-                    + " (" + columns + ");";
+                    + " (" + targetColumns + ");";
         }
         if (is(target, "SQLSERVER")) {
             return "CREATE " + (unique ? "UNIQUE " : "")
                     + (clustered ? "CLUSTERED " : "") + "INDEX "
                     + quoteSqlServer(indexName) + " ON " + quoteSqlServer(tableName)
-                    + " (" + columns + ");";
+                    + " (" + targetColumns + ");";
         }
         if (isOracleFamily(target)) {
             return "CREATE " + (unique ? "UNIQUE " : "") + "INDEX "
                     + quoteUpperDouble(indexName) + " ON " + quoteUpperDouble(tableName)
-                    + " (" + columns + ");";
+                    + " (" + targetColumns + ");";
         }
         if (is(target, "DB2")) {
             return "CREATE " + (unique ? "UNIQUE " : "") + "INDEX "
                     + quoteUpperDouble(indexName) + " ON " + quoteUpperDouble(tableName)
-                    + " (" + columns + ");";
+                    + " (" + targetColumns + ");";
         }
         if (isInformixFamily(target)) {
             return "CREATE " + (unique ? "UNIQUE " : clustered ? "CLUSTER " : "")
                     + "INDEX " + unquotedUpper(indexName) + " ON " + unquotedUpper(tableName)
-                    + " (" + columns + ");";
+                    + " (" + targetColumns + ");";
         }
         if (is(target, "SQLITE")) {
             return "CREATE " + (unique ? "UNIQUE " : "") + "INDEX IF NOT EXISTS "
                     + quoteDouble(indexName) + " ON " + quoteDouble(tableName)
-                    + " (" + columns + ");";
+                    + " (" + targetColumns + ");";
         }
         return "CREATE " + (unique ? "UNIQUE " : "") + "INDEX " + indexName
-                + " ON " + tableName + " (" + columns + ");";
+                + " ON " + tableName + " (" + targetColumns + ");";
+    }
+
+    /**
+     * 转换列清单中的标识符引用符，同时保留函数、排序、表达式和单引号字面量。
+     * 例如 GBase MySQL 模式的 {@code `tabname`} → Kingbase Oracle 模式的 {@code "TABNAME"}。
+     */
+    private static String convertColumnIdentifiers(String columns, String targetDbType) {
+        StringBuilder result = new StringBuilder();
+        for (int i = 0; i < columns.length();) {
+            char ch = columns.charAt(i);
+            if (ch == '\'') {
+                QuotedToken literal = readQuotedToken(columns, i, '\'');
+                if (literal != null) {
+                    result.append(columns, i, literal.nextIndex());
+                    i = literal.nextIndex();
+                    continue;
+                }
+            } else if (ch == '`' || ch == '"') {
+                QuotedToken identifier = readQuotedToken(columns, i, ch);
+                if (identifier != null) {
+                    result.append(quoteColumnIdentifier(identifier.value(), targetDbType));
+                    i = identifier.nextIndex();
+                    continue;
+                }
+            } else if (ch == '[') {
+                QuotedToken identifier = readQuotedToken(columns, i, ']');
+                if (identifier != null) {
+                    result.append(quoteColumnIdentifier(identifier.value(), targetDbType));
+                    i = identifier.nextIndex();
+                    continue;
+                }
+            }
+            result.append(ch);
+            i++;
+        }
+        return result.toString();
+    }
+
+    private static QuotedToken readQuotedToken(String text, int start, char close) {
+        char open = text.charAt(start);
+        StringBuilder value = new StringBuilder();
+        for (int i = start + 1; i < text.length(); i++) {
+            char ch = text.charAt(i);
+            if (ch == close) {
+                if (i + 1 < text.length() && text.charAt(i + 1) == close) {
+                    value.append(close);
+                    i++;
+                    continue;
+                }
+                return new QuotedToken(value.toString(), i + 1);
+            }
+            if (open != '[' || ch != ']') {
+                value.append(ch);
+            }
+        }
+        return null;
+    }
+
+    private static String quoteColumnIdentifier(String identifier, String targetDbType) {
+        String target = targetDbType == null ? "" : targetDbType.trim().toUpperCase(Locale.ROOT);
+        if (is(target, "MYSQL")) {
+            return quoteMysql(identifier);
+        }
+        if (isPostgresFamily(target)) {
+            return quoteLowerDouble(identifier);
+        }
+        if (isOracleFamily(target) || is(target, "DB2")) {
+            return quoteUpperDouble(identifier);
+        }
+        if (is(target, "SQLSERVER")) {
+            return quoteSqlServer(identifier);
+        }
+        if (isInformixFamily(target)) {
+            return unquotedUpper(identifier);
+        }
+        return quoteDouble(identifier);
     }
 
     private static boolean isUniqueType(String type) {
@@ -275,5 +352,8 @@ public final class IndexDdlConverter {
 
     private record ParsedIndex(String indexName, String tableName, String columns,
                                boolean unique, boolean clustered) {
+    }
+
+    private record QuotedToken(String value, int nextIndex) {
     }
 }
