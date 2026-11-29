@@ -621,7 +621,7 @@ public final class TableCopyPasteHandler {
                 sourceForeignKeys = List.of();
             }
             if (sourceType != null && targetType != null
-                    && !MigrationConnectInfo.requiresTypeMapping(sourceType, targetType)) {
+                    && MigrationConnectInfo.canReplayNativeTableDdl(src, dst, targetType)) {
                 String baseDdl = sourcePlatform.ddl().printTableForMigration(conn, srcTable);
                 if (baseDdl == null || baseDdl.isBlank() || baseDdl.trim().equals("--")) {
                     throw new IllegalStateException(

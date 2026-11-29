@@ -934,10 +934,8 @@ public class TableMigrationService {
         String sourceMappingType = isTable ? sourceMappingType(ctx) : null;
         boolean useNativeTableDdl = object.kind() == MigrationObjectRef.Kind.TABLE
                 && !applyMapping && !applyGlobal
-                && sourceMappingType != null
-                && ctx.targetMappingType != null
-                && !MigrationConnectInfo.requiresTypeMapping(
-                        sourceMappingType, ctx.targetMappingType);
+                && MigrationConnectInfo.canReplayNativeTableDdl(
+                        ctx.request.source(), ctx.request.target(), ctx.targetMappingType);
         if (object.kind() != MigrationObjectRef.Kind.TABLE || useNativeTableDdl) {
             // 无自定义映射且源库类型等于目标 SQLMODE/库类型时回放原生建表 DDL；否则走 TypeMapper 转换
             // 原生 DDL 按 kind 分派回放：同族全保真；跨族非表对象尽力回放（不兼容由目标库报错记 FAILED）

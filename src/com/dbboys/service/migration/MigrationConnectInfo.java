@@ -113,6 +113,27 @@ public final class MigrationConnectInfo {
                 && !source.equalsIgnoreCase(target);
     }
 
+    /**
+     * 表 DDL 原生回放必须同时满足：
+     * 1. 源/目标实际数据库类型相同；
+     * 2. 源库类型与目标有效 SQLMODE/库类型一致。
+     */
+    public static boolean canReplayNativeTableDdl(Connect source, Connect target,
+                                                  String targetEffectiveType) {
+        if (source == null || target == null) {
+            return false;
+        }
+        String sourceDbType = source.getDbtype() == null ? "" : source.getDbtype().trim();
+        String targetDbType = target.getDbtype() == null ? "" : target.getDbtype().trim();
+        if (sourceDbType.isEmpty() || targetDbType.isEmpty()
+                || !sourceDbType.equalsIgnoreCase(targetDbType)) {
+            return false;
+        }
+        String effectiveType = targetEffectiveType == null || targetEffectiveType.isBlank()
+                ? targetDbType : targetEffectiveType.trim();
+        return !requiresTypeMapping(sourceDbType, effectiveType);
+    }
+
     /** Oracle 目标是否使用大写双引号；GBase 8s Oracle 模式只借用语法，标识符不加双引号。 */
     public static boolean usesOracleQuotedIdentifiers(Connect target, String effectiveType) {
         return "ORACLE".equalsIgnoreCase(effectiveType)
