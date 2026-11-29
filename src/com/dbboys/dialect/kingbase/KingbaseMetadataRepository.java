@@ -1,6 +1,8 @@
 package com.dbboys.dialect.kingbase;
 
 import com.dbboys.dialect.common.PostgreSqlFamilyMetadataRepository;
+import com.dbboys.infra.db.SqlRunner;
+import com.dbboys.model.DBPackage;
 import com.dbboys.model.Function;
 import com.dbboys.model.Trigger;
 import com.dbboys.model.View;
@@ -17,6 +19,23 @@ import java.util.Set;
  * KingbaseES metadata repository. All shared logic lives in {@link PostgreSqlFamilyMetadataRepository}.
  */
 public final class KingbaseMetadataRepository extends PostgreSqlFamilyMetadataRepository {
+
+    private static final String SQL_PACKAGE_COUNT = """
+            SELECT COUNT(*)
+            FROM sys_package p
+            JOIN sys_namespace n ON n.oid = p.pkgnamespace
+            WHERE n.nspname = ?
+            """;
+
+    private static final String SQL_PACKAGES = """
+            SELECT
+                p.pkgname,
+                pg_catalog.pg_get_userbyid(p.pkgowner) AS owner
+            FROM sys_package p
+            JOIN sys_namespace n ON n.oid = p.pkgnamespace
+            WHERE n.nspname = ?
+            ORDER BY p.pkgname
+            """;
 
     private static final Set<String> SYSTEM_FUNCTIONS = Set.of(
             "sys_stat_statements",
@@ -56,6 +75,27 @@ public final class KingbaseMetadataRepository extends PostgreSqlFamilyMetadataRe
             triggerNames = List.of();
         }
         return filterSystemFunctions(super.getFunctions(conn, databaseName, filterType), triggerNames);
+    }
+
+    @Override
+    public int getPackageCount(Connection conn) throws SQLException {
+        SqlRunner runner = new SqlRunner(conn, 30);
+        Integer count = runner.queryOne(SQL_PACKAGE_COUNT,
+                List.of(currentSchema(conn)), rs -> rs.getInt(1));
+        return count == null ? 0 : count;
+    }
+
+    @Override
+    public List<DBPackage> getPackages(Connection conn, String databaseName) throws SQLException {
+        String schema = databaseName == null || databaseName.isBlank()
+                ? currentSchema(conn) : databaseName;
+        SqlRunner runner = new SqlRunner(conn, 30);
+        return runner.query(SQL_PACKAGES, List.of(schema), rs -> {
+            DBPackage pkg = new DBPackage(rs.getString("pkgname"));
+            pkg.setDatabase(schema);
+            pkg.setOwner(blankToEmpty(rs.getString("owner")));
+            return pkg;
+        });
     }
 
     static List<View> filterSystemViews(List<View> views) {
