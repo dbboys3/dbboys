@@ -238,13 +238,29 @@ public final class MigrationConnectInfo {
     public static boolean usesOracleQuotedIdentifiers(Connect target, String effectiveType) {
         return "ORACLE".equalsIgnoreCase(effectiveType)
                 && target != null
-                && !"GBASE 8S".equalsIgnoreCase(target.getDbtype());
+                && !isOracleCompatibilityProduct(target.getDbtype());
     }
 
     public static boolean isGbaseOracleMode(Connect target, String effectiveType) {
         return "ORACLE".equalsIgnoreCase(effectiveType)
                 && target != null
                 && "GBASE 8S".equalsIgnoreCase(target.getDbtype());
+    }
+
+    /**
+     * GBase 8s、openGauss、GBase 8c 的 Oracle 兼容模式只使用 Oracle 语法，
+     * 不支持真实 Oracle 的 edition 对象和大小写敏感双引号标识符。
+     */
+    public static boolean isOracleCompatibilityMode(Connect target, String effectiveType) {
+        return "ORACLE".equalsIgnoreCase(effectiveType)
+                && target != null
+                && isOracleCompatibilityProduct(target.getDbtype());
+    }
+
+    private static boolean isOracleCompatibilityProduct(String dbtype) {
+        return "GBASE 8S".equalsIgnoreCase(dbtype)
+                || "OPENGAUSS".equalsIgnoreCase(dbtype)
+                || "GBASE 8C".equalsIgnoreCase(dbtype);
     }
 
     /** 探测当前 sqlmode；不支持/失败返回 null。连接属性中显式配置的 SQLMODE 优先。 */

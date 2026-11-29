@@ -329,7 +329,7 @@ public final class TableCopyPasteHandler {
             ConvertedDdl convertedDdl;
             String indexDdl = null;
             String pasteTargetType = targetMappingType(targetSession);
-            boolean gbaseOracleMode = MigrationConnectInfo.isGbaseOracleMode(
+            boolean oracleCompatibilityMode = MigrationConnectInfo.isOracleCompatibilityMode(
                     targetSession, pasteTargetType);
             try {
                 if (isTable) {
@@ -389,12 +389,12 @@ public final class TableCopyPasteHandler {
                                     .toList(),
                             convertedDdl.targetTableName());
                 }
-                if (gbaseOracleMode) {
-                    indexDdl = normalizeGbaseOracleDdl(indexDdl);
+                if (oracleCompatibilityMode) {
+                    indexDdl = normalizeOracleCompatibilityDdl(indexDdl);
                     convertedDdl = new ConvertedDdl(
-                            normalizeGbaseOracleDdl(convertedDdl.script()),
+                            normalizeOracleCompatibilityDdl(convertedDdl.script()),
                             convertedDdl.deferredStatements().stream()
-                                    .map(TableCopyPasteHandler::normalizeGbaseOracleDdl)
+                                    .map(TableCopyPasteHandler::normalizeOracleCompatibilityDdl)
                                     .toList(),
                             convertedDdl.targetTableName());
                 }
@@ -747,7 +747,7 @@ public final class TableCopyPasteHandler {
         return statement + ";";
     }
 
-    private static String normalizeGbaseOracleDdl(String ddl) {
+    private static String normalizeOracleCompatibilityDdl(String ddl) {
         return SqlModeDdlSupport.removeOracleDoubleQuotedIdentifiers(
                 SqlModeDdlSupport.removeOracleEditionModifiers(ddl));
     }

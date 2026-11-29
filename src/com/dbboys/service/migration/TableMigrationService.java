@@ -1468,15 +1468,15 @@ public class TableMigrationService {
 
     private static String normalizeDdlForTarget(MigrationContext ctx, String ddl) {
         String normalized = SqlModeDdlSupport.removeSetEnvironmentSqlMode(ddl);
-        boolean gbaseOracleMode = MigrationConnectInfo.isGbaseOracleMode(
+        boolean oracleCompatibilityMode = MigrationConnectInfo.isOracleCompatibilityMode(
                 ctx.request.target(), targetTypeForDdl(ctx));
         if (SqlModeDdlSupport.shouldRemoveOracleEdition(
                 ctx.request.source() == null ? null : ctx.request.source().getDbtype(),
                 ctx.request.target() == null ? null : ctx.request.target().getDbtype())
-                || gbaseOracleMode) {
+                || oracleCompatibilityMode) {
             normalized = SqlModeDdlSupport.removeOracleEditionModifiers(normalized);
         }
-        if (gbaseOracleMode) {
+        if (oracleCompatibilityMode) {
             normalized = SqlModeDdlSupport.removeOracleDoubleQuotedIdentifiers(normalized);
         }
         return normalized;
