@@ -275,7 +275,8 @@ public class CustomMigrationTaskTab extends CustomTab {
         }
         com.dbboys.app.AppExecutor.runAsync(() -> {
             String sourceText = source == null ? "" : MigrationConnectInfo.dbTypeWithSqlMode(source);
-            String targetText = target == null ? "" : MigrationConnectInfo.dbTypeWithSqlMode(target);
+            String targetText = target == null ? "" : MigrationConnectInfo.dbTypeWithLiveSqlMode(
+                    target, task.getTargetDatabase(), task.getTargetSchema());
             javafx.application.Platform.runLater(() -> {
                 if (generation != typeProbeGeneration) {
                     return;

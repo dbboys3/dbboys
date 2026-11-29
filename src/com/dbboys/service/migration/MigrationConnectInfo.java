@@ -30,6 +30,24 @@ public final class MigrationConnectInfo {
         return sqlMode == null ? dbtype : dbtype + "（" + sqlMode + "）";
     }
 
+    /**
+     * 迁移页展示用的目标类型：优先读取当前目标库会话的实时 SQLMODE，
+     * 避免连接属性中残留的旧 SQLMODE 覆盖用户刚切换的目标库。
+     */
+    public static String dbTypeWithLiveSqlMode(Connect connect,
+                                               String databaseName,
+                                               String schemaName) {
+        if (connect == null) {
+            return "";
+        }
+        String dbtype = connect.getDbtype() == null ? "" : connect.getDbtype();
+        String sqlMode = probeLiveSqlMode(connect, databaseName, schemaName);
+        if (sqlMode == null) {
+            sqlMode = SqlModeCapability.sqlModeFromProps(connect);
+        }
+        return sqlMode == null ? dbtype : dbtype + "（" + sqlMode + "）";
+    }
+
     /** 类型映射/展示用的有效平台类型：有 sqlmode 以 sqlmode 为准（oracle→ORACLE、mysql→MYSQL、
      *  gbase→GBASE 8S），否则为连接的数据库类型。可能建临时连接探测，请在后台线程调用。 */
     public static String effectiveDbType(Connect connect) {
@@ -75,34 +93,55 @@ public final class MigrationConnectInfo {
         return resolveEffectiveType(connect, conn);
     }
 
+    /**
+     * 目标类型映射使用任务当前选择的目标库/模式。实时连接能探测到 SQLMODE 时，
+     * 以实时值为准；否则沿用连接配置值，最后回退到数据库类型。
+     */
+    public static String resolveTargetMappingType(Connect connect,
+                                                  String databaseName,
+                                                  String schemaName) {
+        if (connect == null) {
+            return null;
+        }
+        try {
+            Connect sessionConnect = targetSessionConnect(connect, databaseName, schemaName);
+            try (Connection conn = BackgroundSqlService.getConnectionService()
+                    .getConnectionWithSessionInit(sessionConnect)) {
+                return resolveEffectiveType(sessionConnect, conn);
+            }
+        } catch (Exception ignored) {
+            return resolveTargetMappingTypeFromModes(
+                    null, SqlModeCapability.sqlModeFromProps(connect), connect.getDbtype());
+        }
+    }
+
     private static String resolveEffectiveType(Connect connect, Connection conn) {
         if (connect == null) {
             return null;
         }
-        String configured = SqlModeCapability.sqlModeFromProps(connect);
-        if (configured != null) {
-            return resolveDbTypeFromSqlMode(configured, connect.getDbtype());
-        }
+        String liveMode = null;
         if (conn != null) {
-            try {
-                var repo = PlatformResolvers.get().sqlexe(connect);
-                if (repo instanceof SqlModeCapability capability) {
-                    List<String> modes = capability.getSqlModes(conn);
-                    if (modes != null && !modes.isEmpty()
-                            && modes.get(0) != null && !modes.get(0).isBlank()
-                            && !"sqlmode=none".equals(modes.get(0))) {
-                        return resolveDbTypeFromSqlMode(modes.get(0), connect.getDbtype());
-                    }
-                }
-            } catch (Exception ignored) {
-            }
-        } else {
+            liveMode = readSqlMode(connect, conn);
+        }
+        String configured = SqlModeCapability.sqlModeFromProps(connect);
+        if (liveMode != null || configured != null) {
+            return resolveTargetMappingTypeFromModes(liveMode, configured, connect.getDbtype());
+        }
+        if (conn == null) {
             String probed = probeSqlMode(connect);
             if (probed != null) {
                 return resolveDbTypeFromSqlMode(probed, connect.getDbtype());
             }
         }
         return connect.getDbtype();
+    }
+
+    static String resolveTargetMappingTypeFromModes(String liveSqlMode,
+                                                    String configuredSqlMode,
+                                                    String fallbackDbType) {
+        String effectiveMode = liveSqlMode != null && !liveSqlMode.isBlank()
+                ? liveSqlMode : configuredSqlMode;
+        return resolveDbTypeFromSqlMode(effectiveMode, fallbackDbType);
     }
 
     /** 源库类型与目标有效类型不同才需要 TypeMapper 数据类型映射。 */
@@ -173,21 +212,83 @@ public final class MigrationConnectInfo {
         if (configuredMode != null) {
             return configuredMode;
         }
+        return probeLiveSqlMode(connect);
+    }
+
+    /** 探测当前目标库的实际 SQLMODE，不读取连接属性中的旧配置值。 */
+    public static String probeLiveSqlMode(Connect connect,
+                                          String databaseName,
+                                          String schemaName) {
+        if (connect == null) {
+            return null;
+        }
+        try {
+            Connect sessionConnect = targetSessionConnect(connect, databaseName, schemaName);
+            try (Connection conn = BackgroundSqlService.getConnectionService()
+                    .getConnectionWithSessionInit(sessionConnect)) {
+                return readSqlMode(sessionConnect, conn);
+            }
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    public static String probeLiveSqlMode(Connect connect) {
+        return probeLiveSqlMode(connect, null, null);
+    }
+
+    private static String readSqlMode(Connect connect, Connection conn) {
+        if (connect == null || conn == null) {
+            return null;
+        }
         try {
             var repo = PlatformResolvers.get().sqlexe(connect);
             if (!(repo instanceof SqlModeCapability capability)) {
                 return null;
             }
-            try (Connection conn = BackgroundSqlService.getConnectionService().createConnection(connect)) {
-                List<String> modes = capability.getSqlModes(conn);
-                if (modes == null || modes.isEmpty()) {
-                    return null;
-                }
-                String first = modes.get(0);
-                return first == null || first.isBlank() || "sqlmode=none".equals(first) ? null : first;
+            List<String> modes = capability.getSqlModes(conn);
+            if (modes == null || modes.isEmpty()) {
+                return null;
             }
-        } catch (Exception e) {
+            String first = modes.get(0);
+            return first == null || first.isBlank() || "sqlmode=none".equals(first) ? null : first;
+        } catch (Exception ignored) {
             return null;
         }
+    }
+
+    private static Connect targetSessionConnect(Connect target,
+                                                String databaseName,
+                                                String schemaName) {
+        Connect sessionConnect = new Connect(target);
+        var platform = PlatformResolvers.get().requirePlatform(sessionConnect);
+        String database = scopeValue(databaseName);
+        String schema = scopeValue(schemaName);
+        switch (platform.catalogModel()) {
+            case DATABASE -> {
+                if (database != null) {
+                    platform.connection().setSessionCatalog(sessionConnect, database);
+                }
+            }
+            case SCHEMA -> {
+                if (schema != null) {
+                    platform.connection().setSessionCatalog(sessionConnect, schema);
+                }
+            }
+            case DATABASE_SCHEMA -> {
+                if (database != null) {
+                    sessionConnect.setCatalog(database);
+                }
+                if (schema != null) {
+                    sessionConnect.setSessionCatalog(schema);
+                }
+            }
+        }
+        return sessionConnect;
+    }
+
+    private static String scopeValue(String value) {
+        return value == null || value.isBlank() || "N/A".equalsIgnoreCase(value.trim())
+                ? null : value.trim();
     }
 }

@@ -360,6 +360,7 @@ public class MigrationDialogController {
             if (target != null && n != null && isCatalogSchemaModel(target)) {
                 loadTargetSchemas(n);
             }
+            refreshTargetDbTypeLabel();
         });
         dataCheckBox.selectedProperty().addListener((obs, o, n) -> refreshMappingEditButton());
         sourceChoiceBox.getSelectionModel().selectedItemProperty().addListener(
@@ -731,8 +732,9 @@ public class MigrationDialogController {
             setNoDataState(targetSchemaChoiceBox);
         }
 
-        String preferredDb = firstNonBlank(echoTargetDatabase, preferredCatalogName());
-        String preferredSchemaImmediate = firstNonBlank(echoTargetSchema, preferredCatalogName());
+        String preferredTarget = preferredTargetCatalogName();
+        String preferredDb = firstNonBlank(echoTargetDatabase, preferredTarget);
+        String preferredSchemaImmediate = firstNonBlank(echoTargetSchema, preferredTarget);
         if (showDb && preferredDb != null && !preferredDb.isBlank()) {
             targetDbChoiceBox.setDisable(false);
             targetDbChoiceBox.getItems().setAll(preferredDb);
@@ -747,7 +749,7 @@ public class MigrationDialogController {
             setNoDataState(targetSchemaChoiceBox);
         }
         // SCHEMA 模型（Oracle/Dameng）一层是模式：回显用任务保存的目标模式
-        String preferredSchema = firstNonBlank(echoTargetSchema, preferredCatalogName());
+        String preferredSchema = firstNonBlank(echoTargetSchema, preferredTarget);
         AppExecutor.runAsync(() -> {
             List<String> names = new ArrayList<>();
             try (Connection conn = BackgroundSqlService.getConnectionService().getConnectionWithSessionInit(new Connect(target))) {
@@ -780,7 +782,7 @@ public class MigrationDialogController {
             setNoDataState(targetSchemaChoiceBox);
             return;
         }
-        String preferred = firstNonBlank(echoTargetSchema, preferredCatalogName());
+        String preferred = firstNonBlank(echoTargetSchema, preferredTargetCatalogName());
         if (preferred != null && !preferred.isBlank()) {
             targetSchemaChoiceBox.setDisable(false);
             targetSchemaChoiceBox.getItems().setAll(preferred);
@@ -837,6 +839,25 @@ public class MigrationDialogController {
         }
         String catalog = source.getCatalog();
         return catalog == null || catalog.isBlank() ? null : catalog;
+    }
+
+    /**
+     * 新任务的目标范围优先使用目标连接自身保存的默认库/模式；
+     * 目标连接未配置范围时才回退到源范围同名项。
+     */
+    private String preferredTargetCatalogName() {
+        Connect target = targetChoiceBox.getValue();
+        if (target != null) {
+            String sessionCatalog = target.getSessionCatalog();
+            if (sessionCatalog != null && !sessionCatalog.isBlank()) {
+                return sessionCatalog;
+            }
+            String catalog = target.getCatalog();
+            if (catalog != null && !catalog.isBlank()) {
+                return catalog;
+            }
+        }
+        return preferredCatalogName();
     }
 
     private static void selectMatching(ChoiceBox<String> choiceBox, String preferred) {
@@ -1327,10 +1348,13 @@ public class MigrationDialogController {
             return;
         }
         String taskName = nameField.getText() == null ? "" : nameField.getText().trim();
+        String targetDatabase = targetDbChoiceBox.getValue();
+        String targetSchema = targetSchemaChoiceBox.getValue();
         // 字段类型映射看源实际库类型和目标 SQLMODE/库类型
         AppExecutor.runAsync(() -> {
             String sourceDbType = MigrationConnectInfo.sourceMappingType(source);
-            String targetDbType = MigrationConnectInfo.resolveTargetMappingType(target, null);
+            String targetDbType = MigrationConnectInfo.resolveTargetMappingType(
+                    target, targetDatabase, targetSchema);
             Platform.runLater(() -> {
                 Map<String, TableMapping> result = new MigrationMappingDialogController().showAndWait(
                         dialogStage, taskName, sourceDbType, targetDbType, mappings);
@@ -1378,11 +1402,16 @@ public class MigrationDialogController {
         if (target == null) {
             return;
         }
+        String targetDatabase = targetDbChoiceBox.getValue();
+        String targetSchema = targetSchemaChoiceBox.getValue();
         int generation = ++targetDbTypeProbeGeneration;
         AppExecutor.runAsync(() -> {
-            String text = MigrationConnectInfo.dbTypeWithSqlMode(target);
+            String text = MigrationConnectInfo.dbTypeWithLiveSqlMode(
+                    target, targetDatabase, targetSchema);
             Platform.runLater(() -> {
-                if (generation != targetDbTypeProbeGeneration) {
+                if (generation != targetDbTypeProbeGeneration
+                        || targetChoiceBox.getValue() != target
+                        || !Objects.equals(targetDatabase, targetDbChoiceBox.getValue())) {
                     return;
                 }
                 targetDbTypeValue.setText(text);
