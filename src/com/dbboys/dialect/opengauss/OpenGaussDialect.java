@@ -52,6 +52,12 @@ public final class OpenGaussDialect implements DatabasePlatform, ConnectionSuppo
             ]""";
 
     private static final Set<String> SYS_DBS = Set.of("template0", "template1", "postgres");
+    private static final Set<String> SYSTEM_SCHEMA_NAMES = Set.of(
+            "blockchain", "coverage", "cstore", "db4ai",
+            "dbe_perf", "dbe_pldebugger", "dbe_pldeveloper", "dbe_sql_util",
+            "dolphin_catalog", "information_schema", "performance_schema",
+            "pg_catalog", "pg_toast", "pkg_service", "snapshot",
+            "sqladvisor", "xmltype");
 
     private final MetadataRepository metadataRepository = new OpenGaussMetadataRepository();
     private final SqlexeRepository sqlexeRepository = new OpenGaussSqlexeRepository();
@@ -386,7 +392,7 @@ public final class OpenGaussDialect implements DatabasePlatform, ConnectionSuppo
         return SYS_DBS.contains(lower)
                 || lower.startsWith("pg_")
                 || lower.startsWith("sys_")
-                || "information_schema".equals(lower);
+                || SYSTEM_SCHEMA_NAMES.contains(lower);
     }
 
     @Override
