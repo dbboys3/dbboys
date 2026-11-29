@@ -1763,6 +1763,8 @@ public class MigrationDialogController {
 
             PickCell(boolean showWhere) {
                 this.showWhere = showWhere;
+                // 对象名中的下划线必须原样显示，不能作为 JavaFX 助记符解析。
+                checkBox.setMnemonicParsing(false);
                 whereField.promptTextProperty().bind(
                         I18n.bind("migration.editor.where_hint", "WHERE 条件（可选）"));
                 whereField.setPrefWidth(220);
