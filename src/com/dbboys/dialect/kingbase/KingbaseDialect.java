@@ -187,12 +187,12 @@ public final class KingbaseDialect implements DatabasePlatform, ConnectionSuppor
 
     @Override
     public boolean supportsPackages() {
-        return false;
+        return true;
     }
 
     @Override
     public boolean supportsObjectTypesFolder() {
-        return false;
+        return true;
     }
 
     @Override
