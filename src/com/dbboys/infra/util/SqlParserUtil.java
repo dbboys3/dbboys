@@ -19,6 +19,15 @@ public class SqlParserUtil {
     private static final Pattern STATEMENT_PROTECT_PATTERN = Pattern.compile(
             STRING_PATTERN_TEXT + "|" + DOUBLE_STRING_PATTERN_TEXT + "|" + FANYINHAO_STRING_PATTERN_TEXT + "|" + COMMENT_PATTERN_TEXT
     );
+    private static final Pattern SQLPLUS_SLASH_BLOCK_PATTERN = Pattern.compile(
+            "(?is)^\\s*(?:"
+                    + "create\\s+(?:or\\s+replace\\s+)?"
+                    + "(?:editionable\\s+|editioning\\s+|noneditionable\\s+)?"
+                    + "(?:procedure|function|trigger|package(?:\\s+body)?|type(?:\\s+body)?)\\b"
+                    + "|declare\\b"
+                    + "|begin(?!\\s*(?:;|work\\b))"
+                    + ")"
+    );
     public static class PackageMember {
         private final String name;
         private final String type;
@@ -370,8 +379,44 @@ public class SqlParserUtil {
         int statementEnd = Math.min(sqlText.length(), statementStart + statementText.length());
         StatementRange trimmedRange = trimWhitespaceRange(sqlText, statementStart, statementEnd);
         if (trimmedRange != null) {
-            ranges.add(trimmedRange);
+            ranges.add(includeTrailingSqlPlusSlash(sqlText, trimmedRange));
         }
+    }
+
+    /**
+     * SQL*Plus multi-line blocks are terminated by a standalone slash. Include
+     * that slash in the auto-selection range, while the parser still removes it
+     * from the SQL text sent to JDBC.
+     */
+    private static StatementRange includeTrailingSqlPlusSlash(String sqlText,
+                                                              StatementRange range) {
+        String statement = sqlText.substring(range.getStart(), range.getEnd());
+        if (!SQLPLUS_SLASH_BLOCK_PATTERN.matcher(statement).find()) {
+            return range;
+        }
+        int slash = skipWhitespace(sqlText, range.getEnd());
+        if (slash >= sqlText.length() || sqlText.charAt(slash) != '/') {
+            return range;
+        }
+        int lineStart = slash;
+        while (lineStart > 0
+                && sqlText.charAt(lineStart - 1) != '\n'
+                && sqlText.charAt(lineStart - 1) != '\r') {
+            lineStart--;
+        }
+        if (!sqlText.substring(lineStart, slash).isBlank()) {
+            return range;
+        }
+        int lineEnd = slash + 1;
+        while (lineEnd < sqlText.length()
+                && sqlText.charAt(lineEnd) != '\n'
+                && sqlText.charAt(lineEnd) != '\r') {
+            if (!Character.isWhitespace(sqlText.charAt(lineEnd))) {
+                return range;
+            }
+            lineEnd++;
+        }
+        return new StatementRange(range.getStart(), slash + 1);
     }
 
     private static int leadingDelimiterOffset(String sql) {
