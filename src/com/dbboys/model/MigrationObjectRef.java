@@ -20,7 +20,7 @@ import java.util.List;
 public record MigrationObjectRef(String catalog, String schema, Kind kind, String name, String where,
                                  String parent) {
 
-    public enum Kind { TABLE, VIEW, SEQUENCE, SYNONYM, TRIGGER, FUNCTION, PROCEDURE, PACKAGE, INDEX, FOREIGN_KEY, ALL }
+    public enum Kind { TABLE, VIEW, SEQUENCE, SYNONYM, TRIGGER, FUNCTION, PROCEDURE, PACKAGE, TYPE, INDEX, FOREIGN_KEY, ALL }
 
     public MigrationObjectRef {
         catalog = normalize(catalog);

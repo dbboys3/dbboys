@@ -41,6 +41,7 @@ import javafx.scene.control.ListView;
 import javafx.scene.control.TextField;
 import javafx.scene.control.TextFormatter;
 import javafx.scene.control.Tooltip;
+import javafx.scene.image.ImageView;
 import javafx.scene.layout.GridPane;
 import javafx.scene.layout.HBox;
 import javafx.scene.layout.Priority;
@@ -80,7 +81,7 @@ import java.util.Set;
 public class MigrationDialogController {
     private static final Logger log = LogManager.getLogger(MigrationDialogController.class);
     private static final double DIALOG_W = 680;
-    private static final double DIALOG_H = 535;
+    private static final double DIALOG_H = 550;
 
     private Stage dialogStage;
     private TextField nameField;
@@ -847,6 +848,7 @@ public class MigrationDialogController {
         final MigrationObjectRef.Kind kind;
         CheckBox checkBox;
         Label countLabel;
+        ImageView loadingIcon;
         Label selectedLabel;
         int count;
         Button editButton;
@@ -888,6 +890,9 @@ public class MigrationDialogController {
                     });
             // 数量未加载前显示 0，源范围选定后后台刷新真实数量
             ts.countLabel = new Label("(0)");
+            ts.loadingIcon = IconFactory.imageView(IconPaths.LOADING_GIF, 12, 12, true);
+            ts.loadingIcon.setVisible(false);
+            ts.loadingIcon.setManaged(false);
             ts.editButton = new Button();
             ts.editButton.setGraphic(IconFactory.group(IconPaths.RESULTSET_EDITABLE, 0.7));
             ts.editButton.getStyleClass().add("small");
@@ -899,7 +904,8 @@ public class MigrationDialogController {
             ts.count = 0;
             Region spacer = new Region();
             HBox.setHgrow(spacer, Priority.ALWAYS);
-            HBox row = new HBox(10, ts.checkBox, ts.countLabel, ts.selectedLabel, spacer, ts.editButton);
+            HBox row = new HBox(10, ts.checkBox, ts.countLabel, ts.loadingIcon,
+                    ts.selectedLabel, spacer, ts.editButton);
             if (kind == MigrationObjectRef.Kind.TABLE) {
                 tableCheckBox = ts.checkBox;
                 ts.editButton.disableProperty().bind(tableCheckBox.selectedProperty().not());
@@ -951,6 +957,7 @@ public class MigrationDialogController {
             for (TypeSelection ts : typeSelections) {
                 ts.countLabel.setText("(0)");
                 ts.count = 0;
+                setCountLoading(ts, false);
                 updateSelectedLabel(ts);
             }
             refreshMappingEditButton();
@@ -968,6 +975,9 @@ public class MigrationDialogController {
             if (isKindSupported(platform, ts.kind)) {
                 kinds.add(ts.kind);
             }
+        }
+        for (TypeSelection ts : typeSelections) {
+            setCountLoading(ts, kinds.contains(ts.kind));
         }
         AppExecutor.runAsync(() -> {
             Map<MigrationObjectRef.Kind, Integer> counts = new EnumMap<>(MigrationObjectRef.Kind.class);
@@ -991,10 +1001,19 @@ public class MigrationDialogController {
                     Integer count = counts.get(ts.kind);
                     ts.count = count == null ? 0 : count;
                     ts.countLabel.setText(count == null ? "(0)" : "(" + count + ")");
+                    setCountLoading(ts, false);
                     updateSelectedLabel(ts);
                 }
             });
         });
+    }
+
+    private static void setCountLoading(TypeSelection selection, boolean loading) {
+        if (selection == null || selection.loadingIcon == null) {
+            return;
+        }
+        selection.loadingIcon.setVisible(loading);
+        selection.loadingIcon.setManaged(loading);
     }
 
     /** 优先用 count 方法，失败回退到清单大小。 */
@@ -1010,6 +1029,7 @@ public class MigrationDialogController {
                 case FUNCTION -> meta.getFunctionCount(conn, false);
                 case PROCEDURE -> meta.getProcedureCount(conn, false);
                 case PACKAGE -> meta.getPackageCount(conn);
+                case TYPE -> meta.getObjectTypeCount(conn, dbName);
                 case INDEX -> meta.getIndexCount(conn, dbName);
                 case FOREIGN_KEY -> {
                     // 无外键计数方法：直接按清单大小（逐表读 JDBC 元数据，表多时偏慢）
@@ -1316,7 +1336,8 @@ public class MigrationDialogController {
                 MigrationObjectRef.Kind.TRIGGER,
                 MigrationObjectRef.Kind.FUNCTION,
                 MigrationObjectRef.Kind.PROCEDURE,
-                MigrationObjectRef.Kind.PACKAGE);
+                MigrationObjectRef.Kind.PACKAGE,
+                MigrationObjectRef.Kind.TYPE);
     }
 
     private static boolean isKindSupported(DatabasePlatform platform, MigrationObjectRef.Kind kind) {
@@ -1331,6 +1352,7 @@ public class MigrationDialogController {
             case FUNCTION -> platform.supportsFunctionsFolder();
             case PROCEDURE -> platform.supportsProceduresFolder();
             case PACKAGE -> platform.supportsPackages();
+            case TYPE -> platform.supportsObjectTypesFolder();
             case ALL -> false;
         };
     }
@@ -1360,6 +1382,7 @@ public class MigrationDialogController {
             case FUNCTION -> meta.getFunctions(conn, dbName, false);
             case PROCEDURE -> meta.getProcedures(conn, dbName, false);
             case PACKAGE -> meta.getPackages(conn, dbName);
+            case TYPE -> meta.getObjectTypes(conn, dbName);
             case INDEX -> meta.getIndexes(conn, dbName);
             case FOREIGN_KEY -> meta.getForeignKeys(conn, dbName);
             case ALL -> List.of();
@@ -1428,6 +1451,7 @@ public class MigrationDialogController {
             case FUNCTION -> "Functions";
             case PROCEDURE -> "Procedures";
             case PACKAGE -> "Packages";
+            case TYPE -> "Types";
             case INDEX -> "Indexes";
             case FOREIGN_KEY -> "Foreign Keys";
             case ALL -> "All";

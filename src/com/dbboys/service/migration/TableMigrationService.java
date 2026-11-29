@@ -247,12 +247,17 @@ public class TableMigrationService {
             //    读线程只持源连接（产批），写线程只持目标连接（先做全部表结构 DDL → 消费数据队列
             //    → 全部表数据完成后再做非表对象 DDL）
             ctx.total = total;
+            List<GroupKey> preTableGroups = new ArrayList<>();
+            List<MigrationObjectRef> preTableObjects = new ArrayList<>();
             List<GroupKey> tableGroups = new ArrayList<>();
             List<MigrationObjectRef> tableObjects = new ArrayList<>();
             List<GroupKey> otherGroups = new ArrayList<>();
             List<MigrationObjectRef> otherObjects = new ArrayList<>();
             for (int i = 0; i < flatObjects.size(); i++) {
-                if (flatObjects.get(i).kind() == MigrationObjectRef.Kind.TABLE) {
+                if (flatObjects.get(i).kind() == MigrationObjectRef.Kind.TYPE) {
+                    preTableGroups.add(flatGroups.get(i));
+                    preTableObjects.add(flatObjects.get(i));
+                } else if (flatObjects.get(i).kind() == MigrationObjectRef.Kind.TABLE) {
                     tableGroups.add(flatGroups.get(i));
                     tableObjects.add(flatObjects.get(i));
                 } else {
@@ -260,7 +265,8 @@ public class TableMigrationService {
                     otherObjects.add(flatObjects.get(i));
                 }
             }
-            runMigration(ctx, tableGroups, tableObjects, otherGroups, otherObjects, results);
+            runMigration(ctx, preTableGroups, preTableObjects,
+                    tableGroups, tableObjects, otherGroups, otherObjects, results);
             return new MigrationSummary(new ArrayList<>(results), false);
         } catch (CancellationException e) {
             log(listener, I18n.t("migration.log.cancelled", "Migration cancelled"));
@@ -286,9 +292,11 @@ public class TableMigrationService {
      * 对象结果缺失且工作线程发生过致命错误（如目标连接打不开）时抛出，整体失败。
      */
     private void runMigration(MigrationContext ctx,
+                              List<GroupKey> preTableGroups, List<MigrationObjectRef> preTableObjects,
                               List<GroupKey> tableGroups, List<MigrationObjectRef> tableObjects,
                               List<GroupKey> otherGroups, List<MigrationObjectRef> otherObjects,
                               List<ItemResult> results) throws Exception {
+        migratePreTableObjects(ctx, preTableGroups, preTableObjects, results);
         int tableCount = tableObjects.size();
         int readers = tableCount == 0 ? 0
                 : Math.max(1, Math.min(ctx.request.readThreadCount(), tableCount));
@@ -336,6 +344,38 @@ public class TableMigrationService {
         }
         if (results.size() < ctx.total && workerFatal.get() != null) {
             throw workerFatal.get();
+        }
+    }
+
+    /** 用户定义类型先于表创建，避免表字段引用类型时目标端尚不存在该类型。 */
+    private void migratePreTableObjects(MigrationContext ctx,
+                                        List<GroupKey> groups,
+                                        List<MigrationObjectRef> objects,
+                                        List<ItemResult> results) throws Exception {
+        if (objects == null || objects.isEmpty()) {
+            return;
+        }
+        try (WorkerSession ws = new WorkerSession(ctx)) {
+            for (int i = 0; i < objects.size(); i++) {
+                checkCancelled(ctx.backSqlTask);
+                MigrationObjectRef object = objects.get(i);
+                if (ctx.listener != null) {
+                    ctx.listener.onItemStart(i, ctx.total, object.name());
+                }
+                ItemResult result;
+                try {
+                    ws.ensureSource(groups.get(i));
+                    result = produceObjectDdlOnly(ctx, ws, object);
+                } catch (CancellationException e) {
+                    throw e;
+                } catch (Exception e) {
+                    result = failureResult(ctx, ws, object, e);
+                }
+                results.add(result);
+                if (ctx.listener != null) {
+                    ctx.listener.onItemDone(i, ctx.total, result);
+                }
+            }
         }
     }
 
@@ -912,6 +952,7 @@ public class TableMigrationService {
                 case FUNCTION -> ddl.printFunction(ws.sourceConn, objectName);
                 case PROCEDURE -> ddl.printProcedure(ws.sourceConn, objectName);
                 case PACKAGE -> ddl.printPackage(ws.sourceConn, objectName);
+                case TYPE -> ddl.printType(ws.sourceConn, objectName);
                 case INDEX -> buildIndexDdl(ctx, ws, object);
                 case FOREIGN_KEY -> buildForeignKeyDdl(ctx, ws, object);
                 case ALL -> throw new SQLException("wildcard object has no DDL");
@@ -1168,6 +1209,7 @@ public class TableMigrationService {
             case FUNCTION -> "function";
             case PROCEDURE -> "procedure";
             case PACKAGE -> "package";
+            case TYPE -> "type";
             case INDEX, FOREIGN_KEY ->
                     throw new IllegalArgumentException("index/foreign key drop needs host table");
             case ALL -> throw new IllegalArgumentException("wildcard object has no drop type");
@@ -1310,6 +1352,7 @@ public class TableMigrationService {
             case FUNCTION -> I18n.t("migration.kind.function", "function");
             case PROCEDURE -> I18n.t("migration.kind.procedure", "procedure");
             case PACKAGE -> I18n.t("migration.kind.package", "package");
+            case TYPE -> I18n.t("migration.kind.type", "type");
             case INDEX -> I18n.t("migration.kind.index", "index");
             case FOREIGN_KEY -> I18n.t("migration.kind.foreign_key", "foreign key");
             case ALL -> I18n.t("migration.kind.all", "all");

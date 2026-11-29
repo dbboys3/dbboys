@@ -736,6 +736,7 @@ public class CustomMigrationTaskTab extends CustomTab {
             case FUNCTION -> I18n.t("migration.kind.function", "Function");
             case PROCEDURE -> I18n.t("migration.kind.procedure", "Procedure");
             case PACKAGE -> I18n.t("migration.kind.package", "Package");
+            case TYPE -> I18n.t("migration.kind.type", "Type");
             case INDEX -> I18n.t("migration.kind.index", "Index");
             case FOREIGN_KEY -> I18n.t("migration.kind.foreign_key", "Foreign Key");
             case ALL -> I18n.t("migration.kind.all", "All");

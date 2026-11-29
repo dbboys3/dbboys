@@ -267,6 +267,11 @@ public final class MigrationTaskRunner {
                 addObjects(result, meta.getPackages(conn, dbName), catalog, schema,
                         MigrationObjectRef.Kind.PACKAGE);
             }
+            if ((all || kind == MigrationObjectRef.Kind.TYPE)
+                    && platform.supportsObjectTypesFolder()) {
+                addObjects(result, meta.getObjectTypes(conn, dbName), catalog, schema,
+                        MigrationObjectRef.Kind.TYPE);
+            }
             if (all || kind == MigrationObjectRef.Kind.INDEX) {
                 addObjectsWithParent(result, meta.getIndexes(conn, dbName), catalog, schema,
                         MigrationObjectRef.Kind.INDEX);
