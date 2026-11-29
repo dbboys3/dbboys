@@ -391,7 +391,8 @@ public class SqlParserUtil {
     private static StatementRange includeTrailingSqlPlusSlash(String sqlText,
                                                               StatementRange range) {
         String statement = sqlText.substring(range.getStart(), range.getEnd());
-        if (!SQLPLUS_SLASH_BLOCK_PATTERN.matcher(statement).find()) {
+        String statementWithoutComments = COMMENT_PATTERN.matcher(statement).replaceAll(" ");
+        if (!SQLPLUS_SLASH_BLOCK_PATTERN.matcher(statementWithoutComments).find()) {
             return range;
         }
         int slash = skipWhitespace(sqlText, range.getEnd());
