@@ -436,7 +436,7 @@ public class CreateConnectController {
         });
         // Create browse button for SQLite file selection
         sqliteBrowseButton = new Button("");
-        sqliteBrowseButton.setGraphic(IconFactory.group(IconPaths.MAIN_SEARCH, 0.72, 0.72));
+        sqliteBrowseButton.setGraphic(IconFactory.group(IconPaths.TREECELL_CONNECT_FOLDER_OPEN, 0.6, 0.6));
         sqliteBrowseButton.getStyleClass().add("small");
         sqliteBrowseButton.setFocusTraversable(false);
         sqliteBrowseButton.setVisible(false);
@@ -449,6 +449,8 @@ public class CreateConnectController {
                 parentHBox.getChildren().add(idx + 1, sqliteBrowseButton);
             }
         }
+        // 编辑已有连接时 dbType 回显早于按钮创建，显隐未被刷新；创建后按当前类型补一次
+        refreshConnectionInputMode(dbTypeChoiceBox.getValue());
         sqliteBrowseButton.setOnAction(e -> {
                 FileChooser fileChooser = new FileChooser();
                 File desktopDir = new File(System.getProperty("user.home") + File.separator + "Desktop");
