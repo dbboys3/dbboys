@@ -139,6 +139,7 @@ public class MigrationDialogController {
     private boolean suppressParentSelectionSync;
     private final Map<MigrationObjectRef.Kind, Map<String, String>> parentObjectCache =
             new EnumMap<>(MigrationObjectRef.Kind.class);
+    private boolean saveInProgress;
 
     /**
      * 打开任务编辑器。taskOrNull=null 为新建；返回配置好的任务（不落库，由调用方持久化），
@@ -150,6 +151,7 @@ public class MigrationDialogController {
         startRequested = false;
         mappings = new LinkedHashMap<>();
         picksScopeKey = null;
+        saveInProgress = false;
         manualCountRefreshOnly = taskOrNull != null && taskOrNull.getId() != 0;
 
         dialogStage = new Stage();
@@ -1696,13 +1698,52 @@ public class MigrationDialogController {
 
     /** 校验通过后把表单写回任务（新建则 new），不落库，由调用方持久化。 */
     private void save(boolean startAfter) {
-        if (!validateInput()) {
+        if (saveInProgress || !validateInput()) {
             return;
         }
+        Connect source = sourceChoiceBox.getValue();
+        Connect target = targetChoiceBox.getValue();
+        String sourceDatabase = sourceDbChoiceBox.getValue();
+        String sourceSchema = sourceSchemaChoiceBox.getValue();
+        String targetDatabase = targetDbChoiceBox.getValue();
+        String targetSchema = targetSchemaChoiceBox.getValue();
+        String sourceModeSchema = sqlModeSchema(source, sourceDatabase, sourceSchema);
+        String targetModeSchema = sqlModeSchema(target, targetDatabase, targetSchema);
+        saveInProgress = true;
+        AppExecutor.runAsync(() -> {
+            String sourceSqlMode = MigrationConnectInfo.sqlModeForTask(
+                    source, sourceDatabase, sourceModeSchema);
+            String targetSqlMode = MigrationConnectInfo.sqlModeForTask(
+                    target, targetDatabase, targetModeSchema);
+            Platform.runLater(() -> {
+                if (!dialogStage.isShowing()) {
+                    return;
+                }
+                completeSave(startAfter, sourceSqlMode, targetSqlMode);
+            });
+        });
+    }
+
+    /** SCHEMA 模型的库选择框实际承载模式名；保存时转换成探测 API 需要的 schema。 */
+    private static String sqlModeSchema(Connect connect, String catalog, String schema) {
+        if (connect == null) {
+            return schema;
+        }
+        try {
+            return PlatformResolvers.get().requirePlatform(connect).catalogModel()
+                    == DatabasePlatform.CatalogModel.SCHEMA ? catalog : schema;
+        } catch (Exception e) {
+            return schema;
+        }
+    }
+
+    private void completeSave(boolean startAfter, String sourceSqlMode, String targetSqlMode) {
         MigrationTask task = editingTask == null ? new MigrationTask() : editingTask;
         task.setName(nameField.getText().trim());
         task.setSourceId(sourceChoiceBox.getValue().getId());
         task.setTargetId(targetChoiceBox.getValue().getId());
+        task.setSourceSqlmode(sourceSqlMode);
+        task.setTargetSqlmode(targetSqlMode);
         task.setTargetDatabase(targetDbChoiceBox.getValue());
         task.setTargetSchema(targetSchemaChoiceBox.getValue());
         task.setMigrateDdl(ddlCheckBox.isSelected());
@@ -1722,6 +1763,7 @@ public class MigrationDialogController {
         task.setObjectTotals(objectTotals);
         resultTask = task;
         startRequested = startAfter;
+        saveInProgress = false;
         dialogStage.close();
     }
 

@@ -48,6 +48,14 @@ public final class MigrationConnectInfo {
         return sqlMode == null ? dbtype : dbtype + "（" + sqlMode + "）";
     }
 
+    /** 保存迁移任务时生成 SQLMODE 快照：实时值优先，探测失败回退显式连接属性。 */
+    public static String sqlModeForTask(Connect connect,
+                                        String databaseName,
+                                        String schemaName) {
+        String liveMode = probeLiveSqlMode(connect, databaseName, schemaName);
+        return liveMode != null ? liveMode : SqlModeCapability.sqlModeFromProps(connect);
+    }
+
     /** 类型映射/展示用的有效平台类型：有 sqlmode 以 sqlmode 为准（oracle→ORACLE、mysql→MYSQL、
      *  gbase→GBASE 8S），否则为连接的数据库类型。可能建临时连接探测，请在后台线程调用。 */
     public static String effectiveDbType(Connect connect) {

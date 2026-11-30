@@ -2192,6 +2192,8 @@ public class MainController {
         copy.setParentId(orig.getParentId());
         copy.setSourceId(orig.getSourceId());
         copy.setTargetId(orig.getTargetId());
+        copy.setSourceSqlmode(orig.getSourceSqlmode());
+        copy.setTargetSqlmode(orig.getTargetSqlmode());
         copy.setTargetDatabase(orig.getTargetDatabase());
         copy.setTargetSchema(orig.getTargetSchema());
         copy.setMigrateDdl(orig.isMigrateDdl());

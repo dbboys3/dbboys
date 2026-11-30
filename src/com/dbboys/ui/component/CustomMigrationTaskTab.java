@@ -6,7 +6,6 @@ import com.dbboys.model.Connect;
 import com.dbboys.model.MigrationObjectRef;
 import com.dbboys.model.MigrationRunItem;
 import com.dbboys.model.MigrationTask;
-import com.dbboys.service.migration.MigrationConnectInfo;
 import com.dbboys.service.migration.MigrationTaskRunner;
 import com.dbboys.ui.controller.MigrationDialogController;
 import com.dbboys.ui.dialog.AlertUtil;
@@ -66,7 +65,6 @@ public class CustomMigrationTaskTab extends CustomTab {
     private final Label routeLabel = new Label();
     /** 标题行类型标签：源/目标数据库类型（+sqlmode，后台探测补齐）。 */
     private final Label typeLabel = new Label();
-    private int typeProbeGeneration;
     private final FilteredList<MigrationRunItem> filteredItems;
     private final TableView<MigrationRunItem> detailTable;
     /** 每秒把实时进度（volatile 字段）搬进 FX 属性，驱动明细表刷新。 */
@@ -262,33 +260,15 @@ public class CustomMigrationTaskTab extends CustomTab {
     // 头部
     // ==================================================================
 
-    /** 标题行类型标签：源/目标数据库类型（dbtype 即时上屏）+ sqlmode（支持的平台后台探测补齐）。 */
+    /** 标题行类型标签：读取任务保存的 SQLMODE，缺失时只显示数据库类型。 */
     private void refreshTypeLabel() {
         Connect source = findConnect(task.getSourceId());
         Connect target = findConnect(task.getTargetId());
-        int generation = ++typeProbeGeneration;
         typeLabel.setText(buildTypeText(
-                source == null ? "" : nullToEmpty(source.getDbtype()),
-                target == null ? "" : nullToEmpty(target.getDbtype())));
-        if (source == null && target == null) {
-            return;
-        }
-        MigrationObjectRef sourceObject = task.getObjectRefs() == null || task.getObjectRefs().isEmpty()
-                ? null : task.getObjectRefs().get(0);
-        com.dbboys.app.AppExecutor.runAsync(() -> {
-            String sourceText = source == null ? "" : MigrationConnectInfo.dbTypeWithLiveSqlMode(
-                    source,
-                    sourceObject == null ? null : sourceObject.catalog(),
-                    sourceObject == null ? null : sourceObject.schema());
-            String targetText = target == null ? "" : MigrationConnectInfo.dbTypeWithLiveSqlMode(
-                    target, task.getTargetDatabase(), task.getTargetSchema());
-            javafx.application.Platform.runLater(() -> {
-                if (generation != typeProbeGeneration) {
-                    return;
-                }
-                typeLabel.setText(buildTypeText(sourceText, targetText));
-            });
-        });
+                source == null ? "" : typeWithSavedSqlMode(
+                        source.getDbtype(), task.getSourceSqlmode()),
+                target == null ? "" : typeWithSavedSqlMode(
+                        target.getDbtype(), task.getTargetSqlmode())));
     }
 
     /** "源类型（sqlmode）  →  目标类型（sqlmode）"；两侧皆空返回空串。 */
@@ -301,8 +281,10 @@ public class CustomMigrationTaskTab extends CustomTab {
         return source + "  →  " + target;
     }
 
-    private static String nullToEmpty(String value) {
-        return value == null ? "" : value;
+    private static String typeWithSavedSqlMode(String dbtype, String sqlmode) {
+        String type = dbtype == null ? "" : dbtype;
+        return sqlmode == null || sqlmode.isBlank()
+                ? type : type + "（" + sqlmode + "）";
     }
 
     private static Connect findConnect(int connectId) {

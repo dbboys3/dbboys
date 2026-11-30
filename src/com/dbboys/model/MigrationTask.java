@@ -43,6 +43,8 @@ public class MigrationTask extends TreeData {
     private final IntegerProperty parentId = new SimpleIntegerProperty(0);
     private final IntegerProperty sourceId = new SimpleIntegerProperty();
     private final IntegerProperty targetId = new SimpleIntegerProperty();
+    private final StringProperty sourceSqlmode = new SimpleStringProperty("");
+    private final StringProperty targetSqlmode = new SimpleStringProperty("");
     private final StringProperty targetDatabase = new SimpleStringProperty();
     private final StringProperty targetSchema = new SimpleStringProperty();
     private final BooleanProperty migrateDdl = new SimpleBooleanProperty(true);
@@ -94,6 +96,19 @@ public class MigrationTask extends TreeData {
     public IntegerProperty targetIdProperty() { return targetId; }
     public void setTargetId(int targetId) { this.targetId.set(targetId); }
 
+    // --- 保存任务时的源/目标 SQLMODE 快照 ---
+    public String getSourceSqlmode() { return sourceSqlmode.get(); }
+    public StringProperty sourceSqlmodeProperty() { return sourceSqlmode; }
+    public void setSourceSqlmode(String sourceSqlmode) {
+        this.sourceSqlmode.set(sourceSqlmode == null ? "" : sourceSqlmode);
+    }
+
+    public String getTargetSqlmode() { return targetSqlmode.get(); }
+    public StringProperty targetSqlmodeProperty() { return targetSqlmode; }
+    public void setTargetSqlmode(String targetSqlmode) {
+        this.targetSqlmode.set(targetSqlmode == null ? "" : targetSqlmode);
+    }
+
     // --- targetDatabase ---
     public String getTargetDatabase() { return targetDatabase.get(); }
     public StringProperty targetDatabaseProperty() { return targetDatabase; }
@@ -143,6 +158,8 @@ public class MigrationTask extends TreeData {
         obj.put("truncate", isTruncateTable() ? 1 : 0);
         obj.put("readThreads", getReadThreadCount());
         obj.put("writeThreads", getWriteThreadCount());
+        obj.put("sourceSqlmode", getSourceSqlmode());
+        obj.put("targetSqlmode", getTargetSqlmode());
         return obj.toString();
     }
 
@@ -172,6 +189,8 @@ public class MigrationTask extends TreeData {
             if (obj.has("writeThreads")) {
                 setWriteThreadCount(obj.optInt("writeThreads", 10));
             }
+            setSourceSqlmode(obj.optString("sourceSqlmode", ""));
+            setTargetSqlmode(obj.optString("targetSqlmode", ""));
             if (!obj.has("readThreads") && !obj.has("writeThreads") && obj.has("threads")) {
                 int legacy = obj.optInt("threads", 10);
                 setReadThreadCount(legacy);
