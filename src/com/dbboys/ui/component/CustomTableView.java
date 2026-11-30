@@ -7,9 +7,7 @@ import javafx.animation.Animation;
 import javafx.animation.KeyFrame;
 import javafx.animation.Timeline;
 import javafx.collections.ObservableList;
-import javafx.geometry.Orientation;
 import javafx.geometry.Point2D;
-import javafx.scene.Node;
 import javafx.scene.control.*;
 import javafx.scene.input.*;
 import javafx.util.Callback;
@@ -142,48 +140,12 @@ public class CustomTableView<S> extends TableView<S> {
 
         addEventFilter(MouseEvent.MOUSE_DRAGGED, this::trackCellDrag);
         addEventFilter(MouseDragEvent.MOUSE_DRAG_OVER, this::trackCellDrag);
-        addEventFilter(ScrollEvent.SCROLL, this::correctVirtualFlowBoundaryScroll);
         addEventFilter(MouseEvent.MOUSE_RELEASED, event -> {
             if (dragAnchorRow >= 0) {
                 finishCellDrag();
             }
         });
         addEventFilter(MouseDragEvent.MOUSE_DRAG_RELEASED, event -> finishCellDrag());
-    }
-
-    private void correctVirtualFlowBoundaryScroll(ScrollEvent event) {
-        if (event.isControlDown() || event.isShiftDown() || event.getDeltaY() == 0
-                || getItems() == null || getItems().isEmpty()) {
-            return;
-        }
-        ScrollBar verticalBar = findVerticalScrollBar();
-        if (verticalBar == null || !verticalBar.isVisible()) {
-            return;
-        }
-        double range = verticalBar.getMax() - verticalBar.getMin();
-        if (range <= 0) {
-            return;
-        }
-        double edgeTolerance = Math.max(1.0, range * 0.01);
-        if (event.getDeltaY() < 0
-                && verticalBar.getValue() >= verticalBar.getMax() - edgeTolerance) {
-            scrollTo(getItems().size() - 1);
-            event.consume();
-        } else if (event.getDeltaY() > 0
-                && verticalBar.getValue() <= verticalBar.getMin() + edgeTolerance) {
-            scrollTo(0);
-            event.consume();
-        }
-    }
-
-    private ScrollBar findVerticalScrollBar() {
-        for (Node node : lookupAll(".scroll-bar")) {
-            if (node instanceof ScrollBar scrollBar
-                    && scrollBar.getOrientation() == Orientation.VERTICAL) {
-                return scrollBar;
-            }
-        }
-        return null;
     }
 
     void beginCellDrag(int row, int column) {
