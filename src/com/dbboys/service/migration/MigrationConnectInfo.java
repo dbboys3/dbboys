@@ -41,19 +41,19 @@ public final class MigrationConnectInfo {
             return "";
         }
         String dbtype = connect.getDbtype() == null ? "" : connect.getDbtype();
+        String sqlMode = liveSqlModeForDisplay(connect, databaseName, schemaName);
+        return sqlMode == null ? dbtype : dbtype + "（" + sqlMode + "）";
+    }
+
+    /** 编辑器展示与保存缓存共用的 SQLMODE：实时值优先，失败回退显式连接属性。 */
+    public static String liveSqlModeForDisplay(Connect connect,
+                                               String databaseName,
+                                               String schemaName) {
         String sqlMode = probeLiveSqlMode(connect, databaseName, schemaName);
         if (sqlMode == null) {
             sqlMode = SqlModeCapability.sqlModeFromProps(connect);
         }
-        return sqlMode == null ? dbtype : dbtype + "（" + sqlMode + "）";
-    }
-
-    /** 保存迁移任务时生成 SQLMODE 快照：实时值优先，探测失败回退显式连接属性。 */
-    public static String sqlModeForTask(Connect connect,
-                                        String databaseName,
-                                        String schemaName) {
-        String liveMode = probeLiveSqlMode(connect, databaseName, schemaName);
-        return liveMode != null ? liveMode : SqlModeCapability.sqlModeFromProps(connect);
+        return sqlMode;
     }
 
     /** 类型映射/展示用的有效平台类型：有 sqlmode 以 sqlmode 为准（oracle→ORACLE、mysql→MYSQL、
