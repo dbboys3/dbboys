@@ -69,11 +69,11 @@ public final class InstanceHealthCheckUtil {
         try {
             ClientSession session = SshUtil.getConnect(connect);
             String env = SshUtil.extractEnvValue(connect.getInfo());
-            onstat_g_osi = SshUtil.executeCommand(session, env + "onstat -g osi");
+            onstat_g_osi = SshUtil.executeCommand(session, env + "onstat -g osi||true");
             onstat_g_osi_machine = SshUtil.executeCommand(session, env + "onstat -g osi |awk '/OS Machine/ {print $3}'");
             onstat_g_osi_cpu = SshUtil.executeCommand(session, env + "onstat -g osi |awk '/Number of online processors/{print $5}'");
             onstat_g_osi_mem = SshUtil.executeCommand(session, env + "onstat -g osi |grep -v 'System memory page size' |awk '/System memory/{print $3$4}'");
-            onstat_V = SshUtil.executeCommand(session, env + "onstat -V");
+            onstat_V = SshUtil.executeCommand(session, env + "onstat -V||true");
             onstat_ = SshUtil.executeCommand(session, env + "onstat -||true", true);
             //授权检查工具（GBase 8s 的 onpsc）：先探测命令是否存在，存在则用它取授权期限，
             //否则回退到下面的 onstat 评估序列号逻辑
@@ -86,31 +86,33 @@ public final class InstanceHealthCheckUtil {
                     licenseToolTimeLimit = SshUtil.executeCommand(session, env + licenseToolCommand + "||true");
                 }
             }
+            //所有 onstat 命令都带 ||true：实例停止时这些命令退出码非 0，
+            //不能让 SSH 层抛异常中断整个巡检，空输出会按"实例状态异常/Off-Line"正常展示
             onstat_g_seg_greped = SshUtil.executeCommand(session, env + "onstat -g seg|grep -c ' V '||true");
-            onstat_g_seg = SshUtil.executeCommand(session, env + "onstat -g seg");
+            onstat_g_seg = SshUtil.executeCommand(session, env + "onstat -g seg||true");
             onstat_g_cluster = SshUtil.executeCommand(session, env + "onstat -g cluster||true");
-            onstat_l = SshUtil.executeCommand(session, env + "onstat -l");
+            onstat_l = SshUtil.executeCommand(session, env + "onstat -l||true");
             onstat_l_llog = SshUtil.executeCommand(session, env + "onstat -l |grep -c 'U------'||true");
             onstat_d_greped = SshUtil.executeCommand(session, env + "onstat -d|grep -c PD||true");
-            onstat_d = SshUtil.executeCommand(session, env + "onstat -d");
+            onstat_d = SshUtil.executeCommand(session, env + "onstat -d||true");
             spaceTopPercent = new AdminService().getMaxStorageSpaceUsage(connect);
             onstat_g_arc_greped = SshUtil.executeCommand(session, env + "onstat -g arc |grep -A 1 ' level ' |sed -n '2p' |awk '{print $4}'");
-            onstat_g_arc = SshUtil.executeCommand(session, env + "onstat -g arc");
+            onstat_g_arc = SshUtil.executeCommand(session, env + "onstat -g arc||true");
             onstat_m = SshUtil.executeCommand(session, env + "onstat -c |awk '/^MSGPATH/ {print \"tail -1000 \"$2}' |sh|egrep -ic 'err|failed|warning|allocated|full|long|down|Died|Aborting|Abort'||true");
             onstat_g_sql_greped = SshUtil.executeCommand(session, env + "onstat -g sql |egrep -v 'On-Line|Read-Only|Current|Database|^$' |wc -l");
-            onstat_g_sql = SshUtil.executeCommand(session, env + "onstat -g sql");
+            onstat_g_sql = SshUtil.executeCommand(session, env + "onstat -g sql||true");
             onstat_g_act_greped = SshUtil.executeCommand(session, env + "onstat -g act |grep -v soctcppoll |grep -v '^$'|wc -l");
-            onstat_g_act = SshUtil.executeCommand(session, env + "onstat -g act");
+            onstat_g_act = SshUtil.executeCommand(session, env + "onstat -g act||true");
             onstat_g_rea_greped = SshUtil.executeCommand(session, env + "onstat -g rea|grep -v '^$'| wc -l");
-            onstat_g_rea = SshUtil.executeCommand(session, env + "onstat -g rea");
-            onstat_g_wai = SshUtil.executeCommand(session, env + "onstat -g wai");
+            onstat_g_rea = SshUtil.executeCommand(session, env + "onstat -g rea||true");
+            onstat_g_wai = SshUtil.executeCommand(session, env + "onstat -g wai||true");
             onstat_g_wai_logio = SshUtil.executeCommand(session, env + "onstat -g wai|grep -c 'logio cond'||true");
             onstat_g_wai_lockwait = SshUtil.executeCommand(session, env + "onstat -g wai|grep -c 'yield lockwait'||true");
             onstat_g_wai_bufwait = SshUtil.executeCommand(session, env + "onstat -g wai|grep -c 'yield bufwait'||true");
             onstat_g_wai_iowait = SshUtil.executeCommand(session, env + "onstat -g wai|grep -c 'IO Wait'||true");
             onstat_x_greped = SshUtil.executeCommand(session, env + "onstat -x |grep -v '^$' |grep -v ' - ' |wc -l");
-            onstat_x = SshUtil.executeCommand(session, env + "onstat -x");
-            onstat_p = SshUtil.executeCommand(session, env + "onstat -p");
+            onstat_x = SshUtil.executeCommand(session, env + "onstat -x||true");
+            onstat_p = SshUtil.executeCommand(session, env + "onstat -p||true");
             onstat_p_greped = SshUtil.executeCommand(session, env + "onstat -p |grep -A 1 rewrite |sed -n '2p' |awk '{print $4\" \"$5\" \"$6\" \"$7\" \"$8\" \"$9}'");
             onstat_p_deadlks = SshUtil.executeCommand(session, env + "onstat -p |grep -A 1 deadlks |sed -n '2p' |awk '{print $4}'");
             SshUtil.disConnect(session);
