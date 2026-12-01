@@ -44,6 +44,7 @@ public class CustomTableView<S> extends TableView<S> {
 
     public CustomTableView() {
         super();
+        getStyleClass().add("custom-table-view");
         TableColumn<S, Object> rowNumberColumn = new TableColumn<>("");
         rowNumberColumn.setCellFactory(new Callback<>() {
             @Override

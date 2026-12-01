@@ -1365,6 +1365,11 @@ Text {
   -fx-background-color: -color-base-8; 
 }
 
+/* CustomTableView：hover 单元格使用与 focus 选中单元格相同的边框色高亮 */
+.custom-table-view .table-row-cell:filled > .table-cell:hover {
+  -fx-border-color: -color-cell-border-selected-focused;
+}
+
 .tree-view {
   -color-cell-bg: -color-bg-default;
   -color-cell-fg: -color-fg-default;
