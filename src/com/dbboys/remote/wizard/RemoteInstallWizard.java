@@ -70,6 +70,8 @@ import java.util.stream.Collectors;
 public class RemoteInstallWizard {
     private static final Logger log = LogManager.getLogger(RemoteInstallWizard.class);
     private static final int TOTAL_STEPS = 5;
+    /** 步骤失败原因短于该长度时直接在弹窗中展示，否则提示检查日志。 */
+    private static final int ERROR_DETAIL_MAX_LENGTH = 100;
     private static final double DIALOG_WIDTH = 600;
     private static final double DIALOG_HEIGHT = 400;
     private static final DoubleProperty progress = new SimpleDoubleProperty(0);
@@ -629,8 +631,14 @@ public class RemoteInstallWizard {
                         Throwable exception = installTask.getException();
                         String error;
                         if (exception instanceof RemoteStepException stepError) {
-                            error = I18n.t("remote.install.error.step_failed",
-                                    "安装步骤【%s】执行失败，详细信息请检查运行日志 logs/dbboys.log").formatted(stepError.stepName());
+                            String causeMessage = stepError.shortCauseMessage(ERROR_DETAIL_MAX_LENGTH);
+                            if (causeMessage != null) {
+                                error = I18n.t("remote.install.error.step_failed_detail",
+                                        "安装步骤【%s】执行失败：%s").formatted(stepError.stepName(), causeMessage);
+                            } else {
+                                error = I18n.t("remote.install.error.step_failed",
+                                        "安装步骤【%s】执行失败，详细信息请检查运行日志 logs/dbboys.log").formatted(stepError.stepName());
+                            }
                         } else {
                             error = exception.getMessage();
                         }
