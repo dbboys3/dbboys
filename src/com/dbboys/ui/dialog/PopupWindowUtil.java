@@ -103,7 +103,10 @@ public class PopupWindowUtil {
     //适配列表
     private static final double COMPATIBILITY_FEATURES_COLUMN_WIDTH = 2000;
     private static final double COMPATIBILITY_POPUP_WIDTH = 960;
-    private static final double COMPATIBILITY_POPUP_HEIGHT = 460;
+    //高度须保证 13 行(13*30) + 表头(25) + 标题栏(28) + 横向滚动条全部放得下：
+    //横向滚动条常驻(功能列宽2000)，若此时纵向滚动条"刚好出现但几乎滚不动"，
+    //滚轮滚动会触发 JDK-8337726 导致表格只渲染部分行并卡住
+    private static final double COMPATIBILITY_POPUP_HEIGHT = 500;
     private static final double COMPATIBILITY_TABLE_FIXED_ROW_HEIGHT = 30;
     private static final Stage compatibilityPopupStage = new Stage();
     private static final CustomTableView<CompatibilityRow> compatibilityTableView = new CustomTableView<>();
