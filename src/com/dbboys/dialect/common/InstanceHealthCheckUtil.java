@@ -25,7 +25,9 @@ public final class InstanceHealthCheckUtil {
 
     public static List<HealthCheck> loadInformixStyleHealthChecks(Connect connect,
                                                                   String versionExpectation,
-                                                                  String runtimeLogCommand) {
+                                                                  String runtimeLogCommand,
+                                                                  int segmentWarnThreshold,
+                                                                  String licenseToolCommand) {
         List<HealthCheck> result = new ArrayList<>();
         String instanceStatus = "";
         String onstat_g_osi = "";
@@ -34,6 +36,9 @@ public final class InstanceHealthCheckUtil {
         String onstat_g_osi_mem = "";
         String onstat_V = "";
         String onstat_ = "";
+        String licenseToolOutput = "";
+        String licenseToolTimeLimit = "";
+        boolean licenseToolAvailable = false;
         String onstat_g_seg_greped = "";
         String onstat_g_seg = "";
         String onstat_g_cluster = "";
@@ -70,6 +75,17 @@ public final class InstanceHealthCheckUtil {
             onstat_g_osi_mem = SshUtil.executeCommand(session, env + "onstat -g osi |grep -v 'System memory page size' |awk '/System memory/{print $3$4}'");
             onstat_V = SshUtil.executeCommand(session, env + "onstat -V");
             onstat_ = SshUtil.executeCommand(session, env + "onstat -||true", true);
+            //授权检查工具（GBase 8s 的 onpsc）：先探测命令是否存在，存在则用它取授权期限，
+            //否则回退到下面的 onstat 评估序列号逻辑
+            if (licenseToolCommand != null && !licenseToolCommand.isBlank()) {
+                String licenseTool = licenseToolCommand.trim().split("\\s+", 2)[0];
+                licenseToolAvailable = !SshUtil.executeCommand(session, env + "command -v " + licenseTool + "||true").isEmpty();
+                if (licenseToolAvailable) {
+                    licenseToolOutput = SshUtil.executeCommand(session,
+                            env + licenseToolCommand.trim().split("\\|", 2)[0].trim() + "||true");
+                    licenseToolTimeLimit = SshUtil.executeCommand(session, env + licenseToolCommand + "||true");
+                }
+            }
             onstat_g_seg_greped = SshUtil.executeCommand(session, env + "onstat -g seg|grep -c ' V '||true");
             onstat_g_seg = SshUtil.executeCommand(session, env + "onstat -g seg");
             onstat_g_cluster = SshUtil.executeCommand(session, env + "onstat -g cluster||true");
@@ -141,7 +157,17 @@ public final class InstanceHealthCheckUtil {
 
         currentValue = "实例状态异常";
         status = "2";
-        if (!onstat_.isEmpty()) {
+        String licenseCmd = "onstat -";
+        String licenseOutput = onstat_;
+        if (licenseToolAvailable) {
+            licenseCmd = licenseToolCommand.trim().split("\\|", 2)[0].trim();
+            licenseOutput = licenseToolOutput;
+            if (!licenseToolTimeLimit.isEmpty()) {
+                currentValue = licenseToolTimeLimit;
+                //unlimited 为永久授权不告警，取到其它任何期限值都告警
+                status = licenseToolTimeLimit.toLowerCase(java.util.Locale.ROOT).contains("unlimited") ? "0" : "1";
+            }
+        } else if (!onstat_.isEmpty()) {
             if (onstat_.contains("Your evaluation license")) {
                 currentValue = onstat_.split("Your evaluation license will expire on ")[1];
                 status = "1";
@@ -150,7 +176,7 @@ public final class InstanceHealthCheckUtil {
                 status = "0";
             }
         }
-        add(result, "软件授权有效期", "onstat -", "永久", currentValue, status, onstat_);
+        add(result, "软件授权有效期", licenseCmd, "永久", currentValue, status, licenseOutput);
 
         String strictRegex = "((?:On-Line|Read-Only)(?:\\s+\\(.*\\))?)\\s+--";
         Pattern strictPattern = Pattern.compile(strictRegex);
@@ -208,9 +234,12 @@ public final class InstanceHealthCheckUtil {
         if (canEvaluateCheck(onstat_g_seg_greped, instanceStatus)) {
             currentValue = onstat_g_seg_greped;
             int segments = parseIntOrDefault(currentValue, 0);
-            status = segments > 3 ? "1" : "0";
+            //segmentWarnThreshold < 0 表示不根据段数量告警（GBase 8s），仅记录数值
+            status = segmentWarnThreshold >= 0 && segments > segmentWarnThreshold ? "1" : "0";
         }
-        add(result, "实例内存段数量", "onstat -g seg", "V段不超过3个", currentValue, status, onstat_g_seg);
+        add(result, "实例内存段数量", "onstat -g seg",
+                segmentWarnThreshold >= 0 ? "V段不超过" + segmentWarnThreshold + "个" : "仅作记录",
+                currentValue, status, onstat_g_seg);
 
         currentValue = "实例状态异常";
         status = "2";

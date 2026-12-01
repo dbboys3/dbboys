@@ -275,7 +275,9 @@ public final class InformixDialect implements DatabasePlatform, ConnectionSuppor
         return InstanceHealthCheckUtil.loadInformixStyleHealthChecks(
                 connect,
                 versionExpectation(connect),
-                runtimeLogCommand(connect)
+                runtimeLogCommand(connect),
+                3,
+                null
         );
     }
 

@@ -80,7 +80,7 @@ public final class Gbase8sDialect implements DatabasePlatform, ConnectionSupport
             Map.entry("永久", "instance.check.expected.license_permanent"),
             Map.entry("主节点或单机On-Line，集群备机Read-Only", "instance.check.expected.instance_online_or_readonly"),
             Map.entry("正常无Blocked:显示", "instance.check.expected.no_blocked"),
-            Map.entry("V段不超过3个", "instance.check.expected.memory_segments_le_3"),
+            Map.entry("仅作记录", "instance.check.expected.record_only"),
             Map.entry("无集群或Connected", "instance.check.expected.cluster_connected"),
             Map.entry("physize不小于1G", "instance.check.expected.physize_ge_1g"),
             Map.entry("U------状态日志为0", "instance.check.expected.logical_log_zero"),
@@ -281,7 +281,9 @@ public final class Gbase8sDialect implements DatabasePlatform, ConnectionSupport
         return InstanceHealthCheckUtil.loadInformixStyleHealthChecks(
                 connect,
                 versionExpectation(connect),
-                runtimeLogCommand(connect)
+                runtimeLogCommand(connect),
+                -1,
+                "onpsc -q |awk '/Time limit/ {print $3\" \"$4}'"
         );
     }
 
