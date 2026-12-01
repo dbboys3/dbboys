@@ -70,7 +70,7 @@ public final class InstanceHealthCheckUtil {
             onstat_g_osi_mem = SshUtil.executeCommand(session, env + "onstat -g osi |grep -v 'System memory page size' |awk '/System memory/{print $3$4}'");
             onstat_V = SshUtil.executeCommand(session, env + "onstat -V");
             onstat_ = SshUtil.executeCommand(session, env + "onstat -||true", true);
-            onstat_g_seg_greped = SshUtil.executeCommand(session, env + "onstat -g seg|grep -c ' V '");
+            onstat_g_seg_greped = SshUtil.executeCommand(session, env + "onstat -g seg|grep -c ' V '||true");
             onstat_g_seg = SshUtil.executeCommand(session, env + "onstat -g seg");
             onstat_g_cluster = SshUtil.executeCommand(session, env + "onstat -g cluster||true");
             onstat_l = SshUtil.executeCommand(session, env + "onstat -l");
@@ -80,7 +80,7 @@ public final class InstanceHealthCheckUtil {
             spaceTopPercent = new AdminService().getMaxStorageSpaceUsage(connect);
             onstat_g_arc_greped = SshUtil.executeCommand(session, env + "onstat -g arc |grep -A 1 ' level ' |sed -n '2p' |awk '{print $4}'");
             onstat_g_arc = SshUtil.executeCommand(session, env + "onstat -g arc");
-            onstat_m = SshUtil.executeCommand(session, env + "onstat -c |awk '/^MSGPATH/ {print \"tail -1000 \"$2}' |sh|egrep -ic 'err|failed|warning|allocated|full|long|down|Died|Aborting|Abort'");
+            onstat_m = SshUtil.executeCommand(session, env + "onstat -c |awk '/^MSGPATH/ {print \"tail -1000 \"$2}' |sh|egrep -ic 'err|failed|warning|allocated|full|long|down|Died|Aborting|Abort'||true");
             onstat_g_sql_greped = SshUtil.executeCommand(session, env + "onstat -g sql |egrep -v 'On-Line|Read-Only|Current|Database|^$' |wc -l");
             onstat_g_sql = SshUtil.executeCommand(session, env + "onstat -g sql");
             onstat_g_act_greped = SshUtil.executeCommand(session, env + "onstat -g act |grep -v soctcppoll |grep -v '^$'|wc -l");
