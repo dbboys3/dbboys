@@ -37,7 +37,6 @@ public final class InstanceHealthCheckUtil {
         String onstat_V = "";
         String onstat_ = "";
         String licenseToolOutput = "";
-        String licenseToolTimeLimit = "";
         boolean licenseToolAvailable = false;
         String onstat_g_seg_greped = "";
         String onstat_g_seg = "";
@@ -75,15 +74,16 @@ public final class InstanceHealthCheckUtil {
             onstat_g_osi_mem = SshUtil.executeCommand(session, env + "onstat -g osi |grep -v 'System memory page size' |awk '/System memory/{print $3$4}'");
             onstat_V = SshUtil.executeCommand(session, env + "onstat -V||true");
             onstat_ = SshUtil.executeCommand(session, env + "onstat -||true", true);
-            //授权检查工具（GBase 8s 的 onpsc）：先探测命令是否存在，存在则用它取授权期限，
-            //否则回退到下面的 onstat 评估序列号逻辑
+            //授权检查工具（GBase 8s 的 onpsc）：实测实例停止时 onpsc -q 要等约60秒才返回，
+            //会造成巡检"卡死"假象，所以只在实例在线时执行；离线仅探测命令是否存在（很快），
+            //存在但无法取值时按"未知"告警
+            boolean instanceOnline = Pattern.compile("(?:On-Line|Read-Only)(?:\\s+\\(.*\\))?\\s+--")
+                    .matcher(onstat_).find();
             if (licenseToolCommand != null && !licenseToolCommand.isBlank()) {
                 String licenseTool = licenseToolCommand.trim().split("\\s+", 2)[0];
                 licenseToolAvailable = !SshUtil.executeCommand(session, env + "command -v " + licenseTool + "||true").isEmpty();
-                if (licenseToolAvailable) {
-                    licenseToolOutput = SshUtil.executeCommand(session,
-                            env + licenseToolCommand.trim().split("\\|", 2)[0].trim() + "||true");
-                    licenseToolTimeLimit = SshUtil.executeCommand(session, env + licenseToolCommand + "||true");
+                if (licenseToolAvailable && instanceOnline) {
+                    licenseToolOutput = SshUtil.executeCommand(session, env + licenseToolCommand + "||true");
                 }
             }
             //所有 onstat 命令都带 ||true：实例停止时这些命令退出码非 0，
@@ -162,12 +162,19 @@ public final class InstanceHealthCheckUtil {
         String licenseCmd = "onstat -";
         String licenseOutput = onstat_;
         if (licenseToolAvailable) {
-            licenseCmd = licenseToolCommand.trim().split("\\|", 2)[0].trim();
+            licenseCmd = licenseToolCommand;
             licenseOutput = licenseToolOutput;
-            if (!licenseToolTimeLimit.isEmpty()) {
-                currentValue = licenseToolTimeLimit;
-                //unlimited 为永久授权不告警，取到其它任何期限值都告警
-                status = licenseToolTimeLimit.toLowerCase(java.util.Locale.ROOT).contains("unlimited") ? "0" : "1";
+            if (licenseToolOutput.isEmpty()) {
+                //实例离线时不执行 onpsc（避免其约60秒等待），授权期限无法获取，按未知告警
+                currentValue = "未知";
+                status = "1";
+            } else {
+                String licenseTimeLimit = extractTimeLimit(licenseToolOutput);
+                if (!licenseTimeLimit.isEmpty()) {
+                    currentValue = licenseTimeLimit;
+                    //unlimited 为永久授权不告警，取到其它任何期限值都告警
+                    status = licenseTimeLimit.toLowerCase(java.util.Locale.ROOT).contains("unlimited") ? "0" : "1";
+                }
             }
         } else if (!onstat_.isEmpty()) {
             if (onstat_.contains("Your evaluation license")) {
@@ -466,6 +473,30 @@ public final class InstanceHealthCheckUtil {
 
     private static boolean canEvaluateCheck(String value, String instanceStatus) {
         return value != null && !value.isEmpty() && instanceStatus != null && !instanceStatus.contains("Off-Line");
+    }
+
+    /** 等价于 awk '/Time limit/ {print $3" "$4}'：取每个含 Time limit 行的第 3、4 列（第 4 列可空，如 unlimited）。 */
+    private static String extractTimeLimit(String output) {
+        if (output == null) {
+            return "";
+        }
+        StringBuilder sb = new StringBuilder();
+        for (String line : output.split("\n")) {
+            if (!line.contains("Time limit")) {
+                continue;
+            }
+            String[] tokens = line.trim().split("\\s+");
+            if (tokens.length >= 3) {
+                if (sb.length() > 0) {
+                    sb.append("\n");
+                }
+                sb.append(tokens[2]);
+                if (tokens.length >= 4) {
+                    sb.append(" ").append(tokens[3]);
+                }
+            }
+        }
+        return sb.toString().trim();
     }
 
     private static int parseIntOrDefault(String value, int defaultValue) {

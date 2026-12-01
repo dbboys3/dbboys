@@ -93,6 +93,10 @@ public final class Gbase8sDialect implements DatabasePlatform, ConnectionSupport
             Map.entry("业务繁忙度决定", "instance.check.expected.depends_on_business_load"),
             Map.entry("业务逻辑决定", "instance.check.expected.depends_on_business_logic")
     );
+    private static final Map<String, String> CHECK_CURRENT_I18N_KEYS = Map.of(
+            "实例状态异常", "instance.check.current.instance_abnormal",
+            "未知", "instance.check.current.unknown"
+    );
 
     private final MetadataRepository metadataRepository = new Gbase8sMetadataRepository();
     private final SqlexeRepository sqlexeRepository = new Gbase8sSqlexeRepository();
@@ -265,6 +269,7 @@ public final class Gbase8sDialect implements DatabasePlatform, ConnectionSupport
             values.put("status", check.getStatus());
             valueI18nKeys.put("entry", CHECK_ENTRY_I18N_KEYS.getOrDefault(check.getEntry(), ""));
             valueI18nKeys.put("healthValue", CHECK_EXPECTED_I18N_KEYS.getOrDefault(check.getHealthValue(), ""));
+            valueI18nKeys.put("currentValue", CHECK_CURRENT_I18N_KEYS.getOrDefault(check.getCurrentValue(), ""));
             return new CheckRow(
                     values,
                     valueI18nKeys,
@@ -283,7 +288,7 @@ public final class Gbase8sDialect implements DatabasePlatform, ConnectionSupport
                 versionExpectation(connect),
                 runtimeLogCommand(connect),
                 -1,
-                "onpsc -q |awk '/Time limit/ {print $3\" \"$4}'"
+                "onpsc -q"
         );
     }
 
