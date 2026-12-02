@@ -12,9 +12,11 @@ import com.dbboys.dialect.common.InformixFamilySqlParser;
  * mapping to {@code OracleSqlParser} / {@code MysqlSqlParser} /
  * {@code InformixSqlParser}.</p>
  *
- * <p>For SQL script import, this parser is used directly — it detects
- * {@code SET ENVIRONMENT SQLMODE 'xxx'} and updates the {@link Sql} model,
- * allowing subsequent statements to be parsed with the correct family logic.</p>
+ * <p>For SQL script import, {@code DatabaseService} detects
+ * {@code SET ENVIRONMENT SQLMODE 'xxx'} statements
+ * ({@code InformixFamilySqlParser.detectGbaseSqlmodeChange}) and re-resolves
+ * the parser through {@code SqlParserSelector}, so subsequent statements are
+ * parsed with the target mode's rules.</p>
  */
 public class Gbase8sSqlParser extends InformixFamilySqlParser {
 }

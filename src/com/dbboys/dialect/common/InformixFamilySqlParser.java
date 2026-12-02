@@ -92,9 +92,10 @@ public abstract class InformixFamilySqlParser extends CommonSqlParser {
      * Detects a GBase 8S {@code SET ENVIRONMENT SQLMODE 'xxx'} statement
      * and returns the sqlmode value (gbase / oracle / mysql), or null.
      */
-    protected static String detectGbaseSqlmodeChange(String addSql) {
+    public static String detectGbaseSqlmodeChange(String addSql) {
         if (addSql == null || addSql.isBlank()) return null;
-        String normalized = addSql.toLowerCase().replaceAll("[ \\t\\r\\n]+", "");
+        // 语句可能带前导注释（如导出脚本中 "-- trigger : xxx" 与 SET 语句同属一条）
+        String normalized = stripCommentsOnly(addSql).toLowerCase().replaceAll("[ \\t\\r\\n]+", "");
         if (normalized.startsWith("setenvironmentsqlmode'gbase'")) return "gbase";
         if (normalized.startsWith("setenvironmentsqlmode'oracle'")) return "oracle";
         if (normalized.startsWith("setenvironmentsqlmode'mysql'")) return "mysql";

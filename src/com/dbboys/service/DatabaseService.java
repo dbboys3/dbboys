@@ -7,6 +7,7 @@ import com.dbboys.core.MetaObjectService;
 import com.dbboys.core.DdlRepository;
 import com.dbboys.core.SqlParser;
 import com.dbboys.core.SqlParserSelector;
+import com.dbboys.dialect.common.InformixFamilySqlParser;
 import com.dbboys.infra.db.LocalDbRepository;
 import com.dbboys.infra.i18n.I18n;
 import com.dbboys.service.BackgroundSqlService;
@@ -630,13 +631,15 @@ public class DatabaseService implements MetaObjectService {
 
             int affectedRows = 0;
             Sql currentSql = new Sql();
+            SqlParser activeParser = parser;
+            String activeSqlMode = null;
 
             for (SqlParserUtil.Segment segment : SqlParserUtil.split(scriptText)) {
                 String remainingChunk = segment.getText();
                 while (remainingChunk != null && !remainingChunk.isBlank()) {
                     checkImportSqlCancelled(backSqlTask);
 
-                    currentSql = parser.modifySql(currentSql, remainingChunk);
+                    currentSql = activeParser.modifySql(currentSql, remainingChunk);
                     if (!currentSql.getSqlEnd()) {
                         break;
                     }
@@ -645,6 +648,15 @@ public class DatabaseService implements MetaObjectService {
                     if (SqlParserUtil.isExecutableStatement(statement)) {
                         affectedRows += executeSingleStatement(conn, statement.trim(), backSqlTask);
                         updateImportSqlProgress(backSqlTask, executedCount.incrementAndGet(), totalStatements.get());
+                        String switchedSqlMode = InformixFamilySqlParser.detectGbaseSqlmodeChange(statement);
+                        if (switchedSqlMode != null && !switchedSqlMode.equalsIgnoreCase(activeSqlMode)) {
+                            // SET ENVIRONMENT SQLMODE 已切换会话兼容模式，
+                            // 后续语句按新模式对应的解析方言切分
+                            activeSqlMode = switchedSqlMode;
+                            activeParser = SqlParserSelector.resolve(platformResolver, connect, switchedSqlMode);
+                            log.info("Import SQL parser switched by sqlmode. connect={}, sqlmode={}",
+                                    connect == null ? "" : connect.getName(), switchedSqlMode);
+                        }
                     }
 
                     remainingChunk = currentSql.getSqlRemainder();

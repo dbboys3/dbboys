@@ -2121,6 +2121,10 @@ public final class Gbase8sDdlRepository implements DdlRepository {
             ddl.append("SET ENVIRONMENT SQLMODE '").append(sqlmode).append("';\n");
         }
         ddl.append(triggerInfo.getTriggerBody());
+        // Oracle 模式触发器是 PL/SQL 块，需以 / 结束，否则导入解析无法判定语句边界
+        if ("Oracle".equals(sqlmode)) {
+            ddl.append("\n/\n");
+        }
         // Oracle模式也是这么写？？
         if (triggerInfo.isIsdisabled()){
             ddl.append("SET TRIGGERS ").append(triggerInfo.getName()).append(" DISABLED;\n");
@@ -3921,7 +3925,7 @@ public final class Gbase8sDdlRepository implements DdlRepository {
              ResultSet resultSet = preparedStatement.executeQuery()) {
             while (resultSet.next()){
                 int currentTrigId = resultSet.getInt("trigid");
-                String bodyPart = resultSet.getString("trigbody");
+                String bodyPart = rtrimascii0(resultSet.getString("trigbody"));
                 if (trigId == 0){
                     trigId = currentTrigId;
                     trigName = resultSet.getString("trigname");
@@ -3958,7 +3962,12 @@ public final class Gbase8sDdlRepository implements DdlRepository {
             if (displaysqlmode){
                 ddl.append("SET ENVIRONMENT SQLMODE '").append(trigArrayList.get(i).getTriggerSqlMode()).append("';\n");
             }
-            ddl.append(trigArrayList.get(i).getTriggerBody()).append("\n");
+            ddl.append(trigArrayList.get(i).getTriggerBody());
+            // Oracle 模式触发器是 PL/SQL 块，需以 / 结束，否则导入解析无法判定语句边界
+            if ("Oracle".equals(trigArrayList.get(i).getTriggerSqlMode())) {
+                ddl.append("\n/");
+            }
+            ddl.append("\n");
             // Oracle模式也是这么写？？
             if (trigArrayList.get(i).isIsdisabled()){
                 ddl.append("SET TRIGGERS ").append(trigArrayList.get(i).getName()).append(" DISABLED;\n");
