@@ -50,7 +50,16 @@ public final class MigrationTaskRunner {
 
     /** 启动任务；已在运行或连接缺失/通配展开失败时直接返回（后者弹错误提示）。 */
     public static void start(MigrationTask task) {
+        start(task, null);
+    }
+
+    /**
+     * 启动任务；onStartHandled 在本次启动请求已处理时回调：
+     * 校验失败、通配展开失败或进入运行态后都会调用，供界面恢复临时按钮状态。
+     */
+    public static void start(MigrationTask task, Runnable onStartHandled) {
         if (task == null || task.isRunning()) {
+            notifyStartHandled(onStartHandled);
             return;
         }
         Connect source = findConnect(task.getSourceId());
@@ -59,12 +68,14 @@ public final class MigrationTaskRunner {
             AlertUtil.CustomAlert(I18n.t("common.error", "Error"),
                     I18n.t("migration.error.connect_missing",
                             "The source or target connection of this task no longer exists"));
+            notifyStartHandled(onStartHandled);
             return;
         }
         List<MigrationObjectRef> refs = task.getObjectRefs();
         if (refs.isEmpty()) {
             AlertUtil.CustomAlert(I18n.t("common.error", "Error"),
                     I18n.t("migration.error.no_objects", "Please select at least one object"));
+            notifyStartHandled(onStartHandled);
             return;
         }
         // 通配展开放在线程池线程（要查源库元数据），完成后回 FX 线程提交
@@ -77,11 +88,26 @@ public final class MigrationTaskRunner {
                 String message = e.getMessage() == null || e.getMessage().isBlank()
                         ? e.getClass().getSimpleName()
                         : e.getMessage();
-                Platform.runLater(() -> AlertUtil.CustomAlert(I18n.t("common.error", "Error"), message));
+                Platform.runLater(() -> {
+                    AlertUtil.CustomAlert(I18n.t("common.error", "Error"), message);
+                    notifyStartHandled(onStartHandled);
+                });
                 return;
             }
-            Platform.runLater(() -> submit(task, source, target, expanded));
+            Platform.runLater(() -> {
+                try {
+                    submit(task, source, target, expanded);
+                } finally {
+                    notifyStartHandled(onStartHandled);
+                }
+            });
         });
+    }
+
+    private static void notifyStartHandled(Runnable onStartHandled) {
+        if (onStartHandled != null) {
+            onStartHandled.run();
+        }
     }
 
     /** 取消正在运行的任务（未运行则空操作）。 */
@@ -101,7 +127,7 @@ public final class MigrationTaskRunner {
      * 用 PENDING 行预填 {@link MigrationTask#getRunItems()}（仅展示，不启动迁移）。
      */
     public static void prepareRunItems(MigrationTask task) {
-        prepareRunItems(task, false);
+        prepareRunItems(task, false, null);
     }
 
     /**
@@ -109,7 +135,13 @@ public final class MigrationTaskRunner {
      * 直接按当前对象清单展开预填（任务定义刚被编辑过时用）。
      */
     public static void prepareRunItems(MigrationTask task, boolean forcePreview) {
+        prepareRunItems(task, forcePreview, null);
+    }
+
+    /** 预填明细行；onFinished 在恢复历史或异步展开完成后回调（FX 线程）。 */
+    public static void prepareRunItems(MigrationTask task, boolean forcePreview, Runnable onFinished) {
         if (task == null || task.isRunning() || !task.getRunItems().isEmpty()) {
+            notifyStartHandled(onFinished);
             return;
         }
         // 有历史运行记录时直接恢复上次逐对象结果
@@ -147,14 +179,17 @@ public final class MigrationTaskRunner {
             }
             moveTypeItemsToTop(restored);
             task.getRunItems().setAll(restored);
+            notifyStartHandled(onFinished);
             return;
         }
         Connect source = findConnect(task.getSourceId());
         if (source == null) {
+            notifyStartHandled(onFinished);
             return;
         }
         List<MigrationObjectRef> refs = task.getObjectRefs();
         if (refs.isEmpty()) {
+            notifyStartHandled(onFinished);
             return;
         }
         AppExecutor.runAsync(() -> {
@@ -163,11 +198,13 @@ public final class MigrationTaskRunner {
                 expanded = expandWildcards(source, refs);
             } catch (Exception e) {
                 log.warn("prepare migration run items failed for task {}", task.getName(), e);
+                Platform.runLater(() -> notifyStartHandled(onFinished));
                 return;
             }
             Platform.runLater(() -> {
                 // 展开期间任务已被启动或已有明细行时，不覆盖
                 if (task.isRunning() || !task.getRunItems().isEmpty()) {
+                    notifyStartHandled(onFinished);
                     return;
                 }
                 List<MigrationRunItem> pendingItems = new ArrayList<>(expanded.size());
@@ -176,6 +213,7 @@ public final class MigrationTaskRunner {
                 }
                 moveTypeItemsToTop(pendingItems);
                 task.getRunItems().setAll(pendingItems);
+                notifyStartHandled(onFinished);
             });
         });
     }
@@ -343,8 +381,10 @@ public final class MigrationTaskRunner {
             // 通配展开期间已被其他途径启动
             return;
         }
+        Connect targetSession = new Connect(target);
+        targetSession.setSqlmode(task.getTargetSqlmode());
         TableMigrationService.MigrationRequest request = new TableMigrationService.MigrationRequest(
-                source, target,
+                source, targetSession,
                 task.getTargetDatabase(), task.getTargetSchema(),
                 objects,
                 task.isMigrateDdl(), task.isMigrateData(), task.isOverwrite(),
@@ -427,9 +467,19 @@ public final class MigrationTaskRunner {
             String message = ex == null || ex.getMessage() == null || ex.getMessage().isBlank()
                     ? String.valueOf(ex)
                     : ex.getMessage();
-            NotificationUtil.showMainNotification(String.format(
-                    I18n.t("migration.notify.failed", "Migration task %s failed: %s"),
-                    task.getName(), message));
+            boolean connectionFailure = TableMigrationService.isConnectionFailure(ex);
+            if (connectionFailure) {
+                AlertUtil.CustomAlert(I18n.t("common.error", "错误"), message);
+                if (TableMigrationService.isSourceConnectionFailure(ex)) {
+                    NotificationUtil.showMainNotification(String.format(
+                            I18n.t("migration.notify.failed", "Migration task %s failed: %s"),
+                            task.getName(), message));
+                }
+            } else {
+                NotificationUtil.showMainNotification(String.format(
+                        I18n.t("migration.notify.failed", "Migration task %s failed: %s"),
+                        task.getName(), message));
+            }
             task.getLastRunLog().add(message);
             persistRun(task, startTimeHolder[0]);
         });

@@ -13,6 +13,8 @@ import com.dbboys.ui.icon.IconFactory;
 import com.dbboys.ui.icon.IconPaths;
 import com.dbboys.ui.util.MenuItemUtil;
 import javafx.beans.binding.Bindings;
+import javafx.beans.property.BooleanProperty;
+import javafx.beans.property.SimpleBooleanProperty;
 import javafx.beans.value.ChangeListener;
 import javafx.collections.ListChangeListener;
 import javafx.collections.ObservableList;
@@ -28,9 +30,11 @@ import javafx.scene.control.TableColumn;
 import javafx.scene.control.TableView;
 import javafx.scene.control.TextArea;
 import javafx.scene.control.Tooltip;
+import javafx.scene.image.ImageView;
 import javafx.scene.layout.Region;
 import javafx.scene.layout.HBox;
 import javafx.scene.layout.Priority;
+import javafx.scene.layout.StackPane;
 import javafx.scene.layout.VBox;
 import javafx.scene.paint.Color;
 
@@ -67,6 +71,8 @@ public class CustomMigrationTaskTab extends CustomTab {
     private final Label typeLabel = new Label();
     private final FilteredList<MigrationRunItem> filteredItems;
     private final TableView<MigrationRunItem> detailTable;
+    private final BooleanProperty startPending = new SimpleBooleanProperty(false);
+    private final ImageView detailLoadingIcon = IconFactory.loadingImageView(0.8);
     /** 每秒把实时进度（volatile 字段）搬进 FX 属性，驱动明细表刷新。 */
     private final javafx.animation.Timeline refreshTimeline = new javafx.animation.Timeline(
             new javafx.animation.KeyFrame(javafx.util.Duration.seconds(1), event -> tickLiveProgress()));
@@ -108,8 +114,9 @@ public class CustomMigrationTaskTab extends CustomTab {
         Button startButton = new Button();
         startButton.textProperty().bind(I18n.bind("migration.menu.start", "Start"));
         startButton.disableProperty().bind(
-                task.runStateProperty().isEqualTo(MigrationTask.RunState.RUNNING));
-        startButton.setOnAction(event -> MigrationTaskRunner.start(task));
+                task.runStateProperty().isEqualTo(MigrationTask.RunState.RUNNING)
+                        .or(startPending));
+        startButton.setOnAction(event -> requestStart());
 
         Button stopButton = new Button();
         stopButton.textProperty().bind(I18n.bind("migration.menu.stop", "Stop"));
@@ -182,10 +189,15 @@ public class CustomMigrationTaskTab extends CustomTab {
         // ---- 明细 TableView ----
         filteredItems = new FilteredList<>(task.getRunItems(), item -> true);
         detailTable = buildDetailTable();
-        VBox.setVgrow(detailTable, Priority.ALWAYS);
+        detailLoadingIcon.setMouseTransparent(true);
+        detailLoadingIcon.setVisible(false);
+        detailLoadingIcon.setManaged(false);
+        StackPane detailArea = new StackPane(detailTable, detailLoadingIcon);
+        detailArea.setAlignment(Pos.CENTER);
+        VBox.setVgrow(detailArea, Priority.ALWAYS);
 
         // 表格上下不留间距
-        VBox contentBox = new VBox(0, headerRow, detailTable, bottomRow);
+        VBox contentBox = new VBox(0, headerRow, detailArea, bottomRow);
         contentBox.setPadding(new Insets(0));
 
         // 成功/失败筛选按钮与表格父节点同层：悬浮于整个内容区右下角；空白处不拦截鼠标事件
@@ -193,8 +205,8 @@ public class CustomMigrationTaskTab extends CustomTab {
         filterOverlay.setAlignment(Pos.BOTTOM_RIGHT);
         filterOverlay.setPickOnBounds(false);
         filterOverlay.setPadding(new Insets(0, 8, 1, 0));
-        javafx.scene.layout.StackPane root = new javafx.scene.layout.StackPane(contentBox, filterOverlay);
-        javafx.scene.layout.StackPane.setAlignment(filterOverlay, Pos.BOTTOM_RIGHT);
+        StackPane root = new StackPane(contentBox, filterOverlay);
+        StackPane.setAlignment(filterOverlay, Pos.BOTTOM_RIGHT);
         setContent(root);
 
         // ---- 进度/计数监听（关闭时移除，防泄漏） ----
@@ -211,7 +223,7 @@ public class CustomMigrationTaskTab extends CustomTab {
         setOnClosed(event -> dispose());
 
         // 从未运行的任务：后台展开对象清单，预填 PENDING 明细行（不启动迁移）
-        MigrationTaskRunner.prepareRunItems(task);
+        loadRunItems(false);
     }
 
     /** 关闭时移除监听/解绑，防止任务对象持有已关闭 tab。 */
@@ -241,7 +253,7 @@ public class CustomMigrationTaskTab extends CustomTab {
         MigrationTaskRunner.resetRunState(task);
         refreshAfterEdit();
         if (dialog.isStartRequested()) {
-            MigrationTaskRunner.start(task);
+            requestStart();
         }
     }
 
@@ -253,7 +265,38 @@ public class CustomMigrationTaskTab extends CustomTab {
         routeLabel.setText(buildRouteText());
         refreshTypeLabel();
         task.getRunItems().clear();
-        MigrationTaskRunner.prepareRunItems(task, true);
+        loadRunItems(true);
+    }
+
+    /** 点击后先锁定按钮；启动校验/通配展开失败或任务已进入运行态后释放临时锁定。 */
+    private void requestStart() {
+        if (startPending.get() || task.isRunning()) {
+            return;
+        }
+        startPending.set(true);
+        detailLoadingIcon.setVisible(false);
+        detailLoadingIcon.setManaged(false);
+        try {
+            MigrationTaskRunner.start(task, () -> startPending.set(false));
+        } catch (RuntimeException e) {
+            startPending.set(false);
+            throw e;
+        }
+    }
+
+    /** 首次展示时显示通用 loading 图标，历史恢复或对象清单展开结束后隐藏。 */
+    private void loadRunItems(boolean forcePreview) {
+        if (task.isRunning() || (!forcePreview && !task.getRunItems().isEmpty())) {
+            detailLoadingIcon.setVisible(false);
+            detailLoadingIcon.setManaged(false);
+            return;
+        }
+        detailLoadingIcon.setVisible(true);
+        detailLoadingIcon.setManaged(true);
+        MigrationTaskRunner.prepareRunItems(task, forcePreview, () -> {
+            detailLoadingIcon.setVisible(false);
+            detailLoadingIcon.setManaged(false);
+        });
     }
 
     // ==================================================================

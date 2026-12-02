@@ -224,20 +224,19 @@ public class TableMigrationService {
         BackgroundSqlService.updateBackSqlUIOnStart();
 
         try {
-            // 2. 目标端主会话：仅用于目标端类型探测（轻量 init：仅库/模式选择），用完即关——
-            //    运行期目标端连接数 = 写线程数（DDL/数据都在写线程连接上执行）
+            // 迁移任务保存了目标 SQLMODE 时直接使用；仅旧任务或未保存调用做一次临时探测。
             Connect targetSessionConnect = buildTargetSessionConnect(request, ctx.resolver);
-            Connection targetConn = MigrationConnections.create(targetSessionConnect);
-            if (targetConn == null) {
-                throw new SQLException("cannot open target connection");
-            }
             ctx.targetPlatform = ctx.resolver.requirePlatform(targetSessionConnect);
-            // 目标端类型映射基准：支持 sqlmode 的平台（GBase 8S）以探测到的 sqlmode 为准
-            ctx.targetMappingType = resolveTargetMappingType(targetSessionConnect, targetConn);
+            ctx.targetMappingType = resolveSavedTargetMappingType(targetSessionConnect);
+            if (ctx.targetMappingType == null) {
+                Connection targetConn = openTargetConnection(targetSessionConnect);
+                try {
+                    ctx.targetMappingType = resolveTargetMappingType(targetSessionConnect, targetConn);
+                } finally {
+                    SessionHolder.closeQuietly(targetConn);
+                }
+            }
             ctx.targetParser = resolveTargetParser(targetSessionConnect, ctx.targetMappingType);
-            // 主目标连接用完即关（不参与展示/取消；工作线程连接均在 SessionHolder 跟踪中）
-            SessionHolder.closeQuietly(targetConn);
-
             Map<GroupKey, List<MigrationObjectRef>> groups = groupObjects(request.objects());
             GroupKey sourceGroup = groups.isEmpty() ? null : groups.keySet().iterator().next();
             ctx.sourceEffectiveType = resolveSourceEffectiveType(ctx, sourceGroup);
@@ -380,8 +379,17 @@ public class TableMigrationService {
         } finally {
             pool.shutdownNow();
         }
-        if (results.size() < ctx.total && workerFatal.get() != null) {
+        if (workerFatal.get() != null) {
             throw workerFatal.get();
+        }
+    }
+
+    private static void recordWorkerFatal(MigrationContext ctx,
+                                          AtomicReference<Exception> workerFatal,
+                                          Exception error) {
+        if (workerFatal.compareAndSet(null, error)) {
+            // 连接失败等致命错误立即中断其他读写线程，避免继续处理对象。
+            ctx.sessions.interrupt();
         }
     }
 
@@ -485,7 +493,7 @@ public class TableMigrationService {
                                  List<PostDdlWork> works,
                                  MigrationObjectRef.Kind kind,
                                  List<ItemResult> results,
-                                 AtomicReference<Exception> workerFatal) {
+                                 AtomicReference<Exception> workerFatal) throws Exception {
         if (works == null || works.isEmpty()) {
             return;
         }
@@ -501,7 +509,7 @@ public class TableMigrationService {
     }
 
     private void runPostDdlWork(MigrationContext ctx, WorkerSession ws,
-                                PostDdlWork work, List<ItemResult> results) {
+                                PostDdlWork work, List<ItemResult> results) throws Exception {
         MigrationObjectRef object = work.object();
         if (ctx.listener != null) {
             ctx.listener.onItemStart(work.index(), ctx.total, object.name());
@@ -513,6 +521,9 @@ public class TableMigrationService {
         } catch (CancellationException e) {
             throw e;
         } catch (Exception e) {
+            if (isConnectionFailure(e)) {
+                throw e;
+            }
             String reason = errorMessage(e);
             log(ctx.listener, String.format(
                     I18n.t("migration.log.failed", "%s failed: %s"),
@@ -576,6 +587,9 @@ public class TableMigrationService {
                 } catch (CancellationException e) {
                     throw e;
                 } catch (Exception e) {
+                    if (isConnectionFailure(e)) {
+                        throw e;
+                    }
                     result = failureResult(ctx, ws, object, e);
                 }
                 results.add(result);
@@ -617,6 +631,9 @@ public class TableMigrationService {
                 } catch (CancellationException e) {
                     throw e;
                 } catch (Exception e) {
+                    if (isConnectionFailure(e)) {
+                        throw e;
+                    }
                     // 源连接打开失败等对象级错误：记 FAILED 后继续下一对象
                     String reason = errorMessage(e);
                     log(ctx.listener, String.format(
@@ -631,7 +648,7 @@ public class TableMigrationService {
         } catch (CancellationException e) {
             // 取消：安静退出
         } catch (Exception e) {
-            workerFatal.compareAndSet(null, e);
+            recordWorkerFatal(ctx, workerFatal, e);
             log(ctx.listener, String.format(
                     I18n.t("migration.log.failed", "%s failed: %s"), "-", errorMessage(e)));
         } finally {
@@ -909,6 +926,9 @@ public class TableMigrationService {
                     } catch (CancellationException e) {
                         throw e;
                     } catch (Exception e) {
+                        if (isConnectionFailure(e)) {
+                            throw e;
+                        }
                         // 对象级错误：记 FAILED 后继续下一对象
                         String reason = errorMessage(e);
                         log(ctx.listener, String.format(
@@ -1021,7 +1041,7 @@ public class TableMigrationService {
         } catch (CancellationException e) {
             // 取消：安静退出
         } catch (Exception e) {
-            workerFatal.compareAndSet(null, e);
+            recordWorkerFatal(ctx, workerFatal, e);
             log(ctx.listener, String.format(
                     I18n.t("migration.log.failed", "%s failed: %s"), "-", errorMessage(e)));
         }
@@ -1429,7 +1449,7 @@ public class TableMigrationService {
         }
         Connect sourceSessionConnect = buildSourceSessionConnect(
                 ctx.request.source(), group, ctx.resolver);
-        try (Connection sourceConn = MigrationConnections.createSource(sourceSessionConnect)) {
+        try (Connection sourceConn = openSourceConnection(sourceSessionConnect)) {
             return MigrationConnectInfo.resolveSourceEffectiveType(
                     sourceSessionConnect, sourceConn);
         } catch (Exception e) {
@@ -1444,6 +1464,15 @@ public class TableMigrationService {
     private static String resolveTargetMappingType(Connect targetSessionConnect, Connection targetConn) {
         return MigrationConnectInfo.resolveTargetMappingType(
                 targetSessionConnect, targetConn);
+    }
+
+    /** 迁移任务保存的目标 SQLMODE；未保存时返回 null，由旧任务探测兜底。 */
+    private static String resolveSavedTargetMappingType(Connect target) {
+        if (target == null || target.getSqlmode() == null || target.getSqlmode().isBlank()) {
+            return null;
+        }
+        return MigrationConnectInfo.resolveTargetMappingTypeFromModes(
+                target.getSqlmode(), null, target.getDbtype());
     }
 
     /** PACKAGE 仅在源端可打印且目标端可执行时才支持。 */
@@ -1770,6 +1799,7 @@ public class TableMigrationService {
     /** 目标端会话：DATABASE→sessionCatalog=targetDatabase；SCHEMA→targetSchema；DATABASE_SCHEMA→两者。 */
     private Connect buildTargetSessionConnect(MigrationRequest request, DatabasePlatformResolver resolver) {
         Connect sessionConnect = new Connect(request.target());
+        sessionConnect.setSqlmode(request.target() == null ? "" : request.target().getSqlmode());
         DatabasePlatform platform = resolver.requirePlatform(sessionConnect);
         String targetDatabase = blankToNull(request.targetDatabase());
         String targetSchema = blankToNull(request.targetSchema());
@@ -1880,6 +1910,66 @@ public class TableMigrationService {
 
     private static String blankToNull(String value) {
         return value == null || value.isBlank() ? null : value;
+    }
+
+    private static Connection openTargetConnection(Connect connect) {
+        try {
+            Connection conn = MigrationConnections.create(connect);
+            if (conn == null) {
+                throw new SQLException("cannot open target connection");
+            }
+            return conn;
+        } catch (Exception e) {
+            throw new MigrationConnectionException("目标端", e);
+        }
+    }
+
+    private static Connection openSourceConnection(Connect connect) {
+        try {
+            Connection conn = MigrationConnections.createSource(connect);
+            if (conn == null) {
+                throw new SQLException("cannot open source connection");
+            }
+            return conn;
+        } catch (Exception e) {
+            throw new MigrationConnectionException("源端", e);
+        }
+    }
+
+    /** 是否为源端/目标端 JDBC 连接建立失败。 */
+    static boolean isConnectionFailure(Throwable error) {
+        return findConnectionFailure(error) != null;
+    }
+
+    /** 是否为源端连接建立失败。 */
+    static boolean isSourceConnectionFailure(Throwable error) {
+        MigrationConnectionException failure = findConnectionFailure(error);
+        return failure != null && failure.sourceEndpoint();
+    }
+
+    private static MigrationConnectionException findConnectionFailure(Throwable error) {
+        Throwable current = error;
+        while (current != null) {
+            if (current instanceof MigrationConnectionException) {
+                return (MigrationConnectionException) current;
+            }
+            current = current.getCause();
+        }
+        return null;
+    }
+
+    private static final class MigrationConnectionException extends RuntimeException {
+        private final boolean sourceEndpoint;
+
+        MigrationConnectionException(String endpoint, Throwable cause) {
+            super(endpoint + "连接失败: " + (cause.getMessage() == null
+                    ? cause.getClass().getSimpleName() : cause.getMessage()), cause);
+            sourceEndpoint = "源端".equals(endpoint);
+        }
+
+        boolean sourceEndpoint() {
+            return sourceEndpoint;
+        }
     }
 
     /** 原始错误文本：驱动链式包装（如 BatchUpdateException）取链尾的真实 DB 错误，不再二次包装。 */
@@ -2026,10 +2116,7 @@ public class TableMigrationService {
             if (openTarget) {
                 Connect targetSessionConnect = buildTargetSessionConnect(ctx.request, ctx.resolver);
                 // 迁移连接只做库/模式选择的轻量 init（MigrationConnections），不做 sqlmode 等会话级强制
-                targetConn = MigrationConnections.create(targetSessionConnect);
-                if (targetConn == null) {
-                    throw new SQLException("cannot open target connection");
-                }
+                targetConn = openTargetConnection(targetSessionConnect);
                 ctx.sessions.track(targetConn);
                 targetTransactional = tryDisableAutoCommit(targetConn);
             } else {
@@ -2045,10 +2132,7 @@ public class TableMigrationService {
             }
             closeSource();
             Connect sessionConnect = buildSourceSessionConnect(ctx.request.source(), group, ctx.resolver);
-            sourceConn = MigrationConnections.createSource(sessionConnect);
-            if (sourceConn == null) {
-                throw new SQLException("cannot open source connection");
-            }
+            sourceConn = openSourceConnection(sessionConnect);
             ctx.sessions.track(sourceConn);
             sourceSessionConnect = sessionConnect;
             sourceGroup = group;
