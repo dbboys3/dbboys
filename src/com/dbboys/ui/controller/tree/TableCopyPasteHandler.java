@@ -304,8 +304,11 @@ public final class TableCopyPasteHandler {
         okButton.setDisable(true);
 
         AppExecutor.runAsync(() -> {
-            String sourceConnectionInfo = MigrationConnectInfo.dbTypeWithLiveSqlMode(
-                    src, sourceCatalog, sourceSchema);
+            // GBase 8S 源端取数由 sessionInit 统一强制 gbase 模式，sqlmode 展示没有区分意义，只显示库类型
+            String sourceConnectionInfo = isGbase8s(src)
+                    ? src.getDbtype()
+                    : MigrationConnectInfo.dbTypeWithLiveSqlMode(
+                            src, sourceCatalog, sourceSchema);
             String targetConnectionInfo = MigrationConnectInfo.dbTypeWithLiveSqlMode(
                     targetSession, targetDatabase, targetSchema);
             Platform.runLater(() -> {
@@ -1038,6 +1041,11 @@ public final class TableCopyPasteHandler {
     /** 粘贴转换的源端类型只取源连接的数据库类型，不使用源表 SQLMODE。 */
     private static String sourceMappingType(Connect src) {
         return MigrationConnectInfo.sourceMappingType(src);
+    }
+
+    private static boolean isGbase8s(Connect connect) {
+        return connect != null && connect.getDbtype() != null
+                && "GBASE 8S".equalsIgnoreCase(connect.getDbtype().trim());
     }
 
     /** 粘贴目标方言：显式或探测到的 SQLMODE 优先，否则使用目标连接数据库类型。 */
