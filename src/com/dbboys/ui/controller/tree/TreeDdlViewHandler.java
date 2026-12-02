@@ -1,10 +1,12 @@
 package com.dbboys.ui.controller.tree;
 
 import com.dbboys.app.AppErrorHandler;
+import com.dbboys.core.MetaObjectService;
 import com.dbboys.infra.i18n.I18n;
 import com.dbboys.model.*;
 import com.dbboys.ui.treemodel.*;
 import com.dbboys.ui.dialog.AlertUtil;
+import com.dbboys.ui.dialog.ExportProgressSupport;
 import com.dbboys.ui.icon.IconFactory;
 import javafx.collections.ObservableList;
 import javafx.concurrent.Task;
@@ -15,13 +17,43 @@ import javafx.scene.layout.HBox;
 import javafx.scene.layout.VBox;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.CancellationException;
 import java.util.concurrent.Future;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.BiConsumer;
+import java.util.function.Supplier;
 
 
 public class TreeDdlViewHandler {
+
+    /** 模型类型 → 对应元数据服务；新对象类型在此注册即可被"查看 DDL"菜单支持。 */
+    private static final Map<Class<?>, Supplier<MetaObjectService>> DDL_SERVICES = Map.ofEntries(
+            Map.entry(Table.class, () -> TreeViewUtil.tableService),
+            Map.entry(Index.class, () -> TreeViewUtil.indexService),
+            Map.entry(View.class, () -> TreeViewUtil.viewService),
+            Map.entry(Trigger.class, () -> TreeViewUtil.triggerService),
+            Map.entry(Sequence.class, () -> TreeViewUtil.sequenceService),
+            Map.entry(Type.class, () -> TreeViewUtil.objectTypeService),
+            Map.entry(Queue.class, () -> TreeViewUtil.queueService),
+            Map.entry(SchedulerJob.class, () -> TreeViewUtil.schedulerJobService),
+            Map.entry(RecycleBinObject.class, () -> TreeViewUtil.recycleBinService),
+            Map.entry(Synonym.class, () -> TreeViewUtil.synonymService),
+            Map.entry(Function.class, () -> TreeViewUtil.functionService),
+            Map.entry(Procedure.class, () -> TreeViewUtil.procedureService),
+            Map.entry(DBPackage.class, () -> TreeViewUtil.packageService));
+
+    /** 取单个对象 DDL：包函数/过程从宿主包 DDL 中截取，其余走注册表对应的服务。 */
+    private static String fetchObjectDdl(TreeItem<TreeData> item, TreeData data,
+                                         Connect connect, CatalogNode database) throws Exception {
+        if (data instanceof PackageFunction || data instanceof PackageProcedure) {
+            return TreeViewUtil.packageService.getChildrenDDL(
+                    connect, ((DBPackage) item.getParent().getValue()).getDDL(), data.getName());
+        }
+        Supplier<MetaObjectService> supplier = DDL_SERVICES.get(data.getClass());
+        MetaObjectService service = supplier == null ? null : supplier.get();
+        return service == null ? "" : service.getDDL(connect, database, data.getName());
+    }
 
     public static void handleDdlAction(TreeView<TreeData> treeView, BiConsumer<TreeData, String> onSuccess) {
         ObservableList<TreeItem<TreeData>> selectedItems = treeView.getSelectionModel().getSelectedItems();
@@ -69,39 +101,7 @@ public class TreeDdlViewHandler {
                     updateMessage(multi ? loadingProgressPattern.formatted(processed + 1, totalItems) : loadingMessage);
                     Connect connectParam = TreeNavigator.getMetaConnect(item);
                     CatalogNode database = TreeNavigator.getCurrentDatabase(item);
-                    String ddlText = "";
-                    if (data instanceof Table) {
-                        ddlText = TreeViewUtil.tableService.getDDL(connectParam, database, data.getName());
-                    } else if (data instanceof Index) {
-                        ddlText = TreeViewUtil.indexService.getDDL(connectParam, database, data.getName());
-                    } else if (data instanceof View) {
-                        ddlText = TreeViewUtil.viewService.getDDL(connectParam, database, data.getName());
-                    } else if (data instanceof Trigger) {
-                        ddlText = TreeViewUtil.triggerService.getDDL(connectParam, database, data.getName());
-                    } else if (data instanceof Sequence) {
-                        ddlText = TreeViewUtil.sequenceService.getDDL(connectParam, database, data.getName());
-                    } else if (data instanceof Type) {
-                        ddlText = TreeViewUtil.objectTypeService.getDDL(connectParam, database, data.getName());
-                    } else if (data instanceof Queue) {
-                        ddlText = TreeViewUtil.queueService.getDDL(connectParam, database, data.getName());
-                    } else if (data instanceof SchedulerJob) {
-                        ddlText = TreeViewUtil.schedulerJobService.getDDL(connectParam, database, data.getName());
-                    } else if (data instanceof RecycleBinObject) {
-                        ddlText = TreeViewUtil.recycleBinService.getDDL(connectParam, database, data.getName());
-                    } else if (data instanceof Synonym) {
-                        ddlText = TreeViewUtil.synonymService.getDDL(connectParam, database, data.getName());
-                    } else if (data instanceof Function) {
-                        ddlText = TreeViewUtil.functionService.getDDL(connectParam, database, data.getName());
-                    } else if (data instanceof Procedure) {
-                        ddlText = TreeViewUtil.procedureService.getDDL(connectParam, database, data.getName());
-                    } else if (data instanceof DBPackage) {
-                        ddlText = TreeViewUtil.packageService.getDDL(connectParam, database, data.getName());
-                    } else if (data instanceof PackageFunction || data instanceof PackageProcedure) {
-                        ddlText = TreeViewUtil.packageService.getChildrenDDL(
-                                connectParam,
-                                ((DBPackage) item.getParent().getValue()).getDDL(),
-                                data.getName());
-                    }
+                    String ddlText = fetchObjectDdl(item, data, connectParam, database);
 
                     if (isCancelled() || Thread.currentThread().isInterrupted()) {
                         data.setRunning(false);
@@ -174,19 +174,12 @@ public class TreeDdlViewHandler {
                 }
                 updateProgress(-1, 1);
                 updateMessage(countingMessage);
-                return TreeViewUtil.databaseService.exportDatabaseDdl(connect, database, (completed, total) -> {
-                    if (isCancelled() || Thread.currentThread().isInterrupted()) {
-                        throw new CancellationException("Database DDL export cancelled");
-                    }
-                    if (total > 0) {
-                        long safeCompleted = Math.min(completed, total);
-                        updateProgress(safeCompleted, total);
-                        updateMessage(loadingProgressPattern.formatted(safeCompleted, total));
-                    } else {
-                        updateProgress(-1, 1);
-                        updateMessage(loadingMessage);
-                    }
-                });
+                return TreeViewUtil.databaseService.exportDatabaseDdl(connect, database,
+                        ExportProgressSupport.bind(
+                                () -> isCancelled() || Thread.currentThread().isInterrupted(),
+                                (completed, total) -> updateProgress(completed, total),
+                                this::updateMessage,
+                                loadingProgressPattern, loadingMessage));
             }
         };
 

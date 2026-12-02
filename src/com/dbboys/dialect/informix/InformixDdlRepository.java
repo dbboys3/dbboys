@@ -2395,7 +2395,16 @@ public final class InformixDdlRepository implements DdlRepository {
      */
     private String printDBAll_20_Table(Connection connection, boolean displaysqlmode,long[] completed,LongConsumer progressCallback) throws SQLException {
         StringBuilder ddl = new StringBuilder();
-        ddl.append("-- ### START: output tables.\n");
+        streamDBAll_20_Table(connection, displaysqlmode, completed, progressCallback,
+                com.dbboys.core.DdlSink.of(ddl));
+        return ddl.toString();
+    }
+
+    /** 表节流式版：每张表构建完立即写 sink，内存峰值降为单表 DDL（元数据批量取数不变）。 */
+    private void streamDBAll_20_Table(Connection connection, boolean displaysqlmode,
+                                      long[] completed, LongConsumer progressCallback,
+                                      com.dbboys.core.DdlSink sink) throws SQLException {
+        sink.append("-- ### START: output tables.\n");
         ArrayList<Table> tableInfoArrayList = new ArrayList<>();
         int dbversion = getDataBaseProductVersionNumber(connection);
         // 所有表信息，去除物化视图 "mtab$_"
@@ -2437,6 +2446,7 @@ public final class InformixDdlRepository implements DdlRepository {
         for(int i=0;i<tableInfoArrayList.size();i++){
             Table tableInfo = tableInfoArrayList.get(i);
             int tabid = tableInfo.getTableId();
+            StringBuilder ddl = new StringBuilder();
             // 输出信息中含 表主体（含约束、主键），外部表定义信息（如有），区段信息。
             ddl.append("-- table : ").append(tableInfo.getTableOwner()).append(".").append(tableInfo.getName()).append("\n");
             ArrayList<ColumnsInfo> currentColumns = columnsInfoList.stream()
@@ -2458,10 +2468,10 @@ public final class InformixDdlRepository implements DdlRepository {
                 ddl.append(buildTableSqlExtent(tableInfo, currentFragments));
             }
             ddl.append("\n");
+            sink.append(ddl.toString());
             completed[0] = advanceDatabaseExportProgress(progressCallback, completed);
         }
-        ddl.append("-- ### FINISH: output tables.\n\n");
-        return ddl.toString();
+        sink.append("-- ### FINISH: output tables.\n\n");
     }
 
     // ------------------------------------------------------------------
@@ -3242,6 +3252,64 @@ public final class InformixDdlRepository implements DdlRepository {
             postDataDdl.append(printDBAll_80_Trigger(connection,displaysqlmode,completed,progressCallback));
 
             return new DatabaseDdlParts(preDataDdl.toString(), postDataDdl.toString());
+        } catch (SQLException e) {
+            pending = e;
+            throw e;
+        } catch (RuntimeException e) {
+            pending = e;
+            throw e;
+        } catch (Error e) {
+            pending = e;
+            throw e;
+        } finally {
+            if (switchedDatabase){
+                try {
+                    setActiveDbname(connection,preDatabase);
+                } catch (SQLException restoreException) {
+                    if (pending != null){
+                        pending.addSuppressed(restoreException);
+                    } else {
+                        throw restoreException;
+                    }
+                }
+            }
+        }
+    }
+
+    /**
+     * 流式导出：逐节/逐表写 sink，全程复用传入的同一个连接（不新增连接），
+     * 内存峰值从整库 DDL 降为单个导出块。
+     */
+    @Override
+    public void streamDatabaseDdlParts(Connection connection,
+                                       String databasename,
+                                       com.dbboys.core.DdlSink preDataSink,
+                                       com.dbboys.core.DdlSink postDataSink,
+                                       LongConsumer progressCallback) throws SQLException {
+        String preDatabase = getActiveDbname(connection);
+        String productversion = getDataBaseProductVersion(connection);
+        int dbVersion = getDataBaseProductVersionNumber(connection);
+        boolean displaysqlmode = displaySqlMode(dbVersion);
+        boolean switchedDatabase = ! databasename.equals(preDatabase);
+        Throwable pending = null;
+        long[] completed = new long[1];
+
+        preDataSink.append(printDBAll_00_Header(databasename,productversion));
+
+        try {
+            if (switchedDatabase){
+                setActiveDbname(connection,databasename);
+            }
+            preDataSink.append(printDBAll_10_Procedure(connection,displaysqlmode,completed,progressCallback));
+            streamDBAll_20_Table(connection,displaysqlmode,completed,progressCallback,preDataSink);
+            preDataSink.append(printDBAll_30_Synonym(connection,displaysqlmode,completed,progressCallback));
+            preDataSink.append(printDBAll_40_Sequence(connection,displaysqlmode,completed,progressCallback));
+            preDataSink.append(printDBAll_50_View(connection,displaysqlmode,completed,progressCallback));
+
+            ArrayList<TableWithColumn> tableColumnArrayList = getTableWithColumns(connection);
+            postDataSink.append(printDBAll_60_Index(connection,tableColumnArrayList,displaysqlmode,completed,progressCallback));
+            postDataSink.append(printDBAll_70_ForeigenKey(connection,tableColumnArrayList,displaysqlmode,completed,progressCallback));
+            postDataSink.append(printDBAll_80_Trigger(connection,displaysqlmode,completed,progressCallback));
         } catch (SQLException e) {
             pending = e;
             throw e;

@@ -39,32 +39,46 @@ public final class MysqlDdlRepository implements DdlRepository {
     @Override
     public DdlRepository.DatabaseDdlParts exportDatabaseDdlParts(
             Connection conn, String databaseName, LongConsumer progressCallback) throws SQLException {
-        String db = currentDatabase(conn, databaseName);
         StringBuilder pre = new StringBuilder();
         StringBuilder post = new StringBuilder();
+        streamDatabaseDdlParts(conn, databaseName,
+                com.dbboys.core.DdlSink.of(pre), com.dbboys.core.DdlSink.of(post), progressCallback);
+        return new DdlRepository.DatabaseDdlParts(pre.toString(), post.toString());
+    }
+
+    /** 流式版：逐对象写 sink，内存峰值降为单对象 DDL；全程复用传入的同一个连接。 */
+    @Override
+    public void streamDatabaseDdlParts(Connection conn, String databaseName,
+                                       com.dbboys.core.DdlSink pre, com.dbboys.core.DdlSink post,
+                                       LongConsumer progressCallback) throws SQLException {
+        String db = currentDatabase(conn, databaseName);
         long completed = 0;
 
         for (String table : objectNames(conn, db, "BASE TABLE")) {
-            pre.append(printTable(conn, qualified(db, table))).append("\n\n");
+            pre.append(printTable(conn, qualified(db, table)));
+            pre.append("\n\n");
             completed = notifyProgress(progressCallback, completed);
         }
         for (String view : objectNames(conn, db, "VIEW")) {
-            pre.append(printView(conn, qualified(db, view))).append("\n\n");
+            pre.append(printView(conn, qualified(db, view)));
+            pre.append("\n\n");
             completed = notifyProgress(progressCallback, completed);
         }
         for (String routine : routineNames(conn, db, "FUNCTION")) {
-            pre.append(printFunction(conn, qualified(db, routine))).append("\n\n");
+            pre.append(printFunction(conn, qualified(db, routine)));
+            pre.append("\n\n");
             completed = notifyProgress(progressCallback, completed);
         }
         for (String routine : routineNames(conn, db, "PROCEDURE")) {
-            pre.append(printProcedure(conn, qualified(db, routine))).append("\n\n");
+            pre.append(printProcedure(conn, qualified(db, routine)));
+            pre.append("\n\n");
             completed = notifyProgress(progressCallback, completed);
         }
         for (String trigger : triggerNames(conn, db)) {
-            post.append(printTrigger(conn, qualified(db, trigger))).append("\n\n");
+            post.append(printTrigger(conn, qualified(db, trigger)));
+            post.append("\n\n");
             completed = notifyProgress(progressCallback, completed);
         }
-        return new DdlRepository.DatabaseDdlParts(pre.toString(), post.toString());
     }
 
     @Override

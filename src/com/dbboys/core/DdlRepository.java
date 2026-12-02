@@ -44,6 +44,23 @@ public interface DdlRepository {
         return new DatabaseDdlParts(printDatabase(conn, databaseName, progressCallback), "");
     }
 
+    /**
+     * 流式导出：pre/post 片段逐段写入 sink；全程复用传入的同一个连接，不随对象数新增连接。
+     * 默认实现仍走 {@link #exportDatabaseDdlParts} 整段输出；方言可覆盖为逐节/逐对象写出，
+     * 使内存峰值从整库 DDL 降为单个导出块。
+     */
+    default void streamDatabaseDdlParts(Connection conn, String databaseName,
+                                        DdlSink preDataSink, DdlSink postDataSink,
+                                        LongConsumer progressCallback) throws Exception {
+        DatabaseDdlParts parts = exportDatabaseDdlParts(conn, databaseName, progressCallback);
+        if (preDataSink != null) {
+            preDataSink.append(parts.getPreDataSql());
+        }
+        if (postDataSink != null) {
+            postDataSink.append(parts.getPostDataSql());
+        }
+    }
+
     String printTable(Connection conn, String objectName) throws Exception;
 
     /** 单表完整 DDL：默认与 {@link #printTable} 相同；Oracle 等方言会追加索引、约束、触发器。 */

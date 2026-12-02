@@ -199,6 +199,7 @@ public final class DamengDdlRepository extends OracleFamilyDdlRepository {
         appendStandaloneIndexesForTable(conn, ddl, schema, table);
         appendConstraintsForTable(conn, ddl, schema, table);
         appendTriggersForTable(conn, ddl, schema, table);
+        appendSingleTableComments(conn, ddl, schema, table);
         return ddl.toString().stripTrailing();
     }
 
@@ -272,17 +273,6 @@ public final class DamengDdlRepository extends OracleFamilyDdlRepository {
                 ddl.append("\n\n");
             }
         }
-    }
-
-    private static String simpleObjectName(String objectName) {
-        String raw = objectName == null ? "" : objectName.trim();
-        int dot = raw.lastIndexOf('.');
-        String name = dot >= 0 ? raw.substring(dot + 1) : raw;
-        String trimmed = name.trim();
-        if (trimmed.length() >= 2 && trimmed.startsWith("\"") && trimmed.endsWith("\"")) {
-            return trimmed.substring(1, trimmed.length() - 1);
-        }
-        return trimmed;
     }
 
     private void setTransformParam(Connection conn, String paramName, boolean value) throws SQLException {
@@ -409,14 +399,14 @@ public final class DamengDdlRepository extends OracleFamilyDdlRepository {
     }
 
     @Override
-    protected long appendQueuesDdl(Connection conn, StringBuilder ddl, String schema,
+    protected long appendQueuesDdl(Connection conn, com.dbboys.core.DdlSink ddl, String schema,
                                    long completed, LongConsumer progressCallback) throws SQLException {
         // Dameng does not support queue export
         return completed;
     }
 
     @Override
-    protected long appendSchedulerJobsDdl(Connection conn, StringBuilder ddl, String schema,
+    protected long appendSchedulerJobsDdl(Connection conn, com.dbboys.core.DdlSink ddl, String schema,
                                           long completed, LongConsumer progressCallback) throws SQLException {
         // Dameng does not support scheduler job export
         return completed;

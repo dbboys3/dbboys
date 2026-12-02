@@ -75,13 +75,23 @@ public final class SqliteDdlRepository implements DdlRepository {
     @Override
     public DdlRepository.DatabaseDdlParts exportDatabaseDdlParts(Connection conn,
             String databaseName, LongConsumer progressCallback) throws Exception {
-        String preSql = buildDdl(conn, "'table', 'view'");
-        String postSql = buildDdl(conn, "'index', 'trigger'");
-        return new DatabaseDdlParts(preSql, postSql);
+        StringBuilder pre = new StringBuilder();
+        StringBuilder post = new StringBuilder();
+        streamDatabaseDdlParts(conn, databaseName,
+                com.dbboys.core.DdlSink.of(pre), com.dbboys.core.DdlSink.of(post), progressCallback);
+        return new DatabaseDdlParts(pre.toString(), post.toString());
     }
 
-    private String buildDdl(Connection conn, String typeFilter) throws Exception {
-        StringBuilder sb = new StringBuilder();
+    /** 流式版：逐对象写 sink，内存峰值降为单对象 DDL；全程复用传入的同一个连接。 */
+    @Override
+    public void streamDatabaseDdlParts(Connection conn, String databaseName,
+            com.dbboys.core.DdlSink pre, com.dbboys.core.DdlSink post,
+            LongConsumer progressCallback) throws Exception {
+        buildDdl(conn, "'table', 'view'", pre);
+        buildDdl(conn, "'index', 'trigger'", post);
+    }
+
+    private void buildDdl(Connection conn, String typeFilter, com.dbboys.core.DdlSink sink) throws Exception {
         try (var stmt = conn.createStatement();
              var rs = stmt.executeQuery(
                  "SELECT sql FROM sqlite_master WHERE sql IS NOT NULL " +
@@ -90,11 +100,11 @@ public final class SqliteDdlRepository implements DdlRepository {
             while (rs.next()) {
                 String sql = rs.getString("sql");
                 if (sql != null && !sql.isBlank()) {
-                    sb.append(sql).append(";\n\n");
+                    sink.append(sql);
+                    sink.append(";\n\n");
                 }
             }
         }
-        return sb.toString();
     }
 
     private List<String> printDependencyDdl(Connection conn, String type, String tableName) throws Exception {

@@ -164,6 +164,20 @@ public final class Db2DdlRepository implements DdlRepository {
             ORDER BY TRIGNAME
             """;
 
+    private static final String SQL_TABLE_COMMENT = """
+            SELECT COALESCE(REMARKS, '')
+            FROM SYSCAT.TABLES
+            WHERE TABSCHEMA = ? AND TABNAME = ?
+            """;
+
+    private static final String SQL_COLUMN_COMMENTS = """
+            SELECT COLNAME, COALESCE(REMARKS, '') AS REMARKS
+            FROM SYSCAT.COLUMNS
+            WHERE TABSCHEMA = ? AND TABNAME = ?
+              AND REMARKS IS NOT NULL AND REMARKS <> ''
+            ORDER BY COLNO
+            """;
+
     // ==================================================================
 
     @Override
@@ -231,7 +245,30 @@ public final class Db2DdlRepository implements DdlRepository {
                     .append(' ').append(definition);
         }
         ddl.append("\n);");
+        appendComments(runner, ddl, schema, table);
         return ddl.toString();
+    }
+
+    /** 表注释与列注释，以 COMMENT ON 语句追加。 */
+    private static void appendComments(SqlRunner runner, StringBuilder ddl,
+                                       String schema, String table) throws SQLException {
+        String tableComment = runner.queryOne(SQL_TABLE_COMMENT, List.of(schema, table), rs -> rs.getString(1));
+        List<String[]> columnComments = runner.query(SQL_COLUMN_COMMENTS, List.of(schema, table),
+                rs -> new String[]{rs.getString("COLNAME").trim(), rs.getString("REMARKS")});
+        boolean hasTableComment = tableComment != null && !tableComment.isBlank();
+        if (!hasTableComment && columnComments.isEmpty()) {
+            return;
+        }
+        ddl.append("\n\n");
+        if (hasTableComment) {
+            ddl.append("COMMENT ON TABLE ").append(qualified(schema, table))
+                    .append(" IS '").append(tableComment.replace("'", "''")).append("';\n");
+        }
+        for (String[] row : columnComments) {
+            ddl.append("COMMENT ON COLUMN ").append(qualified(schema, table)).append('.')
+                    .append(quote(row[0])).append(" IS '")
+                    .append(row[1].replace("'", "''")).append("';\n");
+        }
     }
 
     @Override
@@ -421,55 +458,73 @@ public final class Db2DdlRepository implements DdlRepository {
     public DdlRepository.DatabaseDdlParts exportDatabaseDdlParts(
             Connection conn, String databaseName, java.util.function.LongConsumer progressCallback)
             throws Exception {
-        String schema = databaseName == null ? "" : databaseName.trim();
         StringBuilder pre = new StringBuilder();
         StringBuilder post = new StringBuilder();
+        streamDatabaseDdlParts(conn, databaseName,
+                com.dbboys.core.DdlSink.of(pre), com.dbboys.core.DdlSink.of(post), progressCallback);
+        return new DdlRepository.DatabaseDdlParts(pre.toString(), post.toString());
+    }
+
+    /** 流式版：逐对象写 sink，内存峰值降为单对象 DDL；全程复用传入的同一个连接。 */
+    @Override
+    public void streamDatabaseDdlParts(Connection conn, String databaseName,
+                                       com.dbboys.core.DdlSink preSink,
+                                       com.dbboys.core.DdlSink postSink,
+                                       java.util.function.LongConsumer progressCallback)
+            throws Exception {
+        String schema = databaseName == null ? "" : databaseName.trim();
+        com.dbboys.core.DdlSink pre = objectSink(preSink);
+        com.dbboys.core.DdlSink post = objectSink(postSink);
         SqlRunner runner = runner(conn);
 
         if (!schema.isBlank()) {
             // 导入脚本先创建目标模式，再切换 CURRENT SCHEMA，避免后续未限定对象落到默认模式。
-            appendObject(pre, "CREATE SCHEMA " + quote(schema));
-            appendObject(pre, "SET CURRENT SCHEMA " + quote(schema));
+            pre.append("CREATE SCHEMA " + quote(schema));
+            pre.append("SET CURRENT SCHEMA " + quote(schema));
         }
 
         List<String> sequences = runner.query(SQL_SEQUENCE_NAMES, List.of(schema), rs -> rs.getString(1).trim());
         for (String name : sequences) {
-            appendObject(pre, printSequence(conn, qualified(schema, name)));
+            pre.append(printSequence(conn, qualified(schema, name)));
         }
         List<String> tables = runner.query(SQL_TABLE_NAMES, List.of(schema), rs -> rs.getString(1).trim());
         for (String name : tables) {
-            appendObject(pre, printTableWithDependencies(conn, qualified(schema, name)));
+            pre.append(printTableWithDependencies(conn, qualified(schema, name)));
         }
         List<String> views = runner.query(SQL_VIEW_NAMES, List.of(schema), rs -> rs.getString(1).trim());
         for (String name : views) {
-            appendObject(pre, printView(conn, qualified(schema, name)));
+            pre.append(printView(conn, qualified(schema, name)));
         }
         List<String> functions = runner.query(SQL_ROUTINE_NAMES, List.of(schema, "F"), rs -> rs.getString(1).trim());
         for (String name : functions) {
-            appendObject(pre, printFunction(conn, qualified(schema, name)));
+            pre.append(printFunction(conn, qualified(schema, name)));
         }
         List<String> procedures = runner.query(SQL_ROUTINE_NAMES, List.of(schema, "P"), rs -> rs.getString(1).trim());
         for (String name : procedures) {
-            appendObject(pre, printProcedure(conn, qualified(schema, name)));
+            pre.append(printProcedure(conn, qualified(schema, name)));
         }
         List<String> triggers = runner.query(SQL_TRIGGER_NAMES, List.of(schema), rs -> rs.getString(1).trim());
         for (String name : triggers) {
-            appendObject(post, printTrigger(conn, qualified(schema, name)));
+            post.append(printTrigger(conn, qualified(schema, name)));
         }
-        return new DdlRepository.DatabaseDdlParts(pre.toString(), post.toString());
     }
 
-    private static void appendObject(StringBuilder ddl, String objectDdl) {
-        if (objectDdl == null || objectDdl.isBlank()) {
-            return;
-        }
-        if (ddl.length() > 0) {
-            ddl.append("\n\n");
-        }
-        ddl.append(objectDdl);
-        if (!objectDdl.stripTrailing().endsWith(";")) {
-            ddl.append(";");
-        }
+    /** 对象级 sink：空行分隔、补分号（与原 appendObject 同口径）。 */
+    private static com.dbboys.core.DdlSink objectSink(com.dbboys.core.DdlSink target) {
+        boolean[] empty = {true};
+        return objectDdl -> {
+            if (objectDdl == null || objectDdl.isBlank()) {
+                return;
+            }
+            if (!empty[0]) {
+                target.append("\n\n");
+            }
+            target.append(objectDdl);
+            if (!objectDdl.stripTrailing().endsWith(";")) {
+                target.append(";");
+            }
+            empty[0] = false;
+        };
     }
 
     // ==================================================================

@@ -148,13 +148,23 @@ public abstract class PostgreSqlFamilyDdlRepository implements DdlRepository {
     @Override
     public DdlRepository.DatabaseDdlParts exportDatabaseDdlParts(
             Connection conn, String databaseName, LongConsumer progressCallback) throws Exception {
-        String schema = databaseName != null && !databaseName.isBlank() ? databaseName : currentSchema(conn);
         StringBuilder pre = new StringBuilder();
         StringBuilder post = new StringBuilder();
+        streamDatabaseDdlParts(conn, databaseName,
+                com.dbboys.core.DdlSink.of(pre), com.dbboys.core.DdlSink.of(post), progressCallback);
+        return new DdlRepository.DatabaseDdlParts(pre.toString(), post.toString());
+    }
+
+    /** 流式版：逐对象写 sink，内存峰值降为单对象 DDL；全程复用传入的同一个连接。 */
+    @Override
+    public void streamDatabaseDdlParts(Connection conn, String databaseName,
+                                       com.dbboys.core.DdlSink pre, com.dbboys.core.DdlSink post,
+                                       LongConsumer progressCallback) throws Exception {
+        String schema = databaseName != null && !databaseName.isBlank() ? databaseName : currentSchema(conn);
         long completed = 0;
 
         pre.append("-- ============================================================\n");
-        pre.append("-- PostgreSQL Schema DDL Export: ").append(schema).append("\n");
+        pre.append("-- PostgreSQL Schema DDL Export: " + schema + "\n");
         pre.append("-- ============================================================\n\n");
 
         pre.append(schemaBootstrapSql(schema));
@@ -162,45 +172,50 @@ public abstract class PostgreSqlFamilyDdlRepository implements DdlRepository {
         // User-defined types first: table columns may reference enums/composites/domains
         List<String> types = listUserDefinedTypes(conn, schema);
         for (String type : types) {
-            pre.append(printType(conn, plainQualified(schema, type))).append("\n\n");
+            pre.append(printType(conn, plainQualified(schema, type)));
+            pre.append("\n\n");
             completed = notifyProgress(progressCallback, completed);
         }
         // Sequences second: table columns often use DEFAULT nextval('seq')
         List<String> sequences = listSequenceNames(conn, schema);
         for (String seq : sequences) {
-            pre.append(printSequence(conn, plainQualified(schema, seq))).append("\n\n");
+            pre.append(printSequence(conn, plainQualified(schema, seq)));
+            pre.append("\n\n");
             completed = notifyProgress(progressCallback, completed);
         }
         // Tables
         List<String> tables = listSchemaObjects(conn, schema, "BASE TABLE");
         for (String table : tables) {
-            pre.append(printTable(conn, plainQualified(schema, table))).append("\n\n");
+            pre.append(printTable(conn, plainQualified(schema, table)));
+            pre.append("\n\n");
             completed = notifyProgress(progressCallback, completed);
             for (String index : listTableIndexes(conn, schema, table)) {
-                post.append(printIndex(conn, plainQualified(schema, index))).append("\n\n");
+                post.append(printIndex(conn, plainQualified(schema, index)));
+                post.append("\n\n");
                 completed = notifyProgress(progressCallback, completed);
             }
         }
         // Views
         List<String> views = listSchemaObjects(conn, schema, "VIEW");
         for (String view : views) {
-            pre.append(printView(conn, plainQualified(schema, view))).append("\n\n");
+            pre.append(printView(conn, plainQualified(schema, view)));
+            pre.append("\n\n");
             completed = notifyProgress(progressCallback, completed);
         }
         // Routines by oid so every overload is exported, not just an arbitrary one
         List<Long> routineOids = listRoutineOids(conn, schema);
         for (Long oid : routineOids) {
-            pre.append(printRoutineDefByOid(conn, oid)).append("\n\n");
+            pre.append(printRoutineDefByOid(conn, oid));
+            pre.append("\n\n");
             completed = notifyProgress(progressCallback, completed);
         }
         // Triggers
         List<String> triggers = listTriggerNames(conn, schema);
         for (String trigger : triggers) {
-            post.append(printTrigger(conn, plainQualified(schema, trigger))).append("\n\n");
+            post.append(printTrigger(conn, plainQualified(schema, trigger)));
+            post.append("\n\n");
             completed = notifyProgress(progressCallback, completed);
         }
-
-        return new DdlRepository.DatabaseDdlParts(pre.toString(), post.toString());
     }
 
     @Override
@@ -291,6 +306,29 @@ public abstract class PostgreSqlFamilyDdlRepository implements DdlRepository {
         if (comment != null && !comment.isBlank()) {
             ddl.append("COMMENT ON TABLE ").append(qualifyName(schema, table)).append(" IS '")
                     .append(comment.replace("'", "''")).append("';\n");
+        }
+
+        // Column comments
+        String colCommentSql = """
+                SELECT a.attname AS column_name,
+                       COALESCE(pg_catalog.col_description(a.attrelid, a.attnum), '') AS comment
+                FROM pg_catalog.pg_attribute a
+                JOIN pg_catalog.pg_class c ON c.oid = a.attrelid
+                JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
+                WHERE n.nspname = ?
+                  AND c.relname = ?
+                  AND a.attnum > 0
+                  AND NOT a.attisdropped
+                ORDER BY a.attnum
+                """;
+        List<String[]> colComments = runner.query(colCommentSql, List.of(schema, table),
+                rs -> new String[]{rs.getString("column_name"), rs.getString("comment")});
+        for (String[] row : colComments) {
+            if (row[1] != null && !row[1].isBlank()) {
+                ddl.append("COMMENT ON COLUMN ").append(qualifyName(schema, table)).append('.')
+                        .append(quoteIdentifier(row[0])).append(" IS '")
+                        .append(row[1].replace("'", "''")).append("';\n");
+            }
         }
 
         return ddl.toString();

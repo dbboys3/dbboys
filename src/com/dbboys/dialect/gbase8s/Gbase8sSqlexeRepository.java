@@ -91,6 +91,12 @@ public class Gbase8sSqlexeRepository implements SqlexeRepository, SqlModeCapabil
         T run() throws SQLException;
     }
 
+    /** 可抛任意受检异常的执行体（如 DDL 导出还会抛 {@link ClassNotFoundException}）。 */
+    @FunctionalInterface
+    public interface SqlActionEx<T> {
+        T run() throws Exception;
+    }
+
     /**
      * 确保在 gbase 模式下执行：会话当前为 oracle/mysql 模式时先切到 gbase，执行完恢复原模式。
      * 元数据查询含 gbase 原生语法（:: 转换、sysdefaults.default 列名、|| 拼接等），
@@ -98,6 +104,18 @@ public class Gbase8sSqlexeRepository implements SqlexeRepository, SqlModeCapabil
      * 老版本不支持 sqlmode（-201/-19840）说明引擎本就只有 gbase 语法，直接执行。
      */
     public static <T> T executeInGbaseMode(Connection conn, SqlAction<T> action) throws SQLException {
+        try {
+            return executeInGbaseModeEx(conn, action::run);
+        } catch (SQLException e) {
+            throw e;
+        } catch (Exception e) {
+            // SqlAction 只会抛 SQLException，不会走到这里
+            throw new SQLException(e);
+        }
+    }
+
+    /** 同 {@link #executeInGbaseMode}，执行体可抛任意受检异常。 */
+    public static <T> T executeInGbaseModeEx(Connection conn, SqlActionEx<T> action) throws Exception {
         Map<Connection, Integer> depthMap = GBASE_SCOPE_DEPTH.get();
         int depth = depthMap.getOrDefault(conn, 0);
         if (depth > 0) {

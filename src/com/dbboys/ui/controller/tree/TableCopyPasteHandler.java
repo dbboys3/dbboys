@@ -6,14 +6,12 @@ import com.dbboys.core.ConnectionServiceImpl;
 import com.dbboys.core.DatabasePlatform;
 import com.dbboys.core.DatabasePlatformResolver;
 import com.dbboys.core.DdlRepository;
-import com.dbboys.core.ForeignKeyDdlSplitter;
 import com.dbboys.core.PlatformResolvers;
 import com.dbboys.core.SqlParser;
 import com.dbboys.core.SqlParserSelector;
 import com.dbboys.infra.i18n.I18n;
 import com.dbboys.infra.util.SqlParserUtil;
 import com.dbboys.model.CatalogNode;
-import com.dbboys.model.ColumnsInfo;
 import com.dbboys.model.Connect;
 import com.dbboys.model.Index;
 import com.dbboys.model.MigrationObjectRef;
@@ -21,12 +19,16 @@ import com.dbboys.model.Schema;
 import com.dbboys.model.Sql;
 import com.dbboys.model.TreeData;
 import com.dbboys.service.BackgroundSqlService;
+import com.dbboys.service.ddl.DdlNormalizer;
+import com.dbboys.service.ddl.DdlTextSupport;
+import com.dbboys.service.ddl.ObjectDdlService;
+import com.dbboys.service.ddl.TableDdlConverter;
+import com.dbboys.service.ddl.TableDdlConverter.ConvertedDdl;
 import com.dbboys.service.migration.MigrationConnectInfo;
 import com.dbboys.service.migration.IndexDdlConverter;
 import com.dbboys.service.migration.SequenceDdlConverter;
 import com.dbboys.service.migration.SqlModeDdlSupport;
 import com.dbboys.service.migration.TableMigrationService;
-import com.dbboys.service.migration.TypeMapper;
 import com.dbboys.ui.component.CustomInlineCssTextArea;
 import com.dbboys.ui.component.CustomUserTextField;
 import com.dbboys.ui.dialog.AlertUtil;
@@ -394,11 +396,11 @@ public final class TableCopyPasteHandler {
                             convertedDdl.targetTableName());
                 }
                 if (oracleCompatibilityMode) {
-                    indexDdl = normalizeOracleCompatibilityDdl(indexDdl);
+                    indexDdl = DdlNormalizer.normalizeOracleCompatibility(indexDdl);
                     convertedDdl = new ConvertedDdl(
-                            normalizeOracleCompatibilityDdl(convertedDdl.script()),
+                            DdlNormalizer.normalizeOracleCompatibility(convertedDdl.script()),
                             convertedDdl.deferredStatements().stream()
-                                    .map(TableCopyPasteHandler::normalizeOracleCompatibilityDdl)
+                                    .map(DdlNormalizer::normalizeOracleCompatibility)
                                     .toList(),
                             convertedDdl.targetTableName());
                 }
@@ -474,8 +476,8 @@ public final class TableCopyPasteHandler {
         String postDataSql = stripPasteSchemaQualifiers(
                 postDataArea.getText(), targetSession, targetDatabase, targetSchema);
         List<String> finalDeferred = new ArrayList<>();
-        for (String deferredSql : executableStatements(postDataSql)) {
-            finalDeferred.add(retargetDeferredSql(
+        for (String deferredSql : TableDdlConverter.executableStatements(postDataSql)) {
+            finalDeferred.add(TableDdlConverter.retargetDeferredSql(
                     deferredSql, generatedTargetName, ddlTargetName));
         }
         AppExecutor.runAsync(() -> {
@@ -598,32 +600,32 @@ public final class TableCopyPasteHandler {
     private static String fetchObjectDdl(Connect src, CopyKind kind, String name) throws Exception {
         try (Connection conn = new ConnectionServiceImpl().getConnectionWithSessionInit(src)) {
             DdlRepository ddl = PlatformResolvers.get().ddl(src);
-            String ddlText = switch (kind) {
-                case VIEW -> ddl.printView(conn, name);
-                case SEQUENCE -> ddl.printSequence(conn, name);
-                case SYNONYM -> ddl.printSynonym(conn, name);
-                case TRIGGER -> ddl.printTrigger(conn, name);
-                case FUNCTION -> ddl.printFunction(conn, name);
-                case PROCEDURE -> ddl.printProcedure(conn, name);
-                case PACKAGE -> ddl.printPackage(conn, name);
-                case INDEX -> ddl.printIndex(conn, name);
-                case TYPE -> ddl.printType(conn, name);
-                case QUEUE -> ddl.printQueue(conn, name);
-                case JOB -> ddl.printSchedulerJob(conn, name);
-                default -> throw new IllegalArgumentException("unsupported copy kind: " + kind);
-            };
-            // 不支持导出该对象 DDL 的方言返回 "--" 占位（如 SQLite 的序列），按加载失败处理
-            if (ddlText == null || ddlText.isBlank() || ddlText.trim().equals("--")) {
+            try {
+                return ObjectDdlService.requireDdl(conn, ddl, objectKindOf(kind), name);
+            } catch (ObjectDdlService.DdlUnsupportedException e) {
                 throw new IllegalStateException(
                         I18n.t("tablecopy.error.ddl_unsupported", "该数据库不支持导出此对象的DDL"));
             }
-            return ddlText;
         }
     }
 
-    /** 建表脚本 + 数据完成后执行的外键/触发器。 */
-    private record ConvertedDdl(String script, List<String> deferredStatements,
-                                String targetTableName) {}
+    /** 复制类型 → 统一 DDL 分发类型；TABLE 不走这里（表有转换管线），INDEX 仅原样回放。 */
+    private static ObjectDdlService.ObjectKind objectKindOf(CopyKind kind) {
+        return switch (kind) {
+            case VIEW -> ObjectDdlService.ObjectKind.VIEW;
+            case SEQUENCE -> ObjectDdlService.ObjectKind.SEQUENCE;
+            case SYNONYM -> ObjectDdlService.ObjectKind.SYNONYM;
+            case TRIGGER -> ObjectDdlService.ObjectKind.TRIGGER;
+            case FUNCTION -> ObjectDdlService.ObjectKind.FUNCTION;
+            case PROCEDURE -> ObjectDdlService.ObjectKind.PROCEDURE;
+            case PACKAGE -> ObjectDdlService.ObjectKind.PACKAGE;
+            case INDEX -> ObjectDdlService.ObjectKind.INDEX;
+            case TYPE -> ObjectDdlService.ObjectKind.TYPE;
+            case QUEUE -> ObjectDdlService.ObjectKind.QUEUE;
+            case JOB -> ObjectDdlService.ObjectKind.SCHEDULER_JOB;
+            default -> throw new IllegalArgumentException("unsupported copy kind: " + kind);
+        };
+    }
 
     /** DDL 转换基准：GBase 仅 mysql sqlmode 按 MySQL 处理，oracle sqlmode 忽略、按数据库类型转换。
      *  主键、唯一、CHECK 等约束随建表执行；外键和触发器在数据完成后执行。 */
@@ -634,138 +636,30 @@ public final class TableCopyPasteHandler {
             String sourceType = sourceMappingType(src);
             String targetType = targetMappingType(dst);
             String sourceEffectiveType = MigrationConnectInfo.resolveSourceEffectiveType(src, conn);
-            boolean oracleQuoteIdentifiers =
-                    MigrationConnectInfo.usesOracleQuotedIdentifiers(dst, targetType);
+            boolean nativeReplay = sourceType != null && targetType != null
+                    && MigrationConnectInfo.canReplayNativeTableDdl(
+                            src, dst, targetType, sourceEffectiveType);
             String sourceDbName = sourceSchema != null && !sourceSchema.isBlank()
                     ? sourceSchema : sourceCatalog;
-            List<String> triggerStatements = fetchTableTriggerDdl(
-                    conn, sourcePlatform, sourceDbName, srcTable);
-            List<com.dbboys.model.ForeignKey> sourceForeignKeys;
             try {
-                sourceForeignKeys = sourcePlatform.metadata().getTableForeignKeys(conn, srcTable);
-            } catch (Exception e) {
-                LOG.debug("获取外键约束失败: {}", e.getMessage(), e);
-                sourceForeignKeys = List.of();
+                return TableDdlConverter.convert(conn, sourcePlatform, sourceDbName,
+                        sourceType, targetType, sourceEffectiveType, nativeReplay,
+                        srcTable, dstTable,
+                        MigrationConnectInfo.usesOracleQuotedIdentifiers(dst, targetType));
+            } catch (ObjectDdlService.DdlUnsupportedException e) {
+                throw new IllegalStateException(
+                        I18n.t("tablecopy.error.ddl_unsupported", "该数据库不支持导出此对象的DDL"));
             }
-            if (sourceType != null && targetType != null
-                    && MigrationConnectInfo.canReplayNativeTableDdl(
-                            src, dst, targetType, sourceEffectiveType)) {
-                String baseDdl = sourcePlatform.ddl().printTableForMigration(conn, srcTable);
-                if (baseDdl == null || baseDdl.isBlank() || baseDdl.trim().equals("--")) {
-                    throw new IllegalStateException(
-                            I18n.t("tablecopy.error.ddl_unsupported", "该数据库不支持导出此对象的DDL"));
-                }
-                if (!ForeignKeyDdlSplitter.supportsSeparatedForeignKeys(targetType)) {
-                    return new ConvertedDdl(
-                            baseDdl, prepareDeferredStatements(triggerStatements), dstTable);
-                }
-                ForeignKeyDdlSplitter.Parts parts = ForeignKeyDdlSplitter.split(baseDdl);
-                List<String> deferred = new ArrayList<>(
-                        executableStatements(parts.postDataSql()));
-                java.util.Set<String> deferredForeignKeyNames = new java.util.HashSet<>();
-                for (String statement : deferred) {
-                    String name = extractForeignConstraintName(statement);
-                    if (!name.isBlank()) {
-                        deferredForeignKeyNames.add(normalizeDdlName(name));
-                    }
-                }
-                for (com.dbboys.model.ForeignKey foreignKey : sourceForeignKeys) {
-                    String name = normalizeDdlName(foreignKey.getName());
-                    if (foreignKey.getName() == null || foreignKey.getName().isBlank()
-                            || deferredForeignKeyNames.contains(name)) {
-                        continue;
-                    }
-                    String foreignKeySql = TableMigrationService.buildAddForeignKeySql(
-                            foreignKey, targetType, oracleQuoteIdentifiers);
-                    deferred.add(retargetDdlTable(
-                            foreignKeySql, foreignKey.getTableName(), dstTable));
-                    deferredForeignKeyNames.add(name);
-                }
-                deferred.addAll(triggerStatements);
-                return new ConvertedDdl(
-                        parts.preDataSql(), prepareDeferredStatements(deferred), dstTable);
-            }
-            ArrayList<ColumnsInfo> columns = sourcePlatform.metadata().getColumns(conn, srcTable);
-            List<String> primaryKeyColumns = sourcePlatform.metadata().getPrimaryKeyColumns(conn, srcTable);
-            String tableComment = null;
-            try {
-                tableComment = sourcePlatform.metadata().getTableComment(conn, srcTable);
-            } catch (Exception ignored) {
-                LOG.debug("获取表注释失败: {}", ignored.getMessage(), ignored);
-            }
-            List<String> warnings = new ArrayList<>();
-            String script = TypeMapper.buildCreateTableScript(
-                    sourceType, targetType, dstTable, columns, primaryKeyColumns, tableComment,
-                    warnings, null, null, "MYSQL".equalsIgnoreCase(targetType),
-                    oracleQuoteIdentifiers);
-            if (!warnings.isEmpty()) {
-                // 类型回退说明作为注释行放在最前，确认执行时会被剔除
-                StringBuilder sb = new StringBuilder();
-                for (String warning : warnings) {
-                    sb.append("-- ").append(warning).append('\n');
-                }
-                script = sb + script;
-            }
-            List<String> deferred = new ArrayList<>();
-            for (com.dbboys.model.ForeignKey foreignKey : sourceForeignKeys) {
-                String foreignKeySql = TableMigrationService.buildAddForeignKeySql(
-                        foreignKey, targetType, oracleQuoteIdentifiers);
-                deferred.add(retargetDdlTable(foreignKeySql,
-                        foreignKey.getTableName(), dstTable));
-            }
-            deferred.addAll(triggerStatements);
-            return new ConvertedDdl(
-                    script, prepareDeferredStatements(deferred), dstTable);
         }
-    }
-
-    /**
-     * 后置 SQL 统一移除会话 SQLMODE 设置，并保证每个外键/触发器语句以分号结尾。
-     */
-    private static List<String> prepareDeferredStatements(List<String> statements) {
-        List<String> result = new ArrayList<>();
-        if (statements == null) {
-            return result;
-        }
-        for (String statement : statements) {
-            String cleaned = removeSqlModeLines(statement);
-            if (cleaned == null || cleaned.isBlank()) {
-                continue;
-            }
-            result.add(terminateDeferredStatement(cleaned.trim()));
-        }
-        return result;
-    }
-
-    private static String terminateDeferredStatement(String statement) {
-        if (statement.endsWith(";")) {
-            return statement;
-        }
-        if (statement.endsWith("/")) {
-            int slash = statement.lastIndexOf('/');
-            String beforeSlash = statement.substring(0, slash).stripTrailing();
-            return beforeSlash.endsWith(";")
-                    ? statement
-                    : beforeSlash + ";\n/";
-        }
-        return statement + ";";
-    }
-
-    private static String normalizeOracleCompatibilityDdl(String ddl) {
-        return SqlModeDdlSupport.removeOracleDoubleQuotedIdentifiers(
-                SqlModeDdlSupport.removeOracleEditionModifiers(ddl));
     }
 
     private static String normalizePasteDdlForTarget(String ddl, Connect src, Connect target) {
         if (ddl == null || ddl.isBlank()) {
             return ddl;
         }
-        String normalized = SqlModeDdlSupport.removeSetEnvironmentSqlMode(ddl);
-        if (SqlModeDdlSupport.shouldRemoveOracleEdition(
+        String normalized = DdlNormalizer.normalizeForTarget(ddl,
                 src == null ? null : src.getDbtype(),
-                target == null ? null : target.getDbtype())) {
-            normalized = SqlModeDdlSupport.removeOracleEditionModifiers(normalized);
-        }
+                target == null ? null : target.getDbtype(), false);
         try {
             if (target != null && platform(target).ddlQualifiesTableWithSchema()) {
                 return normalized;
@@ -788,145 +682,6 @@ public final class TableCopyPasteHandler {
         } catch (Exception ignored) {
         }
         return SqlModeDdlSupport.removeOwnerQualifiers(normalized, owners);
-    }
-
-    private static String extractForeignConstraintName(String statement) {
-        java.util.regex.Matcher matcher = java.util.regex.Pattern.compile(
-                "(?is)\\bADD\\s+CONSTRAINT\\s+"
-                        + "(\"(?:[^\"]|\"\")*\"|`(?:[^`]|``)*`|\\[[^\\]]*\\]|\\S+)"
-                        + "\\s+FOREIGN\\s+KEY\\b")
-                .matcher(statement);
-        return matcher.find() ? matcher.group(1) : "";
-    }
-
-    private static String normalizeDdlName(String name) {
-        return unquoteIdentifier(name).toLowerCase(java.util.Locale.ROOT);
-    }
-
-    private static List<String> fetchTableTriggerDdl(Connection conn,
-                                                     DatabasePlatform sourcePlatform,
-                                                     String databaseName,
-                                                     String tableName) {
-        List<String> result = new ArrayList<>();
-        String tableBare = lastSegment(tableName);
-        try {
-            for (com.dbboys.model.Trigger trigger
-                    : sourcePlatform.metadata().getTriggers(conn, databaseName)) {
-                if (trigger == null || trigger.getName() == null || trigger.getName().isBlank()) {
-                    continue;
-                }
-                String triggerTable = trigger.getTableName();
-                if (triggerTable == null || triggerTable.isBlank()
-                        || !lastSegment(triggerTable).equalsIgnoreCase(tableBare)) {
-                    continue;
-                }
-                String triggerDdl = sourcePlatform.ddl().printTrigger(conn, trigger.getName());
-                if (triggerDdl != null && !triggerDdl.isBlank() && !triggerDdl.trim().equals("--")) {
-                    result.add(triggerDdl);
-                }
-            }
-        } catch (Exception e) {
-            LOG.debug("获取表触发器失败: {}", e.getMessage(), e);
-        }
-        return result;
-    }
-
-    private static List<String> executableStatements(String script) {
-        List<String> statements = new ArrayList<>();
-        for (SqlParserUtil.Segment segment : SqlParserUtil.split(script)) {
-            String sql = segment.getText().trim();
-            if (SqlParserUtil.isExecutableStatement(sql)) {
-                statements.add(sql);
-            }
-        }
-        return statements;
-    }
-
-    private static String retargetDeferredSql(String sql, String oldTable, String newTable) {
-        String retargeted = retargetDdlTable(sql, oldTable, newTable);
-        java.util.regex.Matcher onMatcher = java.util.regex.Pattern.compile(
-                "(?i)\\bON\\s+").matcher(retargeted);
-        while (onMatcher.find()) {
-            int nameStart = onMatcher.end();
-            int nameEnd = scanDdlIdentifierEnd(retargeted, nameStart);
-            String actual = unquoteIdentifier(retargeted.substring(nameStart, nameEnd));
-            if (actual.equalsIgnoreCase(unquoteIdentifier(oldTable))) {
-                return retargeted.substring(0, nameStart) + newTable
-                        + retargeted.substring(nameEnd);
-            }
-        }
-        return retargeted;
-    }
-
-    private static String retargetDdlTable(String sql, String oldTable, String newTable) {
-        if (sql == null || oldTable == null || newTable == null || oldTable.equals(newTable)) {
-            return sql;
-        }
-        String prefix = "ALTER TABLE ";
-        if (!sql.regionMatches(true, 0, prefix, 0, prefix.length())) {
-            return sql;
-        }
-        int nameStart = prefix.length();
-        int nameEnd = scanDdlIdentifierEnd(sql, nameStart);
-        String actual = unquoteIdentifier(sql.substring(nameStart, nameEnd));
-        if (!actual.equalsIgnoreCase(unquoteIdentifier(oldTable))) {
-            return sql;
-        }
-        return sql.substring(0, nameStart) + newTable + sql.substring(nameEnd);
-    }
-
-    private static int scanDdlIdentifierEnd(String sql, int start) {
-        int i = start;
-        while (i < sql.length()) {
-            char first = sql.charAt(i);
-            if (first == '"' || first == '`') {
-                i++;
-                while (i < sql.length()) {
-                    if (sql.charAt(i) == first) {
-                        if (i + 1 < sql.length() && sql.charAt(i + 1) == first) {
-                            i += 2;
-                            continue;
-                        }
-                        i++;
-                        break;
-                    }
-                    i++;
-                }
-            } else if (first == '[') {
-                int end = sql.indexOf(']', i + 1);
-                i = end < 0 ? sql.length() : end + 1;
-            } else {
-                while (i < sql.length()
-                        && !Character.isWhitespace(sql.charAt(i))
-                        && sql.charAt(i) != '.') {
-                    i++;
-                }
-            }
-            if (i < sql.length() && sql.charAt(i) == '.') {
-                i++;
-                continue;
-            }
-            break;
-        }
-        return i;
-    }
-
-    private static String unquoteIdentifier(String identifier) {
-        String value = identifier == null ? "" : identifier.trim();
-        String[] parts = value.split("\\.", -1);
-        for (int i = 0; i < parts.length; i++) {
-            String part = parts[i];
-            if (part.length() >= 2
-                    && ((part.startsWith("\"") && part.endsWith("\""))
-                    || (part.startsWith("`") && part.endsWith("`"))
-                    || (part.startsWith("[") && part.endsWith("]")))) {
-                part = part.substring(1, part.length() - 1);
-            }
-            parts[i] = part.replace("\"\"", "\"")
-                    .replace("``", "`")
-                    .replace("]]", "]");
-        }
-        return String.join(".", parts);
     }
 
     /** 按目标有效 SQLMODE 解析并执行；SQLMODE 不可用时回退目标库类型。 */
@@ -1036,11 +791,7 @@ public final class TableCopyPasteHandler {
 
     /** 限定名的最后一段（去模式/库前缀）；无点时原样返回。 */
     private static String lastSegment(String name) {
-        if (name == null) {
-            return "";
-        }
-        int dot = name.lastIndexOf('.');
-        return dot >= 0 ? name.substring(dot + 1) : name;
+        return DdlTextSupport.lastSegment(name);
     }
 
     /**
@@ -1424,7 +1175,7 @@ public final class TableCopyPasteHandler {
         }
         String result = ddl;
         for (String qualifier : sourceQualifierCandidates()) {
-            result = rewriteQualifier(result, qualifier, strip ? null : replacement);
+            result = DdlTextSupport.rewriteQualifier(result, qualifier, strip ? null : replacement);
         }
         return result;
     }
@@ -1459,7 +1210,7 @@ public final class TableCopyPasteHandler {
                 .filter(s -> s != null && !s.isBlank())
                 .sorted(java.util.Comparator.comparingInt(String::length).reversed())
                 .toList()) {
-            result = rewriteQualifier(result, qualifier, null);
+            result = DdlTextSupport.rewriteQualifier(result, qualifier, null);
         }
         return result;
     }
@@ -1488,44 +1239,6 @@ public final class TableCopyPasteHandler {
             candidates.add(sourceOwner.trim());
         }
         return candidates;
-    }
-
-    /**
-     * 替换/剥离 DDL 中的限定词（大小写不敏感，保留原引号风格，替换时大小写跟随源文本）。
-     * replacement 为 null 时剥离 {@code qualifier.} 前缀。
-     */
-    private static String rewriteQualifier(String ddl, String qualifier, String replacement) {
-        java.util.regex.Pattern pattern = java.util.regex.Pattern.compile(
-                "(?i)(?<![\\w$#\"'`\\[])([\"'`\\[]?)(" + java.util.regex.Pattern.quote(qualifier)
-                        + ")([\"'`\\]]?)\\.");
-        java.util.regex.Matcher matcher = pattern.matcher(ddl);
-        StringBuilder sb = new StringBuilder();
-        while (matcher.find()) {
-            String text = replacement == null
-                    ? ""
-                    : matcher.group(1) + adjustCase(matcher.group(2), replacement) + matcher.group(3) + ".";
-            matcher.appendReplacement(sb, java.util.regex.Matcher.quoteReplacement(text));
-        }
-        matcher.appendTail(sb);
-        return sb.toString();
-    }
-
-    /** 大小写跟随源文本：源全大写则目标大写、源全小写则目标小写，否则原样。 */
-    private static String adjustCase(String matched, String target) {
-        boolean hasUpper = false;
-        boolean hasLower = false;
-        for (int i = 0; i < matched.length(); i++) {
-            char c = matched.charAt(i);
-            hasUpper |= Character.isUpperCase(c);
-            hasLower |= Character.isLowerCase(c);
-        }
-        if (hasUpper && !hasLower) {
-            return target.toUpperCase(java.util.Locale.ROOT);
-        }
-        if (hasLower && !hasUpper) {
-            return target.toLowerCase(java.util.Locale.ROOT);
-        }
-        return target;
     }
 
     /** 对象类型展示名（弹窗标题/源位置/通知用）。 */
@@ -1699,31 +1412,6 @@ public final class TableCopyPasteHandler {
             sb.append('\n');
         }
         return sb.toString();
-    }
-
-    /** 从后置 DDL 中直接删除 SET ENVIRONMENT SQLMODE 行，触发器也不应切换目标会话模式。 */
-    private static String removeSqlModeLines(String ddl) {
-        if (ddl == null || ddl.isBlank()) {
-            return ddl;
-        }
-        java.util.regex.Pattern sqlModePrefix = java.util.regex.Pattern.compile(
-                "(?i)^\\s*SET\\s+ENVIRONMENT\\s+SQLMODE\\b");
-        StringBuilder sb = new StringBuilder();
-        for (String line : ddl.split("\n", -1)) {
-            java.util.regex.Matcher matcher = sqlModePrefix.matcher(line);
-            if (!matcher.find()) {
-                sb.append(line).append('\n');
-                continue;
-            }
-            int semicolon = line.indexOf(';', matcher.end());
-            if (semicolon >= 0 && semicolon + 1 < line.length()) {
-                String remainder = line.substring(semicolon + 1).trim();
-                if (!remainder.isEmpty()) {
-                    sb.append(remainder).append('\n');
-                }
-            }
-        }
-        return sb.toString().trim();
     }
 
     /** 剔除注释行（弹窗确认后只执行非注释内容）。 */

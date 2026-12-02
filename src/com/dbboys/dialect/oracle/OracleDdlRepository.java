@@ -190,6 +190,7 @@ public final class OracleDdlRepository extends OracleFamilyDdlRepository {
         appendStandaloneIndexesForTable(conn, ddl, schema, table);
         appendConstraintsForTable(conn, ddl, schema, table);
         appendTriggersForTable(conn, ddl, schema, table);
+        appendSingleTableComments(conn, ddl, schema, table);
         return ddl.toString().stripTrailing();
     }
 
@@ -202,9 +203,12 @@ public final class OracleDdlRepository extends OracleFamilyDdlRepository {
     @Override
     public String printTableForMigration(Connection conn, String objectName) throws SQLException {
         String schema = currentSchema(conn);
+        String table = simpleObjectName(objectName).toUpperCase(java.util.Locale.ROOT);
         setEmbeddedTableConstraintsInMetadata(conn, true, false);
         configureMetadataTransform(conn);
-        return getDdl(conn, "TABLE", simpleObjectName(objectName).toUpperCase(java.util.Locale.ROOT), schema);
+        StringBuilder ddl = new StringBuilder(getDdl(conn, "TABLE", table, schema));
+        appendSingleTableComments(conn, ddl, schema, table);
+        return ddl.toString().stripTrailing();
     }
 
     private void appendStandaloneIndexesForTable(Connection conn, StringBuilder ddl,
@@ -280,17 +284,6 @@ public final class OracleDdlRepository extends OracleFamilyDdlRepository {
         }
     }
 
-    private static String simpleObjectName(String objectName) {
-        String raw = objectName == null ? "" : objectName.trim();
-        int dot = raw.lastIndexOf('.');
-        String name = dot >= 0 ? raw.substring(dot + 1) : raw;
-        String trimmed = name.trim();
-        if (trimmed.length() >= 2 && trimmed.startsWith("\"") && trimmed.endsWith("\"")) {
-            return trimmed.substring(1, trimmed.length() - 1);
-        }
-        return trimmed;
-    }
-
     @Override
     public String printType(Connection conn, String objectName) throws SQLException {
         String schema = currentSchema(conn);
@@ -305,14 +298,14 @@ public final class OracleDdlRepository extends OracleFamilyDdlRepository {
     }
 
     @Override
-    protected long appendQueuesDdl(Connection conn, StringBuilder ddl, String schema,
+    protected long appendQueuesDdl(Connection conn, com.dbboys.core.DdlSink ddl, String schema,
                                    long completed, LongConsumer progressCallback) throws SQLException {
         SqlRunner runner = new SqlRunner(conn, QUERY_TIMEOUT);
         List<String> names = runner.query(SQL_QUEUE_NAMES, List.of(schema), rs -> rs.getString("name"));
         if (names.isEmpty()) {
             return completed;
         }
-        ddl.append("-- ### Queues (").append(names.size()).append(")\n\n");
+        ddl.append("-- ### Queues (" + names.size() + ")\n\n");
         for (String name : names) {
             if (Thread.currentThread().isInterrupted()) {
                 throw new CancellationException("Export cancelled");
@@ -335,7 +328,7 @@ public final class OracleDdlRepository extends OracleFamilyDdlRepository {
     }
 
     @Override
-    protected long appendSchedulerJobsDdl(Connection conn, StringBuilder ddl, String schema,
+    protected long appendSchedulerJobsDdl(Connection conn, com.dbboys.core.DdlSink ddl, String schema,
                                           long completed, LongConsumer progressCallback) throws SQLException {
         SqlRunner runner = new SqlRunner(conn, QUERY_TIMEOUT);
         List<String> names = runner.query(SQL_SCHEDULER_JOB_NAMES, List.of(schema), rs -> rs.getString("job_name"));
@@ -343,7 +336,7 @@ public final class OracleDdlRepository extends OracleFamilyDdlRepository {
             return completed;
         }
 
-        ddl.append("-- ### Scheduler Jobs (").append(names.size()).append(")\n\n");
+        ddl.append("-- ### Scheduler Jobs (" + names.size() + ")\n\n");
         for (String name : names) {
             if (Thread.currentThread().isInterrupted()) {
                 throw new CancellationException("Export cancelled");

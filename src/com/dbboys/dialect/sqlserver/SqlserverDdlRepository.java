@@ -185,6 +185,26 @@ public final class SqlserverDdlRepository implements DdlRepository {
 
     // ==================================================================
 
+    private static final String SQL_TABLE_COMMENT = """
+            SELECT CAST(ep.value AS nvarchar(max))
+            FROM sys.tables t
+            JOIN sys.schemas s ON s.schema_id = t.schema_id
+            JOIN sys.extended_properties ep
+              ON ep.major_id = t.object_id AND ep.minor_id = 0 AND ep.name = 'MS_Description'
+            WHERE s.name = ? AND t.name = ?
+            """;
+
+    private static final String SQL_COLUMN_COMMENTS = """
+            SELECT c.name, CAST(ep.value AS nvarchar(max)) AS col_comment
+            FROM sys.columns c
+            JOIN sys.tables t ON t.object_id = c.object_id
+            JOIN sys.schemas s ON s.schema_id = t.schema_id
+            JOIN sys.extended_properties ep
+              ON ep.major_id = c.object_id AND ep.minor_id = c.column_id AND ep.name = 'MS_Description'
+            WHERE s.name = ? AND t.name = ?
+            ORDER BY c.column_id
+            """;
+
     @Override
     public String printTable(Connection conn, String objectName) throws Exception {
         String schema = currentSchema(conn);
@@ -243,7 +263,36 @@ public final class SqlserverDdlRepository implements DdlRepository {
                     .append(" CHECK ").append(check[1]);
         }
         ddl.append("\n);");
+        appendComments(runner, ddl, tableSchema, tableName);
         return ddl.toString();
+    }
+
+    /** 表注释与列注释（扩展属性 MS_Description），以 sp_addextendedproperty 语句追加。 */
+    private static void appendComments(SqlRunner runner, StringBuilder ddl,
+                                       String schema, String table) throws SQLException {
+        String tableComment = runner.queryOne(SQL_TABLE_COMMENT, List.of(schema, table), rs -> rs.getString(1));
+        List<String[]> columnComments = runner.query(SQL_COLUMN_COMMENTS, List.of(schema, table),
+                rs -> new String[]{rs.getString("name"), rs.getString("col_comment")});
+        boolean hasTableComment = tableComment != null && !tableComment.isBlank();
+        if (!hasTableComment && columnComments.isEmpty()) {
+            return;
+        }
+        ddl.append("\n\n");
+        if (hasTableComment) {
+            ddl.append("EXEC sys.sp_addextendedproperty @name=N'MS_Description', @value=N'")
+                    .append(tableComment.replace("'", "''"))
+                    .append("', @level0type=N'SCHEMA', @level0name=N'").append(schema.replace("'", "''"))
+                    .append("', @level1type=N'TABLE', @level1name=N'").append(table.replace("'", "''"))
+                    .append("';\n");
+        }
+        for (String[] row : columnComments) {
+            ddl.append("EXEC sys.sp_addextendedproperty @name=N'MS_Description', @value=N'")
+                    .append(row[1].replace("'", "''"))
+                    .append("', @level0type=N'SCHEMA', @level0name=N'").append(schema.replace("'", "''"))
+                    .append("', @level1type=N'TABLE', @level1name=N'").append(table.replace("'", "''"))
+                    .append("', @level2type=N'COLUMN', @level2name=N'").append(row[0].replace("'", "''"))
+                    .append("';\n");
+        }
     }
 
     @Override
@@ -514,14 +563,27 @@ public final class SqlserverDdlRepository implements DdlRepository {
         return parts.getPreDataSql() + "\n\n" + parts.getPostDataSql();
     }
 
-    /**
-     * 模式导出：pre 段为建模式/类型/序列/表/视图/同义词/函数/过程，post 段为
-     * 独立索引、外键约束、触发器（数据导入完成后执行）。语句一律分号结束，不使用 GO。
-     */
     @Override
     public DdlRepository.DatabaseDdlParts exportDatabaseDdlParts(Connection conn,
                                                                  String databaseName,
                                                                  LongConsumer progressCallback) throws Exception {
+        StringBuilder pre = new StringBuilder();
+        StringBuilder post = new StringBuilder();
+        streamDatabaseDdlParts(conn, databaseName,
+                com.dbboys.core.DdlSink.of(pre), com.dbboys.core.DdlSink.of(post), progressCallback);
+        return new DdlRepository.DatabaseDdlParts(pre.toString(), post.toString());
+    }
+
+    /**
+     * 流式版：逐对象写 sink，内存峰值降为单对象 DDL；全程复用传入的同一个连接。
+     * pre 段为建模式/类型/序列/表/视图/同义词/函数/过程，post 段为
+     * 独立索引、外键约束、触发器（数据导入完成后执行）。语句一律分号结束，不使用 GO。
+     */
+    @Override
+    public void streamDatabaseDdlParts(Connection conn, String databaseName,
+                                       com.dbboys.core.DdlSink preSink,
+                                       com.dbboys.core.DdlSink postSink,
+                                       LongConsumer progressCallback) throws Exception {
         String schema = databaseName == null ? "" : databaseName.trim();
         SqlRunner runner = runner(conn);
 
@@ -548,55 +610,54 @@ public final class SqlserverDdlRepository implements DdlRepository {
                 + indexRows.size() + fks.size() + triggers.size();
         long completed = 0;
 
-        StringBuilder pre = new StringBuilder();
+        com.dbboys.core.DdlSink pre = statementSink(preSink);
         if (!schema.isBlank() && !DEFAULT_SCHEMAS.contains(schema.toLowerCase(Locale.ROOT))) {
             // 非内置模式补 CREATE SCHEMA
-            appendStatement(pre, "CREATE SCHEMA " + quote(schema));
+            pre.append("CREATE SCHEMA " + quote(schema));
         }
         for (String name : types) {
-            appendStatement(pre, printType(conn, qualified(schema, name)));
+            pre.append(printType(conn, qualified(schema, name)));
             completed = reportProgress(progressCallback, completed, total);
         }
         for (String name : sequences) {
-            appendStatement(pre, printSequence(conn, qualified(schema, name)));
+            pre.append(printSequence(conn, qualified(schema, name)));
             completed = reportProgress(progressCallback, completed, total);
         }
         for (String name : tables) {
-            appendStatement(pre, printTable(conn, qualified(schema, name)));
+            pre.append(printTable(conn, qualified(schema, name)));
             completed = reportProgress(progressCallback, completed, total);
         }
         for (String name : views) {
-            appendStatement(pre, printView(conn, qualified(schema, name)));
+            pre.append(printView(conn, qualified(schema, name)));
             completed = reportProgress(progressCallback, completed, total);
         }
         for (String name : synonyms) {
-            appendStatement(pre, printSynonym(conn, qualified(schema, name)));
+            pre.append(printSynonym(conn, qualified(schema, name)));
             completed = reportProgress(progressCallback, completed, total);
         }
         for (String name : functions) {
-            appendStatement(pre, printFunction(conn, qualified(schema, name)));
+            pre.append(printFunction(conn, qualified(schema, name)));
             completed = reportProgress(progressCallback, completed, total);
         }
         for (String name : procedures) {
-            appendStatement(pre, printProcedure(conn, qualified(schema, name)));
+            pre.append(printProcedure(conn, qualified(schema, name)));
             completed = reportProgress(progressCallback, completed, total);
         }
 
-        StringBuilder post = new StringBuilder();
+        com.dbboys.core.DdlSink post = statementSink(postSink);
         for (String[] index : indexRows) {
-            appendStatement(post, buildIndexDdl(conn, schema, index[0], index[1], index[2],
+            post.append(buildIndexDdl(conn, schema, index[0], index[1], index[2],
                     Boolean.parseBoolean(index[3])));
             completed = reportProgress(progressCallback, completed, total);
         }
         for (String[] fk : fks) {
-            appendStatement(post, buildForeignKeyDdl(schema, fk));
+            post.append(buildForeignKeyDdl(schema, fk));
             completed = reportProgress(progressCallback, completed, total);
         }
         for (String name : triggers) {
-            appendStatement(post, printTrigger(conn, qualified(schema, name)));
+            post.append(printTrigger(conn, qualified(schema, name)));
             completed = reportProgress(progressCallback, completed, total);
         }
-        return new DdlRepository.DatabaseDdlParts(pre.toString(), post.toString());
     }
 
     /** fk row: 0=name 1=table 2=refSchema 3=refTable 4=deleteAction 5=updateAction 6=cols 7=refCols */
@@ -624,19 +685,20 @@ public final class SqlserverDdlRepository implements DdlRepository {
         return SQL_OBJECT_NAMES.replace("{TYPES}", types);
     }
 
-    /** 追加一条语句：分号结束（模块文本可能不带分号），语句间空行分隔，不使用 GO。 */
-    private static void appendStatement(StringBuilder ddl, String statement) {
-        if (statement == null || statement.isBlank()) {
-            return;
-        }
-        if (ddl.length() > 0) {
-            ddl.append("\n\n");
-        }
-        String text = statement.strip();
-        ddl.append(text);
-        if (!text.endsWith(";")) {
-            ddl.append(';');
-        }
+    /** 语句级 sink：分号结束（模块文本可能不带分号），语句间空行分隔，不使用 GO。 */
+    private static com.dbboys.core.DdlSink statementSink(com.dbboys.core.DdlSink target) {
+        boolean[] empty = {true};
+        return statement -> {
+            if (statement == null || statement.isBlank()) {
+                return;
+            }
+            if (!empty[0]) {
+                target.append("\n\n");
+            }
+            String text = statement.strip();
+            target.append(text.endsWith(";") ? text : text + ";");
+            empty[0] = false;
+        };
     }
 
     private static long reportProgress(LongConsumer progressCallback, long completed, long total) {

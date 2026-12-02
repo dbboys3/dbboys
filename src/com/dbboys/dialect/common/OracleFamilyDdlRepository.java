@@ -1,6 +1,7 @@
 package com.dbboys.dialect.common;
 
 import com.dbboys.core.DdlRepository;
+import com.dbboys.core.DdlSink;
 import com.dbboys.infra.db.SqlRunner;
 
 import java.io.IOException;
@@ -74,11 +75,11 @@ public abstract class OracleFamilyDdlRepository implements DdlRepository {
     }
 
     /** Queue export (pre-data phase); dialects without queue support return {@code completed} unchanged. */
-    protected abstract long appendQueuesDdl(Connection conn, StringBuilder ddl, String schema,
+    protected abstract long appendQueuesDdl(Connection conn, DdlSink ddl, String schema,
                                             long completed, LongConsumer progressCallback) throws SQLException;
 
     /** Scheduler job export (pre-data phase); dialects without scheduler support return {@code completed} unchanged. */
-    protected abstract long appendSchedulerJobsDdl(Connection conn, StringBuilder ddl, String schema,
+    protected abstract long appendSchedulerJobsDdl(Connection conn, DdlSink ddl, String schema,
                                                    long completed, LongConsumer progressCallback) throws SQLException;
 
     @Override
@@ -119,6 +120,17 @@ public abstract class OracleFamilyDdlRepository implements DdlRepository {
             SELECT table_name, comments FROM all_tab_comments
             WHERE owner = ? AND comments IS NOT NULL AND table_type = 'TABLE'
             ORDER BY table_name
+            """;
+
+    private static final String SQL_SINGLE_TABLE_COMMENT = """
+            SELECT comments FROM all_tab_comments
+            WHERE owner = ? AND table_name = ? AND comments IS NOT NULL
+            """;
+
+    private static final String SQL_SINGLE_TABLE_COLUMN_COMMENTS = """
+            SELECT column_name, comments FROM all_col_comments
+            WHERE owner = ? AND table_name = ? AND comments IS NOT NULL
+            ORDER BY column_name
             """;
 
     protected String currentSchema(Connection conn) throws SQLException {
@@ -694,7 +706,45 @@ public abstract class OracleFamilyDdlRepository implements DdlRepository {
     public String printTable(Connection conn, String objectName) throws SQLException {
         String schema = currentSchema(conn);
         configureMetadataTransform(conn);
-        return getDdl(conn, "TABLE", objectName.toUpperCase(), schema);
+        StringBuilder ddl = new StringBuilder(getDdl(conn, "TABLE", objectName.toUpperCase(), schema));
+        appendSingleTableComments(conn, ddl, schema, simpleObjectName(objectName).toUpperCase());
+        return ddl.toString().stripTrailing();
+    }
+
+    /** 单表注释：表注释 + 列注释，以 COMMENT ON 语句追加到 ddl 末尾。 */
+    protected void appendSingleTableComments(Connection conn, StringBuilder ddl,
+                                             String schema, String table) throws SQLException {
+        SqlRunner runner = new SqlRunner(conn, QUERY_TIMEOUT);
+        String tableComment = runner.queryOne(SQL_SINGLE_TABLE_COMMENT,
+                List.of(schema, table), rs -> rs.getString(1));
+        List<String[]> columnComments = runner.query(SQL_SINGLE_TABLE_COLUMN_COMMENTS,
+                List.of(schema, table), rs -> new String[]{rs.getString(1), rs.getString(2)});
+        boolean hasTableComment = tableComment != null && !tableComment.isBlank();
+        if (!hasTableComment && columnComments.isEmpty()) {
+            return;
+        }
+        ddl.append("\n");
+        if (hasTableComment) {
+            ddl.append("COMMENT ON TABLE \"").append(schema).append("\".\"").append(table)
+                    .append("\" IS '").append(tableComment.replace("'", "''")).append("';\n");
+        }
+        for (String[] row : columnComments) {
+            ddl.append("COMMENT ON COLUMN \"").append(schema).append("\".\"").append(table)
+                    .append("\".\"").append(row[0]).append("\" IS '")
+                    .append(row[1].replace("'", "''")).append("';\n");
+        }
+    }
+
+    /** 取限定名的最后一段并去掉包围双引号。 */
+    protected static String simpleObjectName(String objectName) {
+        String raw = objectName == null ? "" : objectName.trim();
+        int dot = raw.lastIndexOf('.');
+        String name = dot >= 0 ? raw.substring(dot + 1) : raw;
+        String trimmed = name.trim();
+        if (trimmed.length() >= 2 && trimmed.startsWith("\"") && trimmed.endsWith("\"")) {
+            return trimmed.substring(1, trimmed.length() - 1);
+        }
+        return trimmed;
     }
 
     @Override
@@ -793,12 +843,21 @@ public abstract class OracleFamilyDdlRepository implements DdlRepository {
     public DdlRepository.DatabaseDdlParts exportDatabaseDdlParts(Connection conn,
                                                                  String databaseName,
                                                                  LongConsumer progressCallback) throws SQLException {
+        StringBuilder pre = new StringBuilder();
+        StringBuilder post = new StringBuilder();
+        streamDatabaseDdlParts(conn, databaseName, DdlSink.of(pre), DdlSink.of(post), progressCallback);
+        return new DdlRepository.DatabaseDdlParts(pre.toString(), post.toString());
+    }
+
+    /** 流式版：逐对象写 sink，内存峰值降为单对象 DDL；全程复用传入的同一个连接。 */
+    @Override
+    public void streamDatabaseDdlParts(Connection conn, String databaseName,
+                                       DdlSink pre, DdlSink post,
+                                       LongConsumer progressCallback) throws SQLException {
         String schema = databaseName != null ? databaseName.toUpperCase() : currentSchema(conn).toUpperCase();
         configureMetadataTransform(conn);
         setEmbeddedTableConstraintsInMetadata(conn, true, false);
 
-        StringBuilder pre = new StringBuilder();
-        StringBuilder post = new StringBuilder();
         long completed = 0;
 
         pre.append("-- ### Phase 1: objects suitable before bulk data load\n\n");
@@ -825,7 +884,6 @@ public abstract class OracleFamilyDdlRepository implements DdlRepository {
 
         pre.append("-- ### END OF PHASE 1\n");
         post.append("-- ### END OF PHASE 2 / EXPORT\n");
-        return new DdlRepository.DatabaseDdlParts(pre.toString(), post.toString());
     }
 
     @Override
@@ -839,14 +897,14 @@ public abstract class OracleFamilyDdlRepository implements DdlRepository {
         return parts.getPreDataSql() + parts.getPostDataSql();
     }
 
-    private long appendStandaloneIndexesDdl(Connection conn, StringBuilder ddl, String schema,
+    private long appendStandaloneIndexesDdl(Connection conn, DdlSink ddl, String schema,
                                             long completed, LongConsumer progressCallback) throws SQLException {
         SqlRunner runner = new SqlRunner(conn, QUERY_TIMEOUT);
         List<String> names = runner.query(sqlStandaloneIndexNames(), List.of(schema), rs -> rs.getString(1));
         if (names.isEmpty()) {
             return completed;
         }
-        ddl.append("-- ### Indexes (standalone, excluding constraint-backed) (").append(names.size()).append(")\n\n");
+        ddl.append("-- ### Indexes (standalone, excluding constraint-backed) (" + names.size() + ")\n\n");
         for (String name : names) {
             if (Thread.currentThread().isInterrupted()) {
                 throw new CancellationException("Export cancelled");
@@ -868,7 +926,7 @@ public abstract class OracleFamilyDdlRepository implements DdlRepository {
         return completed;
     }
 
-    private long appendConstraintsDdl(Connection conn, StringBuilder ddl, String schema,
+    private long appendConstraintsDdl(Connection conn, DdlSink ddl, String schema,
                                     long completed, LongConsumer progressCallback) throws SQLException {
         SqlRunner runner = new SqlRunner(conn, QUERY_TIMEOUT);
         List<String> refRows = runner.query(SQL_CONSTRAINTS_R, List.of(schema), rs -> rs.getString(1));
@@ -876,7 +934,7 @@ public abstract class OracleFamilyDdlRepository implements DdlRepository {
         if (n == 0) {
             return completed;
         }
-        ddl.append("-- ### Foreign keys (").append(n).append(")\n\n");
+        ddl.append("-- ### Foreign keys (" + n + ")\n\n");
         for (String consName : refRows) {
             if (Thread.currentThread().isInterrupted()) {
                 throw new CancellationException("Export cancelled");
@@ -898,7 +956,7 @@ public abstract class OracleFamilyDdlRepository implements DdlRepository {
         return completed;
     }
 
-    private long appendObjectsDdl(Connection conn, StringBuilder ddl, String schema,
+    private long appendObjectsDdl(Connection conn, DdlSink ddl, String schema,
                                   String objectType, String label,
                                   long completed, LongConsumer progressCallback) throws SQLException {
         SqlRunner runner = new SqlRunner(conn, QUERY_TIMEOUT);
@@ -908,7 +966,7 @@ public abstract class OracleFamilyDdlRepository implements DdlRepository {
             return completed;
         }
 
-        ddl.append("-- ### ").append(label).append(" (").append(names.size()).append(")\n\n");
+        ddl.append("-- ### " + label + " (" + names.size() + ")\n\n");
         boolean plsqlRoutine = "FUNCTION".equals(objectType) || "PROCEDURE".equals(objectType);
         for (String name : names) {
             if (Thread.currentThread().isInterrupted()) {
@@ -932,11 +990,11 @@ public abstract class OracleFamilyDdlRepository implements DdlRepository {
                 progressCallback.accept(completed);
             }
         }
-        ddl.append("-- ### FINISH: ").append(label).append("\n\n");
+        ddl.append("-- ### FINISH: " + label + "\n\n");
         return completed;
     }
 
-    private long appendPackagesDdl(Connection conn, StringBuilder ddl, String schema,
+    private long appendPackagesDdl(Connection conn, DdlSink ddl, String schema,
                                    long completed, LongConsumer progressCallback) throws SQLException {
         SqlRunner runner = new SqlRunner(conn, QUERY_TIMEOUT);
         List<String> names = runner.query(sqlSchemaObjects(), List.of(schema, "PACKAGE"),
@@ -945,18 +1003,20 @@ public abstract class OracleFamilyDdlRepository implements DdlRepository {
             return completed;
         }
 
-        ddl.append("-- ### Packages (").append(names.size()).append(")\n\n");
+        ddl.append("-- ### Packages (" + names.size() + ")\n\n");
         for (String name : names) {
             if (Thread.currentThread().isInterrupted()) {
                 throw new CancellationException("Export cancelled");
             }
             String specDdl = getDdlSafe(conn, "PACKAGE_SPEC", name, schema);
             if (!specDdl.isEmpty()) {
-                ddl.append(specDdl).append("\n/\n");
+                ddl.append(specDdl);
+                ddl.append("\n/\n");
             }
             String bodyDdl = getDdlSafe(conn, "PACKAGE_BODY", name, schema);
             if (!bodyDdl.isEmpty() && !bodyDdl.startsWith("-- ERROR")) {
-                ddl.append(bodyDdl).append("\n/\n");
+                ddl.append(bodyDdl);
+                ddl.append("\n/\n");
             }
             ddl.append("\n");
             completed++;
@@ -968,7 +1028,7 @@ public abstract class OracleFamilyDdlRepository implements DdlRepository {
         return completed;
     }
 
-    private void appendTableComments(Connection conn, StringBuilder ddl, String schema) throws SQLException {
+    private void appendTableComments(Connection conn, DdlSink ddl, String schema) throws SQLException {
         SqlRunner runner = new SqlRunner(conn, QUERY_TIMEOUT);
         List<String[]> comments = runner.query(SQL_TABLE_COMMENTS, List.of(schema),
                 rs -> new String[]{rs.getString("table_name"), rs.getString("comments")});
@@ -978,13 +1038,13 @@ public abstract class OracleFamilyDdlRepository implements DdlRepository {
         ddl.append("-- ### Table Comments\n\n");
         for (String[] row : comments) {
             String escapedComment = row[1].replace("'", "''");
-            ddl.append("COMMENT ON TABLE \"").append(schema).append("\".\"").append(row[0])
-                    .append("\" IS '").append(escapedComment).append("';\n");
+            ddl.append("COMMENT ON TABLE \"" + schema + "\".\"" + row[0]
+                    + "\" IS '" + escapedComment + "';\n");
         }
         ddl.append("\n");
     }
 
-    private void appendColumnComments(Connection conn, StringBuilder ddl, String schema) throws SQLException {
+    private void appendColumnComments(Connection conn, DdlSink ddl, String schema) throws SQLException {
         SqlRunner runner = new SqlRunner(conn, QUERY_TIMEOUT);
         List<String[]> comments = runner.query(SQL_COMMENTS, List.of(schema),
                 rs -> new String[]{rs.getString("table_name"), rs.getString("column_name"), rs.getString("comments")});
@@ -994,8 +1054,8 @@ public abstract class OracleFamilyDdlRepository implements DdlRepository {
         ddl.append("-- ### Column Comments\n\n");
         for (String[] row : comments) {
             String escapedComment = row[2].replace("'", "''");
-            ddl.append("COMMENT ON COLUMN \"").append(schema).append("\".\"").append(row[0])
-                    .append("\".\"").append(row[1]).append("\" IS '").append(escapedComment).append("';\n");
+            ddl.append("COMMENT ON COLUMN \"" + schema + "\".\"" + row[0]
+                    + "\".\"" + row[1] + "\" IS '" + escapedComment + "';\n");
         }
         ddl.append("\n");
     }

@@ -3,7 +3,6 @@ import com.dbboys.ui.dialog.SqlExportManager;
 
 import com.dbboys.app.AppState;
 import com.dbboys.core.DatabasePlatform;
-import com.dbboys.core.ForeignKeyDdlSplitter;
 import com.dbboys.infra.i18n.I18n;
 import com.dbboys.model.*;
 import com.dbboys.ui.treemodel.*;
@@ -11,6 +10,7 @@ import com.dbboys.ui.controller.tree.TableDataTransferHandler.DatabaseExportRunt
 import com.dbboys.ui.controller.tree.TableDataTransferHandler.ExportFormat;
 import com.dbboys.ui.controller.tree.TableDataTransferHandler.TableDataExportRequest;
 import com.dbboys.ui.dialog.AlertUtil;
+import com.dbboys.ui.dialog.ExportProgressSupport;
 import com.dbboys.ui.notification.NotificationUtil;
 import javafx.application.Platform;
 import javafx.concurrent.Task;
@@ -96,25 +96,23 @@ public class DatabaseDdlExportHandler {
                         updateProgress(1, 1);
                         return null;
                     }
-                    var ddlParts = TreeViewUtil.databaseService.exportDatabaseDdlPartsWithNewConnection(exportBaseConnect, database, (completed, total) -> {
-                        if (TableDataTransferHandler.isDatabaseExportCancelled(this, runtime)) {
-                            throw new CancellationException("Database DDL export cancelled");
-                        }
-                        if (total > 0) {
-                            long safeCompleted = Math.min(completed, total);
-                            updateProgress(safeCompleted, total);
-                            updateMessage(loadingProgressPattern.formatted(safeCompleted, total));
-                        } else {
-                            updateProgress(-1, 1);
-                            updateMessage(loadingMessage);
-                        }
-                    });
-                    if (TableDataTransferHandler.isDatabaseExportCancelled(this, runtime)) {
-                        throw new CancellationException("Database DDL export cancelled");
-                    }
                     String bootstrapSql = buildDatabaseBootstrapSql(exportBaseConnect, database);
-                    Files.writeString(preDdlFile.toPath(), bootstrapSql + ddlParts.getPreDataSql(), StandardCharsets.UTF_8);
-                    Files.writeString(postDdlFile.toPath(), ddlParts.getPostDataSql(), StandardCharsets.UTF_8);
+                    // 流式落盘：DDL 全程复用一个会话连接（不随对象数新增连接），逐段写出，
+                    // 内存峰值从整库 DDL 降为单个导出块（Informix/GBase8s 已逐表流式）
+                    try (java.io.BufferedWriter preWriter = Files.newBufferedWriter(
+                                 preDdlFile.toPath(), StandardCharsets.UTF_8);
+                         java.io.BufferedWriter postWriter = Files.newBufferedWriter(
+                                 postDdlFile.toPath(), StandardCharsets.UTF_8)) {
+                        preWriter.write(bootstrapSql);
+                        TreeViewUtil.databaseService.streamDatabaseDdlParts(exportBaseConnect, database,
+                                com.dbboys.core.DdlSink.of(preWriter), com.dbboys.core.DdlSink.of(postWriter),
+                                ExportProgressSupport.bind(
+                                        () -> TableDataTransferHandler.isDatabaseExportCancelled(this, runtime)
+                                                || isCancelled() || Thread.currentThread().isInterrupted(),
+                                        (completed, total) -> updateProgress(completed, total),
+                                        this::updateMessage,
+                                        loadingProgressPattern, loadingMessage));
+                    }
                     if (TableDataTransferHandler.isDatabaseExportCancelled(this, runtime)) {
                         throw new CancellationException("Database DDL export cancelled");
                     }
@@ -293,19 +291,20 @@ public class DatabaseDdlExportHandler {
                 postDdlFile.delete();
             }
 
-            try (Connection conn = TreeViewUtil.connectionService.getConnectionWithSessionInit(dbConnect)) {
-                var ddlParts = platform == null
-                        ? new com.dbboys.core.DdlRepository.DatabaseDdlParts("", "")
-                        : platform.ddl().exportDatabaseDdlParts(conn, schema.getName(), null);
-                if (platform != null
-                        && ForeignKeyDdlSplitter.supportsSeparatedForeignKeys(exportBaseConnect.getDbtype())) {
-                    ForeignKeyDdlSplitter.Parts separated = ForeignKeyDdlSplitter.split(
-                            ddlParts.getPreDataSql(), ddlParts.getPostDataSql());
-                    ddlParts = new com.dbboys.core.DdlRepository.DatabaseDdlParts(
-                            separated.preDataSql(), separated.postDataSql());
+            try (Connection conn = TreeViewUtil.connectionService.getConnectionWithSessionInit(dbConnect);
+                 java.io.BufferedWriter preWriter = Files.newBufferedWriter(
+                         preDdlFile.toPath(), StandardCharsets.UTF_8);
+                 java.io.BufferedWriter postWriter = Files.newBufferedWriter(
+                         postDdlFile.toPath(), StandardCharsets.UTF_8)) {
+                // 逐模式流式落盘：复用本模式已打开的连接，外键逐块拆到 post
+                if (platform != null) {
+                    com.dbboys.core.DdlSink postSink = com.dbboys.core.DdlSink.of(postWriter);
+                    com.dbboys.core.DdlSink preSink = com.dbboys.core.DdlSink.separatingForeignKeys(
+                            exportBaseConnect.getDbtype(), com.dbboys.core.DdlSink.of(preWriter), postSink);
+                    platform.ddl().streamDatabaseDdlParts(conn, schema.getName(), preSink, postSink, null);
                 }
-                Files.writeString(preDdlFile.toPath(), ddlParts.getPreDataSql(), StandardCharsets.UTF_8);
-                Files.writeString(postDdlFile.toPath(), ddlParts.getPostDataSql(), StandardCharsets.UTF_8);
+                preWriter.flush();
+                postWriter.flush();
 
                 List<Table> tables = platform == null
                         ? List.of()

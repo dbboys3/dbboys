@@ -87,17 +87,29 @@ public class DatabaseService implements MetaObjectService {
             return exportAllSchemaDdl(connect, database, progressListener);
         }
         String bootstrap = buildBootstrapHeader(connect, database);
-        return bootstrap + withMetaSession(connect, database, conn -> {
-            var ddlRepository = platformResolver.ddl(connect);
-            long total = ddlRepository.countDatabaseExportItems(conn, database.getName());
-            if (progressListener != null) {
-                progressListener.accept(0L, total);
-            }
-            LongConsumer progressCallback = (progressListener != null && total > 0)
-                    ? completed -> progressListener.accept(completed, total)
-                    : null;
-            return ddlRepository.printDatabase(conn, database.getName(), progressCallback);
-        });
+        return bootstrap + withMetaSession(connect, database, conn ->
+                withExportProgress(conn, connect, database.getName(), progressListener,
+                        cb -> platformResolver.ddl(connect).printDatabase(conn, database.getName(), cb)));
+    }
+
+    /** 统计导出对象数并构造进度回调：先回报 (0,total)，总数未知（<=0）时退化为无回调。 */
+    private <T> T withExportProgress(Connection conn, Connect connect, String databaseName,
+                                     BiConsumer<Long, Long> progressListener,
+                                     ExportWork<T> work) throws Exception {
+        var ddlRepository = platformResolver.ddl(connect);
+        long total = ddlRepository.countDatabaseExportItems(conn, databaseName);
+        if (progressListener != null) {
+            progressListener.accept(0L, total);
+        }
+        LongConsumer progressCallback = (progressListener != null && total > 0)
+                ? completed -> progressListener.accept(completed, total)
+                : null;
+        return work.run(progressCallback);
+    }
+
+    @FunctionalInterface
+    private interface ExportWork<T> {
+        T run(LongConsumer progressCallback) throws Exception;
     }
 
     /** 导出数据库下所有非系统模式的 DDL（DATABASE_SCHEMA 模型库节点用）。 */
@@ -154,17 +166,10 @@ public class DatabaseService implements MetaObjectService {
             return separateForeignKeys(connect, withMetaSession(connect, database,
                     conn -> exportAllSchemaDdlParts(conn, connect, database.getName(), progressListener)));
         }
-        return separateForeignKeys(connect, withMetaSession(connect, database, conn -> {
-            var ddlRepository = platformResolver.ddl(connect);
-            long total = ddlRepository.countDatabaseExportItems(conn, database.getName());
-            if (progressListener != null) {
-                progressListener.accept(0L, total);
-            }
-            LongConsumer progressCallback = (progressListener != null && total > 0)
-                    ? completed -> progressListener.accept(completed, total)
-                    : null;
-            return ddlRepository.exportDatabaseDdlParts(conn, database.getName(), progressCallback);
-        }));
+        return separateForeignKeys(connect, withMetaSession(connect, database, conn ->
+                withExportProgress(conn, connect, database.getName(), progressListener,
+                        cb -> platformResolver.ddl(connect)
+                                .exportDatabaseDdlParts(conn, database.getName(), cb))));
     }
 
     /** 汇总 DATABASE_SCHEMA 库下所有非系统模式的导出片段（pre/post 分别拼接）。 */
@@ -223,15 +228,100 @@ public class DatabaseService implements MetaObjectService {
                         exportAllSchemaDdlParts(conn, sessionConnect, database.getName(), progressListener));
             }
             var ddlRepository = platformResolver.ddl(sessionConnect);
-            long total = ddlRepository.countDatabaseExportItems(conn, database.getName());
-            if (progressListener != null) {
-                progressListener.accept(0L, total);
+            return withExportProgress(conn, sessionConnect, database.getName(), progressListener,
+                    cb -> separateForeignKeys(sessionConnect,
+                            ddlRepository.exportDatabaseDdlParts(conn, database.getName(), cb)));
+        }
+    }
+
+    /**
+     * 流式导出库 DDL：pre/post 片段逐段写 sink。全程复用同一个会话连接，不随对象数新增连接；
+     * 外键拆分按产出块应用（方言默认整段输出时与 {@link #separateForeignKeys} 全量拆分等价）。
+     */
+    public void streamDatabaseDdlParts(Connect connect, CatalogNode database,
+                                       com.dbboys.core.DdlSink preDataSink,
+                                       com.dbboys.core.DdlSink postDataSink,
+                                       BiConsumer<Long, Long> progressListener) throws Exception {
+        var platform = platformResolver.getPlatform(connect.getDbtype());
+        boolean allSchemas = platform != null
+                && platform.catalogModel() == DatabasePlatform.CatalogModel.DATABASE_SCHEMA
+                && !(database instanceof com.dbboys.model.Schema);
+        Connect sessionConnect = buildDatabaseSessionConnect(connect, database);
+        try (Connection conn = connectionService().getConnectionWithSessionInit(sessionConnect)) {
+            if (allSchemas) {
+                // DATABASE_SCHEMA 库节点：逐模式导出直接写 sink，不再整库攒内存
+                streamAllSchemaDdlParts(conn, sessionConnect, database.getName(),
+                        preDataSink, postDataSink, progressListener);
+                return;
             }
-            LongConsumer progressCallback = (progressListener != null && total > 0)
-                    ? completed -> progressListener.accept(completed, total)
-                    : null;
-            return separateForeignKeys(sessionConnect,
-                    ddlRepository.exportDatabaseDdlParts(conn, database.getName(), progressCallback));
+            com.dbboys.core.DdlSink preSink = foreignKeySplittingSink(
+                    sessionConnect, preDataSink, postDataSink);
+            var ddlRepository = platformResolver.ddl(sessionConnect);
+            withExportProgress(conn, sessionConnect, database.getName(), progressListener,
+                    cb -> {
+                        ddlRepository.streamDatabaseDdlParts(conn, database.getName(),
+                                preSink, postDataSink, cb);
+                        return null;
+                    });
+        }
+    }
+
+    /** 汇总 DATABASE_SCHEMA 库下所有非系统模式的导出片段，逐模式写 sink（段间 "\n\n"，与 appendDdlPart 同口径）。 */
+    private void streamAllSchemaDdlParts(Connection conn, Connect sessionConnect, String databaseName,
+                                         com.dbboys.core.DdlSink preDataSink,
+                                         com.dbboys.core.DdlSink postDataSink,
+                                         BiConsumer<Long, Long> progressListener) throws Exception {
+        var platform = platformResolver.getPlatform(sessionConnect.getDbtype());
+        List<Schema> schemas = platformResolver.metadata(sessionConnect).getSchemas(conn);
+        List<Schema> exportSchemas = new ArrayList<>();
+        for (Schema s : schemas) {
+            if (platform == null || !platform.isSystemDatabase(s.getName())) {
+                exportSchemas.add(s);
+            }
+        }
+        if (progressListener != null) {
+            progressListener.accept(0L, (long) exportSchemas.size());
+        }
+        SeparatingDdlSink pre = new SeparatingDdlSink(preDataSink);
+        SeparatingDdlSink post = new SeparatingDdlSink(postDataSink);
+        int idx = 0;
+        for (Schema s : exportSchemas) {
+            com.dbboys.core.DdlSink schemaPre = foreignKeySplittingSink(sessionConnect, pre, post);
+            platformResolver.ddl(sessionConnect)
+                    .streamDatabaseDdlParts(conn, s.getName(), schemaPre, post, null);
+            idx++;
+            if (progressListener != null) {
+                progressListener.accept((long) idx, (long) exportSchemas.size());
+            }
+        }
+    }
+
+    /** pre 块逐块拆分外键到 post；不支持拆分的库（SQLite）原样透传。 */
+    private static com.dbboys.core.DdlSink foreignKeySplittingSink(
+            Connect connect, com.dbboys.core.DdlSink preSink, com.dbboys.core.DdlSink postSink) {
+        return com.dbboys.core.DdlSink.separatingForeignKeys(
+                connect == null ? null : connect.getDbtype(), preSink, postSink);
+    }
+
+    /** 段间插入 "\n\n" 并对每段 strip 的 sink（与 appendDdlPart 同口径）。 */
+    private static final class SeparatingDdlSink implements com.dbboys.core.DdlSink {
+        private final com.dbboys.core.DdlSink target;
+        private boolean empty = true;
+
+        private SeparatingDdlSink(com.dbboys.core.DdlSink target) {
+            this.target = target;
+        }
+
+        @Override
+        public void append(String text) {
+            if (text == null || text.isBlank()) {
+                return;
+            }
+            if (!empty) {
+                target.append("\n\n");
+            }
+            target.append(text.strip());
+            empty = false;
         }
     }
 
