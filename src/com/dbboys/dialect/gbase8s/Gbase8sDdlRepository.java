@@ -637,8 +637,8 @@ public final class Gbase8sDdlRepository implements DdlRepository {
      * @throws SQLException
      */
     private static ArrayList<ColumnsInfo> getColInfo(Connection connection, Table tableInfo) throws SQLException {
-        // DDL 导出（printTable 等）直接调这里：与 getColumns 一样保证在 gbase 模式下取列元数据
-        return Gbase8sSqlexeRepository.executeInGbaseMode(connection, () -> getColInfoInternal(connection, tableInfo));
+        // DDL 导出使用建立连接时已执行 sessionInit 的 gbase 模式连接。
+        return getColInfoInternal(connection, tableInfo);
     }
 
     private static ArrayList<ColumnsInfo> getColInfoInternal(Connection connection, Table tableInfo) throws SQLException {
@@ -4060,9 +4060,8 @@ public final class Gbase8sDdlRepository implements DdlRepository {
             if (switchedDatabase){
                 setActiveDbname(connection,databasename);
             }
-            // 20, 导出表结构（批量列/注释/约束等元数据查询为 gbase 原生语法，mysql 模式会话需临时切回 gbase）
-            preDataDdl.append(Gbase8sSqlexeRepository.executeInGbaseMode(connection,
-                    () -> printDBAll_20_Table(connection, displaysqlmode, completed, progressCallback)));
+            // 20, 导出表结构（连接建立时已通过 sessionInit 进入 gbase 模式）
+            preDataDdl.append(printDBAll_20_Table(connection, displaysqlmode, completed, progressCallback));
             // 50，视图
             preDataDdl.append(printDBAll_50_View(connection,displaysqlmode,completed,progressCallback));
             // 40，序列
