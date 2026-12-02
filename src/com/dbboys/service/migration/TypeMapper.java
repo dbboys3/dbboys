@@ -57,7 +57,7 @@ public final class TypeMapper {
     }
 
     /** Informix 系：GBASE 8S / INFORMIX（LVARCHAR、DATETIME 限定词、BYTE/TEXT 一致）。 */
-    private static boolean isGbaseFamily(String dbType) {
+    private static boolean isInformixFamily(String dbType) {
         return is(dbType, "GBASE 8S") || is(dbType, "INFORMIX");
     }
 
@@ -566,7 +566,7 @@ public final class TypeMapper {
             }
         }
 
-        if (isGbaseFamily(targetDbType)) {
+        if (isInformixFamily(targetDbType)) {
             switch (type) {
                 case TINYINT: // Informix 系无 TINYINT
                 case SMALLINT:
@@ -896,9 +896,9 @@ public final class TypeMapper {
         boolean mysql = is(targetDbType, "MYSQL");
         boolean pg = isPostgresFamily(targetDbType);
         boolean oracleFamily = isOracleFamily(targetDbType);
-        boolean gbaseFamily = isGbaseFamily(targetDbType);
+        boolean informixFamily = isInformixFamily(targetDbType);
         boolean sqlite = is(targetDbType, "SQLITE");
-        boolean ansi = !(mysql || pg || oracleFamily || gbaseFamily || sqlite);
+        boolean ansi = !(mysql || pg || oracleFamily || informixFamily || sqlite);
         boolean quoteMysqlIdentifiers = mysql && mysqlQuoteIdentifiers;
         boolean oracleTarget = is(targetDbType, "ORACLE");
         boolean quoteOracleIdentifiers = oracleQuoteIdentifiers && oracleTarget;
@@ -976,7 +976,7 @@ public final class TypeMapper {
                 // 全局自定义目标类型：原样使用，跳过归一化/类型映射（含 SERIAL 替换）
                 typeSql = globalOverride;
                 warnings.add("列 " + col + " 使用全局自定义目标类型 " + typeSql);
-            } else if (auto && (pg || gbaseFamily)) {
+            } else if (auto && (pg || informixFamily)) {
                 if (gt == GenericType.INTEGER) {
                     typeSql = "SERIAL";
                     autoHandledByType = true;
@@ -1064,8 +1064,10 @@ public final class TypeMapper {
         boolean hasTableComment = tableComment != null && !tableComment.isEmpty();
         boolean hasAnyComment = hasTableComment || !commentedColumns.isEmpty();
         if (hasAnyComment) {
-            if (oracleFamily || pg) {
-                // Oracle/Dameng/PostgreSQL：独立 COMMENT ON 语句
+            // GBase 8S 支持 COMMENT ON TABLE/COLUMN（gbase/oracle 模式）；INFORMIX 不支持
+            boolean gbase8s = is(targetDbType, "GBASE 8S");
+            if (oracleFamily || pg || gbase8s) {
+                // Oracle/Dameng/PostgreSQL/GBase 8S：独立 COMMENT ON 语句
                 if (hasTableComment) {
                     statements.add("COMMENT ON TABLE " + outputTableName + " IS '"
                             + escapeQuotes(tableComment) + "'");
@@ -1079,7 +1081,7 @@ public final class TypeMapper {
                             + " IS '" + escapeQuotes(c.getColComm()) + "'");
                 }
             } else if (!mysql) {
-                // GBASE 8S / INFORMIX / SQLITE / GENERAL JDBC 不支持注释语法
+                // INFORMIX / SQLITE / GENERAL JDBC 不支持注释语法
                 warnings.add("目标平台 "
                         + (targetDbType == null ? "?" : targetDbType.toUpperCase(Locale.ROOT))
                         + " 不支持表/列注释语法，注释已跳过");
@@ -1092,7 +1094,7 @@ public final class TypeMapper {
     /** 数据装载后补主键的 ALTER 语句：Informix 系需要 ADD CONSTRAINT 前缀，其余按标准 ADD PRIMARY KEY。 */
     private static String buildAddPrimaryKeySql(String targetDbType, String tableName, List<String> pkColumns) {
         String cols = String.join(", ", pkColumns);
-        if (isGbaseFamily(targetDbType)) {
+        if (isInformixFamily(targetDbType)) {
             return "ALTER TABLE " + tableName + " ADD CONSTRAINT PRIMARY KEY (" + cols + ")";
         }
         return "ALTER TABLE " + tableName + " ADD PRIMARY KEY (" + cols + ")";
