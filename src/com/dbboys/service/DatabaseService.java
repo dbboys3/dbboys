@@ -523,11 +523,11 @@ public class DatabaseService implements MetaObjectService {
                 } catch (CancellationException e) {
                     throw e;
                 } catch (SQLException e) {
-                    logImportSqlError(connect, file, e);
+                    logImportSqlError(connect, file, backSqlTask, e);
                     BackgroundSqlService.handleBackgroundSqlError(backSqlTask, e);
                     throw e;
                 } catch (Exception e) {
-                    logImportSqlError(connect, file, e);
+                    logImportSqlError(connect, file, backSqlTask, e);
                     String message = e.getMessage();
                     if (message == null || message.isBlank()) {
                         message = I18n.t("metadata.import_sql.error.unknown", "导入SQL脚本失败，请检查脚本内容或数据库连接");
@@ -795,11 +795,33 @@ public class DatabaseService implements MetaObjectService {
         return false;
     }
 
-    private void logImportSqlError(Connect connect, File file, Exception e) {
+    private void logImportSqlError(Connect connect, File file,
+                                   BackgroundSqlTask task, Exception e) {
         String connectName = connect == null ? "" : connect.getName();
         String databaseName = connect == null ? "" : connect.getEffectiveCatalog();
         String fileName = file == null ? "" : file.getAbsolutePath();
-        log.error("Import SQL script failed. connect={}, database={}, file={}", connectName, databaseName, fileName, e);
+        String failedSql = task == null || task.getSql() == null ? "" : task.getSql();
+        String sqlState = "";
+        int errorCode = 0;
+        Throwable current = e;
+        while (current != null) {
+            if (current instanceof SQLException sqlException) {
+                sqlState = sqlException.getSQLState();
+                errorCode = sqlException.getErrorCode();
+                break;
+            }
+            current = current.getCause();
+        }
+        log.error(
+                "Import SQL script failed. connect={}, database={}, file={}, sqlState={}, errorCode={}, failedSql=\n{}",
+                connectName,
+                databaseName,
+                fileName,
+                sqlState,
+                errorCode,
+                failedSql,
+                e
+        );
     }
 
     private void logSynchronousImportSqlError(Connect connect,
@@ -812,9 +834,6 @@ public class DatabaseService implements MetaObjectService {
         String sessionCatalog = connect == null ? "" : connect.getSessionCatalog();
         String fileName = file == null ? "" : file.getAbsolutePath();
         String failedSql = task == null || task.getSql() == null ? "" : task.getSql();
-        if (failedSql.length() > 4000) {
-            failedSql = failedSql.substring(0, 4000) + "...";
-        }
         String sqlState = "";
         int errorCode = 0;
         Throwable current = e;
