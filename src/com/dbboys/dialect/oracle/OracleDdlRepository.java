@@ -279,7 +279,7 @@ public final class OracleDdlRepository extends OracleFamilyDdlRepository {
                 if (!objDdl.endsWith(";")) {
                     ddl.append("\n;");
                 }
-                ddl.append("\n\n");
+                ddl.append("\n/\n\n");
             }
         }
     }

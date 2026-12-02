@@ -967,7 +967,8 @@ public abstract class OracleFamilyDdlRepository implements DdlRepository {
         }
 
         ddl.append("-- ### " + label + " (" + names.size() + ")\n\n");
-        boolean plsqlRoutine = "FUNCTION".equals(objectType) || "PROCEDURE".equals(objectType);
+        boolean plsqlRoutine = "FUNCTION".equals(objectType) || "PROCEDURE".equals(objectType)
+                || "TRIGGER".equals(objectType);
         for (String name : names) {
             if (Thread.currentThread().isInterrupted()) {
                 throw new CancellationException("Export cancelled");

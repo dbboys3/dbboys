@@ -270,7 +270,7 @@ public final class DamengDdlRepository extends OracleFamilyDdlRepository {
                 if (!objDdl.endsWith(";")) {
                     ddl.append(";");
                 }
-                ddl.append("\n\n");
+                ddl.append("\n/\n\n");
             }
         }
     }
