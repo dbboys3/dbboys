@@ -33,10 +33,12 @@ public class Gbase8sSqlexeRepository implements SqlexeRepository, SqlModeCapabil
 
 
     public List<String> getSqlModes(Connection conn) throws SQLException {
-        // 能力探测会切换会话模式，先记录只读特征（GROUP BY 序号在 oracle 模式不可用；
-        // DISTINCTROW 是 mysql 模式特有的兼容语法），用于判定进入时的模式
+        // 能力探测会切换会话模式，先记录只读特征（GROUP BY 序号在 gbase/oracle 模式均不可用
+        // ——这两种模式要求所选列全部出现在 GROUP BY 中；DISTINCTROW 是 mysql 模式特有的兼容语法），
+        // 用于判定进入时的模式
         boolean groupByOrdinalOk = tryQuery(conn, SQL_TABNAMES_GROUP);
         boolean distinctRowOk = groupByOrdinalOk && tryQuery(conn, SQL_DISTINCTROW_PROBE);
+        boolean sysmasterDualOk = tryQuery(conn, SQL_SYS_DUAL);
         // 三个模式逐个独立探测，互不因某个探测失败而漏判
         boolean gbaseSupported = trySetMode(conn, SQLMODE_GBASE);
         boolean oracleSupported = trySetMode(conn, SQLMODE_ORACLE);
@@ -45,8 +47,9 @@ public class Gbase8sSqlexeRepository implements SqlexeRepository, SqlModeCapabil
             // 旧版本不支持 sqlmode(-201)或模式被锁定(-19840)：界面隐藏选择框
             return List.of("sqlmode=none");
         }
-        // 解释进入时的模式：oracle 模式 GROUP BY 序号不可用；mysql 模式 DISTINCTROW 可用
-        String currentMode = !groupByOrdinalOk ? "oracle" : distinctRowOk ? "mysql" : "gbase";
+        // 解释进入时的模式：DISTINCTROW 仅 mysql 识别；sysmaster: 远程库表语法仅 gbase 原生模式识别；
+        // 两者皆不可用为 oracle（GROUP BY 序号在 gbase/oracle 均不可用，不能用来区分二者）
+        String currentMode = distinctRowOk ? "mysql" : sysmasterDualOk ? "gbase" : "oracle";
         // 判定结果不受支持时兜底为受支持的模式（只读特征与实际能力不一致的异常情况）
         if (!("gbase".equals(currentMode) && gbaseSupported)
                 && !("oracle".equals(currentMode) && oracleSupported)
@@ -152,11 +155,12 @@ public class Gbase8sSqlexeRepository implements SqlexeRepository, SqlModeCapabil
         }
     }
 
-    /** 只读特征探测当前会话模式：GROUP BY 序号在 oracle 模式不可用；DISTINCTROW 仅 mysql 模式识别。 */
+    /** 只读特征探测当前会话模式：DISTINCTROW 仅 mysql 识别；sysmaster: 语法仅 gbase 原生模式识别。 */
     private static String detectSessionMode(Connection conn) {
         boolean groupByOrdinalOk = tryQuery(conn, SQL_TABNAMES_GROUP);
         boolean distinctRowOk = groupByOrdinalOk && tryQuery(conn, SQL_DISTINCTROW_PROBE);
-        return !groupByOrdinalOk ? "oracle" : distinctRowOk ? "mysql" : "gbase";
+        boolean sysmasterDualOk = tryQuery(conn, SQL_SYS_DUAL);
+        return distinctRowOk ? "mysql" : sysmasterDualOk ? "gbase" : "oracle";
     }
 
     private static void setSessionMode(Connection conn, String sql) throws SQLException {
