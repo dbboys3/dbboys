@@ -285,7 +285,7 @@ public class TableService implements MetaObjectService {
                 backSqlTask.setConnect(connect);
                 backSqlTask.setBeginTime(sdf.format(beginTime));
                 backSqlTask.setConnectName(connect.getName());
-                backSqlTask.setDatabaseName(connect.getCatalog());
+                backSqlTask.setDatabaseName(connect.getEffectiveCatalog());
                 backSqlTask.setSql(importSummary);
                 BackgroundSqlService.backSqlTaskList.add(backSqlTask);
                 BackgroundSqlService.updateBackSqlUIOnStart();

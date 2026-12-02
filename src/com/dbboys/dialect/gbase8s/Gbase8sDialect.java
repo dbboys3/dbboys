@@ -562,6 +562,15 @@ public final class Gbase8sDialect implements DatabasePlatform, ConnectionSupport
     }
 
     @Override
+    public List<String> dropObjectStatements(String objectType, String objectName) {
+        if ("package".equalsIgnoreCase(objectType) || "type".equalsIgnoreCase(objectType)) {
+            return List.of(Gbase8sSqlexeRepository.SQLMODE_ORACLE,
+                    dropObjectSql(objectType, objectName));
+        }
+        return DatabasePlatform.super.dropObjectStatements(objectType, objectName);
+    }
+
+    @Override
     public SqlexeRepository sql() {
         return sqlexeRepository;
     }

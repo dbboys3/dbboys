@@ -170,7 +170,7 @@ public class TableDataTransferHandler {
             if (connect == null) {
                 continue;
             }
-            String databaseName = connect == null ? "" : connect.getCatalog();
+            String databaseName = connect == null ? "" : connect.getEffectiveCatalog();
             File file = new File(dir, table.getName() + extension);
             exportRequests.add(new TableDataExportRequest(
                     table.getName(),
@@ -406,6 +406,7 @@ public class TableDataTransferHandler {
                 normalizeExportConnectionToken(connect.getIp()),
                 normalizeExportConnectionToken(connect.getPort()),
                 normalizeExportConnectionToken(connect.getCatalog()),
+                normalizeExportConnectionToken(connect.getSessionCatalog()),
                 normalizeExportConnectionToken(connect.getUsername()),
                 normalizeExportConnectionToken(connect.getPassword()),
                 normalizeExportConnectionToken(connect.getDriver()),

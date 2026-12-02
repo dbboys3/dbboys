@@ -244,25 +244,25 @@ public class TreeObjectCrudHandler {
             return;
         }
 
-        String sql;
+        List<String> dropStatements;
         if (dropPlatform != null && selectedItem.getValue() instanceof Index index) {
             // GBase/Informix MySQL 模式索引内部名为 表名$$索引名（树显示截取名），DROP 需要用内部名
-            sql = dropPlatform.dropIndexSql(index.getEffectiveInternalName(),
-                    TreeNavigator.qualifyObjectNameForDdl(selectedItem, index.getTabname()));
+            dropStatements = List.of(dropPlatform.dropIndexSql(index.getEffectiveInternalName(),
+                    TreeNavigator.qualifyObjectNameForDdl(selectedItem, index.getTabname())));
         } else if (dropPlatform != null && selectedItem.getValue() instanceof Trigger trigger) {
-            sql = dropPlatform.dropTriggerSql(
-                    TreeNavigator.qualifyObjectNameForDdl(selectedItem, trigger.getName()), trigger.getTableName());
+            dropStatements = List.of(dropPlatform.dropTriggerSql(
+                    TreeNavigator.qualifyObjectNameForDdl(selectedItem, trigger.getName()), trigger.getTableName()));
         } else {
-            sql = dropPlatform != null
-                    ? dropPlatform.dropObjectSql(objectType,
-                            TreeNavigator.qualifyObjectNameForDdl(selectedItem, selectedItem.getValue().getName()))
-                    : "drop " + objectType + " " + selectedItem.getValue().getName();
+            String qualifiedName = TreeNavigator.qualifyObjectNameForDdl(selectedItem, selectedItem.getValue().getName());
+            dropStatements = dropPlatform != null
+                    ? dropPlatform.dropObjectStatements(objectType, qualifiedName)
+                    : List.of("drop " + objectType + " " + selectedItem.getValue().getName());
         }
         Connect connect = buildObjectConnect(selectedItem, useSysmaster);
         if (deleteSchemaWithObjects) {
             connect.setSessionCatalog(dropPlatform.schemaDeletionSessionCatalog(connect, objectName));
         }
-        service.deleteObject(connect, sql, () -> {
+        service.executeObjectSqls(connect, dropStatements, () -> {
             TreeItem<TreeData> parent = selectedItem.getParent();
             if (parent != null) {
                 parent.getChildren().remove(selectedItem);

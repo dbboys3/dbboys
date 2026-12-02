@@ -1017,9 +1017,9 @@ public class TreeContextMenuBuilder {
                 List<String> sqlList = new ArrayList<>();
                 for (TreeItem<TreeData> item : selectedItems) {
                     String dropName = TreeNavigator.qualifyObjectNameForDdl(item, item.getValue().getName());
-                    sqlList.add(dropPlatform != null
-                            ? dropPlatform.dropObjectSql("table", dropName)
-                            : "drop table " + dropName);
+                    sqlList.addAll(dropPlatform != null
+                            ? dropPlatform.dropObjectStatements("table", dropName)
+                            : java.util.List.of("drop table " + dropName));
                 }
                 TreeViewUtil.tableService.executeObjectSqls(connect, sqlList, () -> {
                     for (TreeItem<TreeData> item : selectedItems) {
@@ -1064,9 +1064,9 @@ public class TreeContextMenuBuilder {
                                 TreeNavigator.qualifyObjectNameForDdl(item, trigger.getName()), trigger.getTableName()));
                     } else {
                         String dropName = TreeNavigator.qualifyObjectNameForDdl(item, item.getValue().getName());
-                        sqlList.add(batchDropPlatform != null
-                                ? batchDropPlatform.dropObjectSql(objectType, dropName)
-                                : "drop " + objectType + " " + dropName);
+                        sqlList.addAll(batchDropPlatform != null
+                                ? batchDropPlatform.dropObjectStatements(objectType, dropName)
+                                : java.util.List.of("drop " + objectType + " " + dropName));
                     }
                 }
                 service.executeObjectSqls(connect, sqlList, () -> {

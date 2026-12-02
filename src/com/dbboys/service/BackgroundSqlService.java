@@ -70,6 +70,7 @@ public class BackgroundSqlService {
         runOnFx(() -> {
             if (e instanceof SQLException se) {
                 if (se.getErrorCode() != -213) {
+                    String databaseName = resolveTaskDatabaseName(backSqlTask);
                     AppErrorHandler.showErrorAlert(
                             I18n.t("backsql.error.title", "后台任务错误"),
                             I18n.t(
@@ -77,7 +78,7 @@ public class BackgroundSqlService {
                                     "连接名称: %s/%s\n执行任务: %s\n错误信息: %s %s"
                             ).formatted(
                                     backSqlTask.getConnect().getName(),
-                                    backSqlTask.getConnect().getCatalog(),
+                                    databaseName,
                                     backSqlTask.getSql(),
                                     se.getErrorCode(),
                                     se.getMessage()
@@ -88,6 +89,18 @@ public class BackgroundSqlService {
                 AppErrorHandler.handle(e);
             }
         });
+    }
+
+    /** 后台任务展示“连接名/当前库”；任务记录优先，缺失时回退到会话库。 */
+    static String resolveTaskDatabaseName(BackgroundSqlTask task) {
+        if (task == null) {
+            return "";
+        }
+        String databaseName = task.getDatabaseName();
+        if (databaseName != null && !databaseName.isBlank()) {
+            return databaseName;
+        }
+        return task.getConnect() == null ? "" : task.getConnect().getEffectiveCatalog();
     }
 
     public static void updateBackSqlUIOnFinish() {

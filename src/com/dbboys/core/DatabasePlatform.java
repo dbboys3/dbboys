@@ -378,6 +378,15 @@ public interface DatabasePlatform {
         return "drop " + objectType + " " + objectName;
     }
 
+    /**
+     * 删除对象时需要顺序执行的完整语句。多数方言只有一条 DROP；
+     * GBase 8S 的包/类型还需要先切换会话 SQLMODE。
+     */
+    default List<String> dropObjectStatements(String objectType, String objectName) {
+        String sql = dropObjectSql(objectType, objectName);
+        return sql == null || sql.isBlank() ? List.of() : List.of(sql);
+    }
+
     default String createUserSql(String userName, String password) {
         return "create user " + userName + " with password '" + escapeSqlString(password) + "'";
     }

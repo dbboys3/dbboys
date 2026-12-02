@@ -187,7 +187,7 @@ public class DatabaseDdlExportHandler {
                 if (table != null && table.getName() != null && !table.getName().isBlank()) {
                     exportRequests.add(new TableDataExportRequest(
                             table.getName(),
-                            baseConnect == null ? "" : baseConnect.getCatalog(),
+                            baseConnect == null ? "" : baseConnect.getEffectiveCatalog(),
                             new Connect(baseConnect),
                             new File(dir, table.getName() + ".csv"),
                             "select * from " + qualifiedExportTableName(table),

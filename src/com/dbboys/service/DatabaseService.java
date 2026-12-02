@@ -478,7 +478,7 @@ public class DatabaseService implements MetaObjectService {
                 backSqlTask.setConnect(connect);
                 backSqlTask.setBeginTime(sdf.format(beginTime));
                 backSqlTask.setConnectName(connect.getName());
-                backSqlTask.setDatabaseName(connect.getCatalog());
+                backSqlTask.setDatabaseName(connect.getEffectiveCatalog());
                 backSqlTask.setSql(importSummary);
                 backSqlTask.setProgress(formatImportSqlExecuted(0));
                 BackgroundSqlService.backSqlTaskList.add(backSqlTask);
