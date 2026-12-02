@@ -269,7 +269,7 @@ public final class TableCopyPasteHandler {
 
         Label noteLabel = new Label(I18n.t("tablecopy.dialog.original_ddl", "源对象DDL（注释参考，不会执行）") + ":");
         Label deferredNote = new Label(I18n.t("tablecopy.dialog.fk_trigger_after_data",
-                "外键和触发器将在数据迁移完成后创建；主键、唯一、CHECK 等其他约束随建表执行。"));
+                "索引、外键和触发器将在数据迁移完成后创建；主键、唯一、CHECK 等其他约束随建表执行。"));
         deferredNote.setWrapText(true);
 
         CustomInlineCssTextArea sqlArea = new CustomInlineCssTextArea();
@@ -278,7 +278,7 @@ public final class TableCopyPasteHandler {
         // 默认边框（跟随主题边框色），把 DDL 编辑区与对话框背景区分开
         sqlArea.setStyle("-fx-border-color: -color-border-default;");
         Label postDataLabel = new Label(I18n.t("tablecopy.dialog.post_data_block",
-                "数据迁移后执行（外键/触发器）") + ":");
+                "数据迁移后执行（索引/外键/触发器）") + ":");
         CustomInlineCssTextArea postDataArea = new CustomInlineCssTextArea();
         postDataArea.setEditable(true);
         postDataArea.setPrefHeight(150);
@@ -420,7 +420,9 @@ public final class TableCopyPasteHandler {
             String original = originalDdl;
             String converted = commentSqlModeLine(convertedDdl.script());
             String indexes = indexDdl;
-            String postDataSql = String.join("\n", convertedDdl.deferredStatements());
+            // 索引与外键/触发器一样放到数据迁移后执行（索引构建规则不变，只调整执行时机）
+            String postDataSql = (indexes == null || indexes.isBlank() ? "" : indexes + "\n")
+                    + String.join("\n", convertedDdl.deferredStatements());
             String generatedTargetName = parseCreateTableName(convertedDdl.script());
             if (generatedTargetName.isBlank()) {
                 generatedTargetName = convertedDdl.targetTableName();
@@ -432,8 +434,7 @@ public final class TableCopyPasteHandler {
                 if (!dialog.getStage().isShowing()) {
                     return;
                 }
-                sqlArea.replaceText(commentedBlock + converted
-                        + (indexes == null || indexes.isBlank() ? "" : "\n" + indexes));
+                sqlArea.replaceText(commentedBlock + converted);
                 if (isTable) {
                     postDataArea.replaceText(postDataSql);
                 }
@@ -470,13 +471,15 @@ public final class TableCopyPasteHandler {
         if (ddlText.isBlank()) {
             return;
         }
-        String finalDdlText = rewriteIndexStatementsForTarget(ddlText, lastSegment(name), ddlTargetName);
+        String finalDdlText = ddlText;
         String generatedTargetName = generatedTargetNameHolder[0] == null
                 ? ddlTargetName : generatedTargetNameHolder[0];
         String postDataSql = stripPasteSchemaQualifiers(
                 postDataArea.getText(), targetSession, targetDatabase, targetSchema);
+        // 索引在 post-data 区块中：改名后的索引名前缀和 ON 目标表在这里统一重写
+        String finalPostData = rewriteIndexStatementsForTarget(postDataSql, lastSegment(name), ddlTargetName);
         List<String> finalDeferred = new ArrayList<>();
-        for (String deferredSql : TableDdlConverter.executableStatements(postDataSql)) {
+        for (String deferredSql : TableDdlConverter.executableStatements(finalPostData)) {
             finalDeferred.add(TableDdlConverter.retargetDeferredSql(
                     deferredSql, generatedTargetName, ddlTargetName));
         }
