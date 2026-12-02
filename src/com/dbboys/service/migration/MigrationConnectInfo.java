@@ -3,7 +3,6 @@ package com.dbboys.service.migration;
 import com.dbboys.core.PlatformResolvers;
 import com.dbboys.core.SqlModeCapability;
 import com.dbboys.model.Connect;
-import com.dbboys.service.BackgroundSqlService;
 
 import java.sql.Connection;
 import java.util.List;
@@ -134,8 +133,7 @@ public final class MigrationConnectInfo {
         }
         try {
             Connect sessionConnect = targetSessionConnect(connect, databaseName, schemaName);
-            try (Connection conn = BackgroundSqlService.getConnectionService()
-                    .getConnectionWithSessionInit(sessionConnect)) {
+            try (Connection conn = MigrationConnections.create(sessionConnect)) {
                 return resolveEffectiveType(sessionConnect, conn);
             }
         } catch (Exception ignored) {
@@ -289,8 +287,10 @@ public final class MigrationConnectInfo {
         }
         try {
             Connect sessionConnect = targetSessionConnect(connect, databaseName, schemaName);
-            try (Connection conn = BackgroundSqlService.getConnectionService()
-                    .getConnectionWithSessionInit(sessionConnect)) {
+            // 不走 getConnectionWithSessionInit：GBase 8S 的 sessionInit 会强制
+            // SET ENVIRONMENT SQLMODE 'gbase'，探测到的就不是目标库当前实际模式。
+            // MigrationConnections.create 对两层模型不 init，模式类平台仍按 schema 初始化。
+            try (Connection conn = MigrationConnections.create(sessionConnect)) {
                 return readSqlMode(sessionConnect, conn);
             }
         } catch (Exception e) {
