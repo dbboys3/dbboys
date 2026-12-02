@@ -455,7 +455,7 @@ public class CustomMigrationTaskTab extends CustomTab {
                 () -> {
                     long speed = cell.getValue().getSpeed();
                     return speed < 0 ? "" : String.format(I18n.t("migration.detail.speed", "%s rows/s"),
-                            String.format("%,d", speed));
+                            formatMigrationNumber(speed));
                 },
                 cell.getValue().speedProperty(), I18n.localeProperty()));
         speedColumn.setCellFactory(col -> new CustomTableCell<MigrationRunItem, String>());
@@ -479,7 +479,8 @@ public class CustomMigrationTaskTab extends CustomTab {
         rowsColumn.textProperty().bind(I18n.bind("migration.detail.column.rows", "Rows"));
         // 行数=源表行数；未知（-1）显示空白
         rowsColumn.setCellValueFactory(cell -> Bindings.createStringBinding(
-                () -> cell.getValue().getRows() < 0 ? "" : String.valueOf(cell.getValue().getRows()),
+                () -> cell.getValue().getRows() < 0
+                        ? "" : formatMigrationNumber(cell.getValue().getRows()),
                 cell.getValue().rowsProperty()));
         rowsColumn.setCellFactory(col -> new CustomTableCell<MigrationRunItem, String>());
         rowsColumn.setPrefWidth(90);
@@ -488,7 +489,8 @@ public class CustomMigrationTaskTab extends CustomTab {
         migratedColumn.textProperty().bind(I18n.bind("migration.detail.column.migrated_rows", "Migrated Rows"));
         // 迁移行数=实际复制行数；未知（-1）显示空白
         migratedColumn.setCellValueFactory(cell -> Bindings.createStringBinding(
-                () -> cell.getValue().getMigratedRows() < 0 ? "" : String.valueOf(cell.getValue().getMigratedRows()),
+                () -> cell.getValue().getMigratedRows() < 0
+                        ? "" : formatMigrationNumber(cell.getValue().getMigratedRows()),
                 cell.getValue().migratedRowsProperty()));
         migratedColumn.setCellFactory(col -> new CustomTableCell<MigrationRunItem, String>());
         migratedColumn.setPrefWidth(90);
@@ -533,6 +535,27 @@ public class CustomMigrationTaskTab extends CustomTab {
         table.setSortPolicy(param -> false);
         table.getColumns().forEach(column -> column.setReorderable(false));
         return table;
+    }
+
+    /** 从右向左每 4 位插入一个逗号。 */
+    private static String formatMigrationNumber(long value) {
+        String digits = Long.toString(value);
+        int start = digits.startsWith("-") ? 1 : 0;
+        int digitCount = digits.length() - start;
+        if (digitCount <= 4) {
+            return digits;
+        }
+        StringBuilder result = new StringBuilder(digits.length() + (digitCount - 1) / 4);
+        if (start == 1) {
+            result.append('-');
+        }
+        for (int i = 0; i < digitCount; i++) {
+            if (i > 0 && (digitCount - i) % 4 == 0) {
+                result.append(',');
+            }
+            result.append(digits.charAt(start + i));
+        }
+        return result.toString();
     }
 
     private static String formatDuration(long millis) {
