@@ -280,8 +280,7 @@ public final class MigrationTaskRunner {
         MigrationObjectRef.Kind kind = wildcard.kind();
         boolean all = kind == MigrationObjectRef.Kind.ALL;
         List<MigrationObjectRef> result = new ArrayList<>();
-        try (Connection conn = BackgroundSqlService.getConnectionService()
-                .getConnectionWithSessionInit(sessionConnect)) {
+        try (Connection conn = TableMigrationService.openSessionInitSourceConnection(sessionConnect)) {
             MetadataRepository meta = PlatformResolvers.get().metadata(sessionConnect);
             boolean filterProcedureType = meta.hasSysProcTypeColumn(conn);
             if (all || kind == MigrationObjectRef.Kind.TABLE) {
@@ -470,11 +469,6 @@ public final class MigrationTaskRunner {
             boolean connectionFailure = TableMigrationService.isConnectionFailure(ex);
             if (connectionFailure) {
                 AlertUtil.CustomAlert(I18n.t("common.error", "错误"), message);
-                if (TableMigrationService.isSourceConnectionFailure(ex)) {
-                    NotificationUtil.showMainNotification(String.format(
-                            I18n.t("migration.notify.failed", "Migration task %s failed: %s"),
-                            task.getName(), message));
-                }
             } else {
                 NotificationUtil.showMainNotification(String.format(
                         I18n.t("migration.notify.failed", "Migration task %s failed: %s"),

@@ -1936,15 +1936,23 @@ public class TableMigrationService {
         }
     }
 
+    /** 迁移对象清单展开使用完整 sessionInit 源连接，失败时统一标记为源端连接错误。 */
+    static Connection openSessionInitSourceConnection(Connect connect) {
+        try {
+            Connection conn = BackgroundSqlService.getConnectionService()
+                    .getConnectionWithSessionInit(connect);
+            if (conn == null) {
+                throw new SQLException("cannot open source connection");
+            }
+            return conn;
+        } catch (Exception e) {
+            throw new MigrationConnectionException("源端", e);
+        }
+    }
+
     /** 是否为源端/目标端 JDBC 连接建立失败。 */
     static boolean isConnectionFailure(Throwable error) {
         return findConnectionFailure(error) != null;
-    }
-
-    /** 是否为源端连接建立失败。 */
-    static boolean isSourceConnectionFailure(Throwable error) {
-        MigrationConnectionException failure = findConnectionFailure(error);
-        return failure != null && failure.sourceEndpoint();
     }
 
     private static MigrationConnectionException findConnectionFailure(Throwable error) {
@@ -1959,17 +1967,24 @@ public class TableMigrationService {
     }
 
     private static final class MigrationConnectionException extends RuntimeException {
-        private final boolean sourceEndpoint;
-
         MigrationConnectionException(String endpoint, Throwable cause) {
-            super(endpoint + "连接失败: " + (cause.getMessage() == null
-                    ? cause.getClass().getSimpleName() : cause.getMessage()), cause);
-            sourceEndpoint = "源端".equals(endpoint);
+            super(connectionFailureMessage(endpoint, cause), cause);
         }
 
-        boolean sourceEndpoint() {
-            return sourceEndpoint;
+        private static String connectionFailureMessage(String endpoint, Throwable cause) {
+            boolean source = "源端".equals(endpoint);
+            String key = source
+                    ? "migration.error.source_connection_failed"
+                    : "migration.error.target_connection_failed";
+            String fallback = source
+                    ? "源端连接失败：%s"
+                    : "目标端连接失败：%s";
+            String detail = cause.getMessage() == null || cause.getMessage().isBlank()
+                    ? cause.getClass().getSimpleName()
+                    : cause.getMessage();
+            return I18n.t(key, fallback).formatted(detail);
         }
+
     }
 
     /** 原始错误文本：驱动链式包装（如 BatchUpdateException）取链尾的真实 DB 错误，不再二次包装。 */
