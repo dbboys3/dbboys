@@ -63,6 +63,37 @@ public interface DdlRepository {
 
     String printTable(Connection conn, String objectName) throws Exception;
 
+    // ------------------------------------------------------------------
+    // 库/模式导出分节说明信息（统一格式），空节或不支持的对象类型不输出。
+    // 第一个 SQL（数据前）：type → table → view → sequence → synonym →
+    // function → procedure → package（之后才是方言特有对象，如 queue/scheduler job）。
+    // 第二个 SQL（数据后）：index → foreign key → trigger。
+    // ------------------------------------------------------------------
+
+    String SECTION_TYPE = "type";
+    String SECTION_TABLE = "table";
+    String SECTION_VIEW = "view";
+    String SECTION_SEQUENCE = "sequence";
+    String SECTION_SYNONYM = "synonym";
+    String SECTION_FUNCTION = "function";
+    String SECTION_PROCEDURE = "procedure";
+    String SECTION_PACKAGE = "package";
+    String SECTION_QUEUE = "queue";
+    String SECTION_SCHEDULER_JOB = "scheduler job";
+    String SECTION_INDEX = "index";
+    String SECTION_FOREIGN_KEY = "foreign key";
+    String SECTION_TRIGGER = "trigger";
+
+    /** 分节开始说明：{@code -- ### START: output <section>.} */
+    static String sectionStart(String section) {
+        return "-- ### START: output " + section + ".\n";
+    }
+
+    /** 分节结束说明：{@code -- ### FINISH: output <section>.} */
+    static String sectionEnd(String section) {
+        return "-- ### FINISH: output " + section + ".\n\n";
+    }
+
     /** 单表完整 DDL：默认与 {@link #printTable} 相同；Oracle 等方言会追加索引、约束、触发器。 */
     default String printTableWithDependencies(Connection conn, String objectName) throws Exception {
         return printTable(conn, objectName);

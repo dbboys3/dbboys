@@ -22,7 +22,8 @@ public final class DamengDdlRepository extends OracleFamilyDdlRepository {
      */
     private static final String SQL_EXPORT_ITEM_COUNT_SPLIT = """
             SELECT
-              (SELECT COUNT(*) FROM all_objects WHERE owner = ? AND object_type = 'SEQUENCE')
+              (SELECT COUNT(*) FROM all_objects WHERE owner = ? AND object_type = 'TYPE')
+            + (SELECT COUNT(*) FROM all_objects WHERE owner = ? AND object_type = 'SEQUENCE')
             + (SELECT COUNT(*) FROM all_objects WHERE owner = ? AND object_type = 'TABLE')
             + (SELECT COUNT(*) FROM all_objects WHERE owner = ? AND object_type = 'VIEW')
             + (SELECT COUNT(*) FROM all_objects WHERE owner = ? AND object_type = 'SYNONYM')
@@ -127,7 +128,7 @@ public final class DamengDdlRepository extends OracleFamilyDdlRepository {
 
     @Override
     protected int exportItemBindCount() {
-        return 10;
+        return 11;
     }
 
     @Override
@@ -308,9 +309,16 @@ public final class DamengDdlRepository extends OracleFamilyDdlRepository {
 
     @Override
     public String printType(Connection conn, String objectName) throws SQLException {
-        String schema = currentSchema(conn);
-        String upperName = objectName.toUpperCase();
+        return typeDdlWithBody(conn, currentSchema(conn), objectName.toUpperCase());
+    }
 
+    /** 整库导出类型段：Dameng GET_DDL 不支持 TYPE，走 SP_GETDDL/ALL_SOURCE 回退。 */
+    @Override
+    protected String typeObjectDdl(Connection conn, String schema, String name, boolean hasBody) throws SQLException {
+        return typeDdlWithBody(conn, schema, name.toUpperCase(Locale.ROOT));
+    }
+
+    private String typeDdlWithBody(Connection conn, String schema, String upperName) throws SQLException {
         // Dameng DBMS_METADATA.GET_DDL does not support TYPE (error 20008).
         // Use SP_GETDDL system procedure or all_source to reconstruct DDL.
         String spec = "";

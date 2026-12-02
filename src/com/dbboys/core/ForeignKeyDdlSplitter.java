@@ -57,17 +57,14 @@ public final class ForeignKeyDdlSplitter {
             return new Parts(pre, post);
         }
 
-        StringBuilder mergedPost = new StringBuilder(post);
-        if (!mergedPost.isEmpty() && !mergedPost.toString().endsWith("\n")) {
-            mergedPost.append('\n');
-        }
-        if (!mergedPost.isEmpty()) {
-            mergedPost.append('\n');
-        }
-        mergedPost.append("-- ### FOREIGN KEY (after data load)\n\n");
+        // 外键块放在后置脚本已有内容之前，保证第二个 SQL 内顺序为 索引 → 外键 → 触发器
+        StringBuilder mergedPost = new StringBuilder();
+        mergedPost.append(DdlRepository.sectionStart(DdlRepository.SECTION_FOREIGN_KEY)).append('\n');
         for (String statement : deferred) {
             mergedPost.append(statement).append('\n');
         }
+        mergedPost.append(DdlRepository.sectionEnd(DdlRepository.SECTION_FOREIGN_KEY));
+        mergedPost.append(post);
         return new Parts(pre, mergedPost.toString());
     }
 

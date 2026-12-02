@@ -2303,34 +2303,24 @@ public final class InformixDdlRepository implements DdlRepository {
     }
 
     /**
-     * 输出printDatabase的函数和存储过程
+     * 输出printDatabase的函数（isproc='f'）或存储过程（isproc='t'）分节
      * @param connection
+     * @param isproc 'f' 函数 / 't' 存储过程
      * @param displaysqlmode
      * @return
      */
-    private String printDBAll_10_Procedure(Connection connection, boolean displaysqlmode,long[] completed,LongConsumer progressCallback) throws SQLException {
+    private String printDBAll_10_Routines(Connection connection, String isproc, boolean displaysqlmode,long[] completed,LongConsumer progressCallback) throws SQLException {
+        String section = "f".equals(isproc) ? DdlRepository.SECTION_FUNCTION : DdlRepository.SECTION_PROCEDURE;
         StringBuilder ddl = new StringBuilder();
         String sqlstr = """
-                select procname,procid,procflags,seqno,procbody from ( 
-                    select p.procname,p.procid,p.procflags,b.seqno,b.data as procbody 
-                    from sysprocedures p, sysprocbody b  
-                    where p.procid = b.procid 
-                    and p.mode in ('O') 
-                    and b.datakey = 'T' 
-                    and p.isproc = 'f' 
-                    order by p.procid asc,b.seqno asc
-                ) 
-                union all 
-                select procname,procid,procflags,seqno,procbody from ( 
-                    select p.procname,p.procid,p.procflags,b.seqno,b.data as procbody 
-                    from sysprocedures p, sysprocbody b  
-                    where p.procid = b.procid 
-                    and p.mode in ('O') 
-                    and b.datakey = 'T' 
-                    and p.isproc = 't' 
-                    order by p.procid asc,b.seqno asc
-                );
-            """;
+                select p.procname,p.procid,p.procflags,b.seqno,b.data as procbody
+                from sysprocedures p, sysprocbody b
+                where p.procid = b.procid
+                and p.mode in ('O')
+                and b.datakey = 'T'
+                and p.isproc = '%s'
+                order by p.procid asc,b.seqno asc
+                """.formatted(isproc);
         ArrayList<Procedure> procedureInfoArrayList = new ArrayList<>();
         String procname = null;
         int procflags = 0;
@@ -2364,22 +2354,25 @@ public final class InformixDdlRepository implements DdlRepository {
             procedureInfo.setProcSqlMode(procflags);
             procedureInfoArrayList.add(procedureInfo);
         }
-        // 打印 函数和存储过程
-        ddl = ddl.append("-- ### START: output function and procedure.\n");
+        if (procedureInfoArrayList.isEmpty()){
+            return "";
+        }
+        // 打印 函数或存储过程
+        ddl = ddl.append(DdlRepository.sectionStart(section));
         for(int i=0;i<procedureInfoArrayList.size();i++){
-            ddl.append("-- function or procedure : ").append(procedureInfoArrayList.get(i).getName()).append("\n");
+            ddl.append("-- ").append(section).append(" : ").append(procedureInfoArrayList.get(i).getName()).append("\n");
             if (displaysqlmode){
                 ddl.append("SET ENVIRONMENT SQLMODE '").append(procedureInfoArrayList.get(i).getProcSqlMode()).append("';\n");
             }
             ddl.append(procedureInfoArrayList.get(i).getProcBody()) ;
-            
+
             if ("Oracle".equals(procedureInfoArrayList.get(i).getProcSqlMode())){
                 ddl.append("\n/");
             }
             ddl.append("\n\n");
             completed[0] = advanceDatabaseExportProgress(progressCallback, completed);
         }
-        ddl.append("-- ### FINISH: output function and procedure.\n\n");
+        ddl.append(DdlRepository.sectionEnd(section));
         return ddl.toString();
     }
 
@@ -2404,7 +2397,6 @@ public final class InformixDdlRepository implements DdlRepository {
     private void streamDBAll_20_Table(Connection connection, boolean displaysqlmode,
                                       long[] completed, LongConsumer progressCallback,
                                       com.dbboys.core.DdlSink sink) throws SQLException {
-        sink.append("-- ### START: output tables.\n");
         ArrayList<Table> tableInfoArrayList = new ArrayList<>();
         int dbversion = getDataBaseProductVersionNumber(connection);
         // 所有表信息，去除物化视图 "mtab$_"
@@ -2434,6 +2426,10 @@ public final class InformixDdlRepository implements DdlRepository {
                 tableInfoArrayList.add(tableInfo);
             }
         }
+        if (tableInfoArrayList.isEmpty()){
+            return;
+        }
+        sink.append(DdlRepository.sectionStart(DdlRepository.SECTION_TABLE));
 
         // 批量取数：每类元数据一次全库查询，循环内按 tabid 分发，替代逐表查询
         ArrayList<ColumnsInfo> columnsInfoList = getAllTableColumnsInfos(connection, dbversion);
@@ -2471,7 +2467,7 @@ public final class InformixDdlRepository implements DdlRepository {
             sink.append(ddl.toString());
             completed[0] = advanceDatabaseExportProgress(progressCallback, completed);
         }
-        sink.append("-- ### FINISH: output tables.\n\n");
+        sink.append(DdlRepository.sectionEnd(DdlRepository.SECTION_TABLE));
     }
 
     // ------------------------------------------------------------------
@@ -2719,7 +2715,6 @@ public final class InformixDdlRepository implements DdlRepository {
      */
     private String printDBAll_30_Synonym(Connection connection, boolean displaysqlmode,long[] completed,LongConsumer progressCallback) throws SQLException {
         StringBuilder ddl = new StringBuilder();
-        ddl.append("-- ### START: output synonym.\n");
         ArrayList<Synonym> synonymInfoArrayList = new ArrayList<>();
         String sqlstr = """
                 select t1.tabtype AS syntype,t1.owner AS synowner,t1.tabname AS synname, 
@@ -2746,6 +2741,10 @@ public final class InformixDdlRepository implements DdlRepository {
                 synonymInfoArrayList.add(synonymInfo);
             }
         }
+        if (synonymInfoArrayList.isEmpty()){
+            return "";
+        }
+        ddl.append(DdlRepository.sectionStart(DdlRepository.SECTION_SYNONYM));
         for(int i=0;i<synonymInfoArrayList.size();i++){
             ddl.append("-- synonym : " + synonymInfoArrayList.get(i).getName()).append(".").append(synonymInfoArrayList.get(i).getName()).append("\n");
             if (displaysqlmode){
@@ -2774,7 +2773,7 @@ public final class InformixDdlRepository implements DdlRepository {
             ddl.append(";\n\n");
             completed[0] = advanceDatabaseExportProgress(progressCallback, completed);
         }
-        ddl.append("-- ### FINISH: output synonym.\n\n");
+        ddl.append(DdlRepository.sectionEnd(DdlRepository.SECTION_SYNONYM));
         return ddl.toString();
     }
 
@@ -2789,7 +2788,6 @@ public final class InformixDdlRepository implements DdlRepository {
      */
     private String printDBAll_40_Sequence(Connection connection, boolean displaysqlmode,long[] completed,LongConsumer progressCallback) throws SQLException {
         StringBuilder ddl = new StringBuilder();
-        ddl.append("-- ### START: output sequence.\n");
         ArrayList<Sequence> sequenceInfoArrayList = new ArrayList<>();
         String sqlstr = """
                 SELECT t.owner AS seqowner,t.tabname AS seqname,seq.start_val AS startval, 
@@ -2815,6 +2813,10 @@ public final class InformixDdlRepository implements DdlRepository {
                 sequenceInfoArrayList.add(sequenceInfo);
             }
         }
+        if (sequenceInfoArrayList.isEmpty()){
+            return "";
+        }
+        ddl.append(DdlRepository.sectionStart(DdlRepository.SECTION_SEQUENCE));
         for (int i=0;i<sequenceInfoArrayList.size();i++){
             ddl.append("-- sequence : " + sequenceInfoArrayList.get(i).getSeqOwner()).append(".").append(sequenceInfoArrayList.get(i).getName()).append("\n");
             if (displaysqlmode){
@@ -2850,7 +2852,7 @@ public final class InformixDdlRepository implements DdlRepository {
             ddl.append(";\n\n");
             completed[0] = advanceDatabaseExportProgress(progressCallback, completed);
         }
-        ddl.append("-- ### FINISH: output sequence.\n\n");
+        ddl.append(DdlRepository.sectionEnd(DdlRepository.SECTION_SEQUENCE));
         return ddl.toString();
     }
 
@@ -2865,7 +2867,6 @@ public final class InformixDdlRepository implements DdlRepository {
      */
     private String printDBAll_50_View(Connection connection, boolean displaysqlmode,long[] completed,LongConsumer progressCallback) throws SQLException {
         StringBuilder ddl = new StringBuilder();
-        ddl.append("-- ### START: output view.\n");
         ArrayList<View> viewInfoArrayList = new ArrayList<>();
         String sqlstr = """
             select t.tabname as viewname,v.seqno,v.viewtext as viewtext, t.flags 
@@ -2907,6 +2908,10 @@ public final class InformixDdlRepository implements DdlRepository {
             viewInfo.setViewSqlMode(viewflags);
             viewInfoArrayList.add(viewInfo);
         }
+        if (viewInfoArrayList.isEmpty()){
+            return "";
+        }
+        ddl.append(DdlRepository.sectionStart(DdlRepository.SECTION_VIEW));
         for (int i=0;i<viewInfoArrayList.size();i++){
             ddl.append("-- view : ").append(viewInfoArrayList.get(i).getName()).append("\n");
             if (displaysqlmode){
@@ -2916,7 +2921,7 @@ public final class InformixDdlRepository implements DdlRepository {
             ddl.append("\n");
             completed[0] = advanceDatabaseExportProgress(progressCallback, completed);
         }
-        ddl.append("-- ### FINISH: output view.\n\n");
+        ddl.append(DdlRepository.sectionEnd(DdlRepository.SECTION_VIEW));
         return ddl.toString();
     }
 
@@ -2965,7 +2970,6 @@ public final class InformixDdlRepository implements DdlRepository {
         boolean displaysqlmode,long[] completed,LongConsumer progressCallback) throws SQLException {
         StringBuilder ddl = new StringBuilder();
         // 基于表字段
-        ddl.append("-- ### START: output index.\n");
         ArrayList<Index> indexesArrayList = new ArrayList<>();
         String sqlstr = """
             SELECT i.owner idxowner,i.idxname,t.owner as tabowner, t.tabid, t.tabname, t.tabtype,
@@ -2992,6 +2996,10 @@ public final class InformixDdlRepository implements DdlRepository {
                 indexesArrayList.add(index);
             }
         }
+        if (indexesArrayList.isEmpty()){
+            return "";
+        }
+        ddl.append(DdlRepository.sectionStart(DdlRepository.SECTION_INDEX));
 
         for (int i=0; i<indexesArrayList.size();i++){
             if (displaysqlmode) {
@@ -3017,7 +3025,7 @@ public final class InformixDdlRepository implements DdlRepository {
             ddl.append(");\n");
             completed[0] = advanceDatabaseExportProgress(progressCallback, completed);
         }
-        ddl.append("-- ### FINISH: output index.\n\n");
+        ddl.append(DdlRepository.sectionEnd(DdlRepository.SECTION_INDEX));
         return ddl.toString();
     }
 
@@ -3034,7 +3042,6 @@ public final class InformixDdlRepository implements DdlRepository {
     private String printDBAll_70_ForeigenKey(Connection connection, ArrayList<TableWithColumn> tableColumnArrayList,
         boolean displaysqlmode,long[] completed,LongConsumer progressCallback) throws SQLException {
         StringBuilder ddl = new StringBuilder();
-        ddl.append("-- ### START: output foreigen key.\n");
         String patternConstraint = "^[cur]\\d+_\\d+";
         ArrayList<ForeignKeyInfo> foreignKeyInfoArrayList = new ArrayList<>();
         String sqlstr = """
@@ -3076,6 +3083,10 @@ public final class InformixDdlRepository implements DdlRepository {
                 foreignKeyInfoArrayList.add(foreignKeyInfo);
             }
         }
+        if (foreignKeyInfoArrayList.isEmpty()){
+            return "";
+        }
+        ddl.append(DdlRepository.sectionStart(DdlRepository.SECTION_FOREIGN_KEY));
         for (int i=0;i<foreignKeyInfoArrayList.size();i++){
             if (displaysqlmode){
                 ddl.append("SET ENVIRONMENT SQLMODE '");
@@ -3122,7 +3133,7 @@ public final class InformixDdlRepository implements DdlRepository {
             }
             completed[0] = advanceDatabaseExportProgress(progressCallback, completed);
         }
-        ddl.append("-- ### FINISH: output foreigen key.\n\n");
+        ddl.append(DdlRepository.sectionEnd(DdlRepository.SECTION_FOREIGN_KEY));
         return ddl.toString();
     }
 
@@ -3137,7 +3148,6 @@ public final class InformixDdlRepository implements DdlRepository {
      */
     private String printDBAll_80_Trigger(Connection connection,boolean displaysqlmode,long[] completed,LongConsumer progressCallback) throws SQLException {
         StringBuilder ddl = new StringBuilder();
-        ddl.append("-- ### START: output trigger.\n");
         ArrayList<Trigger> trigArrayList = new ArrayList<>();
         String sqlstr = """
             SELECT tri.trigid,tri.trigname,tri.mode as trigmode,bdy.seqno as segno,bdy.data as trigbody, obj.state
@@ -3191,6 +3201,10 @@ public final class InformixDdlRepository implements DdlRepository {
             trigger.setIsdisabled(trigDisabled);
             trigArrayList.add(trigger);
         }
+        if (trigArrayList.isEmpty()){
+            return "";
+        }
+        ddl.append(DdlRepository.sectionStart(DdlRepository.SECTION_TRIGGER));
         for (int i=0;i<trigArrayList.size();i++){
             ddl.append("-- trigger : ").append(trigArrayList.get(i).getName()).append("\n");
             if (displaysqlmode){
@@ -3203,7 +3217,7 @@ public final class InformixDdlRepository implements DdlRepository {
             }
             completed[0] = advanceDatabaseExportProgress(progressCallback, completed);
         }
-        ddl.append("-- ### FINISH: output trigger.\n\n");
+        ddl.append(DdlRepository.sectionEnd(DdlRepository.SECTION_TRIGGER));
         return ddl.toString();
     }
 
@@ -3211,8 +3225,8 @@ public final class InformixDdlRepository implements DdlRepository {
     public DatabaseDdlParts exportDatabaseDdlParts(Connection connection,
                                                    String databasename,
                                                    LongConsumer progressCallback) throws SQLException {
-        // 顺序暂定：函数->存储过程->表（含主键、索引、约束）->同义词（等）-> 序列 -> 视图（可能有依赖关系，先后顺序）
-        // TODO: 需要增加自定义类型，自定义转换 等
+        // 第一个 SQL（数据前）：表 → 视图 → 序列 → 同义词 → 函数 → 存储过程（Informix 无类型/包导出）
+        // 第二个 SQL（数据后）：索引 → 外键 → 触发器
         StringBuilder preDataDdl = new StringBuilder();
         StringBuilder postDataDdl = new StringBuilder();
         String preDatabase = getActiveDbname(connection);
@@ -3225,22 +3239,23 @@ public final class InformixDdlRepository implements DdlRepository {
 
         // 00，输出头部信息
         preDataDdl.append(printDBAll_00_Header(databasename,productversion));
-        
+
         try {
             // 变更激活库为当前
             if (switchedDatabase){
                 setActiveDbname(connection,databasename);
             }
-            // 10, 导出自定义函数和存储过程。 procname, procbody, procflags
-            preDataDdl.append(printDBAll_10_Procedure(connection,displaysqlmode,completed,progressCallback));            
             // 20, 导出表结构
             preDataDdl.append(printDBAll_20_Table(connection,displaysqlmode,completed,progressCallback));
-            // 30, 同义词
-            preDataDdl.append(printDBAll_30_Synonym(connection,displaysqlmode,completed,progressCallback));
-            // 40，序列
-            preDataDdl.append(printDBAll_40_Sequence(connection,displaysqlmode,completed,progressCallback));
             // 50，视图
             preDataDdl.append(printDBAll_50_View(connection,displaysqlmode,completed,progressCallback));
+            // 40，序列
+            preDataDdl.append(printDBAll_40_Sequence(connection,displaysqlmode,completed,progressCallback));
+            // 30, 同义词
+            preDataDdl.append(printDBAll_30_Synonym(connection,displaysqlmode,completed,progressCallback));
+            // 10, 导出自定义函数、存储过程（分节输出）
+            preDataDdl.append(printDBAll_10_Routines(connection,"f",displaysqlmode,completed,progressCallback));
+            preDataDdl.append(printDBAll_10_Routines(connection,"t",displaysqlmode,completed,progressCallback));
 
             // 60（索引）和70（外键）共用，字段列表。数据导入可在此之前。
             ArrayList<TableWithColumn> tableColumnArrayList = getTableWithColumns(connection);
@@ -3300,11 +3315,12 @@ public final class InformixDdlRepository implements DdlRepository {
             if (switchedDatabase){
                 setActiveDbname(connection,databasename);
             }
-            preDataSink.append(printDBAll_10_Procedure(connection,displaysqlmode,completed,progressCallback));
             streamDBAll_20_Table(connection,displaysqlmode,completed,progressCallback,preDataSink);
-            preDataSink.append(printDBAll_30_Synonym(connection,displaysqlmode,completed,progressCallback));
-            preDataSink.append(printDBAll_40_Sequence(connection,displaysqlmode,completed,progressCallback));
             preDataSink.append(printDBAll_50_View(connection,displaysqlmode,completed,progressCallback));
+            preDataSink.append(printDBAll_40_Sequence(connection,displaysqlmode,completed,progressCallback));
+            preDataSink.append(printDBAll_30_Synonym(connection,displaysqlmode,completed,progressCallback));
+            preDataSink.append(printDBAll_10_Routines(connection,"f",displaysqlmode,completed,progressCallback));
+            preDataSink.append(printDBAll_10_Routines(connection,"t",displaysqlmode,completed,progressCallback));
 
             ArrayList<TableWithColumn> tableColumnArrayList = getTableWithColumns(connection);
             postDataSink.append(printDBAll_60_Index(connection,tableColumnArrayList,displaysqlmode,completed,progressCallback));

@@ -1,5 +1,6 @@
 package com.dbboys.dialect.oracle;
 
+import com.dbboys.core.DdlRepository;
 import com.dbboys.dialect.common.OracleFamilyDdlRepository;
 import com.dbboys.infra.db.SqlRunner;
 
@@ -17,7 +18,8 @@ public final class OracleDdlRepository extends OracleFamilyDdlRepository {
      */
     private static final String SQL_EXPORT_ITEM_COUNT_SPLIT = """
             SELECT
-              (SELECT COUNT(*) FROM all_objects
+              (SELECT COUNT(*) FROM all_objects WHERE owner = ? AND object_type = 'TYPE' AND secondary = 'N')
+            + (SELECT COUNT(*) FROM all_objects
                WHERE owner = ? AND object_type = 'SEQUENCE' AND secondary = 'N'
                  AND NVL(generated, 'N') = 'N')
             + (SELECT COUNT(*) FROM all_objects WHERE owner = ? AND object_type = 'TABLE' AND secondary = 'N')
@@ -139,7 +141,7 @@ public final class OracleDdlRepository extends OracleFamilyDdlRepository {
 
     @Override
     protected int exportItemBindCount() {
-        return 12;
+        return 13;
     }
 
     @Override
@@ -305,7 +307,8 @@ public final class OracleDdlRepository extends OracleFamilyDdlRepository {
         if (names.isEmpty()) {
             return completed;
         }
-        ddl.append("-- ### Queues (" + names.size() + ")\n\n");
+        ddl.append(DdlRepository.sectionStart(DdlRepository.SECTION_QUEUE));
+        ddl.append("\n");
         for (String name : names) {
             if (Thread.currentThread().isInterrupted()) {
                 throw new CancellationException("Export cancelled");
@@ -323,7 +326,7 @@ public final class OracleDdlRepository extends OracleFamilyDdlRepository {
                 progressCallback.accept(completed);
             }
         }
-        ddl.append("-- ### FINISH: Queues\n\n");
+        ddl.append(DdlRepository.sectionEnd(DdlRepository.SECTION_QUEUE));
         return completed;
     }
 
@@ -336,7 +339,8 @@ public final class OracleDdlRepository extends OracleFamilyDdlRepository {
             return completed;
         }
 
-        ddl.append("-- ### Scheduler Jobs (" + names.size() + ")\n\n");
+        ddl.append(DdlRepository.sectionStart(DdlRepository.SECTION_SCHEDULER_JOB));
+        ddl.append("\n");
         for (String name : names) {
             if (Thread.currentThread().isInterrupted()) {
                 throw new CancellationException("Export cancelled");
@@ -351,7 +355,7 @@ public final class OracleDdlRepository extends OracleFamilyDdlRepository {
                 progressCallback.accept(completed);
             }
         }
-        ddl.append("-- ### FINISH: Scheduler Jobs\n\n");
+        ddl.append(DdlRepository.sectionEnd(DdlRepository.SECTION_SCHEDULER_JOB));
         return completed;
     }
 }

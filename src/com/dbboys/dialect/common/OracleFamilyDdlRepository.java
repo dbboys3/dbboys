@@ -12,8 +12,10 @@ import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
+import java.util.Set;
 import java.util.concurrent.CancellationException;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -860,30 +862,28 @@ public abstract class OracleFamilyDdlRepository implements DdlRepository {
 
         long completed = 0;
 
-        pre.append("-- ### Phase 1: objects suitable before bulk data load\n\n");
-        completed = appendObjectsDdl(conn, pre, schema, "SEQUENCE", "Sequences", completed, progressCallback);
+        // 第一个 SQL：类型 → 表 → 视图 → 序列 → 同义词 → 函数 → 存储过程 → 包 → 队列 → 调度作业
+        completed = appendTypesDdl(conn, pre, schema, completed, progressCallback);
 
         completed = appendObjectsDdl(conn, pre, schema, "TABLE",
-                "Tables (all constraints except foreign keys)", completed, progressCallback);
+                DdlRepository.SECTION_TABLE, completed, progressCallback);
         setEmbeddedTableConstraintsInMetadata(conn, true, true);
 
-        completed = appendObjectsDdl(conn, pre, schema, "VIEW", "Views", completed, progressCallback);
-        completed = appendObjectsDdl(conn, pre, schema, "SYNONYM", "Synonyms", completed, progressCallback);
-        completed = appendQueuesDdl(conn, pre, schema, completed, progressCallback);
-        completed = appendObjectsDdl(conn, pre, schema, "FUNCTION", "Functions", completed, progressCallback);
-        completed = appendObjectsDdl(conn, pre, schema, "PROCEDURE", "Procedures", completed, progressCallback);
+        completed = appendObjectsDdl(conn, pre, schema, "VIEW", DdlRepository.SECTION_VIEW, completed, progressCallback);
+        completed = appendObjectsDdl(conn, pre, schema, "SEQUENCE", DdlRepository.SECTION_SEQUENCE, completed, progressCallback);
+        completed = appendObjectsDdl(conn, pre, schema, "SYNONYM", DdlRepository.SECTION_SYNONYM, completed, progressCallback);
+        completed = appendObjectsDdl(conn, pre, schema, "FUNCTION", DdlRepository.SECTION_FUNCTION, completed, progressCallback);
+        completed = appendObjectsDdl(conn, pre, schema, "PROCEDURE", DdlRepository.SECTION_PROCEDURE, completed, progressCallback);
         completed = appendPackagesDdl(conn, pre, schema, completed, progressCallback);
+        completed = appendQueuesDdl(conn, pre, schema, completed, progressCallback);
         completed = appendSchedulerJobsDdl(conn, pre, schema, completed, progressCallback);
         appendTableComments(conn, pre, schema);
         appendColumnComments(conn, pre, schema);
 
-        post.append("\n-- ### Phase 2: indexes, constraints, triggers (run after data load)\n\n");
+        // 第二个 SQL：索引 → 外键 → 触发器
         completed = appendStandaloneIndexesDdl(conn, post, schema, completed, progressCallback);
         completed = appendConstraintsDdl(conn, post, schema, completed, progressCallback);
-        completed = appendObjectsDdl(conn, post, schema, "TRIGGER", "Triggers", completed, progressCallback);
-
-        pre.append("-- ### END OF PHASE 1\n");
-        post.append("-- ### END OF PHASE 2 / EXPORT\n");
+        completed = appendObjectsDdl(conn, post, schema, "TRIGGER", DdlRepository.SECTION_TRIGGER, completed, progressCallback);
     }
 
     @Override
@@ -904,7 +904,8 @@ public abstract class OracleFamilyDdlRepository implements DdlRepository {
         if (names.isEmpty()) {
             return completed;
         }
-        ddl.append("-- ### Indexes (standalone, excluding constraint-backed) (" + names.size() + ")\n\n");
+        ddl.append(DdlRepository.sectionStart(DdlRepository.SECTION_INDEX));
+        ddl.append("\n");
         for (String name : names) {
             if (Thread.currentThread().isInterrupted()) {
                 throw new CancellationException("Export cancelled");
@@ -922,7 +923,7 @@ public abstract class OracleFamilyDdlRepository implements DdlRepository {
                 progressCallback.accept(completed);
             }
         }
-        ddl.append("-- ### FINISH: standalone indexes\n\n");
+        ddl.append(DdlRepository.sectionEnd(DdlRepository.SECTION_INDEX));
         return completed;
     }
 
@@ -934,7 +935,8 @@ public abstract class OracleFamilyDdlRepository implements DdlRepository {
         if (n == 0) {
             return completed;
         }
-        ddl.append("-- ### Foreign keys (" + n + ")\n\n");
+        ddl.append(DdlRepository.sectionStart(DdlRepository.SECTION_FOREIGN_KEY));
+        ddl.append("\n");
         for (String consName : refRows) {
             if (Thread.currentThread().isInterrupted()) {
                 throw new CancellationException("Export cancelled");
@@ -952,7 +954,7 @@ public abstract class OracleFamilyDdlRepository implements DdlRepository {
                 progressCallback.accept(completed);
             }
         }
-        ddl.append("-- ### FINISH: constraints\n\n");
+        ddl.append(DdlRepository.sectionEnd(DdlRepository.SECTION_FOREIGN_KEY));
         return completed;
     }
 
@@ -966,7 +968,8 @@ public abstract class OracleFamilyDdlRepository implements DdlRepository {
             return completed;
         }
 
-        ddl.append("-- ### " + label + " (" + names.size() + ")\n\n");
+        ddl.append(DdlRepository.sectionStart(label));
+        ddl.append("\n");
         boolean plsqlRoutine = "FUNCTION".equals(objectType) || "PROCEDURE".equals(objectType)
                 || "TRIGGER".equals(objectType);
         for (String name : names) {
@@ -991,7 +994,7 @@ public abstract class OracleFamilyDdlRepository implements DdlRepository {
                 progressCallback.accept(completed);
             }
         }
-        ddl.append("-- ### FINISH: " + label + "\n\n");
+        ddl.append(DdlRepository.sectionEnd(label));
         return completed;
     }
 
@@ -1004,7 +1007,8 @@ public abstract class OracleFamilyDdlRepository implements DdlRepository {
             return completed;
         }
 
-        ddl.append("-- ### Packages (" + names.size() + ")\n\n");
+        ddl.append(DdlRepository.sectionStart(DdlRepository.SECTION_PACKAGE));
+        ddl.append("\n");
         for (String name : names) {
             if (Thread.currentThread().isInterrupted()) {
                 throw new CancellationException("Export cancelled");
@@ -1025,8 +1029,58 @@ public abstract class OracleFamilyDdlRepository implements DdlRepository {
                 progressCallback.accept(completed);
             }
         }
-        ddl.append("-- ### FINISH: Packages\n\n");
+        ddl.append(DdlRepository.sectionEnd(DdlRepository.SECTION_PACKAGE));
         return completed;
+    }
+
+    /** 类型段：规范 + （存在时）类型体，放在第一个 SQL 最前（表列可能引用类型）。 */
+    private long appendTypesDdl(Connection conn, DdlSink ddl, String schema,
+                                long completed, LongConsumer progressCallback) throws SQLException {
+        SqlRunner runner = new SqlRunner(conn, QUERY_TIMEOUT);
+        List<String> names = runner.query(sqlSchemaObjects(), List.of(schema, "TYPE"),
+                rs -> rs.getString("object_name"));
+        if (names.isEmpty()) {
+            return completed;
+        }
+        Set<String> bodyNames = new HashSet<>(runner.query(sqlSchemaObjects(), List.of(schema, "TYPE BODY"),
+                rs -> rs.getString("object_name")));
+        ddl.append(DdlRepository.sectionStart(DdlRepository.SECTION_TYPE));
+        ddl.append("\n");
+        for (String name : names) {
+            if (Thread.currentThread().isInterrupted()) {
+                throw new CancellationException("Export cancelled");
+            }
+            String typeDdl = typeObjectDdl(conn, schema, name, bodyNames.contains(name));
+            if (typeDdl != null && !typeDdl.isEmpty()) {
+                ddl.append(typeDdl);
+                ddl.append("\n\n");
+            }
+            completed++;
+            if (progressCallback != null) {
+                progressCallback.accept(completed);
+            }
+        }
+        ddl.append(DdlRepository.sectionEnd(DdlRepository.SECTION_TYPE));
+        return completed;
+    }
+
+    /**
+     * 单个类型的导出 DDL：规范 + 类型体，均以 {@code /} 结束。
+     * Dameng 的 GET_DDL 不支持 TYPE，重写走各自的回退实现。
+     */
+    protected String typeObjectDdl(Connection conn, String schema, String name, boolean hasBody) throws SQLException {
+        String spec = getDdlSafe(conn, "TYPE", name, schema);
+        StringBuilder sb = new StringBuilder();
+        if (!spec.isEmpty()) {
+            sb.append(spec).append("\n/\n");
+        }
+        if (hasBody) {
+            String body = getDdlSafe(conn, "TYPE_BODY", name, schema);
+            if (!body.isEmpty() && !body.startsWith("-- ERROR")) {
+                sb.append(body).append("\n/\n");
+            }
+        }
+        return sb.toString().stripTrailing();
     }
 
     private void appendTableComments(Connection conn, DdlSink ddl, String schema) throws SQLException {

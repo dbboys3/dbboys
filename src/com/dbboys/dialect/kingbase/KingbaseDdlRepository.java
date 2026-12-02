@@ -47,6 +47,19 @@ public final class KingbaseDdlRepository extends PostgreSqlFamilyDdlRepository {
                 && !KingbaseMetadataRepository.isTriggerGeneratedFunction(routineName, triggerNames);
     }
 
+    /** KingbaseES 支持包：按模式列出包名（与元数据包列表同口径）。 */
+    @Override
+    protected List<String> listPackageNames(Connection conn, String schema) throws SQLException {
+        SqlRunner runner = new SqlRunner(conn, QUERY_TIMEOUT);
+        return runner.query("""
+                SELECT p.pkgname
+                FROM sys_package p
+                JOIN sys_namespace n ON n.oid = p.pkgnamespace
+                WHERE n.nspname = ?
+                ORDER BY p.pkgname
+                """, List.of(schema), rs -> rs.getString(1));
+    }
+
     @Override
     public String printPackage(Connection conn, String objectName) {
         try {

@@ -576,7 +576,7 @@ public final class SqlserverDdlRepository implements DdlRepository {
 
     /**
      * 流式版：逐对象写 sink，内存峰值降为单对象 DDL；全程复用传入的同一个连接。
-     * pre 段为建模式/类型/序列/表/视图/同义词/函数/过程，post 段为
+     * pre 段为建模式/类型/表/视图/序列/同义词/函数/过程，post 段为
      * 独立索引、外键约束、触发器（数据导入完成后执行）。语句一律分号结束，不使用 GO。
      */
     @Override
@@ -615,48 +615,90 @@ public final class SqlserverDdlRepository implements DdlRepository {
             // 非内置模式补 CREATE SCHEMA
             pre.append("CREATE SCHEMA " + quote(schema));
         }
-        for (String name : types) {
-            pre.append(printType(conn, qualified(schema, name)));
-            completed = reportProgress(progressCallback, completed, total);
+        // 第一个 SQL：类型 → 表 → 视图 → 序列 → 同义词 → 函数 → 存储过程（无包）
+        if (!types.isEmpty()) {
+            pre.append(DdlRepository.sectionStart(DdlRepository.SECTION_TYPE));
+            for (String name : types) {
+                pre.append(printType(conn, qualified(schema, name)));
+                completed = reportProgress(progressCallback, completed, total);
+            }
+            pre.append(DdlRepository.sectionEnd(DdlRepository.SECTION_TYPE));
         }
-        for (String name : sequences) {
-            pre.append(printSequence(conn, qualified(schema, name)));
-            completed = reportProgress(progressCallback, completed, total);
+        if (!tables.isEmpty()) {
+            pre.append(DdlRepository.sectionStart(DdlRepository.SECTION_TABLE));
+            for (String name : tables) {
+                pre.append(printTable(conn, qualified(schema, name)));
+                completed = reportProgress(progressCallback, completed, total);
+            }
+            pre.append(DdlRepository.sectionEnd(DdlRepository.SECTION_TABLE));
         }
-        for (String name : tables) {
-            pre.append(printTable(conn, qualified(schema, name)));
-            completed = reportProgress(progressCallback, completed, total);
+        if (!views.isEmpty()) {
+            pre.append(DdlRepository.sectionStart(DdlRepository.SECTION_VIEW));
+            for (String name : views) {
+                pre.append(printView(conn, qualified(schema, name)));
+                completed = reportProgress(progressCallback, completed, total);
+            }
+            pre.append(DdlRepository.sectionEnd(DdlRepository.SECTION_VIEW));
         }
-        for (String name : views) {
-            pre.append(printView(conn, qualified(schema, name)));
-            completed = reportProgress(progressCallback, completed, total);
+        if (!sequences.isEmpty()) {
+            pre.append(DdlRepository.sectionStart(DdlRepository.SECTION_SEQUENCE));
+            for (String name : sequences) {
+                pre.append(printSequence(conn, qualified(schema, name)));
+                completed = reportProgress(progressCallback, completed, total);
+            }
+            pre.append(DdlRepository.sectionEnd(DdlRepository.SECTION_SEQUENCE));
         }
-        for (String name : synonyms) {
-            pre.append(printSynonym(conn, qualified(schema, name)));
-            completed = reportProgress(progressCallback, completed, total);
+        if (!synonyms.isEmpty()) {
+            pre.append(DdlRepository.sectionStart(DdlRepository.SECTION_SYNONYM));
+            for (String name : synonyms) {
+                pre.append(printSynonym(conn, qualified(schema, name)));
+                completed = reportProgress(progressCallback, completed, total);
+            }
+            pre.append(DdlRepository.sectionEnd(DdlRepository.SECTION_SYNONYM));
         }
-        for (String name : functions) {
-            pre.append(printFunction(conn, qualified(schema, name)));
-            completed = reportProgress(progressCallback, completed, total);
+        if (!functions.isEmpty()) {
+            pre.append(DdlRepository.sectionStart(DdlRepository.SECTION_FUNCTION));
+            for (String name : functions) {
+                pre.append(printFunction(conn, qualified(schema, name)));
+                completed = reportProgress(progressCallback, completed, total);
+            }
+            pre.append(DdlRepository.sectionEnd(DdlRepository.SECTION_FUNCTION));
         }
-        for (String name : procedures) {
-            pre.append(printProcedure(conn, qualified(schema, name)));
-            completed = reportProgress(progressCallback, completed, total);
+        if (!procedures.isEmpty()) {
+            pre.append(DdlRepository.sectionStart(DdlRepository.SECTION_PROCEDURE));
+            for (String name : procedures) {
+                pre.append(printProcedure(conn, qualified(schema, name)));
+                completed = reportProgress(progressCallback, completed, total);
+            }
+            pre.append(DdlRepository.sectionEnd(DdlRepository.SECTION_PROCEDURE));
         }
 
+        // 第二个 SQL：索引 → 外键 → 触发器
         com.dbboys.core.DdlSink post = statementSink(postSink);
-        for (String[] index : indexRows) {
-            post.append(buildIndexDdl(conn, schema, index[0], index[1], index[2],
-                    Boolean.parseBoolean(index[3])));
-            completed = reportProgress(progressCallback, completed, total);
+        if (!indexRows.isEmpty()) {
+            post.append(DdlRepository.sectionStart(DdlRepository.SECTION_INDEX));
+            for (String[] index : indexRows) {
+                post.append(buildIndexDdl(conn, schema, index[0], index[1], index[2],
+                        Boolean.parseBoolean(index[3])));
+                completed = reportProgress(progressCallback, completed, total);
+            }
+            post.append(DdlRepository.sectionEnd(DdlRepository.SECTION_INDEX));
         }
-        for (String[] fk : fks) {
-            post.append(buildForeignKeyDdl(schema, fk));
-            completed = reportProgress(progressCallback, completed, total);
+        if (!fks.isEmpty()) {
+            post.append(DdlRepository.sectionStart(DdlRepository.SECTION_FOREIGN_KEY));
+            for (String[] fk : fks) {
+                post.append(buildForeignKeyDdl(schema, fk));
+                completed = reportProgress(progressCallback, completed, total);
+            }
+            post.append(DdlRepository.sectionEnd(DdlRepository.SECTION_FOREIGN_KEY));
         }
-        for (String name : triggers) {
-            post.append(printTrigger(conn, qualified(schema, name)));
-            completed = reportProgress(progressCallback, completed, total);
+        if (!triggers.isEmpty()) {
+            post.append(DdlRepository.sectionStart(DdlRepository.SECTION_TRIGGER));
+            for (String name : triggers) {
+                post.append(printTrigger(conn, qualified(schema, name)));
+                completed = reportProgress(progressCallback, completed, total);
+            }
+            post.append(DdlRepository.sectionEnd(DdlRepository.SECTION_TRIGGER));
         }
     }
 

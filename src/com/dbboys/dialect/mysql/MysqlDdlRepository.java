@@ -54,30 +54,65 @@ public final class MysqlDdlRepository implements DdlRepository {
         String db = currentDatabase(conn, databaseName);
         long completed = 0;
 
-        for (String table : objectNames(conn, db, "BASE TABLE")) {
-            pre.append(printTable(conn, qualified(db, table)));
-            pre.append("\n\n");
-            completed = notifyProgress(progressCallback, completed);
+        // 第一个 SQL：表 → 视图 → 函数 → 存储过程
+        // （MySQL 无类型/序列/同义词/包，不输出对应分节）
+        List<String> tables = objectNames(conn, db, "BASE TABLE");
+        if (!tables.isEmpty()) {
+            pre.append(DdlRepository.sectionStart(DdlRepository.SECTION_TABLE));
+            pre.append("\n");
+            for (String table : tables) {
+                pre.append(printTable(conn, qualified(db, table)));
+                pre.append("\n\n");
+                completed = notifyProgress(progressCallback, completed);
+            }
+            pre.append(DdlRepository.sectionEnd(DdlRepository.SECTION_TABLE));
         }
-        for (String view : objectNames(conn, db, "VIEW")) {
-            pre.append(printView(conn, qualified(db, view)));
-            pre.append("\n\n");
-            completed = notifyProgress(progressCallback, completed);
+        List<String> views = objectNames(conn, db, "VIEW");
+        if (!views.isEmpty()) {
+            pre.append(DdlRepository.sectionStart(DdlRepository.SECTION_VIEW));
+            pre.append("\n");
+            for (String view : views) {
+                pre.append(printView(conn, qualified(db, view)));
+                pre.append("\n\n");
+                completed = notifyProgress(progressCallback, completed);
+            }
+            pre.append(DdlRepository.sectionEnd(DdlRepository.SECTION_VIEW));
         }
-        for (String routine : routineNames(conn, db, "FUNCTION")) {
-            pre.append(printFunction(conn, qualified(db, routine)));
-            pre.append("\n\n");
-            completed = notifyProgress(progressCallback, completed);
+        List<String> functions = routineNames(conn, db, "FUNCTION");
+        if (!functions.isEmpty()) {
+            pre.append(DdlRepository.sectionStart(DdlRepository.SECTION_FUNCTION));
+            pre.append("\n");
+            for (String routine : functions) {
+                pre.append(printFunction(conn, qualified(db, routine)));
+                pre.append("\n\n");
+                completed = notifyProgress(progressCallback, completed);
+            }
+            pre.append(DdlRepository.sectionEnd(DdlRepository.SECTION_FUNCTION));
         }
-        for (String routine : routineNames(conn, db, "PROCEDURE")) {
-            pre.append(printProcedure(conn, qualified(db, routine)));
-            pre.append("\n\n");
-            completed = notifyProgress(progressCallback, completed);
+        List<String> procedures = routineNames(conn, db, "PROCEDURE");
+        if (!procedures.isEmpty()) {
+            pre.append(DdlRepository.sectionStart(DdlRepository.SECTION_PROCEDURE));
+            pre.append("\n");
+            for (String routine : procedures) {
+                pre.append(printProcedure(conn, qualified(db, routine)));
+                pre.append("\n\n");
+                completed = notifyProgress(progressCallback, completed);
+            }
+            pre.append(DdlRepository.sectionEnd(DdlRepository.SECTION_PROCEDURE));
         }
-        for (String trigger : triggerNames(conn, db)) {
-            post.append(printTrigger(conn, qualified(db, trigger)));
-            post.append("\n\n");
-            completed = notifyProgress(progressCallback, completed);
+
+        // 第二个 SQL：外键（由外键拆分器从建表语句剥离）→ 触发器
+        // MySQL 索引内嵌于 SHOW CREATE TABLE，无独立索引分节
+        List<String> triggers = triggerNames(conn, db);
+        if (!triggers.isEmpty()) {
+            post.append(DdlRepository.sectionStart(DdlRepository.SECTION_TRIGGER));
+            post.append("\n");
+            for (String trigger : triggers) {
+                post.append(printTrigger(conn, qualified(db, trigger)));
+                post.append("\n\n");
+                completed = notifyProgress(progressCallback, completed);
+            }
+            post.append(DdlRepository.sectionEnd(DdlRepository.SECTION_TRIGGER));
         }
     }
 

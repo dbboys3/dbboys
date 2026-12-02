@@ -82,16 +82,19 @@ public final class SqliteDdlRepository implements DdlRepository {
         return new DatabaseDdlParts(pre.toString(), post.toString());
     }
 
-    /** 流式版：逐对象写 sink，内存峰值降为单对象 DDL；全程复用传入的同一个连接。 */
+    /** 流式版：pre 段为表/视图，post 段为索引/触发器。 */
     @Override
     public void streamDatabaseDdlParts(Connection conn, String databaseName,
             com.dbboys.core.DdlSink pre, com.dbboys.core.DdlSink post,
             LongConsumer progressCallback) throws Exception {
-        buildDdl(conn, "'table', 'view'", pre);
-        buildDdl(conn, "'index', 'trigger'", post);
+        buildDdl(conn, "'table'", DdlRepository.SECTION_TABLE, pre);
+        buildDdl(conn, "'view'", DdlRepository.SECTION_VIEW, pre);
+        buildDdl(conn, "'index'", DdlRepository.SECTION_INDEX, post);
+        buildDdl(conn, "'trigger'", DdlRepository.SECTION_TRIGGER, post);
     }
 
-    private void buildDdl(Connection conn, String typeFilter, com.dbboys.core.DdlSink sink) throws Exception {
+    private void buildDdl(Connection conn, String typeFilter, String section, com.dbboys.core.DdlSink sink) throws Exception {
+        List<String> ddls = new ArrayList<>();
         try (var stmt = conn.createStatement();
              var rs = stmt.executeQuery(
                  "SELECT sql FROM sqlite_master WHERE sql IS NOT NULL " +
@@ -100,11 +103,19 @@ public final class SqliteDdlRepository implements DdlRepository {
             while (rs.next()) {
                 String sql = rs.getString("sql");
                 if (sql != null && !sql.isBlank()) {
-                    sink.append(sql);
-                    sink.append(";\n\n");
+                    ddls.add(sql);
                 }
             }
         }
+        if (ddls.isEmpty()) {
+            return;
+        }
+        sink.append(DdlRepository.sectionStart(section));
+        for (String sql : ddls) {
+            sink.append(sql);
+            sink.append(";\n\n");
+        }
+        sink.append(DdlRepository.sectionEnd(section));
     }
 
     private List<String> printDependencyDdl(Connection conn, String type, String tableName) throws Exception {

@@ -46,6 +46,30 @@ public abstract class PostgreSqlFamilyDdlRepository implements DdlRepository {
             ORDER BY c.conname
             """;
 
+    /** 表内约束（不含外键）：整库导出时外键剥离到数据后的独立分节。 */
+    private static final String SQL_TABLE_CONSTRAINTS_NO_FK = """
+            SELECT c.conname, pg_catalog.pg_get_constraintdef(c.oid) AS def
+            FROM pg_catalog.pg_constraint c
+            JOIN pg_catalog.pg_class t ON t.oid = c.conrelid
+            JOIN pg_catalog.pg_namespace n ON n.oid = t.relnamespace
+            WHERE n.nspname = ?
+              AND t.relname = ?
+              AND c.contype IN ('u','c','x')
+            ORDER BY c.conname
+            """;
+
+    /** 表的外键约束：整库导出时在数据后单独成节（索引之后、触发器之前）。 */
+    private static final String SQL_TABLE_FK_CONSTRAINTS = """
+            SELECT c.conname, pg_catalog.pg_get_constraintdef(c.oid) AS def
+            FROM pg_catalog.pg_constraint c
+            JOIN pg_catalog.pg_class t ON t.oid = c.conrelid
+            JOIN pg_catalog.pg_namespace n ON n.oid = t.relnamespace
+            WHERE n.nspname = ?
+              AND t.relname = ?
+              AND c.contype = 'f'
+            ORDER BY c.conname
+            """;
+
     private static final String SQL_TABLE_TRIGGERS = """
             SELECT t.tgname
             FROM pg_catalog.pg_trigger t
@@ -114,7 +138,8 @@ public abstract class PostgreSqlFamilyDdlRepository implements DdlRepository {
         long typeCount = listUserDefinedTypes(conn, schema).size();
         long tableCount = listSchemaObjects(conn, schema, "BASE TABLE").size();
         long viewCount = listSchemaObjects(conn, schema, "VIEW").size();
-        long routineCount = listRoutineOids(conn, schema).size();
+        long routineCount = listRoutineOids(conn, schema, "f").size()
+                + listRoutineOids(conn, schema, "p").size();
         long indexCount = 0;
         for (String table : listSchemaObjects(conn, schema, "BASE TABLE")) {
             indexCount += listTableIndexes(conn, schema, table).size();
@@ -123,10 +148,14 @@ public abstract class PostgreSqlFamilyDdlRepository implements DdlRepository {
                 SELECT
                     (SELECT COUNT(*) FROM information_schema.sequences WHERE sequence_schema = ?)
                   + (SELECT COUNT(DISTINCT trigger_name) FROM information_schema.triggers WHERE trigger_schema = ?)
+                  + (SELECT COUNT(*) FROM pg_catalog.pg_constraint c
+                     JOIN pg_catalog.pg_class t ON t.oid = c.conrelid
+                     JOIN pg_catalog.pg_namespace n ON n.oid = t.relnamespace
+                     WHERE n.nspname = ? AND c.contype = 'f')
                 AS cnt
                 """;
         SqlRunner runner = new SqlRunner(conn, QUERY_TIMEOUT);
-        Long cnt = runner.queryOne(sql, List.of(schema, schema), rs -> rs.getLong(1));
+        Long cnt = runner.queryOne(sql, List.of(schema, schema, schema), rs -> rs.getLong(1));
         return typeCount + tableCount + viewCount + routineCount + indexCount
                 + (cnt == null ? 0 : cnt);
     }
@@ -169,57 +198,152 @@ public abstract class PostgreSqlFamilyDdlRepository implements DdlRepository {
 
         pre.append(schemaBootstrapSql(schema));
 
+        // 第一个 SQL：类型 → 表 → 视图 → 序列 → 函数 → 存储过程 → 包
+        // （同义词 PostgreSQL 族不支持，不输出）
         // User-defined types first: table columns may reference enums/composites/domains
         List<String> types = listUserDefinedTypes(conn, schema);
-        for (String type : types) {
-            pre.append(printType(conn, plainQualified(schema, type)));
-            pre.append("\n\n");
-            completed = notifyProgress(progressCallback, completed);
+        if (!types.isEmpty()) {
+            pre.append(DdlRepository.sectionStart(DdlRepository.SECTION_TYPE));
+            pre.append("\n");
+            for (String type : types) {
+                pre.append(printType(conn, plainQualified(schema, type)));
+                pre.append("\n\n");
+                completed = notifyProgress(progressCallback, completed);
+            }
+            pre.append(DdlRepository.sectionEnd(DdlRepository.SECTION_TYPE));
         }
-        // Sequences second: table columns often use DEFAULT nextval('seq')
-        List<String> sequences = listSequenceNames(conn, schema);
-        for (String seq : sequences) {
-            pre.append(printSequence(conn, plainQualified(schema, seq)));
-            pre.append("\n\n");
-            completed = notifyProgress(progressCallback, completed);
-        }
-        // Tables
+        // Tables（外键剥离到数据后分节）
         List<String> tables = listSchemaObjects(conn, schema, "BASE TABLE");
+        if (!tables.isEmpty()) {
+            pre.append(DdlRepository.sectionStart(DdlRepository.SECTION_TABLE));
+            pre.append("\n");
+            for (String table : tables) {
+                pre.append(printTable(conn, plainQualified(schema, table), false));
+                pre.append("\n\n");
+                completed = notifyProgress(progressCallback, completed);
+            }
+            pre.append(DdlRepository.sectionEnd(DdlRepository.SECTION_TABLE));
+        }
+        // Views
+        List<String> views = listSchemaObjects(conn, schema, "VIEW");
+        if (!views.isEmpty()) {
+            pre.append(DdlRepository.sectionStart(DdlRepository.SECTION_VIEW));
+            pre.append("\n");
+            for (String view : views) {
+                pre.append(printView(conn, plainQualified(schema, view)));
+                pre.append("\n\n");
+                completed = notifyProgress(progressCallback, completed);
+            }
+            pre.append(DdlRepository.sectionEnd(DdlRepository.SECTION_VIEW));
+        }
+        // Sequences
+        List<String> sequences = listSequenceNames(conn, schema);
+        if (!sequences.isEmpty()) {
+            pre.append(DdlRepository.sectionStart(DdlRepository.SECTION_SEQUENCE));
+            pre.append("\n");
+            for (String seq : sequences) {
+                pre.append(printSequence(conn, plainQualified(schema, seq)));
+                pre.append("\n\n");
+                completed = notifyProgress(progressCallback, completed);
+            }
+            pre.append(DdlRepository.sectionEnd(DdlRepository.SECTION_SEQUENCE));
+        }
+        // Functions then procedures, by oid so every overload is exported
+        completed = appendRoutineSections(conn, schema, pre, completed, progressCallback);
+        // Packages（仅支持包的方言，如 KingbaseES）
+        List<String> packages = listPackageNames(conn, schema);
+        if (!packages.isEmpty()) {
+            pre.append(DdlRepository.sectionStart(DdlRepository.SECTION_PACKAGE));
+            pre.append("\n");
+            for (String pkg : packages) {
+                pre.append(printPackage(conn, plainQualified(schema, pkg)));
+                pre.append("\n\n");
+                completed = notifyProgress(progressCallback, completed);
+            }
+            pre.append(DdlRepository.sectionEnd(DdlRepository.SECTION_PACKAGE));
+        }
+
+        // 第二个 SQL：索引 → 外键 → 触发器
+        // Indexes
+        List<String> indexNames = new ArrayList<>();
         for (String table : tables) {
-            pre.append(printTable(conn, plainQualified(schema, table)));
-            pre.append("\n\n");
-            completed = notifyProgress(progressCallback, completed);
-            for (String index : listTableIndexes(conn, schema, table)) {
+            indexNames.addAll(listTableIndexes(conn, schema, table));
+        }
+        if (!indexNames.isEmpty()) {
+            post.append(DdlRepository.sectionStart(DdlRepository.SECTION_INDEX));
+            post.append("\n");
+            for (String index : indexNames) {
                 post.append(printIndex(conn, plainQualified(schema, index)));
                 post.append("\n\n");
                 completed = notifyProgress(progressCallback, completed);
             }
+            post.append(DdlRepository.sectionEnd(DdlRepository.SECTION_INDEX));
         }
-        // Views
-        List<String> views = listSchemaObjects(conn, schema, "VIEW");
-        for (String view : views) {
-            pre.append(printView(conn, plainQualified(schema, view)));
-            pre.append("\n\n");
-            completed = notifyProgress(progressCallback, completed);
+        // Foreign keys
+        List<String[]> fkRows = new ArrayList<>();
+        for (String table : tables) {
+            for (String[] fk : listTableForeignKeys(conn, schema, table)) {
+                fkRows.add(new String[]{table, fk[0], fk[1]});
+            }
         }
-        // Routines by oid so every overload is exported, not just an arbitrary one
-        List<Long> routineOids = listRoutineOids(conn, schema);
-        for (Long oid : routineOids) {
-            pre.append(printRoutineDefByOid(conn, oid));
-            pre.append("\n\n");
-            completed = notifyProgress(progressCallback, completed);
+        if (!fkRows.isEmpty()) {
+            post.append(DdlRepository.sectionStart(DdlRepository.SECTION_FOREIGN_KEY));
+            post.append("\n");
+            for (String[] fk : fkRows) {
+                post.append("ALTER TABLE " + qualifyName(schema, fk[0])
+                        + " ADD CONSTRAINT " + quoteIdentifier(fk[1]) + " " + fk[2] + ";");
+                post.append("\n\n");
+                completed = notifyProgress(progressCallback, completed);
+            }
+            post.append(DdlRepository.sectionEnd(DdlRepository.SECTION_FOREIGN_KEY));
         }
         // Triggers
         List<String> triggers = listTriggerNames(conn, schema);
-        for (String trigger : triggers) {
-            post.append(printTrigger(conn, plainQualified(schema, trigger)));
-            post.append("\n\n");
-            completed = notifyProgress(progressCallback, completed);
+        if (!triggers.isEmpty()) {
+            post.append(DdlRepository.sectionStart(DdlRepository.SECTION_TRIGGER));
+            post.append("\n");
+            for (String trigger : triggers) {
+                post.append(printTrigger(conn, plainQualified(schema, trigger)));
+                post.append("\n\n");
+                completed = notifyProgress(progressCallback, completed);
+            }
+            post.append(DdlRepository.sectionEnd(DdlRepository.SECTION_TRIGGER));
         }
+    }
+
+    /** 函数、存储过程分节输出（按 prokind 分开，函数在前）。 */
+    private long appendRoutineSections(Connection conn, String schema,
+                                       com.dbboys.core.DdlSink pre,
+                                       long completed, LongConsumer progressCallback) throws SQLException {
+        String[] kinds = {"f", "p"};
+        String[] sections = {DdlRepository.SECTION_FUNCTION, DdlRepository.SECTION_PROCEDURE};
+        for (int i = 0; i < kinds.length; i++) {
+            List<Long> routineOids = listRoutineOids(conn, schema, kinds[i]);
+            if (routineOids.isEmpty()) {
+                continue;
+            }
+            pre.append(DdlRepository.sectionStart(sections[i]));
+            pre.append("\n");
+            for (Long oid : routineOids) {
+                pre.append(printRoutineDefByOid(conn, oid));
+                pre.append("\n\n");
+                completed = notifyProgress(progressCallback, completed);
+            }
+            pre.append(DdlRepository.sectionEnd(sections[i]));
+        }
+        return completed;
     }
 
     @Override
     public String printTable(Connection conn, String objectName) throws Exception {
+        return printTable(conn, objectName, true);
+    }
+
+    /**
+     * @param includeForeignKeys 单表查看为 true（外键随表定义）；
+     *                           整库导出为 false（外键剥离到数据后的外键分节）
+     */
+    protected String printTable(Connection conn, String objectName, boolean includeForeignKeys) throws Exception {
         String schema = parseSchema(objectName, conn);
         String table = parseObjectName(objectName);
         StringBuilder ddl = new StringBuilder();
@@ -291,7 +415,9 @@ public abstract class PostgreSqlFamilyDdlRepository implements DdlRepository {
         }
 
         // UNIQUE/CHECK/EXCLUDE 与外键一起保留在表结构中；整库导出和迁移时只把外键拆到数据后。
-        List<String[]> tableConstraints = runner.query(SQL_TABLE_CONSTRAINTS, List.of(schema, table),
+        List<String[]> tableConstraints = runner.query(
+                includeForeignKeys ? SQL_TABLE_CONSTRAINTS : SQL_TABLE_CONSTRAINTS_NO_FK,
+                List.of(schema, table),
                 rs -> new String[]{rs.getString(1), rs.getString(2)});
         for (String[] constraint : tableConstraints) {
             ddl.append(",\n    CONSTRAINT ").append(quoteIdentifier(constraint[0]))
@@ -694,15 +820,15 @@ public abstract class PostgreSqlFamilyDdlRepository implements DdlRepository {
         return runner.query(sql, List.of(schema), rs -> rs.getString("sequence_name"));
     }
 
-    private List<Long> listRoutineOids(Connection conn, String schema) throws SQLException {
+    private List<Long> listRoutineOids(Connection conn, String schema, String prokind) throws SQLException {
         List<String> triggerNames = listTriggerNames(conn, schema);
         String sql = """
                 SELECT p.oid, p.proname, p.prokind
                 FROM pg_catalog.pg_proc p
                 JOIN pg_catalog.pg_namespace n ON n.oid = p.pronamespace
-                WHERE n.nspname = ? AND p.prokind IN ('f', 'p')
+                WHERE n.nspname = ? AND p.prokind = '%s'
                 ORDER BY p.proname, p.oid
-                """;
+                """.formatted(prokind);
         SqlRunner runner = new SqlRunner(conn, QUERY_TIMEOUT);
         return runner.query(sql, List.of(schema),
                         rs -> new RoutineExportRef(rs.getLong("oid"),
@@ -711,6 +837,18 @@ public abstract class PostgreSqlFamilyDdlRepository implements DdlRepository {
                 .filter(routine -> includeRoutineInExport(routine.name(), routine.type(), triggerNames))
                 .map(RoutineExportRef::oid)
                 .toList();
+    }
+
+    /** 表的外键约束（conname + 定义文本），整库导出时在数据后单独成节。 */
+    private List<String[]> listTableForeignKeys(Connection conn, String schema, String table) throws SQLException {
+        SqlRunner runner = new SqlRunner(conn, QUERY_TIMEOUT);
+        return runner.query(SQL_TABLE_FK_CONSTRAINTS, List.of(schema, table),
+                rs -> new String[]{rs.getString(1), rs.getString(2)});
+    }
+
+    /** 包名列表：仅支持包的方言覆盖（如 KingbaseES），默认无包。 */
+    protected List<String> listPackageNames(Connection conn, String schema) throws SQLException {
+        return List.of();
     }
 
     private record RoutineExportRef(long oid, String name, String type) {

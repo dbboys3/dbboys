@@ -483,29 +483,85 @@ public final class Db2DdlRepository implements DdlRepository {
             pre.append("SET CURRENT SCHEMA " + quote(schema));
         }
 
-        List<String> sequences = runner.query(SQL_SEQUENCE_NAMES, List.of(schema), rs -> rs.getString(1).trim());
-        for (String name : sequences) {
-            pre.append(printSequence(conn, qualified(schema, name)));
-        }
+        // 第一个 SQL：表 → 视图 → 序列 → 函数 → 存储过程
+        // （分节说明直接写原始 sink，避免 objectSink 给注释补分号）
         List<String> tables = runner.query(SQL_TABLE_NAMES, List.of(schema), rs -> rs.getString(1).trim());
-        for (String name : tables) {
-            pre.append(printTableWithDependencies(conn, qualified(schema, name)));
+        if (!tables.isEmpty()) {
+            preSink.append(DdlRepository.sectionStart(DdlRepository.SECTION_TABLE));
+            for (String name : tables) {
+                pre.append(printTable(conn, qualified(schema, name)));
+            }
+            preSink.append(DdlRepository.sectionEnd(DdlRepository.SECTION_TABLE));
         }
         List<String> views = runner.query(SQL_VIEW_NAMES, List.of(schema), rs -> rs.getString(1).trim());
-        for (String name : views) {
-            pre.append(printView(conn, qualified(schema, name)));
+        if (!views.isEmpty()) {
+            preSink.append(DdlRepository.sectionStart(DdlRepository.SECTION_VIEW));
+            for (String name : views) {
+                pre.append(printView(conn, qualified(schema, name)));
+            }
+            preSink.append(DdlRepository.sectionEnd(DdlRepository.SECTION_VIEW));
+        }
+        List<String> sequences = runner.query(SQL_SEQUENCE_NAMES, List.of(schema), rs -> rs.getString(1).trim());
+        if (!sequences.isEmpty()) {
+            preSink.append(DdlRepository.sectionStart(DdlRepository.SECTION_SEQUENCE));
+            for (String name : sequences) {
+                pre.append(printSequence(conn, qualified(schema, name)));
+            }
+            preSink.append(DdlRepository.sectionEnd(DdlRepository.SECTION_SEQUENCE));
         }
         List<String> functions = runner.query(SQL_ROUTINE_NAMES, List.of(schema, "F"), rs -> rs.getString(1).trim());
-        for (String name : functions) {
-            pre.append(printFunction(conn, qualified(schema, name)));
+        if (!functions.isEmpty()) {
+            preSink.append(DdlRepository.sectionStart(DdlRepository.SECTION_FUNCTION));
+            for (String name : functions) {
+                pre.append(printFunction(conn, qualified(schema, name)));
+            }
+            preSink.append(DdlRepository.sectionEnd(DdlRepository.SECTION_FUNCTION));
         }
         List<String> procedures = runner.query(SQL_ROUTINE_NAMES, List.of(schema, "P"), rs -> rs.getString(1).trim());
-        for (String name : procedures) {
-            pre.append(printProcedure(conn, qualified(schema, name)));
+        if (!procedures.isEmpty()) {
+            preSink.append(DdlRepository.sectionStart(DdlRepository.SECTION_PROCEDURE));
+            for (String name : procedures) {
+                pre.append(printProcedure(conn, qualified(schema, name)));
+            }
+            preSink.append(DdlRepository.sectionEnd(DdlRepository.SECTION_PROCEDURE));
+        }
+
+        // 第二个 SQL：索引 → 外键 → 触发器
+        StringBuilder indexDdl = new StringBuilder();
+        for (String name : tables) {
+            List<String[]> indexes = runner.query(SQL_INDEXES_OF_TABLE, List.of(schema, name),
+                    rs -> new String[]{
+                            rs.getString("INDSCHEMA").trim(),
+                            rs.getString("INDNAME").trim(),
+                            rs.getString("UNIQUERULE").trim()});
+            for (String[] index : indexes) {
+                if ("P".equals(index[2])) {
+                    continue; // primary key index already covered by the constraint clause
+                }
+                indexDdl.append("\n\n").append(buildIndexDdl(conn, index[0], index[1], schema, name, "U".equals(index[2])));
+            }
+        }
+        if (!indexDdl.isEmpty()) {
+            postSink.append(DdlRepository.sectionStart(DdlRepository.SECTION_INDEX));
+            post.append(indexDdl.toString());
+            postSink.append(DdlRepository.sectionEnd(DdlRepository.SECTION_INDEX));
+        }
+        StringBuilder fkDdl = new StringBuilder();
+        for (String name : tables) {
+            appendForeignKeys(conn, fkDdl, schema, name);
+        }
+        if (!fkDdl.isEmpty()) {
+            postSink.append(DdlRepository.sectionStart(DdlRepository.SECTION_FOREIGN_KEY));
+            post.append(fkDdl.toString());
+            postSink.append(DdlRepository.sectionEnd(DdlRepository.SECTION_FOREIGN_KEY));
         }
         List<String> triggers = runner.query(SQL_TRIGGER_NAMES, List.of(schema), rs -> rs.getString(1).trim());
-        for (String name : triggers) {
-            post.append(printTrigger(conn, qualified(schema, name)));
+        if (!triggers.isEmpty()) {
+            postSink.append(DdlRepository.sectionStart(DdlRepository.SECTION_TRIGGER));
+            for (String name : triggers) {
+                post.append(printTrigger(conn, qualified(schema, name)));
+            }
+            postSink.append(DdlRepository.sectionEnd(DdlRepository.SECTION_TRIGGER));
         }
     }
 
