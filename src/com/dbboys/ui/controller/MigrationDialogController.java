@@ -131,7 +131,7 @@ public class MigrationDialogController {
     private String picksScopeKey;
     /** 数量加载代数：丢弃过期的后台回调。 */
     private int countGeneration;
-    /** 编辑任务打开时只恢复原选择；数量需用户点击刷新按钮后才查询。 */
+    /** 编辑任务打开时只恢复原选择，不主动查询数量；打开后用户变更源范围或点击刷新按钮时仍会刷新。 */
     private boolean manualCountRefreshOnly;
     /** 索引/外键/触发器按宿主表过滤的加载代数与当前范围缓存。 */
     private int parentSelectionGeneration;
@@ -347,11 +347,12 @@ public class MigrationDialogController {
             if (source != null && n != null && isCatalogSchemaModel(source)) {
                 loadSourceSchemas(n);
             }
-            reloadTypeCounts();
+            // 打开回显（applyingEcho）不查数量；用户手动变更源库/模式后强制刷新对象列表
+            reloadTypeCounts(!applyingEcho);
             refreshSourceDbTypeLabel();
         });
         sourceSchemaChoiceBox.getSelectionModel().selectedItemProperty().addListener(
-                (obs, o, n) -> reloadTypeCounts());
+                (obs, o, n) -> reloadTypeCounts(!applyingEcho));
         targetChoiceBox.getSelectionModel().selectedItemProperty().addListener((obs, o, n) -> {
             if (!applyingEcho) {
                 echoTargetDatabase = null;
@@ -1394,6 +1395,11 @@ public class MigrationDialogController {
         Connect source = sourceChoiceBox.getValue();
         sourceDbTypeValue.setText(source == null || source.getDbtype() == null ? "" : source.getDbtype());
         if (source == null) {
+            return;
+        }
+        // GBase 8S 源端取数由 sessionInit 统一强制 gbase 模式，sqlmode 展示没有区分意义，只显示库类型
+        if ("GBASE 8S".equalsIgnoreCase(source.getDbtype() == null ? "" : source.getDbtype().trim())) {
+            sourceTaskSqlmode = "";
             return;
         }
         String sourceDatabase = sourceDbChoiceBox.getValue();
