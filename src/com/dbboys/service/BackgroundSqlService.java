@@ -11,6 +11,7 @@ import java.util.concurrent.Executors;
 
 import com.dbboys.app.AppContext;
 import com.dbboys.app.AppState;
+import com.dbboys.infra.util.ErrorMessageUtil;
 import com.dbboys.infra.i18n.I18n;
 import com.dbboys.core.ConnectionService;
 import com.dbboys.core.ConnectionServiceImpl;
@@ -79,9 +80,9 @@ public class BackgroundSqlService {
                             ).formatted(
                                     backSqlTask.getConnect().getName(),
                                     databaseName,
-                                    backSqlTask.getSql(),
+                                    ErrorMessageUtil.truncateForDialog(backSqlTask.getSql()),
                                     se.getErrorCode(),
-                                    se.getMessage()
+                                    ErrorMessageUtil.truncateForDialog(se.getMessage())
                             )
                     );
                 }

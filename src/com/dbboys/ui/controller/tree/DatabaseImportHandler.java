@@ -4,6 +4,7 @@ import com.dbboys.service.BackgroundSqlService;
 import com.dbboys.app.AppState;
 import com.dbboys.infra.db.LocalDbRepository;
 import com.dbboys.infra.i18n.I18n;
+import com.dbboys.infra.util.ErrorMessageUtil;
 import com.dbboys.infra.util.ConnectionPropertyUtil;
 import com.dbboys.model.*;
 import com.dbboys.core.DatabasePlatform;
@@ -1030,7 +1031,7 @@ public class DatabaseImportHandler {
     private static void showDatabaseBundleImportError(String message) {
         Platform.runLater(() -> AlertUtil.CustomAlert(
                 I18n.t("metadata.import_ddl_data.error.title", "导入数据库失败"),
-                message
+                ErrorMessageUtil.truncateForDialog(message)
         ));
     }
 

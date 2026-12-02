@@ -1,5 +1,6 @@
 package com.dbboys.service;
 
+import com.dbboys.infra.util.ErrorMessageUtil;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 
@@ -24,6 +25,6 @@ public final class UserNotifiers {
     }
 
     public static void error(String title, String message) {
-        instance.notifyError(title, message);
+        instance.notifyError(title, ErrorMessageUtil.truncateForDialog(message));
     }
 }
