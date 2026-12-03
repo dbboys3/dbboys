@@ -189,10 +189,18 @@ public class ColumnsInfo {
 
     // 修复默认值current year to second的显示 2026-04-02
     public String getColDef() {
-        if (colDef.get() != null && colDef.get().startsWith("current")){
-            return colType.get().replace("DATETIME", "CURRENT");
+        String def = colDef.get();
+        if (def != null && def.startsWith("current")){
+            String type = colType.get();
+            // MySQL模式下DATETIME不带"year to second"后缀，默认值应为CURRENT_TIMESTAMP
+            if ("DATETIME".equals(type)) {
+                return "CURRENT_TIMESTAMP";
+            }
+            if (type != null) {
+                return type.replace("DATETIME", "CURRENT");
+            }
         }
-        return colDef.get();
+        return def;
     }
 
     public StringProperty colDefProperty() {
