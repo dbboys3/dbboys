@@ -853,7 +853,7 @@ public class TableMigrationService {
         }
     }
 
-    /** 阶段 C1/C3：执行单条延迟 DDL（约束/注释），失败经 {@link #failureResult} 归因到所属表。 */
+    /** 阶段 C1：执行单条延迟 DDL（约束），失败经 {@link #failureResult} 归因到所属表。 */
     private void executeDeferredDdl(MigrationContext ctx, WorkerSession ws, DeferredTableDdl deferred,
                                     List<ItemResult> results) {
         MigrationObjectRef table = deferred.table();
@@ -1024,8 +1024,6 @@ public class TableMigrationService {
                                 results, workerFatal);
                         runPostDdlWorks(ctx, ws, standaloneWorks, null,
                                 results, workerFatal);
-                        executeDeferredForLane(ctx, ws, ctx.deferredComments,
-                                tablePostLanes, writerLane, results, workerFatal);
                         return;
                     }
                     TablePipe pipe = batch.pipe;
@@ -2170,11 +2168,9 @@ public class TableMigrationService {
         final List<DeferredTableDdl> deferredConstraints = new CopyOnWriteArrayList<>();
         /** 已由表 DDL 延迟创建的外键名，避免独立外键对象重复执行。 */
         final Set<String> deferredForeignKeyNames = ConcurrentHashMap.newKeySet();
-        /** 阶段 C3：全部对象完成后最后执行的注释语句。 */
-        final List<DeferredTableDdl> deferredComments = new CopyOnWriteArrayList<>();
     }
 
-    /** 数据装载后延迟执行的表级 DDL（约束/注释），失败时归因到所属表。 */
+    /** 数据装载后延迟执行的表级 DDL（约束），失败时归因到所属表。 */
     private record DeferredTableDdl(MigrationObjectRef table, String sql) {
     }
 
