@@ -32,7 +32,7 @@ import javafx.scene.shape.SVGPath;
  * and {@link MigrationTask} items, mimicking {@link CustomSshTreeCell} styling.
  * <p>
  * 任务节点：运行中把图标换成加载动画（监听 runStateProperty）；名称保持默认色不变，
- * 右侧按 runState/lastRunResult 显示状态文本（运行中/已完成/失败/已取消/未开始，随语言切换刷新）。
+ * 右侧按 runState/lastRunResult 显示状态文本（运行中/已完成/失败/已取消/新建，随语言切换刷新）。
  * updateItem 复用时解除旧监听/解绑，防止泄漏和串状态。
  * <p>
  * 拖拽：任务节点是拖拽源（setOnDragDetected，快照缩略图仿 {@link CustomSshTreeCell}），
@@ -163,7 +163,7 @@ public class CustomMigrationTreeCell extends TreeCell<TreeData> {
         setGraphic(graphicHbox);
     }
 
-    /** 右侧状态文本：运行中/已完成/失败/已取消/未开始；任务名保持默认色不变。 */
+    /** 右侧状态文本：运行中/已完成/失败/已取消/新建；任务名保持默认色不变。 */
     private void bindTaskStatus(MigrationTask task) {
         statusLabel.textProperty().bind(Bindings.createStringBinding(() -> {
             if (task.getRunState() == MigrationTask.RunState.RUNNING) {
@@ -173,7 +173,7 @@ public class CustomMigrationTreeCell extends TreeCell<TreeData> {
                 case SUCCESS -> I18n.t("migration.task.status_done", "Finished");
                 case FAILED -> I18n.t("migration.status.failed", "Failed");
                 case CANCELLED -> I18n.t("migration.status.cancelled", "Cancelled");
-                case NONE -> I18n.t("migration.task.status_not_started", "Not started");
+                case NONE -> I18n.t("migration.task.status_not_started", "New");
             };
         }, task.runStateProperty(), task.lastRunResultProperty(), I18n.localeProperty()));
     }

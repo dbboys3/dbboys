@@ -548,6 +548,7 @@ public final class MigrationTaskRunner {
         if (task == null) {
             return;
         }
+        task.setRunState(MigrationTask.RunState.IDLE);
         task.setLastRunResult(MigrationTask.RunResult.NONE);
         task.setLastStartTime("");
         task.setLastEndTime("");

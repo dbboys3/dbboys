@@ -6775,6 +6775,50 @@ o6XsZown0t5sfo/4K+vj7PuXPn6i9evDgGGKFQyOjp6Qm3t7d/RDcBGmUYEP7jgoKCzYsWLfJYa7quU2
   -fx-text-fill: -color-danger-fg;
 }
 
+.migration-stats-summary {
+  -fx-font-size: 11px;
+  -fx-font-weight: bold;
+}
+
+.migration-stats-success-text {
+  -fx-text-fill: -color-success-fg;
+}
+
+.migration-stats-failure-text {
+  -fx-text-fill: -color-danger-fg;
+}
+
+.migration-stats-total-text {
+  -fx-text-fill: -color-fg-default;
+}
+
+.migration-stats-rate-text {
+  -fx-text-fill: -color-accent-fg;
+}
+
+.migration-stats-rate-cell {
+  -fx-padding: 2 6 2 6;
+}
+
+.migration-stats-rate-label {
+  -fx-font-size: 10px;
+}
+
+.migration-stats-rate-bar {
+  -fx-background-color: -color-bg-inset;
+  -fx-background-radius: 2px;
+}
+
+.migration-stats-rate-success {
+  -fx-background-color: -color-success-fg;
+  -fx-background-radius: 2px 0 0 2px;
+}
+
+.migration-stats-rate-failure {
+  -fx-background-color: -color-danger-fg;
+  -fx-background-radius: 0 2px 2px 0;
+}
+
 /* 迁移对象挑选列表：行高比默认（3em）减少 20%；点击选中不改变行底色 */
 .list-view.picker-list .list-cell {
   -fx-cell-size: 25px;

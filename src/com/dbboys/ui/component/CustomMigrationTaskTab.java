@@ -12,11 +12,13 @@ import com.dbboys.ui.dialog.AlertUtil;
 import com.dbboys.ui.icon.IconFactory;
 import com.dbboys.ui.icon.IconPaths;
 import com.dbboys.ui.util.MenuItemUtil;
+import com.dbboys.ui.util.SnapshotUtil;
 import javafx.beans.binding.Bindings;
 import javafx.beans.property.BooleanProperty;
 import javafx.beans.property.SimpleBooleanProperty;
 import javafx.beans.value.ChangeListener;
 import javafx.collections.ListChangeListener;
+import javafx.collections.FXCollections;
 import javafx.collections.ObservableList;
 import javafx.collections.transformation.FilteredList;
 import javafx.geometry.Insets;
@@ -26,6 +28,7 @@ import javafx.scene.control.ButtonBar;
 import javafx.scene.control.ButtonType;
 import javafx.scene.control.Label;
 import javafx.scene.control.TableColumn;
+import javafx.scene.control.TableCell;
 import javafx.scene.control.TableView;
 import javafx.scene.control.TextArea;
 import javafx.scene.control.Tooltip;
@@ -37,12 +40,14 @@ import javafx.scene.layout.StackPane;
 import javafx.scene.layout.VBox;
 import javafx.scene.paint.Color;
 
-import java.util.LinkedHashSet;
-import java.util.List;
-import java.util.Set;
 import java.time.Duration;
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
+import java.util.EnumMap;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
 
 /**
  * 迁移任务明细中央 tab（仿 {@link CustomSshTab}，纯代码 content）。
@@ -87,12 +92,88 @@ public class CustomMigrationTaskTab extends CustomTab {
             }));
     private static final DateTimeFormatter MIGRATION_TIME_FORMAT =
             DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss");
+    private static final List<MigrationObjectRef.Kind> MIGRATION_KIND_ORDER = List.of(
+            MigrationObjectRef.Kind.TABLE,
+            MigrationObjectRef.Kind.INDEX,
+            MigrationObjectRef.Kind.FOREIGN_KEY,
+            MigrationObjectRef.Kind.VIEW,
+            MigrationObjectRef.Kind.SEQUENCE,
+            MigrationObjectRef.Kind.SYNONYM,
+            MigrationObjectRef.Kind.TRIGGER,
+            MigrationObjectRef.Kind.FUNCTION,
+            MigrationObjectRef.Kind.PROCEDURE,
+            MigrationObjectRef.Kind.PACKAGE,
+            MigrationObjectRef.Kind.TYPE);
     private Button successFilterButton;
     private Button failureFilterButton;
     private FilterMode filterMode = FilterMode.ALL;
 
     private enum FilterMode {
         ALL, SUCCESS, FAILURE
+    }
+
+    private record MigrationTypeStatistics(
+            MigrationObjectRef.Kind kind, long success, long failed) {
+        private long total() {
+            return success + failed;
+        }
+
+        private double successRate() {
+            return total() == 0 ? 0 : success * 100.0 / total();
+        }
+    }
+
+    /** 成功率单元格：上方百分比文字，下方 5px 横向绿/红占比条。 */
+    private static final class MigrationSuccessRateCell
+            extends TableCell<MigrationTypeStatistics, String> {
+        private final Label percentLabel = new Label();
+        private final Region successBar = new Region();
+        private final Region failureBar = new Region();
+        private final HBox barParts = new HBox(successBar, failureBar);
+        private final StackPane bar = new StackPane(barParts);
+        private final VBox content = new VBox(2, percentLabel, bar);
+
+        private MigrationSuccessRateCell() {
+            getStyleClass().add("migration-stats-rate-cell");
+            percentLabel.getStyleClass().add("migration-stats-rate-label");
+            successBar.getStyleClass().add("migration-stats-rate-success");
+            failureBar.getStyleClass().add("migration-stats-rate-failure");
+            bar.getStyleClass().add("migration-stats-rate-bar");
+            bar.setMinHeight(5);
+            bar.setPrefHeight(5);
+            bar.setMaxHeight(5);
+            barParts.setFillHeight(true);
+            barParts.setMaxWidth(Double.MAX_VALUE);
+            StackPane.setAlignment(barParts, Pos.CENTER_LEFT);
+            content.setAlignment(Pos.CENTER_LEFT);
+            setText(null);
+        }
+
+        @Override
+        protected void updateItem(String item, boolean empty) {
+            super.updateItem(item, empty);
+            successBar.prefWidthProperty().unbind();
+            failureBar.prefWidthProperty().unbind();
+            if (empty || item == null || getIndex() < 0
+                    || getIndex() >= getTableView().getItems().size()) {
+                setGraphic(null);
+                return;
+            }
+            MigrationTypeStatistics row = getTableView().getItems().get(getIndex());
+            percentLabel.setText(item);
+            long total = row.total();
+            if (total == 0) {
+                successBar.setPrefWidth(0);
+                failureBar.setPrefWidth(0);
+            } else {
+                double successRatio = row.successRate() / 100.0;
+                successBar.prefWidthProperty().bind(
+                        bar.widthProperty().multiply(successRatio));
+                failureBar.prefWidthProperty().bind(
+                        bar.widthProperty().multiply(1.0 - successRatio));
+            }
+            setGraphic(content);
+        }
     }
 
     /** 单行状态变化 → 刷新进度/计数；随 runItems 增删挂接/摘除。 */
@@ -176,6 +257,15 @@ public class CustomMigrationTaskTab extends CustomTab {
         runningIconSlot.setPrefSize(16, 16);
         runningIconSlot.setMaxSize(16, 16);
         runningIconSlot.setAlignment(Pos.CENTER);
+        Button statisticsButton = new Button();
+        statisticsButton.setGraphic(IconFactory.group(IconPaths.MAIN_STATUS_LIST, 0.45));
+        statisticsButton.getStyleClass().add("small");
+        statisticsButton.setFocusTraversable(false);
+        Tooltip statisticsTip = new Tooltip();
+        statisticsTip.textProperty().bind(
+                I18n.bind("migration.detail.stats.button", "详情"));
+        statisticsButton.setTooltip(statisticsTip);
+        statisticsButton.setOnAction(event -> showMigrationStatistics());
         // 总进度后始终显示开始时间（有记录时），完成后再追加完成时间；运行中不显示上一轮残留的完成时间
         timeLabel.textProperty().bind(Bindings.createStringBinding(() -> {
             StringBuilder text = new StringBuilder();
@@ -195,7 +285,7 @@ public class CustomMigrationTaskTab extends CustomTab {
         }, task.runStateProperty(), task.lastStartTimeProperty(), task.lastEndTimeProperty(),
                 I18n.localeProperty()));
         refreshExecutionDuration();
-        HBox bottomRow = new HBox(10, progressLabel, runningIconSlot,
+        HBox bottomRow = new HBox(10, statisticsButton, progressLabel, runningIconSlot,
                 timeLabel, executionDurationLabel);
         bottomRow.setAlignment(Pos.CENTER_LEFT);
         // 行高增加约 20%（上下各加 2px）
@@ -784,6 +874,163 @@ public class CustomMigrationTaskTab extends CustomTab {
                 failureFilterButton.getStyleClass().add("result-filter-active");
             }
         }
+    }
+
+    /** 按迁移对象类型汇总成功/失败数量，并用堆叠竖向柱状图展示。 */
+    private void showMigrationStatistics() {
+        EnumMap<MigrationObjectRef.Kind, long[]> statistics =
+                new EnumMap<>(MigrationObjectRef.Kind.class);
+        for (MigrationRunItem item : task.getRunItems()) {
+            if (item == null || item.getKind() == null) {
+                continue;
+            }
+            long[] counts = statistics.computeIfAbsent(item.getKind(), key -> new long[2]);
+            if (item.getStatus() == MigrationRunItem.Status.SUCCESS) {
+                counts[0]++;
+            } else if (item.getStatus() == MigrationRunItem.Status.FAILED) {
+                counts[1]++;
+            }
+        }
+
+        VBox content = new VBox(12);
+        content.setPadding(new Insets(8, 12, 8, 12));
+        content.getStyleClass().add("bg-content");
+        if (statistics.isEmpty()) {
+            content.getChildren().add(new Label(
+                    I18n.t("migration.detail.stats.empty", "暂无可统计数据")));
+        } else {
+            long successTotal = statistics.values().stream()
+                    .mapToLong(counts -> counts[0]).sum();
+            long failedTotal = statistics.values().stream()
+                    .mapToLong(counts -> counts[1]).sum();
+            long completedTotal = successTotal + failedTotal;
+            double successRate = completedTotal == 0
+                    ? 0 : successTotal * 100.0 / completedTotal;
+
+            HBox summary = new HBox(16,
+                    styledStatisticLabel(
+                            String.format(I18n.t(
+                                    "migration.detail.stats.success_total",
+                                    "成功总数：%d"), successTotal),
+                            "migration-stats-success-text"),
+                    styledStatisticLabel(
+                            String.format(I18n.t(
+                                    "migration.detail.stats.failed_total",
+                                    "失败总数：%d"), failedTotal),
+                            "migration-stats-failure-text"),
+                    styledStatisticLabel(
+                            String.format(I18n.t(
+                                    "migration.detail.stats.total_count",
+                                    "总数：%d"), completedTotal),
+                            "migration-stats-total-text"),
+                    styledStatisticLabel(
+                            String.format(I18n.t(
+                                    "migration.detail.stats.success_rate",
+                                    "成功率：%.1f%%"), successRate),
+                            "migration-stats-rate-text"));
+            summary.setAlignment(Pos.CENTER_LEFT);
+
+            content.getChildren().addAll(summary, buildStatisticsTable(statistics));
+        }
+
+        StackPane contentRoot = new StackPane(content);
+        Button screenshotButton = new Button();
+        screenshotButton.setGraphic(IconFactory.group(IconPaths.MAIN_SNAPSHOT, 0.35));
+        screenshotButton.setFocusTraversable(false);
+        screenshotButton.setId("codearea-camera-button");
+        Tooltip screenshotTip = new Tooltip();
+        screenshotTip.textProperty().bind(
+                I18n.bind("migration.detail.stats.screenshot", "截图"));
+        screenshotButton.setTooltip(screenshotTip);
+        screenshotButton.setOnAction(event -> SnapshotUtil.snapshotNode(content));
+        contentRoot.getChildren().add(screenshotButton);
+        StackPane.setAlignment(screenshotButton, Pos.TOP_RIGHT);
+        StackPane.setMargin(screenshotButton, new Insets(2, 6, 0, 0));
+
+        ButtonType closeButton = new ButtonType(
+                I18n.t("migration.button.close", "关闭"),
+                ButtonBar.ButtonData.CANCEL_CLOSE);
+        AlertUtil.createContentDialog(
+                String.format(I18n.t("migration.detail.stats.title", "迁移统计 - %s"),
+                        task.getName()),
+                contentRoot, 900, Region.USE_COMPUTED_SIZE, closeButton).showAndWait();
+    }
+
+    private Label styledStatisticLabel(String text, String styleClass) {
+        Label label = new Label(text);
+        label.getStyleClass().addAll("migration-stats-summary", styleClass);
+        return label;
+    }
+
+    private CustomTableView<MigrationTypeStatistics> buildStatisticsTable(
+            Map<MigrationObjectRef.Kind, long[]> statistics) {
+        ObservableList<MigrationTypeStatistics> rows = FXCollections.observableArrayList();
+        for (MigrationObjectRef.Kind kind : MIGRATION_KIND_ORDER) {
+            long[] counts = statistics.get(kind);
+            if (counts != null) {
+                rows.add(new MigrationTypeStatistics(kind, counts[0], counts[1]));
+            }
+        }
+
+        CustomTableView<MigrationTypeStatistics> table = new CustomTableView<>();
+        table.getStyleClass().addAll("edge-to-edge-table", "bg-content");
+        table.setItems(rows);
+        table.setColumnResizePolicy(TableView.CONSTRAINED_RESIZE_POLICY);
+        table.setFixedCellSize(28);
+        double tableHeight = 44 + Math.max(1, rows.size()) * 28;
+        table.setMinHeight(tableHeight);
+        table.setPrefHeight(tableHeight);
+        table.setMaxHeight(tableHeight);
+        table.setSortPolicy(param -> false);
+
+        TableColumn<MigrationTypeStatistics, String> kindColumn = new TableColumn<>();
+        kindColumn.textProperty().bind(
+                I18n.bind("migration.detail.stats.column.kind", "数据类型"));
+        kindColumn.setCellValueFactory(cell -> Bindings.createStringBinding(
+                () -> kindLabel(cell.getValue().kind()),
+                I18n.localeProperty()));
+        kindColumn.setCellFactory(column -> new CustomTableCell<>());
+        kindColumn.setPrefWidth(180);
+
+        TableColumn<MigrationTypeStatistics, String> successColumn = new TableColumn<>();
+        successColumn.textProperty().bind(
+                I18n.bind("migration.detail.stats.column.success", "成功"));
+        successColumn.setCellValueFactory(cell -> Bindings.createStringBinding(
+                () -> formatMigrationNumber(cell.getValue().success())));
+        successColumn.setCellFactory(column -> new CustomTableCell<>());
+        successColumn.setPrefWidth(110);
+
+        TableColumn<MigrationTypeStatistics, String> failedColumn = new TableColumn<>();
+        failedColumn.textProperty().bind(
+                I18n.bind("migration.detail.stats.column.failed", "失败"));
+        failedColumn.setCellValueFactory(cell -> Bindings.createStringBinding(
+                () -> formatMigrationNumber(cell.getValue().failed())));
+        failedColumn.setCellFactory(column -> new CustomTableCell<>());
+        failedColumn.setPrefWidth(110);
+
+        TableColumn<MigrationTypeStatistics, String> totalColumn = new TableColumn<>();
+        totalColumn.textProperty().bind(
+                I18n.bind("migration.detail.stats.column.total", "总数"));
+        totalColumn.setCellValueFactory(cell -> Bindings.createStringBinding(
+                () -> formatMigrationNumber(cell.getValue().total())));
+        totalColumn.setCellFactory(column -> new CustomTableCell<>());
+        totalColumn.setPrefWidth(110);
+
+        TableColumn<MigrationTypeStatistics, String> rateColumn = new TableColumn<>();
+        rateColumn.textProperty().bind(
+                I18n.bind("migration.detail.stats.column.success_rate", "成功率"));
+        rateColumn.setCellValueFactory(cell -> Bindings.createStringBinding(
+                () -> String.format("%.1f%%", cell.getValue().successRate())));
+        rateColumn.setCellFactory(column -> new MigrationSuccessRateCell());
+        rateColumn.setPrefWidth(190);
+
+        table.getColumns().addAll(List.of(
+                kindColumn, successColumn, failedColumn, totalColumn, rateColumn));
+        table.getColumns().forEach(column -> {
+            column.setReorderable(false);
+            column.setSortable(false);
+        });
+        return table;
     }
 
     // ==================================================================
