@@ -1,6 +1,7 @@
 package com.dbboys.dialect.informix;
 
 import com.dbboys.core.DdlRepository;
+import com.dbboys.dialect.common.MysqlDdlSupport;
 import java.sql.Connection;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
@@ -1795,7 +1796,11 @@ public final class InformixDdlRepository implements DdlRepository {
         if(displaySqlMode){
             ddl.append("SET ENVIRONMENT SQLMODE '").append(sqlmode).append("';\n");
         }
-        ddl.append(triggerInfo.getTriggerBody());
+        if ("MySQL".equalsIgnoreCase(sqlmode)) {
+            ddl.append(MysqlDdlSupport.wrapDelimiterBlock(triggerInfo.getTriggerBody())).append("\n");
+        } else {
+            ddl.append(triggerInfo.getTriggerBody());
+        }
         // Oracle模式也是这么写？？
         if (triggerInfo.isIsdisabled()){
             ddl.append("SET TRIGGERS ").append(triggerInfo.getName()).append(" DISABLED;\n");
@@ -2200,7 +2205,11 @@ public final class InformixDdlRepository implements DdlRepository {
             if (displaySqlMode){
                 ddl.append("SET ENVIRONMENT SQLMODE '").append(sqlmode).append("';\n");
             }
-            ddl.append(procedure.getProcBody());
+            if ("MySQL".equalsIgnoreCase(sqlmode)) {
+                ddl.append(MysqlDdlSupport.wrapDelimiterBlock(procedure.getProcBody()));
+            } else {
+                ddl.append(procedure.getProcBody());
+            }
         }
         return ddl.toString();
     }
@@ -2364,7 +2373,12 @@ public final class InformixDdlRepository implements DdlRepository {
             if (displaysqlmode){
                 ddl.append("SET ENVIRONMENT SQLMODE '").append(procedureInfoArrayList.get(i).getProcSqlMode()).append("';\n");
             }
-            ddl.append(procedureInfoArrayList.get(i).getProcBody()) ;
+            String procBody = procedureInfoArrayList.get(i).getProcBody();
+            if ("MySQL".equalsIgnoreCase(procedureInfoArrayList.get(i).getProcSqlMode())) {
+                ddl.append(MysqlDdlSupport.wrapDelimiterBlock(procBody));
+            } else {
+                ddl.append(procBody);
+            }
 
             if ("Oracle".equals(procedureInfoArrayList.get(i).getProcSqlMode())){
                 ddl.append("\n/");
@@ -3210,7 +3224,12 @@ public final class InformixDdlRepository implements DdlRepository {
             if (displaysqlmode){
                 ddl.append("SET ENVIRONMENT SQLMODE '").append(trigArrayList.get(i).getTriggerSqlMode()).append("';\n");
             }
-            ddl.append(trigArrayList.get(i).getTriggerBody()).append("\n");
+            String triggerBody = trigArrayList.get(i).getTriggerBody();
+            if ("MySQL".equalsIgnoreCase(trigArrayList.get(i).getTriggerSqlMode())) {
+                ddl.append(MysqlDdlSupport.wrapDelimiterBlock(triggerBody)).append("\n");
+            } else {
+                ddl.append(triggerBody).append("\n");
+            }
             // Oracle模式也是这么写？？
             if (trigArrayList.get(i).isIsdisabled()){
                 ddl.append("SET TRIGGERS ").append(trigArrayList.get(i).getName()).append(" DISABLED;\n");

@@ -1,6 +1,7 @@
 package com.dbboys.dialect.mysql;
 
 import com.dbboys.core.DdlRepository;
+import com.dbboys.dialect.common.MysqlDdlSupport;
 
 import java.sql.Connection;
 import java.sql.PreparedStatement;
@@ -174,19 +175,19 @@ public final class MysqlDdlRepository implements DdlRepository {
     @Override
     public String printFunction(Connection conn, String objectName) throws SQLException {
         String ddl = showCreate(conn, "SHOW CREATE FUNCTION " + qualifiedIdentifier(conn, objectName), "Create Function");
-        return withSemicolon(ddl);
+        return MysqlDdlSupport.wrapDelimiterBlock(ddl);
     }
 
     @Override
     public String printProcedure(Connection conn, String objectName) throws SQLException {
         String ddl = showCreate(conn, "SHOW CREATE PROCEDURE " + qualifiedIdentifier(conn, objectName), "Create Procedure");
-        return withSemicolon(ddl);
+        return MysqlDdlSupport.wrapDelimiterBlock(ddl);
     }
 
     @Override
     public String printTrigger(Connection conn, String objectName) throws SQLException {
         String ddl = showCreate(conn, "SHOW CREATE TRIGGER " + qualifiedIdentifier(conn, objectName), "SQL Original Statement");
-        return withSemicolon(ddl);
+        return MysqlDdlSupport.wrapDelimiterBlock(ddl);
     }
 
     @Override

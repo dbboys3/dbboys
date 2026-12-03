@@ -2,6 +2,7 @@ package com.dbboys.dialect.gbase8s;
 
 import com.dbboys.core.DdlRepository;
 import com.dbboys.core.DdlRepository.DatabaseDdlParts;
+import com.dbboys.dialect.common.MysqlDdlSupport;
 
 import java.lang.reflect.Array;
 import java.sql.Connection;
@@ -2120,10 +2121,14 @@ public final class Gbase8sDdlRepository implements DdlRepository {
         if(displaySqlMode){
             ddl.append("SET ENVIRONMENT SQLMODE '").append(sqlmode).append("';\n");
         }
-        ddl.append(triggerInfo.getTriggerBody());
-        // Oracle 模式触发器是 PL/SQL 块，需以 / 结束，否则导入解析无法判定语句边界
-        if ("Oracle".equals(sqlmode)) {
-            ddl.append("\n/\n");
+        if ("MySQL".equalsIgnoreCase(sqlmode)) {
+            ddl.append(MysqlDdlSupport.wrapDelimiterBlock(triggerInfo.getTriggerBody())).append("\n");
+        } else {
+            ddl.append(triggerInfo.getTriggerBody());
+            if ("Oracle".equals(sqlmode)) {
+                // Oracle 模式触发器是 PL/SQL 块，需以 / 结束，否则导入解析无法判定语句边界
+                ddl.append("\n/\n");
+            }
         }
         // Oracle模式也是这么写？？
         if (triggerInfo.isIsdisabled()){
@@ -2529,7 +2534,11 @@ public final class Gbase8sDdlRepository implements DdlRepository {
             if (displaySqlMode){
                 ddl.append("SET ENVIRONMENT SQLMODE '").append(sqlmode).append("';\n");
             }
-            ddl.append(procedure.getProcBody());
+            if ("MySQL".equalsIgnoreCase(sqlmode)) {
+                ddl.append(MysqlDdlSupport.wrapDelimiterBlock(procedure.getProcBody()));
+            } else {
+                ddl.append(procedure.getProcBody());
+            }
             // Oracle 模式函数/存储过程是 PL/SQL 块，单对象导出也需以 / 结束
             if ("Oracle".equals(sqlmode)) {
                 ddl.append("\n/");
@@ -2704,7 +2713,12 @@ public final class Gbase8sDdlRepository implements DdlRepository {
             if (displaysqlmode){
                 ddl.append("SET ENVIRONMENT SQLMODE '").append(procedureInfoArrayList.get(i).getProcSqlMode()).append("';\n");
             }
-            ddl.append(procedureInfoArrayList.get(i).getProcBody()) ;
+            String procBody = procedureInfoArrayList.get(i).getProcBody();
+            if ("MySQL".equalsIgnoreCase(procedureInfoArrayList.get(i).getProcSqlMode())) {
+                ddl.append(MysqlDdlSupport.wrapDelimiterBlock(procBody));
+            } else {
+                ddl.append(procBody);
+            }
 
             if ("Oracle".equals(procedureInfoArrayList.get(i).getProcSqlMode())){
                 ddl.append("\n/");
@@ -4025,7 +4039,12 @@ public final class Gbase8sDdlRepository implements DdlRepository {
             if (displaysqlmode){
                 ddl.append("SET ENVIRONMENT SQLMODE '").append(trigArrayList.get(i).getTriggerSqlMode()).append("';\n");
             }
-            ddl.append(trigArrayList.get(i).getTriggerBody());
+            String triggerBody = trigArrayList.get(i).getTriggerBody();
+            if ("MySQL".equalsIgnoreCase(trigArrayList.get(i).getTriggerSqlMode())) {
+                ddl.append(MysqlDdlSupport.wrapDelimiterBlock(triggerBody));
+            } else {
+                ddl.append(triggerBody);
+            }
             // Oracle 模式触发器是 PL/SQL 块，需以 / 结束，否则导入解析无法判定语句边界
             if ("Oracle".equals(trigArrayList.get(i).getTriggerSqlMode())) {
                 ddl.append("\n/");
