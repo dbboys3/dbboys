@@ -46,6 +46,7 @@ import java.util.concurrent.BlockingQueue;
 import java.util.concurrent.CancellationException;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ThreadFactory;
@@ -291,10 +292,10 @@ public class TableMigrationService {
     }
 
     /**
-     * 单池执行全部迁移，连接数与线程数一致：
-     * 写线程（各 1 目标连接）先并行做完全部表结构 DDL（阶段 A），读线程（各 1 源连接，不持目标连接）
-     * 等 DDL 完成后产批（阶段 B），写线程消费队列；全部表数据写完（读线程尽、队列空、无在写批次）
-     * 后写线程再做非表对象 DDL（阶段 C）；同一表的索引、外键约束和触发器固定由同一写线程串行执行。
+     * 单池流水线执行：
+     * 独立表 DDL 线程逐表建表，每张表完成后立即放行该表的读线程；
+     * 写线程从迁移开始持续消费已就绪表的数据；全部表 DDL/数据完成后，
+     * 写线程并行执行非表对象 DDL，同一表的索引、外键和触发器固定由同一写线程串行处理。
      * 对象结果缺失且工作线程发生过致命错误（如目标连接打不开）时抛出，整体失败。
      */
     private void runMigration(MigrationContext ctx,
@@ -315,6 +316,10 @@ public class TableMigrationService {
         AtomicInteger readersRunning = new AtomicInteger(readers);
         AtomicInteger activeWriters = new AtomicInteger();  // 正在写批次的写线程数（阶段 C 屏障）
         Set<Integer> ddlFailed = ConcurrentHashMap.newKeySet(); // 表结构 DDL 失败的表下标
+        CountDownLatch[] ddlReady = new CountDownLatch[tableCount];
+        for (int i = 0; i < tableCount; i++) {
+            ddlReady[i] = new CountDownLatch(1);
+        }
         AtomicReference<Exception> workerFatal = new AtomicReference<>();
         Map<String, Integer> tablePostLanes = buildTableLanes(tableObjects, writers);
         List<List<PostDdlWork>> tablePostWorksByLane = new ArrayList<>(writers);
@@ -334,7 +339,9 @@ public class TableMigrationService {
                 standaloneWorksByLane.get(i % writers).add(work);
             }
         }
-        ExecutorService pool = Executors.newFixedThreadPool(readers + writers, new ThreadFactory() {
+        int ddlWorkers = tableCount == 0 ? 0 : 1;
+        ExecutorService pool = Executors.newFixedThreadPool(
+                readers + writers + ddlWorkers, new ThreadFactory() {
             private final AtomicInteger seq = new AtomicInteger();
 
             @Override
@@ -350,11 +357,9 @@ public class TableMigrationService {
                 pool.submit(() -> runWriter(
                         ctx,
                         lane,
-                        tableGroups,
-                        tableObjects,
+                        tableCount,
                         ddlCursor,
                         ddlInFlight,
-                        ddlFailed,
                         dataQueue,
                         readersRunning,
                         activeWriters,
@@ -364,9 +369,21 @@ public class TableMigrationService {
                         results,
                         workerFatal));
             }
+            if (ddlWorkers > 0) {
+                pool.submit(() -> runTableDdlWorker(
+                        ctx,
+                        tableGroups,
+                        tableObjects,
+                        ddlCursor,
+                        ddlInFlight,
+                        ddlFailed,
+                        ddlReady,
+                        results,
+                        workerFatal));
+            }
             for (int r = 0; r < readers; r++) {
                 pool.submit(() -> runReader(ctx, tableGroups, tableObjects, dataCursor, dataQueue,
-                        results, readersRunning, workerFatal, ddlCursor, ddlInFlight, ddlFailed));
+                        results, readersRunning, workerFatal, ddlReady, ddlFailed));
             }
             pool.shutdown();
             while (!pool.awaitTermination(500, TimeUnit.MILLISECONDS)) {
@@ -612,21 +629,28 @@ public class TableMigrationService {
     }
 
     /**
-     * 读线程（生产者）主循环：等全部表结构 DDL 完成（阶段 A，写线程执行）后，共享游标取表、
-     * 流式拉数产批——纯源端会话，不持目标连接（目标端连接数=写线程数）。
-     * DDL 失败的表跳过（结果已在阶段 A 产出）；取消时安静退出。
+     * 读线程（生产者）主循环：每张表只等待自己的 DDL 完成，随后立即流式拉数产批，
+     * 与后续表 DDL 并行。纯源端会话，不持目标连接。
      */
     private void runReader(MigrationContext ctx, List<GroupKey> tableGroups, List<MigrationObjectRef> tableObjects,
                            AtomicInteger dataCursor, BlockingQueue<RowBatch> dataQueue, List<ItemResult> results,
                            AtomicInteger readersRunning, AtomicReference<Exception> workerFatal,
-                           AtomicInteger ddlCursor, AtomicInteger ddlInFlight, Set<Integer> ddlFailed) {
+                           CountDownLatch[] ddlReady, Set<Integer> ddlFailed) {
         int total = tableObjects.size();
         try (WorkerSession ws = new WorkerSession(ctx, false)) {
-            awaitTableDdl(ctx, ddlCursor, ddlInFlight, total, workerFatal);
             for (int local = dataCursor.getAndIncrement(); local < total; local = dataCursor.getAndIncrement()) {
+                try {
+                    ddlReady[local].await();
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                    throw new CancellationException("table migration cancelled");
+                }
                 checkCancelled(ctx.backSqlTask);
+                if (workerFatal.get() != null) {
+                    return;
+                }
                 if (ddlFailed.contains(local)) {
-                    continue; // 结构 DDL 已失败，结果已在阶段 A 产出
+                    continue;
                 }
                 MigrationObjectRef object = tableObjects.get(local);
                 try {
@@ -664,23 +688,6 @@ public class TableMigrationService {
                     I18n.t("migration.log.failed", "%s failed: %s"), "-", errorMessage(e)));
         } finally {
             readersRunning.decrementAndGet();
-        }
-    }
-
-    /** 等全部表结构 DDL 完成（游标耗尽且无在执行）；写线程全灭或取消时放行（入队会感知致命错误）。 */
-    private static void awaitTableDdl(MigrationContext ctx, AtomicInteger ddlCursor, AtomicInteger ddlInFlight,
-                                      int tableCount, AtomicReference<Exception> workerFatal) {
-        while (ddlCursor.get() < tableCount || ddlInFlight.get() > 0) {
-            checkCancelled(ctx.backSqlTask);
-            if (workerFatal.get() != null) {
-                return;
-            }
-            try {
-                Thread.sleep(20);
-            } catch (InterruptedException e) {
-                Thread.currentThread().interrupt();
-                throw new CancellationException("table migration cancelled");
-            }
         }
     }
 
@@ -904,25 +911,22 @@ public class TableMigrationService {
     }
 
     /**
-     * 写线程主循环（每线程独立目标连接 + 按分组缓存的源连接）：阶段 A 并行做全部表结构 DDL
-     * （TypeMapper 路径只建裸表，主键不内联）→ 阶段 B 消费数据队列 →
-     * 阶段 C（全部表数据完成后）：按宿主表分组执行延迟约束、索引、外键、触发器；
-     * 同一张表的后置对象只由该 writer lane 串行处理。
-     * 管道已失败（读/写首错）的批次直接丢弃；全部工作完成后退出。
+     * 表 DDL 协调线程：每张表 DDL 完成后立即放行对应表的数据读取，
+     * 不需要等待其余表全部创建完成。
      */
-    private void runWriter(MigrationContext ctx, int writerLane,
-                           List<GroupKey> tableGroups, List<MigrationObjectRef> tableObjects,
-                           AtomicInteger ddlCursor, AtomicInteger ddlInFlight, Set<Integer> ddlFailed,
-                           BlockingQueue<RowBatch> dataQueue, AtomicInteger readersRunning,
-                           AtomicInteger activeWriters,
-                           Map<String, Integer> tablePostLanes,
-                           List<PostDdlWork> tablePostWorks,
-                           List<PostDdlWork> standaloneWorks,
-                           List<ItemResult> results, AtomicReference<Exception> workerFatal) {
+    private void runTableDdlWorker(MigrationContext ctx,
+                                   List<GroupKey> tableGroups,
+                                   List<MigrationObjectRef> tableObjects,
+                                   AtomicInteger ddlCursor,
+                                   AtomicInteger ddlInFlight,
+                                   Set<Integer> ddlFailed,
+                                   CountDownLatch[] ddlReady,
+                                   List<ItemResult> results,
+                                   AtomicReference<Exception> workerFatal) {
+        int tableCount = tableObjects.size();
         try (WorkerSession ws = new WorkerSession(ctx)) {
-            // —— 阶段 A：并行做全部表结构 DDL；读线程等游标耗尽且无在执行后放行 ——
-            int tableCount = tableObjects.size();
-            for (int i = ddlCursor.getAndIncrement(); i < tableCount; i = ddlCursor.getAndIncrement()) {
+            for (int i = ddlCursor.getAndIncrement(); i < tableCount;
+                 i = ddlCursor.getAndIncrement()) {
                 checkCancelled(ctx.backSqlTask);
                 ddlInFlight.incrementAndGet();
                 try {
@@ -940,15 +944,16 @@ public class TableMigrationService {
                         if (isConnectionFailure(e)) {
                             throw e;
                         }
-                        // 对象级错误：记 FAILED 后继续下一对象
                         String reason = errorMessage(e);
                         log(ctx.listener, String.format(
-                                I18n.t("migration.log.failed", "%s failed: %s"), object.displayName(), reason));
-                        ddlResult = new ItemResult(object, ItemStatus.FAILED, 0, reason, null, null);
+                                I18n.t("migration.log.failed", "%s failed: %s"),
+                                object.displayName(), reason));
+                        ddlResult = new ItemResult(
+                                object, ItemStatus.FAILED, 0, reason, null, null);
                     }
                     if (ddlResult != null) {
                         if (ddlResult.status() == ItemStatus.FAILED) {
-                            ddlFailed.add(i); // 读线程跳过该表的数据生产
+                            ddlFailed.add(i);
                         }
                         results.add(ddlResult);
                         if (ctx.listener != null) {
@@ -957,9 +962,37 @@ public class TableMigrationService {
                     }
                 } finally {
                     ddlInFlight.decrementAndGet();
+                    ddlReady[i].countDown();
                 }
             }
+        } catch (CancellationException e) {
+            // 取消时由 finally 统一唤醒仍在等待的表。
+        } catch (Exception e) {
+            recordWorkerFatal(ctx, workerFatal, e);
+            log(ctx.listener, String.format(
+                    I18n.t("migration.log.failed", "%s failed: %s"), "-", errorMessage(e)));
+        } finally {
+            for (CountDownLatch ready : ddlReady) {
+                ready.countDown();
+            }
+        }
+    }
 
+    /**
+     * 写线程主循环：从开始即可消费已创建表的数据批次；全部表 DDL/数据处理完成后，
+     * 按宿主表分组执行延迟约束、索引、外键、触发器。
+     * 同一张表的后置对象只由该 writer lane 串行处理。
+     * 管道已失败（读/写首错）的批次直接丢弃；全部工作完成后退出。
+     */
+    private void runWriter(MigrationContext ctx, int writerLane, int tableCount,
+                           AtomicInteger ddlCursor, AtomicInteger ddlInFlight,
+                           BlockingQueue<RowBatch> dataQueue, AtomicInteger readersRunning,
+                           AtomicInteger activeWriters,
+                           Map<String, Integer> tablePostLanes,
+                           List<PostDdlWork> tablePostWorks,
+                           List<PostDdlWork> standaloneWorks,
+                           List<ItemResult> results, AtomicReference<Exception> workerFatal) {
+        try (WorkerSession ws = new WorkerSession(ctx)) {
             // —— 阶段 B/C：消费数据队列；全部表数据完成后转非表对象 DDL ——
             Map<TablePipe, PreparedStatement> stmtCache = new java.util.HashMap<>();
             try {

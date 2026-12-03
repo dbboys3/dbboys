@@ -73,6 +73,8 @@ public class CustomMigrationTaskTab extends CustomTab {
     private final TableView<MigrationRunItem> detailTable;
     private final BooleanProperty startPending = new SimpleBooleanProperty(false);
     private final ImageView detailLoadingIcon = IconFactory.loadingImageView(0.8);
+    private final Label detailLoadingLabel = new Label();
+    private final HBox detailLoadingIndicator = new HBox(6, detailLoadingIcon, detailLoadingLabel);
     /** 每秒把实时进度（volatile 字段）搬进 FX 属性，驱动明细表刷新。 */
     private final javafx.animation.Timeline refreshTimeline = new javafx.animation.Timeline(
             new javafx.animation.KeyFrame(javafx.util.Duration.seconds(1), event -> tickLiveProgress()));
@@ -189,10 +191,14 @@ public class CustomMigrationTaskTab extends CustomTab {
         // ---- 明细 TableView ----
         filteredItems = new FilteredList<>(task.getRunItems(), item -> true);
         detailTable = buildDetailTable();
-        detailLoadingIcon.setMouseTransparent(true);
-        detailLoadingIcon.setVisible(false);
-        detailLoadingIcon.setManaged(false);
-        StackPane detailArea = new StackPane(detailTable, detailLoadingIcon);
+        detailLoadingLabel.textProperty().bind(I18n.bind(
+                "migration.status.loading_source_objects",
+                "正在获取源端对象列表..."));
+        detailLoadingIndicator.setAlignment(Pos.CENTER);
+        detailLoadingIndicator.setMouseTransparent(true);
+        detailLoadingIndicator.setVisible(false);
+        detailLoadingIndicator.setManaged(false);
+        StackPane detailArea = new StackPane(detailTable, detailLoadingIndicator);
         detailArea.setAlignment(Pos.CENTER);
         VBox.setVgrow(detailArea, Priority.ALWAYS);
 
@@ -233,6 +239,7 @@ public class CustomMigrationTaskTab extends CustomTab {
         for (MigrationRunItem item : task.getRunItems()) {
             item.statusProperty().removeListener(rowStatusListener);
         }
+        detailLoadingLabel.textProperty().unbind();
         textProperty().unbind();
     }
 
@@ -274,8 +281,8 @@ public class CustomMigrationTaskTab extends CustomTab {
             return;
         }
         startPending.set(true);
-        detailLoadingIcon.setVisible(false);
-        detailLoadingIcon.setManaged(false);
+        detailLoadingIndicator.setVisible(false);
+        detailLoadingIndicator.setManaged(false);
         try {
             MigrationTaskRunner.start(task, () -> startPending.set(false));
         } catch (RuntimeException e) {
@@ -287,15 +294,15 @@ public class CustomMigrationTaskTab extends CustomTab {
     /** 首次展示时显示通用 loading 图标，历史恢复或对象清单展开结束后隐藏。 */
     private void loadRunItems(boolean forcePreview) {
         if (task.isRunning() || (!forcePreview && !task.getRunItems().isEmpty())) {
-            detailLoadingIcon.setVisible(false);
-            detailLoadingIcon.setManaged(false);
+            detailLoadingIndicator.setVisible(false);
+            detailLoadingIndicator.setManaged(false);
             return;
         }
-        detailLoadingIcon.setVisible(true);
-        detailLoadingIcon.setManaged(true);
+        detailLoadingIndicator.setVisible(true);
+        detailLoadingIndicator.setManaged(true);
         MigrationTaskRunner.prepareRunItems(task, forcePreview, () -> {
-            detailLoadingIcon.setVisible(false);
-            detailLoadingIcon.setManaged(false);
+            detailLoadingIndicator.setVisible(false);
+            detailLoadingIndicator.setManaged(false);
         });
     }
 
@@ -404,6 +411,8 @@ public class CustomMigrationTaskTab extends CustomTab {
         // CustomTableView 自带行号列、多选/单元格选择、复制菜单
         CustomTableView<MigrationRunItem> table = new CustomTableView<>();
         table.setItems(filteredItems);
+        // 迁移明细为空时不显示 JavaFX 默认的“表中无内容”占位文本。
+        table.setPlaceholder(new Label());
         // 移除与本场景无关的"生成SQL"菜单及分隔符，保留复制
         table.getContextMenu().getItems().removeIf(
                 mi -> mi == table.generateSqlMenu || mi instanceof javafx.scene.control.SeparatorMenuItem);
