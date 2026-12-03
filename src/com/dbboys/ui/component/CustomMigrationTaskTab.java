@@ -268,7 +268,7 @@ public class CustomMigrationTaskTab extends CustomTab {
         statisticsTip.textProperty().bind(
                 I18n.bind("migration.detail.stats.button", "详情"));
         statisticsButton.setTooltip(statisticsTip);
-        statisticsButton.setOnAction(event -> showMigrationStatistics());
+        statisticsButton.setOnAction(event -> showMigrationStatistics(task));
         // 总进度后始终显示开始时间（有记录时），完成后再追加完成时间；运行中不显示上一轮残留的完成时间
         timeLabel.textProperty().bind(Bindings.createStringBinding(() -> {
             StringBuilder text = new StringBuilder();
@@ -735,27 +735,29 @@ public class CustomMigrationTaskTab extends CustomTab {
 
     /** 运行中显示实时执行耗时；结束后按保存的开始/结束时间显示最终耗时。 */
     private void refreshExecutionDuration() {
+        executionDurationLabel.setText(executionDurationText(task));
+    }
+
+    private static String executionDurationText(MigrationTask task) {
         String startText = task.getLastStartTime();
         if (startText == null || startText.isBlank()) {
-            executionDurationLabel.setText("");
-            return;
+            return "";
         }
         String endText = task.isRunning()
                 ? LocalDateTime.now().format(MIGRATION_TIME_FORMAT)
                 : task.getLastEndTime();
         if (endText == null || endText.isBlank()) {
-            executionDurationLabel.setText("");
-            return;
+            return "";
         }
         try {
             long millis = Duration.between(
                     LocalDateTime.parse(startText, MIGRATION_TIME_FORMAT),
                     LocalDateTime.parse(endText, MIGRATION_TIME_FORMAT)).toMillis();
-            executionDurationLabel.setText(String.format(
+            return String.format(
                     I18n.t("migration.detail.execution_duration", "执行耗时：%s"),
-                    formatDuration(Math.max(0L, millis))));
+                    formatDuration(Math.max(0L, millis)));
         } catch (RuntimeException e) {
-            executionDurationLabel.setText("");
+            return "";
         }
     }
 
@@ -879,8 +881,12 @@ public class CustomMigrationTaskTab extends CustomTab {
         }
     }
 
-    /** 按迁移对象类型汇总成功/失败数量，并用堆叠竖向柱状图展示。 */
-    private void showMigrationStatistics() {
+    /** 按迁移对象类型汇总成功/失败数量；详情按钮与任务右键菜单共用。 */
+    public static void showMigrationStatistics(MigrationTask task) {
+        if (task == null) {
+            return;
+        }
+        MigrationTaskRunner.restoreLatestRunItems(task);
         EnumMap<MigrationObjectRef.Kind, long[]> statistics =
                 new EnumMap<>(MigrationObjectRef.Kind.class);
         long migratedRows = 0;
@@ -940,8 +946,7 @@ public class CustomMigrationTaskTab extends CustomTab {
                                     migratedRows),
                             "migration-stats-rows-text"),
                     styledStatisticLabel(
-                            executionDurationLabel.getText() == null
-                                    ? "" : executionDurationLabel.getText(),
+                            executionDurationText(task),
                             "migration-stats-duration-text"));
             summary.setAlignment(Pos.CENTER_LEFT);
 
@@ -976,13 +981,13 @@ public class CustomMigrationTaskTab extends CustomTab {
                 contentRoot, 900, Region.USE_COMPUTED_SIZE, closeButton).showAndWait();
     }
 
-    private Label styledStatisticLabel(String text, String styleClass) {
+    private static Label styledStatisticLabel(String text, String styleClass) {
         Label label = new Label(text);
         label.getStyleClass().addAll("migration-stats-summary", styleClass);
         return label;
     }
 
-    private CustomTableView<MigrationTypeStatistics> buildStatisticsTable(
+    private static CustomTableView<MigrationTypeStatistics> buildStatisticsTable(
             Map<MigrationObjectRef.Kind, long[]> statistics) {
         ObservableList<MigrationTypeStatistics> rows = FXCollections.observableArrayList();
         for (MigrationObjectRef.Kind kind : MIGRATION_KIND_ORDER) {

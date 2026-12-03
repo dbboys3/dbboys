@@ -1669,6 +1669,26 @@ public class MainController {
                 }
             });
 
+            javafx.scene.control.MenuItem openTaskItem = MenuItemUtil.createMenuItemI18n(
+                    "migration.menu.open",
+                    IconFactory.group(IconPaths.TREECELL_CONNECT_FOLDER_OPEN, 0.6));
+            openTaskItem.setOnAction(e -> {
+                TreeItem<TreeData> selected = migrationTreeView.getSelectionModel().getSelectedItem();
+                if (selected != null && selected.getValue() instanceof com.dbboys.model.MigrationTask task) {
+                    com.dbboys.ui.util.TabpaneUtil.addCustomMigrationTaskTab(task);
+                }
+            });
+
+            javafx.scene.control.MenuItem migrationResultItem = MenuItemUtil.createMenuItemI18n(
+                    "migration.menu.results",
+                    IconFactory.group(IconPaths.MAIN_STATUS_LIST, 0.54));
+            migrationResultItem.setOnAction(e -> {
+                TreeItem<TreeData> selected = migrationTreeView.getSelectionModel().getSelectedItem();
+                if (selected != null && selected.getValue() instanceof com.dbboys.model.MigrationTask task) {
+                    com.dbboys.ui.component.CustomMigrationTaskTab.showMigrationStatistics(task);
+                }
+            });
+
             javafx.scene.control.MenuItem editTaskItem = MenuItemUtil.createMenuItemI18n(
                     "migration.menu.edit",
                     IconFactory.group(IconPaths.METADATA_RENAME_ITEM, 0.7, 0.7));
@@ -1855,13 +1875,16 @@ public class MainController {
                     }
                     startTaskItem.setDisable(true);
                     stopTaskItem.setDisable(true);
+                    openTaskItem.setDisable(true);
+                    migrationResultItem.setDisable(true);
                     editTaskItem.setDisable(true);
                     copyTaskItem.setDisable(true);
                     moveTaskItem.setDisable(true);
                     renameTaskItem.setDisable(true);
                     // 有任务在运行时不允许删（与单选语义一致）
                     deleteTaskItem.setDisable(anyRunning);
-                    migrationCtxMenu.getItems().addAll(startTaskItem, stopTaskItem, editTaskItem,
+                    migrationCtxMenu.getItems().addAll(startTaskItem, stopTaskItem,
+                            openTaskItem, migrationResultItem, editTaskItem,
                             copyTaskItem, moveTaskItem, renameTaskItem,
                             new javafx.scene.control.SeparatorMenuItem(), deleteTaskItem);
                     migrationCtxMenu.show(migrationTreeView, event.getScreenX(), event.getScreenY());
@@ -1875,15 +1898,18 @@ public class MainController {
                 if (isTask) {
                     com.dbboys.model.MigrationTask task = (com.dbboys.model.MigrationTask) sel.getValue();
                     boolean running = task.isRunning();
-                    // 运行中只允许停止，其余全部禁用
+                    // 运行中仍允许打开详情和查看迁移结果
                     startTaskItem.setDisable(running);
                     stopTaskItem.setDisable(!running);
+                    openTaskItem.setDisable(false);
+                    migrationResultItem.setDisable(false);
                     editTaskItem.setDisable(running);
                     copyTaskItem.setDisable(running);
                     moveTaskItem.setDisable(running || migrationTreeView.getRoot().getChildren().size() <= 1);
                     renameTaskItem.setDisable(running);
                     deleteTaskItem.setDisable(running);
-                    migrationCtxMenu.getItems().addAll(startTaskItem, stopTaskItem, editTaskItem,
+                    migrationCtxMenu.getItems().addAll(startTaskItem, stopTaskItem,
+                            openTaskItem, migrationResultItem, editTaskItem,
                             copyTaskItem, moveTaskItem, renameTaskItem,
                             new javafx.scene.control.SeparatorMenuItem(), deleteTaskItem);
                 } else if (isFolder) {

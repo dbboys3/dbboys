@@ -145,40 +145,7 @@ public final class MigrationTaskRunner {
             return;
         }
         // 有历史运行记录时直接恢复上次逐对象结果
-        List<MigrationTaskRunItem> latestItems = forcePreview
-                ? List.of()
-                : LocalDbRepository.getMigrationTaskRunItems(task.getId());
-        if (!latestItems.isEmpty()) {
-            List<MigrationRunItem> restored = new ArrayList<>(latestItems.size());
-            for (MigrationTaskRunItem record : latestItems) {
-                MigrationObjectRef.Kind kind;
-                MigrationRunItem.Status status;
-                try {
-                    kind = MigrationObjectRef.Kind.valueOf(record.getKind());
-                } catch (Exception e) {
-                    kind = MigrationObjectRef.Kind.TABLE;
-                }
-                try {
-                    status = MigrationRunItem.Status.valueOf(record.getStatus());
-                } catch (Exception e) {
-                    status = MigrationRunItem.Status.PENDING;
-                }
-                MigrationRunItem item = new MigrationRunItem(kind, record.getName());
-                item.setStatus(status);
-                item.setStartTime(record.getStartTime());
-                item.setEndTime(record.getEndTime());
-                item.setRows(record.getSourceRows());
-                item.setMigratedRows(record.getTargetRows());
-                item.setSpeed(record.getSpeed());
-                item.setDurationMillis(record.getElapsed());
-                item.setProgress(record.getProgress());
-                item.setErrorMessage(record.getError());
-                item.setErrorSql(record.getErrorSql());
-                item.setChecksum(record.getChecksum());
-                restored.add(item);
-            }
-            moveTypeItemsToTop(restored);
-            task.getRunItems().setAll(restored);
+        if (!forcePreview && restoreLatestRunItems(task)) {
             notifyStartHandled(onFinished);
             return;
         }
@@ -216,6 +183,53 @@ public final class MigrationTaskRunner {
                 notifyStartHandled(onFinished);
             });
         });
+    }
+
+    /**
+     * 从本地库恢复任务最近一次持久化的逐对象运行结果。
+     *
+     * @return 是否恢复了历史结果；运行中、已有明细行或无历史记录时返回 false
+     */
+    public static boolean restoreLatestRunItems(MigrationTask task) {
+        if (task == null || task.isRunning() || !task.getRunItems().isEmpty()) {
+            return false;
+        }
+        List<MigrationTaskRunItem> latestItems =
+                LocalDbRepository.getMigrationTaskRunItems(task.getId());
+        if (latestItems.isEmpty()) {
+            return false;
+        }
+        List<MigrationRunItem> restored = new ArrayList<>(latestItems.size());
+        for (MigrationTaskRunItem record : latestItems) {
+            MigrationObjectRef.Kind kind;
+            MigrationRunItem.Status status;
+            try {
+                kind = MigrationObjectRef.Kind.valueOf(record.getKind());
+            } catch (Exception e) {
+                kind = MigrationObjectRef.Kind.TABLE;
+            }
+            try {
+                status = MigrationRunItem.Status.valueOf(record.getStatus());
+            } catch (Exception e) {
+                status = MigrationRunItem.Status.PENDING;
+            }
+            MigrationRunItem item = new MigrationRunItem(kind, record.getName());
+            item.setStatus(status);
+            item.setStartTime(record.getStartTime());
+            item.setEndTime(record.getEndTime());
+            item.setRows(record.getSourceRows());
+            item.setMigratedRows(record.getTargetRows());
+            item.setSpeed(record.getSpeed());
+            item.setDurationMillis(record.getElapsed());
+            item.setProgress(record.getProgress());
+            item.setErrorMessage(record.getError());
+            item.setErrorSql(record.getErrorSql());
+            item.setChecksum(record.getChecksum());
+            restored.add(item);
+        }
+        moveTypeItemsToTop(restored);
+        task.getRunItems().setAll(restored);
+        return true;
     }
 
     public static boolean isRunning(MigrationTask task) {
