@@ -304,8 +304,8 @@ public class TableMigrationService {
                               List<ItemResult> results) throws Exception {
         migratePreTableObjects(ctx, preTableGroups, preTableObjects, results);
         int tableCount = tableObjects.size();
-        int readers = tableCount == 0 ? 0
-                : Math.max(1, Math.min(ctx.request.readThreadCount(), tableCount));
+        int readers = readerCountFor(
+                tableCount, ctx.request.migrateData(), ctx.request.readThreadCount());
         int writers = Math.max(1, ctx.request.writeThreadCount());
         // 有界队列形成反压：读快写慢时读线程在 offer 上等待，不会无限攒行
         BlockingQueue<RowBatch> dataQueue = new ArrayBlockingQueue<>(Math.max(16, writers * 4));
@@ -382,6 +382,17 @@ public class TableMigrationService {
         if (workerFatal.get() != null) {
             throw workerFatal.get();
         }
+    }
+
+    /**
+     * 只有存在表且勾选迁移数据时才需要源端读线程。
+     * 纯 DDL 迁移若仍启动读线程，阶段 C 会等待一个不会产出数据的阶段，后置对象被卡住。
+     */
+    static int readerCountFor(int tableCount, boolean migrateData, int configuredReadThreads) {
+        if (!migrateData || tableCount <= 0) {
+            return 0;
+        }
+        return Math.max(1, Math.min(configuredReadThreads, tableCount));
     }
 
     private static void recordWorkerFatal(MigrationContext ctx,
@@ -961,8 +972,10 @@ public class TableMigrationService {
                         throw new CancellationException("table migration cancelled");
                     }
                     if (batch == null) {
-                        // 表数据未全部完成（读线程未尽/队列未空/有在写批次）：继续等
-                        if (readersRunning.get() != 0 || !dataQueue.isEmpty() || activeWriters.get() != 0) {
+                        // 表结构/数据未全部完成（DDL 在途、读线程未尽、队列未空、有在写批次）：继续等
+                        if (ddlCursor.get() < tableCount || ddlInFlight.get() != 0
+                                || readersRunning.get() != 0 || !dataQueue.isEmpty()
+                                || activeWriters.get() != 0) {
                             checkCancelled(ctx.backSqlTask);
                             if (workerFatal.get() != null) {
                                 return; // 目标连接打不开等致命错误：主流程汇总后整体失败
@@ -1124,11 +1137,32 @@ public class TableMigrationService {
         if (object.kind() != MigrationObjectRef.Kind.TABLE || useNativeTableDdl) {
             // 无自定义映射且源库类型等于目标 SQLMODE/库类型时回放原生建表 DDL；否则走 TypeMapper 转换
             DdlRepository ddl = ctx.resolver.ddl(ws.sourceSessionConnect);
-            // 原生 DDL 按 kind 分派回放：同族全保真；跨族非表对象尽力回放（不兼容由目标库报错记 FAILED）
+            // 原生 DDL 按 kind 分派：同族全保真；视图/同义词跨族转换；
+            // 序列走独立方言转换，其余跨族对象原样回放。
             ObjectDdlService.ObjectKind plainKind = ObjectDdlService.plainKindOf(object.kind());
             String script;
             if (plainKind != null) {
                 script = ObjectDdlService.printDdl(ws.sourceConn, ddl, plainKind, objectName);
+                if (!MigrationConnectInfo.canReplayNativeObjectDdl(
+                        ctx.request.source(), ctx.request.target(), targetTypeForDdl(ctx),
+                        ctx.sourceEffectiveType)) {
+                    if (object.kind() == MigrationObjectRef.Kind.VIEW) {
+                        script = ViewSynonymDdlConverter.convertView(
+                                script, objectName, ctx.sourceEffectiveType,
+                                targetTypeForDdl(ctx), ctx.request.targetSchema(),
+                                oracleTargetUsesQuotes(ctx));
+                    } else if (object.kind() == MigrationObjectRef.Kind.SYNONYM) {
+                        String targetDbType = ctx.request.target() == null
+                                || ctx.request.target().getDbtype() == null
+                                || ctx.request.target().getDbtype().isBlank()
+                                ? targetTypeForDdl(ctx) : ctx.request.target().getDbtype();
+                        script = ViewSynonymDdlConverter.convertSynonym(
+                                script, objectName, ctx.sourceEffectiveType,
+                                targetDbType, targetTypeForDdl(ctx),
+                                ctx.request.targetSchema(),
+                                oracleTargetUsesQuotes(ctx));
+                    }
+                }
             } else {
                 script = switch (object.kind()) {
                     case TABLE -> separateNativeForeignKeys(ctx, object,
@@ -1177,17 +1211,24 @@ public class TableMigrationService {
                                     DdlRepository ddl, String objectName) throws Exception {
         String sourceDdl = SqlModeDdlSupport.removeSetEnvironmentSqlMode(
                 ddl.printSequence(ws.sourceConn, objectName));
-        String targetType = targetTypeForDdl(ctx);
+        String targetSemanticType = targetTypeForDdl(ctx);
         if (MigrationConnectInfo.canReplayNativeObjectDdl(
-                ctx.request.source(), ctx.request.target(), targetType,
+                ctx.request.source(), ctx.request.target(), targetSemanticType,
                 ctx.sourceEffectiveType)) {
             return sourceDdl;
         }
-        if (MigrationConnectInfo.isOracleCompatibilityMode(ctx.request.target(), targetType)) {
-            return SequenceDdlConverter.convertForOracleCompatibility(sourceDdl, objectName);
+        if (MigrationConnectInfo.isOracleCompatibilityMode(
+                ctx.request.target(), targetSemanticType)) {
+            return SequenceDdlConverter.convertForOracleCompatibility(
+                    sourceDdl, objectName, ctx.request.targetSchema());
         }
+        String targetDbType = ctx.request.target() == null
+                || ctx.request.target().getDbtype() == null
+                || ctx.request.target().getDbtype().isBlank()
+                ? targetSemanticType : ctx.request.target().getDbtype();
         return SequenceDdlConverter.convert(
-                sourceDdl, objectName, targetType, oracleTargetUsesQuotes(ctx));
+                sourceDdl, objectName, targetDbType, ctx.request.targetSchema(),
+                oracleTargetUsesQuotes(ctx));
     }
 
     /**

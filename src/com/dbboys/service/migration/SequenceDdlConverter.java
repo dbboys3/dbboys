@@ -11,7 +11,9 @@ import java.util.regex.Pattern;
  * 跨库迁移时把序列 DDL 转换为目标方言。
  *
  * <p>Oracle 的 {@code NOCACHE、NOORDER、NOCYCLE、GLOBAL} 等选项不能直接在
- * PostgreSQL/SQL Server/DB2 上回放，因此从元数据 DDL 提取名称和参数后重新生成。</p>
+ * PostgreSQL/SQL Server/DB2 上回放，因此从元数据 DDL 提取名称和参数后重新生成。
+ * 目标方言以实际数据库产品为准，不把 GBase/openGauss 的 SQLMODE 当成另一种产品；
+ * 也不在客户端预判产品是否支持序列，生成 DDL 后交目标数据库校验。</p>
  */
 public final class SequenceDdlConverter {
 
@@ -32,6 +34,11 @@ public final class SequenceDdlConverter {
      * GBase 8s、openGauss、GBase 8c 的 Oracle 兼容模式统一使用无引号 Oracle 序列语法。
      */
     public static String convertForOracleCompatibility(String sourceDdl, String fallbackName) {
+        return convertForOracleCompatibility(sourceDdl, fallbackName, null);
+    }
+
+    public static String convertForOracleCompatibility(String sourceDdl, String fallbackName,
+                                                       String targetSchema) {
         if (sourceDdl == null || sourceDdl.isBlank()) {
             return sourceDdl;
         }
@@ -39,7 +46,7 @@ public final class SequenceDdlConverter {
         if (spec.name().isBlank()) {
             return sourceDdl;
         }
-        return buildOracleCompatibility(spec);
+        return buildOracleCompatibility(spec, targetSchema);
     }
 
     public static String convert(String sourceDdl, String fallbackName, String targetDbType) {
@@ -48,18 +55,17 @@ public final class SequenceDdlConverter {
 
     public static String convert(String sourceDdl, String fallbackName, String targetDbType,
                                  boolean quoteOracleIdentifiers) {
+        return convert(sourceDdl, fallbackName, targetDbType, null, quoteOracleIdentifiers);
+    }
+
+    public static String convert(String sourceDdl, String fallbackName, String targetDbType,
+                                 String targetSchema, boolean quoteOracleIdentifiers) {
         if (sourceDdl == null || sourceDdl.isBlank()) {
             return sourceDdl;
         }
         String target = targetDbType == null ? "" : targetDbType.trim().toUpperCase(Locale.ROOT);
-        if (is(target, "GENERAL JDBC")) {
-            return sourceDdl;
-        }
         if (is(target, "MYSQL")) {
             return sourceDdl;
-        }
-        if (is(target, "SQLITE")) {
-            throw new IllegalArgumentException("target database does not support sequences: " + targetDbType);
         }
 
         SequenceSpec spec = parse(sourceDdl, fallbackName);
@@ -67,26 +73,27 @@ public final class SequenceDdlConverter {
             return sourceDdl;
         }
         if (isPostgresFamily(target)) {
-            return buildPostgres(spec);
+            return buildPostgres(spec, targetSchema);
         }
         if (isOracleFamily(target)) {
-            return buildOracle(spec, quoteOracleIdentifiers);
+            return buildOracle(spec, targetSchema, quoteOracleIdentifiers);
         }
         if (is(target, "SQLSERVER")) {
-            return buildSqlServer(spec);
+            return buildSqlServer(spec, targetSchema);
         }
         if (is(target, "DB2")) {
-            return buildDb2(spec);
+            return buildDb2(spec, targetSchema);
         }
         if (isInformixFamily(target)) {
             return buildInformixFamily(spec);
         }
-        return sourceDdl;
+        return buildGeneric(spec, target, targetSchema, quoteOracleIdentifiers);
     }
 
-    private static String buildOracle(SequenceSpec spec, boolean quoteIdentifiers) {
+    private static String buildOracle(SequenceSpec spec, String targetSchema,
+                                      boolean quoteIdentifiers) {
         StringBuilder ddl = new StringBuilder("CREATE SEQUENCE ")
-                .append(quoteIdentifiers ? quoteOracle(spec.name()) : unquotedUpper(spec.name()));
+                .append(targetName(spec.name(), "ORACLE", targetSchema, quoteIdentifiers));
         if (spec.minValue() != null) {
             ddl.append(" MINVALUE ").append(spec.minValue());
         } else if (Boolean.FALSE.equals(spec.minSpecified())) {
@@ -113,9 +120,9 @@ public final class SequenceDdlConverter {
         return ddl.append(';').toString();
     }
 
-    private static String buildOracleCompatibility(SequenceSpec spec) {
+    private static String buildOracleCompatibility(SequenceSpec spec, String targetSchema) {
         StringBuilder ddl = new StringBuilder("CREATE SEQUENCE ")
-                .append(unquotedUpper(spec.name()));
+                .append(targetName(spec.name(), "ORACLE", targetSchema, false));
         if (spec.minValue() != null) {
             ddl.append(" MINVALUE ").append(spec.minValue());
         } else if (Boolean.FALSE.equals(spec.minSpecified())) {
@@ -145,11 +152,11 @@ public final class SequenceDdlConverter {
                 : fallbackName;
         String name = lastIdentifier(qualifiedName);
         String upper = ddl.toUpperCase(Locale.ROOT);
-        String start = requireSignedLong(value(START_WITH, ddl), "START WITH");
-        String increment = requireSignedLong(value(INCREMENT_BY, ddl), "INCREMENT BY");
-        String minValue = signedLongOrNull(value(MIN_VALUE, ddl));
-        String maxValue = signedLongOrNull(value(MAX_VALUE, ddl));
-        String cache = nonNegativeLongOrNull(value(CACHE_SIZE, ddl));
+        String start = requireSignedInteger(value(START_WITH, ddl), "START WITH");
+        String increment = requireSignedInteger(value(INCREMENT_BY, ddl), "INCREMENT BY");
+        String minValue = signedIntegerOrNull(value(MIN_VALUE, ddl));
+        String maxValue = signedIntegerOrNull(value(MAX_VALUE, ddl));
+        String cache = nonNegativeIntegerOrNull(value(CACHE_SIZE, ddl));
         boolean noCycle = upper.contains("NOCYCLE") || hasPhrase(upper, "NO CYCLE");
         boolean noOrder = upper.contains("NOORDER") || hasPhrase(upper, "NO ORDER");
         boolean noCache = upper.contains("NOCACHE") || hasPhrase(upper, "NO CACHE");
@@ -170,9 +177,10 @@ public final class SequenceDdlConverter {
                 hasStandaloneWord(upper, "ORDER") && !noOrder);
     }
 
-    private static String buildPostgres(SequenceSpec spec) {
+    private static String buildPostgres(SequenceSpec spec, String targetSchema) {
         List<String> lines = new ArrayList<>();
-        lines.add("CREATE SEQUENCE " + quotePostgres(spec.name()));
+        lines.add("CREATE SEQUENCE " + targetName(
+                spec.name(), "POSTGRESQL", targetSchema, false));
         appendCommonNumberOptions(lines, spec, "NO MINVALUE", "NO MAXVALUE");
         if (Boolean.TRUE.equals(spec.cacheSpecified())) {
             lines.add("CACHE " + spec.cache());
@@ -183,9 +191,10 @@ public final class SequenceDdlConverter {
         return String.join("\n    ", lines) + ";";
     }
 
-    private static String buildSqlServer(SequenceSpec spec) {
+    private static String buildSqlServer(SequenceSpec spec, String targetSchema) {
         List<String> lines = new ArrayList<>();
-        lines.add("CREATE SEQUENCE " + quoteSqlServer(spec.name()));
+        lines.add("CREATE SEQUENCE " + targetName(
+                spec.name(), "SQLSERVER", targetSchema, false));
         appendCommonNumberOptions(lines, spec, null, null);
         if (Boolean.TRUE.equals(spec.cacheSpecified())) {
             lines.add("CACHE " + spec.cache());
@@ -196,9 +205,10 @@ public final class SequenceDdlConverter {
         return String.join("\n    ", lines) + ";";
     }
 
-    private static String buildDb2(SequenceSpec spec) {
+    private static String buildDb2(SequenceSpec spec, String targetSchema) {
         List<String> lines = new ArrayList<>();
-        lines.add("CREATE SEQUENCE " + quoteDb2(spec.name()));
+        lines.add("CREATE SEQUENCE " + targetName(
+                spec.name(), "DB2", targetSchema, false));
         lines.add("AS BIGINT");
         appendCommonNumberOptions(lines, spec, "NO MINVALUE", "NO MAXVALUE");
         if (Boolean.TRUE.equals(spec.cacheSpecified())) {
@@ -234,6 +244,21 @@ public final class SequenceDdlConverter {
         return ddl.append(';').toString();
     }
 
+    private static String buildGeneric(SequenceSpec spec, String targetType,
+                                       String targetSchema, boolean quoteIdentifiers) {
+        List<String> lines = new ArrayList<>();
+        lines.add("CREATE SEQUENCE " + targetName(
+                spec.name(), targetType, targetSchema, quoteIdentifiers));
+        appendCommonNumberOptions(lines, spec, "NO MINVALUE", "NO MAXVALUE");
+        if (Boolean.TRUE.equals(spec.cacheSpecified())) {
+            lines.add("CACHE " + spec.cache());
+        } else if (Boolean.FALSE.equals(spec.cacheSpecified())) {
+            lines.add("NO CACHE");
+        }
+        lines.add(spec.cycle() ? "CYCLE" : "NO CYCLE");
+        return String.join("\n    ", lines) + ";";
+    }
+
     private static void appendCommonNumberOptions(List<String> lines, SequenceSpec spec,
                                                   String noMin, String noMax) {
         if (spec.start() != null) {
@@ -259,36 +284,32 @@ public final class SequenceDdlConverter {
         return matcher.find() ? matcher.group(1) : null;
     }
 
-    private static String requireSignedLong(String value, String option) {
+    private static String requireSignedInteger(String value, String option) {
         if (value == null) {
             return null;
         }
-        String normalized = signedLongOrNull(value);
-        if (normalized == null) {
+        try {
+            new BigInteger(value);
+        } catch (NumberFormatException e) {
             throw new IllegalArgumentException(
-                    "sequence " + option + " exceeds target BIGINT range: " + value);
-        }
-        return normalized;
-    }
-
-    private static String signedLongOrNull(String value) {
-        if (value == null) {
-            return null;
-        }
-        BigInteger number = new BigInteger(value);
-        if (number.compareTo(BigInteger.valueOf(Long.MIN_VALUE)) < 0
-                || number.compareTo(BigInteger.valueOf(Long.MAX_VALUE)) > 0) {
-            return null;
+                    "invalid sequence " + option + " value: " + value, e);
         }
         return value;
     }
 
-    private static String nonNegativeLongOrNull(String value) {
+    private static String signedIntegerOrNull(String value) {
+        if (value == null) {
+            return null;
+        }
+        return requireSignedInteger(value, "numeric option");
+    }
+
+    private static String nonNegativeIntegerOrNull(String value) {
         if (value == null) {
             return null;
         }
         BigInteger number = new BigInteger(value);
-        if (number.signum() < 0 || number.compareTo(BigInteger.valueOf(Long.MAX_VALUE)) > 0) {
+        if (number.signum() < 0) {
             return null;
         }
         return value;
@@ -338,8 +359,42 @@ public final class SequenceDdlConverter {
                 .replace("]]", "]");
     }
 
-    private static String quotePostgres(String name) {
-        return "\"" + name.replace("\"", "\"\"") + "\"";
+    private static String targetName(String name, String targetType,
+                                     String targetSchema, boolean quoteOracleIdentifiers) {
+        String bare = lastIdentifier(name);
+        String target = targetType == null ? ""
+                : targetType.trim().toUpperCase(Locale.ROOT);
+        String schema = targetSchema == null ? "" : targetSchema.trim();
+        boolean hasSchema = !schema.isBlank() && !"N/A".equalsIgnoreCase(schema);
+
+        if (isInformixFamily(target)) {
+            return unquotedUpper(bare);
+        }
+        if (is(target, "MYSQL")) {
+            return hasSchema
+                    ? quoteMysql(unquote(schema)) + "." + quoteMysql(bare)
+                    : quoteMysql(bare);
+        }
+        if (is(target, "SQLSERVER")) {
+            return hasSchema
+                    ? quoteSqlServer(unquote(schema)) + "." + quoteSqlServer(bare)
+                    : quoteSqlServer(bare);
+        }
+        if (isOracleFamily(target)) {
+            String identifier = quoteOracleIdentifiers
+                    ? quoteOracle(bare) : unquotedUpper(bare);
+            if (!hasSchema) {
+                return identifier;
+            }
+            String schemaIdentifier = quoteOracleIdentifiers
+                    ? quoteOracle(unquote(schema)) : unquotedUpper(unquote(schema));
+            return schemaIdentifier + "." + identifier;
+        }
+        String identifier = quoteDouble(bare);
+        if (!hasSchema) {
+            return identifier;
+        }
+        return quoteDouble(unquote(schema)) + "." + identifier;
     }
 
     private static String quoteOracle(String name) {
@@ -356,6 +411,14 @@ public final class SequenceDdlConverter {
 
     private static String quoteSqlServer(String name) {
         return "[" + name.replace("]", "]]") + "]";
+    }
+
+    private static String quoteMysql(String name) {
+        return "`" + name.replace("`", "``") + "`";
+    }
+
+    private static String quoteDouble(String name) {
+        return "\"" + name.replace("\"", "\"\"") + "\"";
     }
 
     private static boolean is(String value, String expected) {

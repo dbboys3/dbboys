@@ -29,6 +29,7 @@ import com.dbboys.service.migration.IndexDdlConverter;
 import com.dbboys.service.migration.SequenceDdlConverter;
 import com.dbboys.service.migration.SqlModeDdlSupport;
 import com.dbboys.service.migration.TableMigrationService;
+import com.dbboys.service.migration.ViewSynonymDdlConverter;
 import com.dbboys.ui.component.CustomInlineCssTextArea;
 import com.dbboys.ui.component.CustomUserTextField;
 import com.dbboys.ui.dialog.AlertUtil;
@@ -62,7 +63,8 @@ import java.util.Map;
  * 对象复制/粘贴：树菜单在单个对象节点上执行"复制"时记录源对象
  * （表/视图/索引/序列/同义词/触发器/函数/存储过程/包/类型/队列/作业）；
  * 在库（两层模型）/模式节点上"粘贴"时弹窗显示源/目标位置（连接名、库、模式）并编辑 DDL，确认后创建对象；
- * 源对象为表时弹窗编辑转换后的建表 DDL、可勾选后台迁移数据，其他对象按原 DDL 回放（禁用迁移数据及 WHERE 条件）；
+ * 源对象为表时弹窗编辑转换后的建表 DDL、可勾选后台迁移数据；视图/序列/同义词跨库时按目标方言转换
+ * （序列到真实 MySQL 原样保留），其他对象按原 DDL 回放（禁用迁移数据及 WHERE 条件）；
  * 弹窗 DDL 中的源模式限定词自动对齐目标：有模式的库改为目标模式名，
  * 无模式限定词的库（informix/gbase8s/mysql）直接去掉限定词；
  * 在表节点上"粘贴"（仅源为表）时弹窗输入 WHERE 条件后，把源表数据后台追加到该表。
@@ -344,22 +346,46 @@ public final class TableCopyPasteHandler {
                     indexDdl = buildIndexDdl(
                             src, targetSession, name, targetName, convertedDdl.script());
                 } else {
-                    // 其他对象：按源端 DDL 原样回放，不做类型转换（不兼容由目标库执行时报错）；
-                    // 源 DDL 同时作为注释参考块显示（与表一致）
+                    // 视图/序列/同义词跨库时重建目标 DDL；其余对象仍按源端 DDL 回放。
+                    // 源 DDL 同时作为注释参考块显示（与表一致）。
                     originalDdl = fetchObjectDdl(src, kind, name);
-                    if (kind == CopyKind.SEQUENCE && !MigrationConnectInfo.canReplayNativeObjectDdl(
-                            src, targetSession, pasteTargetType,
-                            MigrationConnectInfo.resolveSourceEffectiveType(
-                                    src, sourceCatalog, sourceSchema))) {
+                    String sourceEffectiveType = MigrationConnectInfo.resolveSourceEffectiveType(
+                            src, sourceCatalog, sourceSchema);
+                    boolean replayNative = MigrationConnectInfo.canReplayNativeObjectDdl(
+                            src, targetSession, pasteTargetType, sourceEffectiveType);
+                    if (kind == CopyKind.VIEW && !replayNative) {
+                        convertedDdl = new ConvertedDdl(
+                                ViewSynonymDdlConverter.convertView(
+                                        originalDdl, name, sourceEffectiveType,
+                                        pasteTargetType, targetSchema,
+                                        MigrationConnectInfo.usesOracleQuotedIdentifiers(
+                                                targetSession, pasteTargetType)),
+                                List.of(), name);
+                    } else if (kind == CopyKind.SYNONYM && !replayNative) {
+                        convertedDdl = new ConvertedDdl(
+                                ViewSynonymDdlConverter.convertSynonym(
+                                        originalDdl, name, sourceEffectiveType,
+                                        targetSession.getDbtype() == null
+                                                || targetSession.getDbtype().isBlank()
+                                                ? pasteTargetType : targetSession.getDbtype(),
+                                        pasteTargetType, targetSchema,
+                                        MigrationConnectInfo.usesOracleQuotedIdentifiers(
+                                                targetSession, pasteTargetType)),
+                                List.of(), name);
+                    } else if (kind == CopyKind.SEQUENCE && !replayNative) {
                         String sourceSequenceDdl =
                                 SqlModeDdlSupport.removeSetEnvironmentSqlMode(originalDdl);
                         convertedDdl = new ConvertedDdl(
                                 MigrationConnectInfo.isOracleCompatibilityMode(
                                         targetSession, pasteTargetType)
                                         ? SequenceDdlConverter.convertForOracleCompatibility(
-                                                sourceSequenceDdl, name)
+                                                sourceSequenceDdl, name, targetSchema)
                                         : SequenceDdlConverter.convert(
-                                                sourceSequenceDdl, name, pasteTargetType,
+                                                sourceSequenceDdl, name,
+                                                targetSession.getDbtype() == null
+                                                        || targetSession.getDbtype().isBlank()
+                                                        ? pasteTargetType : targetSession.getDbtype(),
+                                                targetSchema,
                                                 MigrationConnectInfo.usesOracleQuotedIdentifiers(
                                                         targetSession, pasteTargetType)),
                                 List.of(), name);
