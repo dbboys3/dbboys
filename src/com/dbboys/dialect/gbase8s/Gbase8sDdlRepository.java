@@ -1145,7 +1145,7 @@ public final class Gbase8sDdlRepository implements DdlRepository {
         SqlRunner runner = new SqlRunner(connection, DEFAULT_QUERY_TIMEOUT_SECONDS);
         return new ArrayList<>(runner.query(sql, List.of(tablename), resultSet -> {
             ForeignKeyInfo foreignKeyInfo = new ForeignKeyInfo();
-            foreignKeyInfo.setFkName(resultSet.getString("constrname"));
+            foreignKeyInfo.setFkName(normalizeForeignKeyName(resultSet.getString("constrname")));
             foreignKeyInfo.setFkOwner(resultSet.getString("fkowner"));
             foreignKeyInfo.setFkTabid(resultSet.getInt("fktabid"));
             foreignKeyInfo.setFkTabname(resultSet.getString("fktabname"));
@@ -1161,6 +1161,15 @@ public final class Gbase8sDdlRepository implements DdlRepository {
             foreignKeyInfo.setForeignKeySqlMode(resultSet.getInt("flags"));
             return foreignKeyInfo;
         }));
+    }
+
+    /** 去掉 GBase 8S 内部对象名前缀，例如 emp_t$$fk_emp_dept → fk_emp_dept。 */
+    private static String normalizeForeignKeyName(String name) {
+        if (name == null) {
+            return null;
+        }
+        int separator = name.lastIndexOf("$$");
+        return separator >= 0 ? name.substring(separator + 2) : name;
     }
 
     /**
@@ -3895,7 +3904,7 @@ public final class Gbase8sDdlRepository implements DdlRepository {
              ResultSet resultSet = preparedStatement.executeQuery()) {
             while (resultSet.next()) {
                 ForeignKeyInfo foreignKeyInfo = new ForeignKeyInfo();
-                foreignKeyInfo.setFkName(resultSet.getString("constrname"));
+                foreignKeyInfo.setFkName(normalizeForeignKeyName(resultSet.getString("constrname")));
                 foreignKeyInfo.setFkOwner(resultSet.getString("fkowner"));
                 foreignKeyInfo.setFkTabid(resultSet.getInt("fktabid"));
                 foreignKeyInfo.setFkTabname(resultSet.getString("fktabname"));
@@ -3923,11 +3932,19 @@ public final class Gbase8sDdlRepository implements DdlRepository {
             }
             ddl.append("ALTER TABLE ").append(getName(foreignKeyInfoArrayList.get(i).getFkTabname()));
             ddl.append(" ADD ");
-            if ("Oracle".equals(foreignKeyInfoArrayList.get(i).getForeignKeyModeFunc())){
-                if (!Pattern.matches(patternConstraint,foreignKeyInfoArrayList.get(i).getFkName())){
-                    ddl.append("CONSTRAINT ").append(foreignKeyInfoArrayList.get(i).getFkName());
+            String foreignKeySqlMode = foreignKeyInfoArrayList.get(i).getForeignKeyModeFunc();
+            String foreignKeyName = foreignKeyInfoArrayList.get(i).getFkName();
+            boolean internalName = Pattern.matches(patternConstraint, foreignKeyName);
+            if ("Oracle".equals(foreignKeySqlMode)){
+                if (!internalName){
+                    ddl.append("CONSTRAINT ").append(foreignKeyName);
                 }
                 ddl.append(" FOREIGN KEY(");
+            } else if ("MySQL".equals(foreignKeySqlMode)) {
+                if (!internalName) {
+                    ddl.append("CONSTRAINT ").append(getName(foreignKeyName, foreignKeySqlMode)).append(" ");
+                }
+                ddl.append("FOREIGN KEY(");
             } else {
                 ddl.append("CONSTRAINT FOREIGN KEY(");
             }

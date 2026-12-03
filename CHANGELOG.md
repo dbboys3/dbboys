@@ -8,6 +8,8 @@
 修复GBase 8s导入库、导入sql未按sqlmode方言解析执行报错  
 修复oracle导出触发器缺少/  
 修复mysql迁移索引数量和列表不对  
+修复gbase8s mysql模式datetime default current_timestamp默认值错误  
+修复gbase8s 导出库mysql模式的外键语法错误  
 修复新建迁移任务保存和关闭按钮无法点击  
 修复迁移、粘贴中视图、序列、同义词未按方言转义  
 优化安装卸载错误信息提示、少于100字直接弹出、多于100字提示检查日志  

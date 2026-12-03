@@ -911,7 +911,7 @@ public abstract class InformixFamilyMetadataRepository implements com.dbboys.cor
         Map<String, List<String>> columnsCache = new HashMap<>();
         List<ForeignKey> result = new ArrayList<>();
         for (String[] row : rows) {
-            String fkName = row[0] == null ? "" : row[0].trim();
+            String fkName = normalizeForeignKeyName(row[0]);
             String fkTable = row[1] == null ? "" : row[1].trim();
             String pkTable = row[3] == null ? "" : row[3].trim();
             if (fkName.isEmpty() || fkTable.isEmpty() || pkTable.isEmpty()) {
@@ -930,6 +930,15 @@ public abstract class InformixFamilyMetadataRepository implements com.dbboys.cor
             result.add(foreignKey);
         }
         return result;
+    }
+
+    private static String normalizeForeignKeyName(String name) {
+        if (name == null) {
+            return "";
+        }
+        String value = name.trim();
+        int separator = value.lastIndexOf("$$");
+        return separator >= 0 ? value.substring(separator + 2) : value;
     }
 
     /** 表的列名清单（按 colno 有序，供 indexkeys 解码）；读取失败返回空清单。 */
