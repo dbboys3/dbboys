@@ -1,13 +1,25 @@
 package com.dbboys.dialect.common;
 
+import java.util.regex.Pattern;
+
 /**
  * Shared MySQL DDL formatting helpers.
  */
 public final class MysqlDdlSupport {
 
     private static final String DELIMITER = "$$";
+    private static final Pattern CREATE_DEFINER = Pattern.compile(
+            "(?is)^(\\s*CREATE\\s+)(?:DEFINER\\s*=\\s*\\S+\\s+)");
 
     private MysqlDdlSupport() {
+    }
+
+    /** Removes the MySQL account-bound DEFINER clause following CREATE. */
+    public static String removeDefiner(String ddl) {
+        if (ddl == null || ddl.isBlank()) {
+            return ddl;
+        }
+        return CREATE_DEFINER.matcher(ddl).replaceFirst("$1");
     }
 
     /**
