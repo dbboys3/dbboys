@@ -30,8 +30,7 @@ public final class ViewSynonymDdlConverter {
                     + "(?:\\s*,\\s*(?:SCHEMABINDING|VIEW_METADATA|ENCRYPTION))*)?"
                     + "\\s+AS\\s+");
     private static final Pattern SYNONYM_HEADER = Pattern.compile(
-            "(?is)\\bCREATE\\s+(?:OR\\s+REPLACE\\s+)?"
-                    + "(?:(PUBLIC|PRIVATE)\\s+)?SYNONYM\\s+"
+            "(?is)\\bCREATE\\b(?<PREFIX>.*?)\\bSYNONYM\\s+"
                     + "(?:IF\\s+NOT\\s+EXISTS\\s+)?"
                     + "(" + QUALIFIED_IDENTIFIER + ")\\s+FOR\\s+(.+)$");
     private static final Pattern SQLSERVER_SET_OPTION = Pattern.compile(
@@ -121,8 +120,13 @@ public final class ViewSynonymDdlConverter {
             return sourceDdl;
         }
 
-        String sourceScope = matcher.group(1) == null
-                ? "" : matcher.group(1).trim().toUpperCase(Locale.ROOT);
+        String prefix = matcher.group("PREFIX");
+        String sourceScope = prefix != null
+                && prefix.toUpperCase(Locale.ROOT).matches("(?s).*\\bPUBLIC\\b.*")
+                ? "PUBLIC"
+                : prefix != null
+                && prefix.toUpperCase(Locale.ROOT).matches("(?s).*\\bPRIVATE\\b.*")
+                ? "PRIVATE" : "";
         String parsedName = matcher.group(2);
         String target = stripTerminators(matcher.group(3));
         String objectName = safeObjectName(fallbackName, parsedName);
