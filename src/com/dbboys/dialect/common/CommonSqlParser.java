@@ -168,7 +168,7 @@ public abstract class CommonSqlParser implements SqlParser {
         String base = multiLineEndPattern();
         if (!";".equals(currentDelimiter)) {
             String delim = Pattern.quote(currentDelimiter);
-            base = base + "|" + "(?i)\\bend\\s+(procedure|function)\\s*" + delim;
+            base = base + "|" + "(?i)\\bend\\s*;?\\s*" + delim;
         }
         // The segmenter strips the custom closing delimiter (e.g. "$$"), so the
         // final chunk ends with a bare "END" (or "END;"). Accept it at end of
@@ -331,9 +331,11 @@ public abstract class CommonSqlParser implements SqlParser {
                     matcher = pattern.matcher(addSql);
                     while (matcher.find()) {
                         if (matcher.group("END") != null) {
+                            String activeDelimiter = currentDelimiter;
                             String rawRemainder = addSql.substring(matcher.end("END"));
                             sql.setSqlRemainder(cleanRemainder(rawRemainder));
-                            addSql = addSql.substring(0, getRoutineStatementEndIndex(matcher));
+                            addSql = addSql.substring(0,
+                                    getRoutineStatementEndIndex(matcher, activeDelimiter));
                             sql.setSqlEnd(true);
                             break;
                         }
@@ -381,9 +383,11 @@ public abstract class CommonSqlParser implements SqlParser {
                 Matcher matcher = pattern.matcher(addSql);
                 while (matcher.find()) {
                     if (matcher.group("END") != null) {
+                        String activeDelimiter = currentDelimiter;
                         String rawRemainder = addSql.substring(matcher.end("END"));
                         sql.setSqlRemainder(cleanRemainder(rawRemainder));
-                        addSql = addSql.substring(0, getRoutineStatementEndIndex(matcher));
+                        addSql = addSql.substring(0,
+                                getRoutineStatementEndIndex(matcher, activeDelimiter));
                         sql.setSqlEnd(true);
                         break;
                     }
@@ -594,7 +598,7 @@ public abstract class CommonSqlParser implements SqlParser {
         return false;
     }
 
-    protected int getRoutineStatementEndIndex(Matcher matcher) {
+    protected int getRoutineStatementEndIndex(Matcher matcher, String activeDelimiter) {
         int endIndex = matcher.end("END");
         String matchedEnd = matcher.group("END");
         if (matchedEnd == null || matchedEnd.isEmpty()) {
@@ -604,6 +608,16 @@ public abstract class CommonSqlParser implements SqlParser {
         int offset = matchedEnd.length();
         while (offset > 0 && Character.isWhitespace(matchedEnd.charAt(offset - 1))) {
             offset--;
+        }
+        if (activeDelimiter != null && !";".equals(activeDelimiter)
+                && offset >= activeDelimiter.length()
+                && matchedEnd.regionMatches(offset - activeDelimiter.length(),
+                activeDelimiter, 0, activeDelimiter.length())) {
+            offset -= activeDelimiter.length();
+            while (offset > 0 && Character.isWhitespace(matchedEnd.charAt(offset - 1))) {
+                offset--;
+            }
+            return matcher.start("END") + offset;
         }
         if (offset > 0 && matchedEnd.charAt(offset - 1) == '/') {
             offset--;

@@ -465,9 +465,11 @@ public class SqlParserUtil {
             char next = (i + 1 < sql.length()) ? sql.charAt(i + 1) : '\0';
 
             // Only check DELIMITER directive at potential statement start
-            boolean atStatementStart = buffer.toString().trim().isEmpty()
-                    || buffer.toString().trim().equals(";")
-                    || buffer.toString().trim().equals(currentDelimiter);
+            String bufferedSql = buffer.toString();
+            String trimmedBuffer = bufferedSql.trim();
+            boolean atStatementStart = isSqlTriviaOnly(bufferedSql)
+                    || trimmedBuffer.equals(";")
+                    || trimmedBuffer.equals(currentDelimiter);
             if (atStatementStart && !inSingleQuote && !inDoubleQuote && !inBacktickQuote
                     && !inDollarQuote && !inLineComment && !inBlockComment && !inBrackets
                     && startsWithIgnoreCase(sql, i, "delimiter")) {
@@ -641,6 +643,11 @@ public class SqlParserUtil {
             }
         }
         return true;
+    }
+
+    /** True when text contains only whitespace and SQL comments, so a directive may start next. */
+    private static boolean isSqlTriviaOnly(String text) {
+        return text == null || COMMENT_ONLY_PATTERN.matcher(text).replaceAll("").trim().isEmpty();
     }
 
     private static boolean isStandaloneDelimiterLine(String sql, int delimiterStart,
