@@ -2530,6 +2530,11 @@ public final class Gbase8sDdlRepository implements DdlRepository {
                 ddl.append("SET ENVIRONMENT SQLMODE '").append(sqlmode).append("';\n");
             }
             ddl.append(procedure.getProcBody());
+            // Oracle 模式函数/存储过程是 PL/SQL 块，单对象导出也需以 / 结束
+            if ("Oracle".equals(sqlmode)) {
+                ddl.append("\n/");
+            }
+            ddl.append("\n\n");
         }
         return ddl.toString();
     }
