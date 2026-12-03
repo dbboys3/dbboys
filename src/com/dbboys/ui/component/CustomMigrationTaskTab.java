@@ -25,7 +25,6 @@ import javafx.scene.control.Button;
 import javafx.scene.control.ButtonBar;
 import javafx.scene.control.ButtonType;
 import javafx.scene.control.Label;
-import javafx.scene.control.ProgressBar;
 import javafx.scene.control.TableColumn;
 import javafx.scene.control.TableView;
 import javafx.scene.control.TextArea;
@@ -41,6 +40,9 @@ import javafx.scene.paint.Color;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Set;
+import java.time.Duration;
+import java.time.LocalDateTime;
+import java.time.format.DateTimeFormatter;
 
 /**
  * 迁移任务明细中央 tab（仿 {@link CustomSshTab}，纯代码 content）。
@@ -54,7 +56,7 @@ import java.util.Set;
  * 由 {@link MigrationTaskRunner} 在 FX 线程维护）；列宽不压缩、超出可横向滚动；
  * 成功/失败筛选按钮与表格父节点同层，悬浮于整个内容区右下角；双击错误单元格弹出出错 SQL + 具体错误。
  * <p>
- * 底部：总进度（ProgressBar + 已处理/总数）、开始/完成时间。
+ * 底部：总进度、运行状态、开始/完成时间和执行耗时。
  * <p>
  * 进度刷新：监听 runItems 列表变化 + 每行 statusProperty 变化；
  * tab 关闭（setOnClosed）时移除全部监听并解绑标题，防止任务对象长期持有 tab 引用。
@@ -63,9 +65,11 @@ public class CustomMigrationTaskTab extends CustomTab {
 
     private final MigrationTask task;
 
-    private final ProgressBar progressBar = new ProgressBar(0);
     private final Label progressLabel = new Label();
     private final Label timeLabel = new Label();
+    private final Label executionDurationLabel = new Label();
+    private final ImageView runningIcon = IconFactory.loadingImageView(0.55);
+    private final StackPane runningIconSlot = new StackPane(runningIcon);
     private final Label routeLabel = new Label();
     /** 标题行类型标签：源/目标数据库类型（+sqlmode，后台探测补齐）。 */
     private final Label typeLabel = new Label();
@@ -77,7 +81,12 @@ public class CustomMigrationTaskTab extends CustomTab {
     private final HBox detailLoadingIndicator = new HBox(6, detailLoadingIcon, detailLoadingLabel);
     /** 每秒把实时进度（volatile 字段）搬进 FX 属性，驱动明细表刷新。 */
     private final javafx.animation.Timeline refreshTimeline = new javafx.animation.Timeline(
-            new javafx.animation.KeyFrame(javafx.util.Duration.seconds(1), event -> tickLiveProgress()));
+            new javafx.animation.KeyFrame(javafx.util.Duration.seconds(1), event -> {
+                tickLiveProgress();
+                refreshExecutionDuration();
+            }));
+    private static final DateTimeFormatter MIGRATION_TIME_FORMAT =
+            DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss");
     private Button successFilterButton;
     private Button failureFilterButton;
     private FilterMode filterMode = FilterMode.ALL;
@@ -161,10 +170,12 @@ public class CustomMigrationTaskTab extends CustomTab {
         HBox headerRow = new HBox(10, startButton, stopButton, routeLabel, typeLabel, headerSpacer, editButton);
         headerRow.setAlignment(Pos.CENTER_LEFT);
 
-        progressBar.setPrefWidth(220);
-        // 进度条高度缩小一半
-        progressBar.setPrefHeight(7);
-        progressBar.setMaxHeight(7);
+        runningIcon.visibleProperty().bind(
+                task.runStateProperty().isEqualTo(MigrationTask.RunState.RUNNING));
+        runningIconSlot.setMinSize(16, 16);
+        runningIconSlot.setPrefSize(16, 16);
+        runningIconSlot.setMaxSize(16, 16);
+        runningIconSlot.setAlignment(Pos.CENTER);
         // 总进度后始终显示开始时间（有记录时），完成后再追加完成时间；运行中不显示上一轮残留的完成时间
         timeLabel.textProperty().bind(Bindings.createStringBinding(() -> {
             StringBuilder text = new StringBuilder();
@@ -183,7 +194,9 @@ public class CustomMigrationTaskTab extends CustomTab {
             return text.toString();
         }, task.runStateProperty(), task.lastStartTimeProperty(), task.lastEndTimeProperty(),
                 I18n.localeProperty()));
-        HBox bottomRow = new HBox(10, progressBar, progressLabel, timeLabel);
+        refreshExecutionDuration();
+        HBox bottomRow = new HBox(10, progressLabel, runningIconSlot,
+                timeLabel, executionDurationLabel);
         bottomRow.setAlignment(Pos.CENTER_LEFT);
         // 行高增加约 20%（上下各加 2px）
         bottomRow.setPadding(new Insets(2, 0, 2, 0));
@@ -627,6 +640,32 @@ public class CustomMigrationTaskTab extends CustomTab {
         return seconds + "s";
     }
 
+    /** 运行中显示实时执行耗时；结束后按保存的开始/结束时间显示最终耗时。 */
+    private void refreshExecutionDuration() {
+        String startText = task.getLastStartTime();
+        if (startText == null || startText.isBlank()) {
+            executionDurationLabel.setText("");
+            return;
+        }
+        String endText = task.isRunning()
+                ? LocalDateTime.now().format(MIGRATION_TIME_FORMAT)
+                : task.getLastEndTime();
+        if (endText == null || endText.isBlank()) {
+            executionDurationLabel.setText("");
+            return;
+        }
+        try {
+            long millis = Duration.between(
+                    LocalDateTime.parse(startText, MIGRATION_TIME_FORMAT),
+                    LocalDateTime.parse(endText, MIGRATION_TIME_FORMAT)).toMillis();
+            executionDurationLabel.setText(String.format(
+                    I18n.t("migration.detail.execution_duration", "执行耗时：%s"),
+                    formatDuration(Math.max(0L, millis))));
+        } catch (RuntimeException e) {
+            executionDurationLabel.setText("");
+        }
+    }
+
     // ==================================================================
     // 进度/计数刷新
     // ==================================================================
@@ -649,7 +688,6 @@ public class CustomMigrationTaskTab extends CustomTab {
             }
         }
         long done = success + failed;
-        progressBar.setProgress(total == 0 ? 0 : (double) done / total);
         progressLabel.setText(String.format(
                 I18n.t("migration.detail.progress", "%d / %d"), done, total));
         refreshFilterButtons(success, failed);
