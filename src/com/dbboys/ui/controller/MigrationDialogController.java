@@ -81,7 +81,7 @@ import java.util.Set;
 public class MigrationDialogController {
     private static final Logger log = LogManager.getLogger(MigrationDialogController.class);
     private static final double DIALOG_W = 680;
-    private static final double DIALOG_H = 550;
+    private static final double DIALOG_H = 570;
 
     private Stage dialogStage;
     private TextField nameField;
