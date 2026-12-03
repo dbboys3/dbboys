@@ -17,6 +17,29 @@ public final class MysqlMetadataRepository implements MetadataRepository {
 
     private static final Set<String> SYSTEM_DATABASES =
             Set.of("information_schema", "mysql", "performance_schema", "sys");
+    /** MySQL 索引列表：排除主键，以及 MySQL 为外键自动创建的同名支撑索引。 */
+    private static final String INDEX_ROWS_SQL = """
+            select idx.table_schema, idx.table_name, idx.index_name, idx.non_unique, idx.columns
+            from (
+                select table_schema, table_name, index_name, non_unique,
+                       group_concat(column_name order by seq_in_index separator ', ') as columns
+                from information_schema.statistics
+                where table_schema = ? and index_name <> 'PRIMARY'
+                group by table_schema, table_name, index_name, non_unique
+            ) idx
+            left join (
+                select table_schema, table_name, constraint_name,
+                       group_concat(column_name order by ordinal_position separator ', ') as columns
+                from information_schema.key_column_usage k
+                where table_schema = ? and referenced_table_name is not null
+                group by table_schema, table_name, constraint_name
+            ) fk
+              on fk.table_schema = idx.table_schema
+             and fk.table_name = idx.table_name
+             and fk.constraint_name = idx.index_name
+             and fk.columns = idx.columns
+            where fk.constraint_name is null
+            """;
 
     @Override
     public List<User> getUsers(Connection conn) throws SQLException {
@@ -254,17 +277,11 @@ public final class MysqlMetadataRepository implements MetadataRepository {
     @Override
     public List<Index> getIndexes(Connection conn, String databaseName) throws SQLException {
         String db = currentDatabase(conn, databaseName);
-        String sql = """
-                select table_schema, table_name, index_name, non_unique,
-                       group_concat(column_name order by seq_in_index separator ', ') as columns
-                from information_schema.statistics
-                where table_schema = ? and index_name <> 'PRIMARY'
-                group by table_schema, table_name, index_name, non_unique
-                order by table_name, index_name
-                """;
+        String sql = INDEX_ROWS_SQL + " order by table_name, index_name";
         List<Index> indexes = new ArrayList<>();
         try (PreparedStatement ps = conn.prepareStatement(sql)) {
             ps.setString(1, db);
+            ps.setString(2, db);
             try (ResultSet rs = ps.executeQuery()) {
                 while (rs.next()) {
                     Index index = new Index(rs.getString("index_name"));
@@ -284,11 +301,11 @@ public final class MysqlMetadataRepository implements MetadataRepository {
 
     @Override
     public int getIndexCount(Connection conn) throws SQLException {
-        String sql = "select count(distinct table_schema, table_name, index_name) "
-                + "from information_schema.statistics "
-                + "where table_schema = ? and index_name <> 'PRIMARY'";
+        String sql = "select count(*) from (" + INDEX_ROWS_SQL + ") index_rows";
         try (PreparedStatement ps = conn.prepareStatement(sql)) {
-            ps.setString(1, currentDatabase(conn, null));
+            String db = currentDatabase(conn, null);
+            ps.setString(1, db);
+            ps.setString(2, db);
             try (ResultSet rs = ps.executeQuery()) {
                 return rs.next() ? rs.getInt(1) : 0;
             }
