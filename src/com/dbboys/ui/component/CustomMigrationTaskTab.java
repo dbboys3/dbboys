@@ -139,6 +139,9 @@ public class CustomMigrationTaskTab extends CustomTab {
             successBar.getStyleClass().add("migration-stats-rate-success");
             failureBar.getStyleClass().add("migration-stats-rate-failure");
             bar.getStyleClass().add("migration-stats-rate-bar");
+            bar.setMaxWidth(Double.MAX_VALUE);
+            bar.setMinWidth(80);
+            bar.setPrefWidth(120);
             bar.setMinHeight(5);
             bar.setPrefHeight(5);
             bar.setMaxHeight(5);
@@ -880,10 +883,12 @@ public class CustomMigrationTaskTab extends CustomTab {
     private void showMigrationStatistics() {
         EnumMap<MigrationObjectRef.Kind, long[]> statistics =
                 new EnumMap<>(MigrationObjectRef.Kind.class);
+        long migratedRows = 0;
         for (MigrationRunItem item : task.getRunItems()) {
             if (item == null || item.getKind() == null) {
                 continue;
             }
+            migratedRows += Math.max(0L, item.getMigratedRows());
             long[] counts = statistics.computeIfAbsent(item.getKind(), key -> new long[2]);
             if (item.getStatus() == MigrationRunItem.Status.SUCCESS) {
                 counts[0]++;
@@ -927,13 +932,28 @@ public class CustomMigrationTaskTab extends CustomTab {
                             String.format(I18n.t(
                                     "migration.detail.stats.success_rate",
                                     "成功率：%.1f%%"), successRate),
-                            "migration-stats-rate-text"));
+                            "migration-stats-rate-text"),
+                    styledStatisticLabel(
+                            String.format(I18n.t(
+                                    "migration.detail.stats.migrated_rows",
+                                    "迁移行数：%d"),
+                                    migratedRows),
+                            "migration-stats-rows-text"),
+                    styledStatisticLabel(
+                            executionDurationLabel.getText() == null
+                                    ? "" : executionDurationLabel.getText(),
+                            "migration-stats-duration-text"));
             summary.setAlignment(Pos.CENTER_LEFT);
 
             content.getChildren().addAll(summary, buildStatisticsTable(statistics));
         }
 
         StackPane contentRoot = new StackPane(content);
+        StackPane popupNoticePane = new StackPane();
+        popupNoticePane.setMouseTransparent(true);
+        popupNoticePane.setPickOnBounds(false);
+        StackPane.setAlignment(popupNoticePane, Pos.TOP_CENTER);
+        StackPane.setMargin(popupNoticePane, new Insets(8, 8, 0, 8));
         Button screenshotButton = new Button();
         screenshotButton.setGraphic(IconFactory.group(IconPaths.MAIN_SNAPSHOT, 0.35));
         screenshotButton.setFocusTraversable(false);
@@ -942,8 +962,8 @@ public class CustomMigrationTaskTab extends CustomTab {
         screenshotTip.textProperty().bind(
                 I18n.bind("migration.detail.stats.screenshot", "截图"));
         screenshotButton.setTooltip(screenshotTip);
-        screenshotButton.setOnAction(event -> SnapshotUtil.snapshotNode(content));
-        contentRoot.getChildren().add(screenshotButton);
+        screenshotButton.setOnAction(event -> SnapshotUtil.snapshotNode(content, popupNoticePane));
+        contentRoot.getChildren().addAll(popupNoticePane, screenshotButton);
         StackPane.setAlignment(screenshotButton, Pos.TOP_RIGHT);
         StackPane.setMargin(screenshotButton, new Insets(2, 6, 0, 0));
 
@@ -971,6 +991,11 @@ public class CustomMigrationTaskTab extends CustomTab {
                 rows.add(new MigrationTypeStatistics(kind, counts[0], counts[1]));
             }
         }
+        long successTotal = statistics.values().stream()
+                .mapToLong(counts -> counts[0]).sum();
+        long failedTotal = statistics.values().stream()
+                .mapToLong(counts -> counts[1]).sum();
+        rows.add(new MigrationTypeStatistics(null, successTotal, failedTotal));
 
         CustomTableView<MigrationTypeStatistics> table = new CustomTableView<>();
         table.getStyleClass().addAll("edge-to-edge-table", "bg-content");
@@ -987,7 +1012,9 @@ public class CustomMigrationTaskTab extends CustomTab {
         kindColumn.textProperty().bind(
                 I18n.bind("migration.detail.stats.column.kind", "数据类型"));
         kindColumn.setCellValueFactory(cell -> Bindings.createStringBinding(
-                () -> kindLabel(cell.getValue().kind()),
+                () -> cell.getValue().kind() == null
+                        ? I18n.t("migration.detail.stats.total_row", "总计")
+                        : kindLabel(cell.getValue().kind()),
                 I18n.localeProperty()));
         kindColumn.setCellFactory(column -> new CustomTableCell<>());
         kindColumn.setPrefWidth(180);
@@ -998,7 +1025,7 @@ public class CustomMigrationTaskTab extends CustomTab {
         successColumn.setCellValueFactory(cell -> Bindings.createStringBinding(
                 () -> formatMigrationNumber(cell.getValue().success())));
         successColumn.setCellFactory(column -> new CustomTableCell<>());
-        successColumn.setPrefWidth(110);
+        successColumn.setPrefWidth(100);
 
         TableColumn<MigrationTypeStatistics, String> failedColumn = new TableColumn<>();
         failedColumn.textProperty().bind(
@@ -1006,7 +1033,7 @@ public class CustomMigrationTaskTab extends CustomTab {
         failedColumn.setCellValueFactory(cell -> Bindings.createStringBinding(
                 () -> formatMigrationNumber(cell.getValue().failed())));
         failedColumn.setCellFactory(column -> new CustomTableCell<>());
-        failedColumn.setPrefWidth(110);
+        failedColumn.setPrefWidth(100);
 
         TableColumn<MigrationTypeStatistics, String> totalColumn = new TableColumn<>();
         totalColumn.textProperty().bind(
@@ -1014,7 +1041,7 @@ public class CustomMigrationTaskTab extends CustomTab {
         totalColumn.setCellValueFactory(cell -> Bindings.createStringBinding(
                 () -> formatMigrationNumber(cell.getValue().total())));
         totalColumn.setCellFactory(column -> new CustomTableCell<>());
-        totalColumn.setPrefWidth(110);
+        totalColumn.setPrefWidth(100);
 
         TableColumn<MigrationTypeStatistics, String> rateColumn = new TableColumn<>();
         rateColumn.textProperty().bind(
@@ -1025,7 +1052,7 @@ public class CustomMigrationTaskTab extends CustomTab {
         rateColumn.setPrefWidth(190);
 
         table.getColumns().addAll(List.of(
-                kindColumn, successColumn, failedColumn, totalColumn, rateColumn));
+                kindColumn, totalColumn, successColumn, failedColumn, rateColumn));
         table.getColumns().forEach(column -> {
             column.setReorderable(false);
             column.setSortable(false);

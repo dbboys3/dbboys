@@ -90,6 +90,10 @@ public class SnapshotUtil {
     }
 
     public static void snapshotNode(Node node) {
+        snapshotNode(node, AppState.getNoticePane());
+    }
+
+    public static void snapshotNode(Node node, StackPane noticePane) {
         if (node == null) {
             return;
         }
@@ -99,7 +103,7 @@ public class SnapshotUtil {
                 node.getLayoutBounds().getWidth(),
                 node.getLayoutBounds().getHeight()
         );
-        copyToClipboard(image, AppState.getNoticePane());
+        copyToClipboard(image, noticePane);
     }
 
     public static void snapshotTableView(TableView<?> tableView) {
