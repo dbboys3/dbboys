@@ -258,7 +258,7 @@ public final class MysqlMetadataRepository implements MetadataRepository {
                 select table_schema, table_name, index_name, non_unique,
                        group_concat(column_name order by seq_in_index separator ', ') as columns
                 from information_schema.statistics
-                where table_schema = ?
+                where table_schema = ? and index_name <> 'PRIMARY'
                 group by table_schema, table_name, index_name, non_unique
                 order by table_name, index_name
                 """;
@@ -284,7 +284,9 @@ public final class MysqlMetadataRepository implements MetadataRepository {
 
     @Override
     public int getIndexCount(Connection conn) throws SQLException {
-        String sql = "select count(distinct table_schema, table_name, index_name) from information_schema.statistics where table_schema = ?";
+        String sql = "select count(distinct table_schema, table_name, index_name) "
+                + "from information_schema.statistics "
+                + "where table_schema = ? and index_name <> 'PRIMARY'";
         try (PreparedStatement ps = conn.prepareStatement(sql)) {
             ps.setString(1, currentDatabase(conn, null));
             try (ResultSet rs = ps.executeQuery()) {
