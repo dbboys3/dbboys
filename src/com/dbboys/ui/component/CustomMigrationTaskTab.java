@@ -124,6 +124,53 @@ public class CustomMigrationTaskTab extends CustomTab {
     }
 
     /** 成功率单元格：上方百分比文字，下方 5px 横向绿/红占比条。 */
+    /** 对象名后附浅灰色、缩小 30% 的 WHERE 条件。 */
+    private static final class ObjectNameWhereCell
+            extends CustomTableCell<MigrationRunItem, String> {
+        private final Label nameLabel = new Label();
+        private final Label whereLabel = new Label();
+        private final HBox content = new HBox(6, nameLabel, whereLabel);
+        private final Tooltip tooltip = new Tooltip();
+
+        private ObjectNameWhereCell() {
+            nameLabel.getStyleClass().add("migration-detail-object-name");
+            whereLabel.getStyleClass().add("migration-detail-where");
+            content.setAlignment(Pos.CENTER_LEFT);
+            HBox.setHgrow(whereLabel, Priority.SOMETIMES);
+            whereLabel.setMaxWidth(Double.MAX_VALUE);
+        }
+
+        @Override
+        protected void updateItem(String item, boolean empty) {
+            super.updateItem(item, empty);
+            setGraphic(null);
+            setTooltip(null);
+            if (empty || item == null || getIndex() < 0
+                    || getIndex() >= getTableView().getItems().size()) {
+                setText("");
+                return;
+            }
+            MigrationRunItem row = getTableView().getItems().get(getIndex());
+            String where = row == null || row.getObjectRef() == null
+                    ? "" : row.getObjectRef().where();
+            if (where == null || where.isBlank()) {
+                setText(item);
+                return;
+            }
+            String condition = where.trim();
+            if (!condition.regionMatches(true, 0, "WHERE", 0, "WHERE".length())) {
+                condition = "WHERE " + condition;
+            }
+            condition = "(" + condition + ")";
+            nameLabel.setText(item);
+            whereLabel.setText(condition);
+            tooltip.setText(item + "  " + condition);
+            setText(null);
+            setGraphic(content);
+            setTooltip(tooltip);
+        }
+    }
+
     private static final class MigrationSuccessRateCell
             extends TableCell<MigrationTypeStatistics, String> {
         private final Label percentLabel = new Label();
@@ -575,7 +622,7 @@ public class CustomMigrationTaskTab extends CustomTab {
         TableColumn<MigrationRunItem, String> nameColumn = new TableColumn<>();
         nameColumn.textProperty().bind(I18n.bind("migration.detail.column.name", "Object"));
         nameColumn.setCellValueFactory(cell -> cell.getValue().nameProperty());
-        nameColumn.setCellFactory(col -> new CustomTableCell<MigrationRunItem, String>());
+        nameColumn.setCellFactory(col -> new ObjectNameWhereCell());
         nameColumn.setPrefWidth(180);
 
         TableColumn<MigrationRunItem, String> statusColumn = new TableColumn<>();

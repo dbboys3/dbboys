@@ -1309,6 +1309,13 @@ Text {
   -fx-border-width: 0.5 0.5 0.5 0.5;
   -fx-border-color: -color-cell-border;
 }
+.migration-detail-object-name {
+  -fx-text-fill: -color-cell-fg;
+}
+.migration-detail-where {
+  -fx-font-size: 0.7em;
+  -fx-text-fill: -color-fg-muted;
+}
 .table-view:focused > .virtual-flow > .clipped-container > .sheet > .table-row-cell:filled:focused {
   -fx-background-color: -color-cell-bg;
   -fx-background-insets: 0;
