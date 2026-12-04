@@ -213,6 +213,13 @@ public class TableMigrationService {
         ctx.sourceMeta = ctx.resolver.metadata(request.source());
         List<ItemResult> results = new CopyOnWriteArrayList<>();
         int total = request.objects() == null ? 0 : request.objects().size();
+        logFile("Migration started, objects=" + total
+                + ", migrateDdl=" + request.migrateDdl()
+                + ", migrateData=" + request.migrateData()
+                + ", overwrite=" + request.overwrite()
+                + ", truncate=" + request.truncateTable());
+        logFile("SOURCE connection: " + connectionDescription(request.source()));
+        logFile("TARGET connection: " + connectionDescription(request.target()));
 
         SimpleDateFormat sdf = new SimpleDateFormat("yyyy-MM-dd HH:mm:ss.SSS");
         backSqlTask.setConnect(request.target());
@@ -238,9 +245,11 @@ public class TableMigrationService {
                 }
             }
             ctx.targetParser = resolveTargetParser(targetSessionConnect, ctx.targetMappingType);
+            logFile("Resolved target mapping type=" + ctx.targetMappingType);
             Map<GroupKey, List<MigrationObjectRef>> groups = groupObjects(request.objects());
             GroupKey sourceGroup = groups.isEmpty() ? null : groups.keySet().iterator().next();
             ctx.sourceEffectiveType = resolveSourceEffectiveType(ctx, sourceGroup);
+            logFile("Resolved source effective type=" + ctx.sourceEffectiveType);
             List<GroupKey> flatGroups = new ArrayList<>(total);
             List<MigrationObjectRef> flatObjects = new ArrayList<>(total);
             for (Map.Entry<GroupKey, List<MigrationObjectRef>> entry : groups.entrySet()) {
@@ -309,7 +318,8 @@ public class TableMigrationService {
                 tableCount, ctx.request.migrateData(), ctx.request.readThreadCount());
         int writers = Math.max(1, ctx.request.writeThreadCount());
         // 有界队列形成反压：读快写慢时读线程在 offer 上等待，不会无限攒行
-        BlockingQueue<RowBatch> dataQueue = new ArrayBlockingQueue<>(Math.max(16, writers * 4));
+        int queueCapacity = Math.max(16, writers * 4);
+        BlockingQueue<RowBatch> dataQueue = new ArrayBlockingQueue<>(queueCapacity);
         AtomicInteger ddlCursor = new AtomicInteger();      // 阶段 A：表结构 DDL 游标（写线程）
         AtomicInteger ddlInFlight = new AtomicInteger();    // 阶段 A：在执行的 DDL 数（读线程放行判定）
         AtomicInteger dataCursor = new AtomicInteger();     // 阶段 B：读线程取表游标
@@ -340,6 +350,12 @@ public class TableMigrationService {
             }
         }
         int ddlWorkers = tableCount == 0 ? 0 : 1;
+        logFile("Thread plan: readers=" + readers
+                + ", writers=" + writers
+                + ", ddlWorkers=" + ddlWorkers
+                + ", queueCapacity=" + queueCapacity
+                + ", tables=" + tableCount
+                + ", postObjects=" + otherObjects.size());
         ExecutorService pool = Executors.newFixedThreadPool(
                 readers + writers + ddlWorkers, new ThreadFactory() {
             private final AtomicInteger seq = new AtomicInteger();
@@ -348,12 +364,14 @@ public class TableMigrationService {
             public Thread newThread(Runnable runnable) {
                 Thread thread = new Thread(runnable, "migration-worker-" + seq.incrementAndGet());
                 thread.setDaemon(true);
+                logFile("CREATED " + thread.getName());
                 return thread;
             }
         });
         try {
             for (int w = 0; w < writers; w++) {
                 int lane = w;
+                logFile("SUBMIT writer lane=" + lane);
                 pool.submit(() -> runWriter(
                         ctx,
                         lane,
@@ -370,6 +388,7 @@ public class TableMigrationService {
                         workerFatal));
             }
             if (ddlWorkers > 0) {
+                logFile("SUBMIT table DDL worker");
                 pool.submit(() -> runTableDdlWorker(
                         ctx,
                         tableGroups,
@@ -382,6 +401,8 @@ public class TableMigrationService {
                         workerFatal));
             }
             for (int r = 0; r < readers; r++) {
+                int readerIndex = r;
+                logFile("SUBMIT reader index=" + readerIndex);
                 pool.submit(() -> runReader(ctx, tableGroups, tableObjects, dataCursor, dataQueue,
                         results, readersRunning, workerFatal, ddlReady, ddlFailed));
             }
@@ -637,6 +658,7 @@ public class TableMigrationService {
                            AtomicInteger readersRunning, AtomicReference<Exception> workerFatal,
                            CountDownLatch[] ddlReady, Set<Integer> ddlFailed) {
         int total = tableObjects.size();
+        logFile("Reader thread started, tables=" + total);
         try (WorkerSession ws = new WorkerSession(ctx, false)) {
             for (int local = dataCursor.getAndIncrement(); local < total; local = dataCursor.getAndIncrement()) {
                 try {
@@ -688,6 +710,7 @@ public class TableMigrationService {
                     I18n.t("migration.log.failed", "%s failed: %s"), "-", errorMessage(e)));
         } finally {
             readersRunning.decrementAndGet();
+            logFile("Reader thread finished");
         }
     }
 
@@ -758,6 +781,7 @@ public class TableMigrationService {
                 if (request.migrateDdl()) {
                     String script = rewriteMigrationSchemaQualifiers(
                             ctx, object, buildDdlScript(ctx, ws, object));
+                    logDdlFile(object, "TARGET DDL", script);
                     executeScript(ctx, ws, script);
                     commitTarget(ctx, ws);
                     log(ctx.listener, String.format(
@@ -839,6 +863,7 @@ public class TableMigrationService {
                 if (request.migrateDdl()) {
                     String script = rewriteMigrationSchemaQualifiers(
                             ctx, object, buildDdlScript(ctx, ws, object));
+                    logDdlFile(object, "TARGET DDL", script);
                     executeScript(ctx, ws, script);
                     commitTarget(ctx, ws);
                     log(ctx.listener, String.format(
@@ -924,6 +949,7 @@ public class TableMigrationService {
                                    List<ItemResult> results,
                                    AtomicReference<Exception> workerFatal) {
         int tableCount = tableObjects.size();
+        logFile("Table DDL thread started, tables=" + tableCount);
         try (WorkerSession ws = new WorkerSession(ctx)) {
             for (int i = ddlCursor.getAndIncrement(); i < tableCount;
                  i = ddlCursor.getAndIncrement()) {
@@ -975,6 +1001,7 @@ public class TableMigrationService {
             for (CountDownLatch ready : ddlReady) {
                 ready.countDown();
             }
+            logFile("Table DDL thread finished");
         }
     }
 
@@ -992,6 +1019,8 @@ public class TableMigrationService {
                            List<PostDdlWork> tablePostWorks,
                            List<PostDdlWork> standaloneWorks,
                            List<ItemResult> results, AtomicReference<Exception> workerFatal) {
+        logFile("Writer thread started, lane=" + writerLane
+                + ", deferredConstraints=" + ctx.deferredConstraints.size());
         try (WorkerSession ws = new WorkerSession(ctx)) {
             // —— 阶段 B/C：消费数据队列；全部表数据完成后转非表对象 DDL ——
             Map<TablePipe, PreparedStatement> stmtCache = new java.util.HashMap<>();
@@ -1088,6 +1117,8 @@ public class TableMigrationService {
             recordWorkerFatal(ctx, workerFatal, e);
             log(ctx.listener, String.format(
                     I18n.t("migration.log.failed", "%s failed: %s"), "-", errorMessage(e)));
+        } finally {
+            logFile("Writer thread finished, lane=" + writerLane);
         }
     }
 
@@ -1174,6 +1205,7 @@ public class TableMigrationService {
             String script;
             if (plainKind != null) {
                 script = ObjectDdlService.printDdl(ws.sourceConn, ddl, plainKind, objectName);
+                logDdlFile(object, "SOURCE DDL", script);
                 if (!MigrationConnectInfo.canReplayNativeObjectDdl(
                         ctx.request.source(), ctx.request.target(), targetTypeForDdl(ctx),
                         ctx.sourceEffectiveType)) {
@@ -1196,8 +1228,11 @@ public class TableMigrationService {
                 }
             } else {
                 script = switch (object.kind()) {
-                    case TABLE -> separateNativeForeignKeys(ctx, object,
-                            ddl.printTableForMigration(ws.sourceConn, objectName));
+                    case TABLE -> {
+                        String sourceDdl = ddl.printTableForMigration(ws.sourceConn, objectName);
+                        logDdlFile(object, "SOURCE DDL", sourceDdl);
+                        yield separateNativeForeignKeys(ctx, object, sourceDdl);
+                    }
                     case SEQUENCE -> buildSequenceDdl(ctx, ws, ddl, objectName);
                     case INDEX -> buildIndexDdl(ctx, ws, object);
                     case FOREIGN_KEY -> buildForeignKeyDdl(ctx, ws, object);
@@ -1212,6 +1247,14 @@ public class TableMigrationService {
                     I18n.t("migration.log.mapping_applied",
                             "Custom mapping applied for table %s, DDL generated from structure"),
                     objectName));
+        }
+        try {
+            DdlRepository sourceDdlRepository = ctx.resolver.ddl(ws.sourceSessionConnect);
+            logDdlFile(object, "SOURCE DDL",
+                    sourceDdlRepository.printTableForMigration(ws.sourceConn, objectName));
+        } catch (Exception e) {
+            logFile("SOURCE DDL unavailable for " + object.displayName()
+                    + ": " + errorMessage(e));
         }
         // 字段类型映射只使用源库实际类型，SQLMODE 用于目标 DDL 语法转换
         ArrayList<ColumnsInfo> columns = ctx.sourceMeta.getColumns(ws.sourceConn, objectName);
@@ -1242,6 +1285,8 @@ public class TableMigrationService {
                                     DdlRepository ddl, String objectName) throws Exception {
         String sourceDdl = SqlModeDdlSupport.removeSetEnvironmentSqlMode(
                 ddl.printSequence(ws.sourceConn, objectName));
+        logDdlFile(new MigrationObjectRef(
+                null, null, MigrationObjectRef.Kind.SEQUENCE, objectName), "SOURCE DDL", sourceDdl);
         String targetSemanticType = targetTypeForDdl(ctx);
         if (MigrationConnectInfo.canReplayNativeObjectDdl(
                 ctx.request.source(), ctx.request.target(), targetSemanticType,
@@ -1974,11 +2019,13 @@ public class TableMigrationService {
     }
 
     private static Connection openTargetConnection(Connect connect) {
+        logFile("Opening TARGET connection: " + connectionDescription(connect));
         try {
             Connection conn = MigrationConnections.create(connect);
             if (conn == null) {
                 throw new SQLException("cannot open target connection");
             }
+            logFile("TARGET connection opened, url=" + safeConnectionUrl(conn));
             return conn;
         } catch (Exception e) {
             throw new MigrationConnectionException("目标端", e);
@@ -1986,11 +2033,13 @@ public class TableMigrationService {
     }
 
     private static Connection openSourceConnection(Connect connect) {
+        logFile("Opening SOURCE connection: " + connectionDescription(connect));
         try {
             Connection conn = MigrationConnections.createSource(connect);
             if (conn == null) {
                 throw new SQLException("cannot open source connection");
             }
+            logFile("SOURCE connection opened, url=" + safeConnectionUrl(conn));
             return conn;
         } catch (Exception e) {
             throw new MigrationConnectionException("源端", e);
@@ -2095,6 +2144,44 @@ public class TableMigrationService {
     private static void log(ProgressListener listener, String line) {
         if (listener != null) {
             listener.onLog(line);
+        }
+    }
+
+    private static void logFile(String line) {
+        log.info("[{}] {}", Thread.currentThread().getName(), line);
+    }
+
+    private static void logDdlFile(MigrationObjectRef object, String label, String ddl) {
+        if (ddl == null || ddl.isBlank()) {
+            return;
+        }
+        log.info("[{}] {} {}:\n{}",
+                Thread.currentThread().getName(),
+                label,
+                object == null ? "-" : object.displayName(),
+                ddl.strip());
+    }
+
+    private static String connectionDescription(Connect connect) {
+        if (connect == null) {
+            return "<null>";
+        }
+        return "name=" + connect.getName()
+                + ", dbtype=" + connect.getDbtype()
+                + ", address=" + connect.getIp() + ":" + connect.getPort()
+                + ", catalog=" + connect.getCatalog()
+                + ", schema=" + connect.getSessionCatalog()
+                + ", sqlmode=" + connect.getSqlmode()
+                + ", user=" + connect.getUsername();
+    }
+
+    private static String safeConnectionUrl(Connection connection) {
+        try {
+            String url = connection.getMetaData().getURL();
+            return url == null ? "<unavailable>"
+                    : url.replaceAll("(?i)(password|pwd)=([^;&?]*)", "$1=***");
+        } catch (Exception e) {
+            return "<unavailable>";
         }
     }
 
