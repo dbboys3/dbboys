@@ -19,6 +19,8 @@ public class MigrationRunItem {
 
     private final ObjectProperty<MigrationObjectRef.Kind> kind = new SimpleObjectProperty<>();
     private final StringProperty name = new SimpleStringProperty();
+    /** 行对应的完整对象引用；用于启动时直接复用已生成的明细列表。 */
+    private transient MigrationObjectRef objectRef;
     private final ObjectProperty<Status> status = new SimpleObjectProperty<>(Status.PENDING);
     private final StringProperty startTime = new SimpleStringProperty("");
     private final StringProperty endTime = new SimpleStringProperty("");
@@ -41,6 +43,12 @@ public class MigrationRunItem {
         this.name.set(name);
     }
 
+    public MigrationRunItem(MigrationObjectRef objectRef) {
+        this(objectRef == null ? null : objectRef.kind(),
+                objectRef == null ? null : objectRef.name());
+        this.objectRef = objectRef;
+    }
+
     // --- kind ---
     public MigrationObjectRef.Kind getKind() { return kind.get(); }
     public ObjectProperty<MigrationObjectRef.Kind> kindProperty() { return kind; }
@@ -50,6 +58,9 @@ public class MigrationRunItem {
     public String getName() { return name.get(); }
     public StringProperty nameProperty() { return name; }
     public void setName(String name) { this.name.set(name); }
+
+    public MigrationObjectRef getObjectRef() { return objectRef; }
+    public void setObjectRef(MigrationObjectRef objectRef) { this.objectRef = objectRef; }
 
     // --- status ---
     public Status getStatus() { return status.get(); }

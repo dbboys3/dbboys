@@ -58,13 +58,25 @@ public final class MigrationTaskRunner {
      * 校验失败、通配展开失败或进入运行态后都会调用，供界面恢复临时按钮状态。
      */
     public static void start(MigrationTask task, Runnable onStartHandled) {
+        long requestStartedNanos = System.nanoTime();
+        log.info("Migration start requested: taskId={}, taskName={}, running={}",
+                task == null ? null : task.getId(),
+                task == null ? null : task.getName(),
+                task != null && task.isRunning());
         if (task == null || task.isRunning()) {
             notifyStartHandled(onStartHandled);
             return;
         }
-        Connect source = findConnect(task.getSourceId());
-        Connect target = findConnect(task.getTargetId());
+        long connectLookupStartedNanos = System.nanoTime();
+        List<Connect> connects = LocalDbRepository.getConnectLeafs();
+        Connect source = findConnect(connects, task.getSourceId());
+        Connect target = findConnect(connects, task.getTargetId());
+        long connectLookupMs = elapsedMillis(connectLookupStartedNanos);
         if (source == null || target == null) {
+            log.info("Migration start rejected: taskId={}, sourceFound={}, targetFound={}, "
+                            + "connectLookupMs={}, elapsedMs={}",
+                    task.getId(), source != null, target != null,
+                    connectLookupMs, elapsedMillis(requestStartedNanos));
             AlertUtil.CustomAlert(I18n.t("common.error", "Error"),
                     I18n.t("migration.error.connect_missing",
                             "The source or target connection of this task no longer exists"));
@@ -73,13 +85,37 @@ public final class MigrationTaskRunner {
         }
         List<MigrationObjectRef> refs = task.getObjectRefs();
         if (refs.isEmpty()) {
+            log.info("Migration start rejected: taskId={}, reason=no objects, connectLookupMs={}, elapsedMs={}",
+                    task.getId(), connectLookupMs, elapsedMillis(requestStartedNanos));
             AlertUtil.CustomAlert(I18n.t("common.error", "Error"),
                     I18n.t("migration.error.no_objects", "Please select at least one object"));
             notifyStartHandled(onStartHandled);
             return;
         }
+        log.info("Migration start prepared: taskId={}, source={}, target={}, refs={}, "
+                        + "connectLookupMs={}, elapsedMs={}",
+                task.getId(), source.getName(), target.getName(), refs.size(),
+                connectLookupMs, elapsedMillis(requestStartedNanos));
         // 通配展开放在线程池线程（要查源库元数据），完成后回 FX 线程提交
+        List<MigrationObjectRef> listedObjects = objectRefsFromRunItems(task);
+        if (listedObjects != null) {
+            log.info("Migration reusing run item objects: taskId={}, objects={}, elapsedMs={}",
+                    task.getId(), listedObjects.size(), elapsedMillis(requestStartedNanos));
+            Platform.runLater(() -> {
+                try {
+                    submit(task, source, target, listedObjects);
+                } finally {
+                    notifyStartHandled(onStartHandled);
+                    log.info("Migration start handled from run items: taskId={}, elapsedMs={}",
+                            task.getId(), elapsedMillis(requestStartedNanos));
+                }
+            });
+            return;
+        }
         AppExecutor.runAsync(() -> {
+            long expansionStartedNanos = System.nanoTime();
+            log.info("Migration wildcard expansion started: taskId={}, refs={}, elapsedSinceRequestMs={}",
+                    task.getId(), refs.size(), elapsedMillis(requestStartedNanos));
             List<MigrationObjectRef> expanded;
             try {
                 expanded = expandWildcards(source, refs);
@@ -94,11 +130,20 @@ public final class MigrationTaskRunner {
                 });
                 return;
             }
+            log.info("Migration wildcard expansion completed: taskId={}, expandedObjects={}, "
+                            + "expansionMs={}, elapsedSinceRequestMs={}",
+                    task.getId(), expanded.size(), elapsedMillis(expansionStartedNanos),
+                    elapsedMillis(requestStartedNanos));
             Platform.runLater(() -> {
+                log.info("Migration submit scheduled on FX thread: taskId={}, objects={}, "
+                                + "elapsedSinceRequestMs={}",
+                        task.getId(), expanded.size(), elapsedMillis(requestStartedNanos));
                 try {
                     submit(task, source, target, expanded);
                 } finally {
                     notifyStartHandled(onStartHandled);
+                    log.info("Migration start handled: taskId={}, elapsedSinceRequestMs={}",
+                            task.getId(), elapsedMillis(requestStartedNanos));
                 }
             });
         });
@@ -176,7 +221,7 @@ public final class MigrationTaskRunner {
                 }
                 List<MigrationRunItem> pendingItems = new ArrayList<>(expanded.size());
                 for (MigrationObjectRef ref : expanded) {
-                    pendingItems.add(new MigrationRunItem(ref.kind(), ref.name()));
+                    pendingItems.add(new MigrationRunItem(ref));
                 }
                 moveTypeItemsToTop(pendingItems);
                 task.getRunItems().setAll(pendingItems);
@@ -237,12 +282,34 @@ public final class MigrationTaskRunner {
     }
 
     private static Connect findConnect(int connectId) {
-        for (Connect connect : LocalDbRepository.getConnectLeafs()) {
+        return findConnect(LocalDbRepository.getConnectLeafs(), connectId);
+    }
+
+    private static Connect findConnect(List<Connect> connects, int connectId) {
+        for (Connect connect : connects) {
             if (connect != null && connect.getId() == connectId) {
                 return connect;
             }
         }
         return null;
+    }
+
+    /**
+     * Reuse complete object references already shown in the run-item list.
+     * Returns null when the list is empty or contains legacy rows without refs.
+     */
+    static List<MigrationObjectRef> objectRefsFromRunItems(MigrationTask task) {
+        if (task == null || task.getRunItems().isEmpty()) {
+            return null;
+        }
+        List<MigrationObjectRef> refs = new ArrayList<>(task.getRunItems().size());
+        for (MigrationRunItem item : task.getRunItems()) {
+            if (item == null || item.getObjectRef() == null) {
+                return null;
+            }
+            refs.add(item.getObjectRef());
+        }
+        return refs;
     }
 
     static void moveTypeItemsToTop(List<MigrationRunItem> items) {
@@ -260,17 +327,32 @@ public final class MigrationTaskRunner {
     private static List<MigrationObjectRef> expandWildcards(Connect source,
                                                             List<MigrationObjectRef> refs) throws Exception {
         List<MigrationObjectRef> expanded = new ArrayList<>();
-        for (MigrationObjectRef ref : refs) {
+        for (int index = 0; index < refs.size(); index++) {
+            MigrationObjectRef ref = refs.get(index);
             if (ref == null) {
                 continue;
             }
             if (!ref.needsExpansion()) {
+                log.info("Migration object retained: index={}, kind={}, catalog={}, schema={}, name={}",
+                        index, ref.kind(), ref.catalog(), ref.schema(), ref.name());
                 expanded.add(ref);
             } else {
-                expanded.addAll(expandOne(source, ref));
+                long itemStartedNanos = System.nanoTime();
+                log.info("Migration wildcard item started: index={}, kind={}, catalog={}, schema={}",
+                        index, ref.kind(), ref.catalog(), ref.schema());
+                List<MigrationObjectRef> itemExpanded = expandOne(source, ref);
+                expanded.addAll(itemExpanded);
+                log.info("Migration wildcard item completed: index={}, kind={}, catalog={}, schema={}, "
+                                + "objects={}, elapsedMs={}",
+                        index, ref.kind(), ref.catalog(), ref.schema(),
+                        itemExpanded.size(), elapsedMillis(itemStartedNanos));
             }
         }
         return expanded;
+    }
+
+    private static long elapsedMillis(long startedNanos) {
+        return (System.nanoTime() - startedNanos) / 1_000_000L;
     }
 
     /**
@@ -409,7 +491,7 @@ public final class MigrationTaskRunner {
         // 明细行：按展开后对象生成 PENDING 行（明细中央 tab 的 TableView 直接绑定；只显示对象名）
         List<MigrationRunItem> pendingItems = new ArrayList<>(objects.size());
         for (MigrationObjectRef ref : objects) {
-            pendingItems.add(new MigrationRunItem(ref.kind(), ref.name()));
+            pendingItems.add(new MigrationRunItem(ref));
         }
         moveTypeItemsToTop(pendingItems);
         task.getRunItems().setAll(pendingItems);
@@ -570,6 +652,7 @@ public final class MigrationTaskRunner {
         task.setLastEndTime("");
         String objectTotals = MigrationTask.objectTotalsOnly(task.getRunCountsJson());
         task.setRunCountsJson(objectTotals);
+        task.getRunItems().clear();
         LocalDbRepository.updateMigrationTaskRunInfo(task.getId(), "", "", objectTotals);
         LocalDbRepository.deleteMigrationTaskRunItemsByTask(task.getId());
     }
