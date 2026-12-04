@@ -147,6 +147,21 @@ public final class OpenGaussDialect extends PostgreSqlFamilyDialect {
         return true;
     }
 
+    /** openGauss 的 DROP PROCEDURE/FUNCTION/TRIGGER 不支持 CASCADE 关键字。 */
+    @Override
+    public String dropObjectSql(String objectType, String objectName) {
+        String type = objectType == null ? "" : objectType.toUpperCase();
+        if ("PROCEDURE".equals(type) || "FUNCTION".equals(type)) {
+            return PostgreSqlFamilyDialectSql.dropRoutineSql(type, objectName);
+        }
+        return super.dropObjectSql(objectType, objectName);
+    }
+
+    @Override
+    public String dropTriggerSql(String triggerName, String tableName) {
+        return PostgreSqlFamilyDialectSql.dropTriggerSqlNoCascade(triggerName, tableName);
+    }
+
     @Override
     public boolean supportsObjectTypesFolder() {
         return false;

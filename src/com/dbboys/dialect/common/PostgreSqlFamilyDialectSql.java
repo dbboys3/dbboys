@@ -163,6 +163,18 @@ public final class PostgreSqlFamilyDialectSql {
         return "DROP TRIGGER IF EXISTS " + triggerName + onTable + " CASCADE";
     }
 
+    /** openGauss 系（openGauss/GBase 8c）：DROP PROCEDURE/FUNCTION 不支持 CASCADE 关键字。 */
+    public static String dropRoutineSql(String objectType, String objectName) {
+        String type = objectType == null ? "" : objectType.toUpperCase();
+        return "DROP " + type + " IF EXISTS " + objectName;
+    }
+
+    /** openGauss 系（openGauss/GBase 8c）：DROP TRIGGER 不支持 CASCADE 关键字。 */
+    public static String dropTriggerSqlNoCascade(String triggerName, String tableName) {
+        String onTable = tableName == null || tableName.isBlank() ? "" : " ON " + tableName;
+        return "DROP TRIGGER IF EXISTS " + triggerName + onTable;
+    }
+
     public static String truncateTableSql(String tableName) {
         return "TRUNCATE TABLE " + tableName + " CASCADE";
     }
