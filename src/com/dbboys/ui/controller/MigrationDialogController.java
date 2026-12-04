@@ -607,6 +607,9 @@ public class MigrationDialogController {
         } else {
             setNoDataState(sourceSchemaChoiceBox);
         }
+        if (manualCountRefreshOnly && applyingEcho) {
+            return;
+        }
         AppExecutor.runAsync(() -> {
             List<String> names = new ArrayList<>();
             try (Connection conn = BackgroundSqlService.getConnectionService().getConnectionWithSessionInit(new Connect(source))) {
@@ -646,6 +649,9 @@ public class MigrationDialogController {
             sourceSchemaChoiceBox.getSelectionModel().select(0);
         } else {
             setNoDataState(sourceSchemaChoiceBox);
+        }
+        if (manualCountRefreshOnly && applyingEcho) {
+            return;
         }
         AppExecutor.runAsync(() -> {
             List<String> names = new ArrayList<>();
@@ -786,6 +792,9 @@ public class MigrationDialogController {
         }
         // SCHEMA 模型（Oracle/Dameng）一层是模式：回显用任务保存的目标模式
         String preferredSchema = firstNonBlank(echoTargetSchema, preferredTarget);
+        if (manualCountRefreshOnly && applyingEcho) {
+            return;
+        }
         AppExecutor.runAsync(() -> {
             List<String> names = new ArrayList<>();
             try (Connection conn = BackgroundSqlService.getConnectionService().getConnectionWithSessionInit(new Connect(target))) {
@@ -825,6 +834,9 @@ public class MigrationDialogController {
             targetSchemaChoiceBox.getSelectionModel().select(0);
         } else {
             setNoDataState(targetSchemaChoiceBox);
+        }
+        if (manualCountRefreshOnly && applyingEcho) {
+            return;
         }
         AppExecutor.runAsync(() -> {
             List<String> names = new ArrayList<>();
@@ -1426,6 +1438,10 @@ public class MigrationDialogController {
         if (source == null) {
             return;
         }
+        if (manualCountRefreshOnly && applyingEcho) {
+            sourceDbTypeValue.setText(dbTypeDisplay(source.getDbtype(), sourceTaskSqlmode));
+            return;
+        }
         String sourceDatabase = currentSourceCatalog();
         String sourceSchema = currentSourceSchema();
         int generation = ++sourceDbTypeProbeGeneration;
@@ -1453,6 +1469,10 @@ public class MigrationDialogController {
         if (target == null) {
             return;
         }
+        if (manualCountRefreshOnly && applyingEcho) {
+            targetDbTypeValue.setText(dbTypeDisplay(target.getDbtype(), targetTaskSqlmode));
+            return;
+        }
         String targetDatabase = targetDbChoiceBox.getValue();
         String targetSchema = targetSchemaChoiceBox.getValue();
         int generation = ++targetDbTypeProbeGeneration;
@@ -1471,6 +1491,12 @@ public class MigrationDialogController {
                 targetDbTypeValue.setText(text);
             });
         });
+    }
+
+    private static String dbTypeDisplay(String dbtype, String sqlmode) {
+        String type = dbtype == null ? "" : dbtype;
+        return sqlmode == null || sqlmode.isBlank()
+                ? type : type + " (" + sqlmode + ")";
     }
 
     // ==================================================================
