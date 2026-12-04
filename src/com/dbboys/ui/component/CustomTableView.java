@@ -147,6 +147,32 @@ public class CustomTableView<S> extends TableView<S> {
             }
         });
         addEventFilter(MouseDragEvent.MOUSE_DRAG_RELEASED, event -> finishCellDrag());
+        suppressUnscrollableVerticalWheel();
+    }
+
+    /** Consume vertical wheel events when VirtualFlow has no real scrollable space. */
+    public void suppressUnscrollableVerticalWheel() {
+        addEventFilter(ScrollEvent.SCROLL, event -> {
+            if (event.getDeltaY() == 0) {
+                return;
+            }
+            ScrollBar vertical = findVerticalScrollBar();
+            if (vertical == null
+                    || !vertical.isVisible()
+                    || vertical.getVisibleAmount() >= vertical.getMax()) {
+                event.consume();
+            }
+        });
+    }
+
+    private ScrollBar findVerticalScrollBar() {
+        for (javafx.scene.Node node : lookupAll(".scroll-bar")) {
+            if (node instanceof ScrollBar bar
+                    && bar.getOrientation() == javafx.geometry.Orientation.VERTICAL) {
+                return bar;
+            }
+        }
+        return null;
     }
 
     void beginCellDrag(int row, int column) {

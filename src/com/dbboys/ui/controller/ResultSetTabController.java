@@ -24,7 +24,6 @@ import javafx.beans.value.ChangeListener;
 import javafx.collections.FXCollections;
 import javafx.collections.ObservableList;
 import javafx.concurrent.Task;
-import javafx.scene.input.ScrollEvent;
 import javafx.fxml.FXML;
 import javafx.scene.Group;
 import javafx.scene.control.*;
@@ -375,17 +374,6 @@ public class ResultSetTabController {
         });
 
 
-        // JavaFX VirtualFlow 缺陷：内容总高度不足一屏（无需垂直滚动条）时，滚轮事件仍会推动
-        // 内部滚动位置，导致行被裁掉、滚动条消失。是否拦截不能按行数硬编码（面板高度变化时
-        // 行数阈值也会变），应判断垂直滚动条当前是否真的可滚动。
-        resultSetTableView.addEventFilter(ScrollEvent.SCROLL, e -> {
-            if (e.getDeltaY() == 0) return;
-            ScrollBar vbar = findVerticalScrollBar();
-            if (vbar == null || !vbar.isVisible() || vbar.getVisibleAmount() >= vbar.getMax()) {
-                e.consume();
-            }
-        });
-
         // Ctrl+V 批量粘贴：单元格编辑器打开时放行，让编辑器 TextField 正常粘贴
         resultSetTableView.addEventFilter(KeyEvent.KEY_PRESSED, event -> {
             if (event.isControlDown() && event.getCode() == KeyCode.V) {
@@ -439,16 +427,6 @@ public class ResultSetTabController {
 
     int resultRowCount() {
         return resultSetTableView.getItems().size() - (placeholderInserted ? 1 : 0);
-    }
-
-    private ScrollBar findVerticalScrollBar() {
-        for (javafx.scene.Node node : resultSetTableView.lookupAll(".scroll-bar")) {
-            if (node instanceof ScrollBar bar
-                    && bar.getOrientation() == javafx.geometry.Orientation.VERTICAL) {
-                return bar;
-            }
-        }
-        return null;
     }
 
     private void setupResultSetContextMenu() {
