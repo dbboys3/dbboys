@@ -82,6 +82,7 @@ public class MigrationDialogController {
     private static final Logger log = LogManager.getLogger(MigrationDialogController.class);
     private static final double DIALOG_W = 680;
     private static final double DIALOG_H = 570;
+    private static final double TYPE_SELECTION_WIDTH = 300;
 
     private Stage dialogStage;
     private TextField nameField;
@@ -109,6 +110,7 @@ public class MigrationDialogController {
     private TextField writeThreadCountField;
     private Button editMappingButton;
     private VBox typeRowsBox;
+    private CheckBox selectAllTypesCheckBox;
 
     /** 各支持对象类型的选择状态（随源连接/平台重建）。 */
     private final List<TypeSelection> typeSelections = new ArrayList<>();
@@ -288,7 +290,13 @@ public class MigrationDialogController {
                 reloadTypeCounts(true);
             }
         });
-        HBox objectsHeader = new HBox(8, objectsLabel, refreshCountsButton);
+        selectAllTypesCheckBox = boundCheckBox(
+                "migration.editor.select_all", "Select all", false);
+        selectAllTypesCheckBox.setAllowIndeterminate(false);
+        selectAllTypesCheckBox.setOnAction(e -> setAllTypeSelections(
+                selectAllTypesCheckBox.isSelected()));
+        HBox objectsHeader = new HBox(8, objectsLabel, selectAllTypesCheckBox,
+                refreshCountsButton);
         objectsHeader.setAlignment(Pos.CENTER_LEFT);
         typeRowsBox = new VBox(6);
         typeRowsBox.setPadding(new Insets(4, 0, 0, 12));
@@ -978,6 +986,7 @@ public class MigrationDialogController {
                     (obs, o, n) -> {
                         refreshMappingEditButton();
                         updateSelectedLabel(ts);
+                        refreshSelectAllState();
                         if (ts.kind == MigrationObjectRef.Kind.TABLE
                                 && !applyingEcho && !suppressParentSelectionSync) {
                             syncParentedSelectionsToTables();
@@ -994,22 +1003,33 @@ public class MigrationDialogController {
             Tooltip editTip = new Tooltip();
             editTip.textProperty().bind(I18n.bind("migration.editor.type_scope_edit", "Edit"));
             ts.editButton.setTooltip(editTip);
+            ts.editButton.disableProperty().bind(ts.checkBox.selectedProperty().not());
             ts.editButton.setOnAction(e -> openPicker(ts));
             ts.selectedLabel = new Label("0/0");
             ts.count = 0;
-            Region spacer = new Region();
-            HBox.setHgrow(spacer, Priority.ALWAYS);
-            HBox row = new HBox(10, ts.checkBox, ts.countLabel, ts.loadingIcon,
-                    ts.selectedLabel, spacer, ts.editButton);
+            HBox selectionFields = new HBox(10, ts.checkBox, ts.countLabel,
+                    ts.loadingIcon, ts.selectedLabel);
+            selectionFields.setAlignment(Pos.CENTER_LEFT);
+            HBox.setHgrow(selectionFields, Priority.ALWAYS);
+            HBox selectionWithEdit = new HBox(10, selectionFields, ts.editButton);
+            selectionWithEdit.setAlignment(Pos.CENTER_LEFT);
+            selectionWithEdit.setMinWidth(TYPE_SELECTION_WIDTH);
+            selectionWithEdit.setPrefWidth(TYPE_SELECTION_WIDTH);
+            selectionWithEdit.setMaxWidth(TYPE_SELECTION_WIDTH);
+            HBox row = new HBox(10, selectionWithEdit);
             if (kind == MigrationObjectRef.Kind.TABLE) {
                 tableCheckBox = ts.checkBox;
-                ts.editButton.disableProperty().bind(tableCheckBox.selectedProperty().not());
                 ddlCheckBox.disableProperty().bind(tableCheckBox.selectedProperty().not());
                 dataCheckBox.disableProperty().bind(tableCheckBox.selectedProperty().not());
                 // 表未勾选或未迁移数据时，"清空表"都无意义
                 truncateCheckBox.disableProperty().bind(
                         tableCheckBox.selectedProperty().not().or(dataCheckBox.selectedProperty().not()));
-                row.getChildren().addAll(ddlCheckBox, dataCheckBox, truncateCheckBox, editMappingButton);
+                Label mappingLabel = boundLabel("migration.label.mapping", "Mapping");
+                mappingLabel.setLabelFor(editMappingButton);
+                HBox mappingBox = new HBox(0, mappingLabel, editMappingButton);
+                mappingBox.setAlignment(Pos.CENTER_LEFT);
+                row.getChildren().addAll(ddlCheckBox, dataCheckBox, truncateCheckBox,
+                        mappingBox);
             }
             row.setAlignment(Pos.CENTER_LEFT);
             typeSelections.add(ts);
@@ -1017,6 +1037,35 @@ public class MigrationDialogController {
         }
         reloadTypeCounts();
         refreshMappingEditButton();
+        refreshSelectAllState();
+    }
+
+    private void setAllTypeSelections(boolean selected) {
+        suppressParentSelectionSync = true;
+        try {
+            for (TypeSelection ts : typeSelections) {
+                ts.checkBox.setSelected(selected);
+            }
+        } finally {
+            suppressParentSelectionSync = false;
+        }
+        refreshMappingEditButton();
+        refreshSelectAllState();
+    }
+
+    private void refreshSelectAllState() {
+        if (selectAllTypesCheckBox == null) {
+            return;
+        }
+        int selected = 0;
+        for (TypeSelection ts : typeSelections) {
+            if (ts.checkBox != null && ts.checkBox.isSelected()) {
+                selected++;
+            }
+        }
+        selectAllTypesCheckBox.setIndeterminate(false);
+        selectAllTypesCheckBox.setSelected(
+                !typeSelections.isEmpty() && selected == typeSelections.size());
     }
 
     private TypeSelection typeSelectionFor(MigrationObjectRef.Kind kind) {
