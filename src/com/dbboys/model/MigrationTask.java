@@ -45,6 +45,8 @@ public class MigrationTask extends TreeData {
     private final IntegerProperty targetId = new SimpleIntegerProperty();
     private final StringProperty sourceSqlmode = new SimpleStringProperty("");
     private final StringProperty targetSqlmode = new SimpleStringProperty("");
+    private final StringProperty sourceDatabase = new SimpleStringProperty("");
+    private final StringProperty sourceSchema = new SimpleStringProperty("");
     private final StringProperty targetDatabase = new SimpleStringProperty();
     private final StringProperty targetSchema = new SimpleStringProperty();
     private final BooleanProperty migrateDdl = new SimpleBooleanProperty(true);
@@ -109,6 +111,18 @@ public class MigrationTask extends TreeData {
         this.targetSqlmode.set(targetSqlmode == null ? "" : targetSqlmode);
     }
 
+    public String getSourceDatabase() { return sourceDatabase.get(); }
+    public StringProperty sourceDatabaseProperty() { return sourceDatabase; }
+    public void setSourceDatabase(String sourceDatabase) {
+        this.sourceDatabase.set(sourceDatabase == null ? "" : sourceDatabase);
+    }
+
+    public String getSourceSchema() { return sourceSchema.get(); }
+    public StringProperty sourceSchemaProperty() { return sourceSchema; }
+    public void setSourceSchema(String sourceSchema) {
+        this.sourceSchema.set(sourceSchema == null ? "" : sourceSchema);
+    }
+
     // --- targetDatabase ---
     public String getTargetDatabase() { return targetDatabase.get(); }
     public StringProperty targetDatabaseProperty() { return targetDatabase; }
@@ -160,6 +174,11 @@ public class MigrationTask extends TreeData {
         obj.put("writeThreads", getWriteThreadCount());
         obj.put("sourceSqlmode", getSourceSqlmode());
         obj.put("targetSqlmode", getTargetSqlmode());
+        MigrationObjectRef first = firstObjectRef();
+        obj.put("sourceDatabase", !getSourceDatabase().isBlank()
+                ? getSourceDatabase() : first == null ? "" : nullToEmpty(first.catalog()));
+        obj.put("sourceSchema", !getSourceSchema().isBlank()
+                ? getSourceSchema() : first == null ? "" : nullToEmpty(first.schema()));
         return obj.toString();
     }
 
@@ -191,6 +210,8 @@ public class MigrationTask extends TreeData {
             }
             setSourceSqlmode(obj.optString("sourceSqlmode", ""));
             setTargetSqlmode(obj.optString("targetSqlmode", ""));
+            setSourceDatabase(obj.optString("sourceDatabase", ""));
+            setSourceSchema(obj.optString("sourceSchema", ""));
             if (!obj.has("readThreads") && !obj.has("writeThreads") && obj.has("threads")) {
                 int legacy = obj.optInt("threads", 10);
                 setReadThreadCount(legacy);
@@ -213,6 +234,19 @@ public class MigrationTask extends TreeData {
 
     public void setObjectRefs(List<MigrationObjectRef> refs) {
         setObjectsJson(MigrationObjectRef.toJsonArray(refs));
+    }
+
+    private MigrationObjectRef firstObjectRef() {
+        for (MigrationObjectRef ref : getObjectRefs()) {
+            if (ref != null) {
+                return ref;
+            }
+        }
+        return null;
+    }
+
+    private static String nullToEmpty(String value) {
+        return value == null ? "" : value;
     }
 
     // --- mappingsJson ---

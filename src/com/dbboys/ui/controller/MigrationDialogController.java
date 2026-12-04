@@ -1749,6 +1749,8 @@ public class MigrationDialogController {
         task.setTargetId(targetChoiceBox.getValue().getId());
         task.setSourceSqlmode(sourceSqlMode);
         task.setTargetSqlmode(targetSqlMode);
+        task.setSourceDatabase(currentSourceCatalog());
+        task.setSourceSchema(currentSourceSchema());
         task.setTargetDatabase(targetDbChoiceBox.getValue());
         task.setTargetSchema(targetSchemaChoiceBox.getValue());
         task.setMigrateDdl(ddlCheckBox.isSelected());

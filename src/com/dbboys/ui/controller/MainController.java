@@ -2220,6 +2220,8 @@ public class MainController {
         copy.setTargetId(orig.getTargetId());
         copy.setSourceSqlmode(orig.getSourceSqlmode());
         copy.setTargetSqlmode(orig.getTargetSqlmode());
+        copy.setSourceDatabase(orig.getSourceDatabase());
+        copy.setSourceSchema(orig.getSourceSchema());
         copy.setTargetDatabase(orig.getTargetDatabase());
         copy.setTargetSchema(orig.getTargetSchema());
         copy.setMigrateDdl(orig.isMigrateDdl());

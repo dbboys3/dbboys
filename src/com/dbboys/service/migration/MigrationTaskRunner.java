@@ -97,12 +97,16 @@ public final class MigrationTaskRunner {
                 task.getId(), source.getName(), target.getName(), refs.size(),
                 connectLookupMs, elapsedMillis(requestStartedNanos));
         // 通配展开放在线程池线程（要查源库元数据），完成后回 FX 线程提交
+        if (task.getRunItems().isEmpty()) {
+            restoreLatestRunItems(task);
+        }
         List<MigrationObjectRef> listedObjects = objectRefsFromRunItems(task);
         if (listedObjects != null) {
             log.info("Migration reusing run item objects: taskId={}, objects={}, elapsedMs={}",
                     task.getId(), listedObjects.size(), elapsedMillis(requestStartedNanos));
             Platform.runLater(() -> {
                 try {
+                    ensureSourceScope(task, listedObjects);
                     submit(task, source, target, listedObjects);
                 } finally {
                     notifyStartHandled(onStartHandled);
@@ -139,6 +143,8 @@ public final class MigrationTaskRunner {
                                 + "elapsedSinceRequestMs={}",
                         task.getId(), expanded.size(), elapsedMillis(requestStartedNanos));
                 try {
+                    List<MigrationRunItem> pendingItems = pendingRunItems(expanded);
+                    persistPendingRunItems(task, pendingItems, expanded);
                     submit(task, source, target, expanded);
                 } finally {
                     notifyStartHandled(onStartHandled);
@@ -191,8 +197,11 @@ public final class MigrationTaskRunner {
         }
         // 有历史运行记录时直接恢复上次逐对象结果
         if (!forcePreview && restoreLatestRunItems(task)) {
-            notifyStartHandled(onFinished);
-            return;
+            if (objectRefsFromRunItems(task) != null) {
+                notifyStartHandled(onFinished);
+                return;
+            }
+            task.getRunItems().clear();
         }
         Connect source = findConnect(task.getSourceId());
         if (source == null) {
@@ -224,6 +233,7 @@ public final class MigrationTaskRunner {
                     pendingItems.add(new MigrationRunItem(ref));
                 }
                 moveTypeItemsToTop(pendingItems);
+                persistPendingRunItems(task, pendingItems, expanded);
                 task.getRunItems().setAll(pendingItems);
                 notifyStartHandled(onFinished);
             });
@@ -244,6 +254,7 @@ public final class MigrationTaskRunner {
         if (latestItems.isEmpty()) {
             return false;
         }
+        SourceScope scope = sourceScope(task);
         List<MigrationRunItem> restored = new ArrayList<>(latestItems.size());
         for (MigrationTaskRunItem record : latestItems) {
             MigrationObjectRef.Kind kind;
@@ -259,6 +270,12 @@ public final class MigrationTaskRunner {
                 status = MigrationRunItem.Status.PENDING;
             }
             MigrationRunItem item = new MigrationRunItem(kind, record.getName());
+            StoredObjectInfo storedInfo = decodeObjectInfo(record.getInfo());
+            if (storedInfo.recorded()) {
+                item.setObjectRef(new MigrationObjectRef(
+                        scope.catalog(), scope.schema(), kind, record.getName(),
+                        storedInfo.where(), storedInfo.parent()));
+            }
             item.setStatus(status);
             item.setStartTime(record.getStartTime());
             item.setEndTime(record.getEndTime());
@@ -310,6 +327,132 @@ public final class MigrationTaskRunner {
             refs.add(item.getObjectRef());
         }
         return refs;
+    }
+
+    private static SourceScope sourceScope(MigrationTask task) {
+        String catalog = task == null ? "" : task.getSourceDatabase();
+        String schema = task == null ? "" : task.getSourceSchema();
+        if (catalog.isBlank() || schema.isBlank()) {
+            for (MigrationObjectRef ref : task == null
+                    ? List.<MigrationObjectRef>of() : task.getObjectRefs()) {
+                if (ref == null) {
+                    continue;
+                }
+                if (catalog.isBlank()) {
+                    catalog = nullToEmpty(ref.catalog());
+                }
+                if (schema.isBlank()) {
+                    schema = nullToEmpty(ref.schema());
+                }
+                break;
+            }
+        }
+        return new SourceScope(nullToEmpty(catalog), nullToEmpty(schema));
+    }
+
+    private static String encodeObjectInfo(MigrationObjectRef ref) {
+        org.json.JSONObject obj = new org.json.JSONObject();
+        if (ref != null && ref.parent() != null && !ref.parent().isBlank()) {
+            obj.put("parent", ref.parent());
+        }
+        if (ref != null && ref.where() != null && !ref.where().isBlank()) {
+            obj.put("where", ref.where());
+        }
+        return obj.toString();
+    }
+
+    private static StoredObjectInfo decodeObjectInfo(String info) {
+        if (info == null || info.isBlank()) {
+            return StoredObjectInfo.EMPTY;
+        }
+        try {
+            org.json.JSONObject obj = new org.json.JSONObject(info);
+            return new StoredObjectInfo(true,
+                    obj.optString("parent", ""), obj.optString("where", ""));
+        } catch (Exception ignored) {
+            // Legacy c_info was a free-form note. Treat non-JSON text as WHERE.
+            return new StoredObjectInfo(true, "", info);
+        }
+    }
+
+    private static List<MigrationRunItem> pendingRunItems(List<MigrationObjectRef> refs) {
+        List<MigrationRunItem> items = new ArrayList<>(refs.size());
+        for (MigrationObjectRef ref : refs) {
+            items.add(new MigrationRunItem(ref));
+        }
+        moveTypeItemsToTop(items);
+        return items;
+    }
+
+    private static void persistPendingRunItems(MigrationTask task,
+                                               List<MigrationRunItem> pendingItems,
+                                               List<MigrationObjectRef> expanded) {
+        ensureSourceScope(task, expanded);
+
+        LocalDbRepository.deleteMigrationTaskRunItemsByTask(task.getId());
+        List<MigrationTaskRunItem> records = new ArrayList<>(pendingItems.size());
+        for (MigrationRunItem item : pendingItems) {
+            MigrationTaskRunItem record = new MigrationTaskRunItem();
+            record.setTaskId(task.getId());
+            record.setKind(item.getKind() == null ? "" : item.getKind().name());
+            record.setName(item.getName() == null ? "" : item.getName());
+            record.setStatus(MigrationRunItem.Status.PENDING.name());
+            record.setSourceRows(-1);
+            record.setTargetRows(-1);
+            record.setSpeed(-1);
+            record.setElapsed(-1);
+            record.setProgress(-1);
+            record.setInfo(encodeObjectInfo(item.getObjectRef()));
+            records.add(record);
+        }
+        LocalDbRepository.createMigrationTaskRunItems(records);
+        log.info("Migration run items persisted: taskId={}, objects={}",
+                task.getId(), records.size());
+    }
+
+    private static void ensureSourceScope(MigrationTask task,
+                                          List<MigrationObjectRef> refs) {
+        SourceScope scope = sourceScopeFrom(refs, sourceScope(task));
+        boolean scopeChanged = !scope.catalog().equals(nullToEmpty(task.getSourceDatabase()))
+                || !scope.schema().equals(nullToEmpty(task.getSourceSchema()));
+        task.setSourceDatabase(scope.catalog());
+        task.setSourceSchema(scope.schema());
+        if (scopeChanged && task.getId() > 0) {
+            LocalDbRepository.updateMigrationTask(task);
+        }
+    }
+
+    private static SourceScope sourceScopeFrom(List<MigrationObjectRef> refs,
+                                               SourceScope fallback) {
+        String catalog = fallback.catalog();
+        String schema = fallback.schema();
+        if (refs != null) {
+            for (MigrationObjectRef ref : refs) {
+                if (ref == null) {
+                    continue;
+                }
+                if (catalog.isBlank()) {
+                    catalog = nullToEmpty(ref.catalog());
+                }
+                if (schema.isBlank()) {
+                    schema = nullToEmpty(ref.schema());
+                }
+                break;
+            }
+        }
+        return new SourceScope(nullToEmpty(catalog), nullToEmpty(schema));
+    }
+
+    private static String nullToEmpty(String value) {
+        return value == null ? "" : value;
+    }
+
+    private record SourceScope(String catalog, String schema) {
+    }
+
+    private record StoredObjectInfo(boolean recorded, String parent, String where) {
+        private static final StoredObjectInfo EMPTY =
+                new StoredObjectInfo(false, "", "");
     }
 
     static void moveTypeItemsToTop(List<MigrationRunItem> items) {
@@ -622,6 +765,7 @@ public final class MigrationTaskRunner {
             record.setTaskId(task.getId());
             record.setKind(item.getKind() == null ? "" : item.getKind().name());
             record.setName(item.getName() == null ? "" : item.getName());
+            record.setInfo(encodeObjectInfo(item.getObjectRef()));
             record.setStatus(item.getStatus() == null ? "" : item.getStatus().name());
             record.setStartTime(item.getStartTime() == null ? "" : item.getStartTime());
             record.setEndTime(item.getEndTime() == null ? "" : item.getEndTime());
