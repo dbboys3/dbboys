@@ -351,8 +351,11 @@ public class MigrationDialogController {
             reloadTypeCounts(!applyingEcho);
             refreshSourceDbTypeLabel();
         });
-        sourceSchemaChoiceBox.getSelectionModel().selectedItemProperty().addListener(
-                (obs, o, n) -> reloadTypeCounts(!applyingEcho));
+        sourceSchemaChoiceBox.getSelectionModel().selectedItemProperty().addListener((obs, o, n) -> {
+            reloadTypeCounts(!applyingEcho);
+            // SCHEMA 模型（Oracle/Dameng）的源范围在模式行，变更同样刷新类型显示
+            refreshSourceDbTypeLabel();
+        });
         targetChoiceBox.getSelectionModel().selectedItemProperty().addListener((obs, o, n) -> {
             if (!applyingEcho) {
                 echoTargetDatabase = null;
@@ -531,6 +534,15 @@ public class MigrationDialogController {
         }
     }
 
+    private static boolean isSchemaModel(Connect connect) {
+        try {
+            return PlatformResolvers.get().requirePlatform(connect).catalogModel()
+                    == DatabasePlatform.CatalogModel.SCHEMA;
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
     private static void setNoDataState(ChoiceBox<String> choiceBox) {
         choiceBox.getItems().setAll("N/A");
         choiceBox.getSelectionModel().select(0);
@@ -568,31 +580,37 @@ public class MigrationDialogController {
             rebuildTypeRows(null);
             return;
         }
+        // 与目标端同口径：SCHEMA 模型（Oracle/Dameng）库行禁用、模式行承载范围选择
         DatabasePlatform.CatalogModel model = platform.catalogModel();
-        boolean schemaModel = model == DatabasePlatform.CatalogModel.SCHEMA;
-        setSourceCatalogRowsVisible(true, model == DatabasePlatform.CatalogModel.DATABASE_SCHEMA);
-        if (model != DatabasePlatform.CatalogModel.DATABASE_SCHEMA) {
+        boolean showDb = model != DatabasePlatform.CatalogModel.SCHEMA;
+        boolean showSchema = model != DatabasePlatform.CatalogModel.DATABASE;
+        setSourceCatalogRowsVisible(showDb, showSchema);
+        if (!showDb) {
+            setNoDataState(sourceDbChoiceBox);
+        }
+        if (!showSchema) {
             setNoDataState(sourceSchemaChoiceBox);
         }
-        // SCHEMA 模型（Oracle/Dameng）：源库位置显示模式列表，标签用源模式键
-        sourceDbLabel.textProperty().unbind();
-        sourceDbLabel.textProperty().bind(I18n.bind(
-                schemaModel ? "migration.label.source_schema" : "migration.label.source_database",
-                schemaModel ? "Source Schema" : "Source Database"));
         rebuildTypeRows(platform);
 
         String preferred = firstNonBlank(echoSourceCatalog, preferredCatalogName());
-        if (preferred != null && !preferred.isBlank()) {
+        if (showDb && preferred != null && !preferred.isBlank()) {
             sourceDbChoiceBox.setDisable(false);
             sourceDbChoiceBox.getItems().setAll(preferred);
             sourceDbChoiceBox.getSelectionModel().select(0);
-        } else {
+        } else if (showSchema && preferred != null && !preferred.isBlank()) {
+            sourceSchemaChoiceBox.setDisable(false);
+            sourceSchemaChoiceBox.getItems().setAll(preferred);
+            sourceSchemaChoiceBox.getSelectionModel().select(0);
+        } else if (showDb) {
             setNoDataState(sourceDbChoiceBox);
+        } else {
+            setNoDataState(sourceSchemaChoiceBox);
         }
         AppExecutor.runAsync(() -> {
             List<String> names = new ArrayList<>();
             try (Connection conn = BackgroundSqlService.getConnectionService().getConnectionWithSessionInit(new Connect(source))) {
-                // SCHEMA 模型：一层模式经 getDatabases 适配返回
+                // SCHEMA 模型：一层模式经 getDatabases 适配返回，装入模式行
                 for (Database db : PlatformResolvers.get().metadata(source).getDatabases(conn)) {
                     if (!platform.isSystemDatabase(db.getName())) {
                         names.add(db.getName());
@@ -605,7 +623,11 @@ public class MigrationDialogController {
                 if (sourceChoiceBox.getValue() != source) {
                     return;
                 }
-                setDataState(sourceDbChoiceBox, names, preferred);
+                if (showDb) {
+                    setDataState(sourceDbChoiceBox, names, preferred);
+                } else if (showSchema) {
+                    setDataState(sourceSchemaChoiceBox, names, preferred);
+                }
             });
         });
     }
@@ -666,8 +688,12 @@ public class MigrationDialogController {
         sourceSchemaChoiceBox.setDisable(!showSchema);
     }
 
-    /** 当前源范围 catalog（DATABASE=库名；SCHEMA=模式名；DATABASE_SCHEMA=库名），未选为 null。 */
+    /** 当前源范围 catalog（DATABASE=库名；SCHEMA=模式名，与目标端同在模式行；DATABASE_SCHEMA=库名），未选为 null。 */
     private String currentSourceCatalog() {
+        Connect source = sourceChoiceBox.getValue();
+        if (source != null && isSchemaModel(source)) {
+            return blankToNull(sourceSchemaChoiceBox.getValue());
+        }
         return blankToNull(sourceDbChoiceBox.getValue());
     }
 
@@ -1365,8 +1391,8 @@ public class MigrationDialogController {
         String targetDatabase = targetDbChoiceBox.getValue();
         String targetSchema = targetSchemaChoiceBox.getValue();
         // 字段类型映射看源/目标所选库的 SQLMODE（库级属性按所选库直读）与库类型
-        String sourceDatabase = sourceDbChoiceBox.getValue();
-        String sourceSchema = sourceSchemaChoiceBox.getValue();
+        String sourceDatabase = currentSourceCatalog();
+        String sourceSchema = currentSourceSchema();
         AppExecutor.runAsync(() -> {
             String sourceDbType = MigrationConnectInfo.resolveSourceEffectiveType(
                     source, sourceDatabase, sourceSchema);
@@ -1400,8 +1426,8 @@ public class MigrationDialogController {
         if (source == null) {
             return;
         }
-        String sourceDatabase = sourceDbChoiceBox.getValue();
-        String sourceSchema = sourceSchemaChoiceBox.getValue();
+        String sourceDatabase = currentSourceCatalog();
+        String sourceSchema = currentSourceSchema();
         int generation = ++sourceDbTypeProbeGeneration;
         AppExecutor.runAsync(() -> {
             String sqlMode = MigrationConnectInfo.liveSqlModeForDisplay(
@@ -1411,7 +1437,7 @@ public class MigrationDialogController {
             Platform.runLater(() -> {
                 if (generation != sourceDbTypeProbeGeneration
                         || sourceChoiceBox.getValue() != source
-                        || !Objects.equals(sourceDatabase, sourceDbChoiceBox.getValue())) {
+                        || !Objects.equals(sourceDatabase, currentSourceCatalog())) {
                     return;
                 }
                 sourceTaskSqlmode = sqlMode == null ? "" : sqlMode;
