@@ -29,6 +29,7 @@ import java.nio.charset.CharacterCodingException;
 import java.nio.charset.Charset;
 import java.nio.charset.CharsetDecoder;
 import java.sql.Connection;
+import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Statement;
@@ -646,7 +647,8 @@ public class DatabaseService implements MetaObjectService {
 
                     String statement = currentSql.getSqlstr();
                     if (SqlParserUtil.isExecutableStatement(statement)) {
-                        affectedRows += executeSingleStatement(conn, statement.trim(), backSqlTask);
+                        affectedRows += executeSingleStatement(
+                                connect, conn, statement.trim(), backSqlTask);
                         updateImportSqlProgress(backSqlTask, executedCount.incrementAndGet(), totalStatements.get());
                         String switchedSqlMode = InformixFamilySqlParser.detectGbaseSqlmodeChange(statement);
                         if (switchedSqlMode != null && !switchedSqlMode.equalsIgnoreCase(activeSqlMode)) {
@@ -666,7 +668,8 @@ public class DatabaseService implements MetaObjectService {
 
             if (SqlParserUtil.isExecutableStatement(currentSql.getSqlstr())) {
                 checkImportSqlCancelled(backSqlTask);
-                affectedRows += executeSingleStatement(conn, currentSql.getSqlstr().trim(), backSqlTask);
+                affectedRows += executeSingleStatement(
+                        connect, conn, currentSql.getSqlstr().trim(), backSqlTask);
                 updateImportSqlProgress(backSqlTask, executedCount.incrementAndGet(), totalStatements.get());
             }
 
@@ -678,14 +681,21 @@ public class DatabaseService implements MetaObjectService {
         }
     }
 
-    private int executeSingleStatement(Connection conn, String sql, BackgroundSqlTask backSqlTask) throws Exception {
+    private int executeSingleStatement(Connect connect, Connection conn,
+                                       String sql, BackgroundSqlTask backSqlTask) throws Exception {
         String upper = sql.stripLeading().toUpperCase();
-        if (!(upper.startsWith("BEGIN") || upper.startsWith("DECLARE")) && sql.endsWith(";")) {
+        if (isGbaseTrigger(connect, upper)) {
+            sql = sql.stripTrailing();
+            if (!sql.endsWith(";")) {
+                sql += ";";
+            }
+            log.info("GBase trigger import SQL:\n{}", sql);
+        } else if (!(upper.startsWith("BEGIN") || upper.startsWith("DECLARE")) && sql.endsWith(";")) {
             sql = sql.substring(0, sql.length() - 1).trim();
         }
-        try (Statement stmt = conn.createStatement()) {
+        try (PreparedStatement stmt = conn.prepareStatement(sql)) {
             backSqlTask.setStmt(stmt);
-            boolean hasResultSet = stmt.execute(sql);
+            boolean hasResultSet = stmt.execute();
             if (hasResultSet) {
                 try (ResultSet ignored = stmt.getResultSet()) {
                     // Consume and close result sets; import script runs headlessly.
@@ -699,6 +709,15 @@ public class DatabaseService implements MetaObjectService {
         } finally {
             backSqlTask.setStmt(null);
         }
+    }
+
+    private static boolean isGbaseTrigger(Connect connect, String upperSql) {
+        if (connect == null || upperSql == null
+                || !"GBASE 8S".equalsIgnoreCase(connect.getDbtype())) {
+            return false;
+        }
+        return upperSql.contains("CREATE TRIGGER")
+                || upperSql.contains("CREATE OR REPLACE TRIGGER");
     }
 
     private void checkImportSqlCancelled(BackgroundSqlTask backSqlTask) {
