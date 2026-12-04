@@ -1956,7 +1956,15 @@ public class TableMigrationService {
     private void executeTargetStatement(MigrationContext ctx, WorkerSession ws, String sql) throws SQLException {
         String execSql = sql;
         String upper = execSql.stripLeading().toUpperCase(Locale.ROOT);
-        if (!(upper.startsWith("BEGIN") || upper.startsWith("DECLARE")) && execSql.endsWith(";")) {
+        boolean preserveGbaseMysqlTriggerTerminator =
+                isGbaseMysqlTrigger(ctx, upper);
+        if (preserveGbaseMysqlTriggerTerminator) {
+            execSql = execSql.stripTrailing();
+            if (!execSql.endsWith(";")) {
+                execSql += ";";
+            }
+            log.info("GBase MySQL trigger execution SQL:\n{}", execSql);
+        } else if (!(upper.startsWith("BEGIN") || upper.startsWith("DECLARE")) && execSql.endsWith(";")) {
             execSql = execSql.substring(0, execSql.length() - 1).trim();
         }
         try (Statement stmt = ws.targetConn.createStatement()) {
@@ -1971,6 +1979,23 @@ public class TableMigrationService {
                 ctx.backSqlTask.setStmt(null);
             }
         }
+    }
+
+    /**
+     * GBase 8s MySQL 兼容模式通过 JDBC 创建触发器时，触发器体必须以 END; 结束。
+     * 若沿用普通 DDL 的尾分号清理逻辑，GBase 会把最终 END 字符处理成 EN。
+     */
+    private static boolean isGbaseMysqlTrigger(MigrationContext ctx, String upperSql) {
+        if (ctx == null || upperSql == null
+                || ctx.request.target() == null
+                || !"GBASE 8S".equalsIgnoreCase(ctx.request.target().getDbtype())
+                || !"MYSQL".equalsIgnoreCase(ctx.targetMappingType)) {
+            return false;
+        }
+        return java.util.regex.Pattern.compile(
+                        "(?is)^\\s*create\\s+(?:or\\s+replace\\s+)?trigger\\b")
+                .matcher(upperSql)
+                .find();
     }
 
     private void commitTarget(MigrationContext ctx, WorkerSession ws) throws SQLException {
