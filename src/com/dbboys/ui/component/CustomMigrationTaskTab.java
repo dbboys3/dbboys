@@ -717,6 +717,7 @@ public class CustomMigrationTaskTab extends CustomTab {
                         if (item != null) {
                             showErrorDetail(item);
                         }
+                        event.consume();
                     }
                 });
             }
@@ -1123,8 +1124,10 @@ public class CustomMigrationTaskTab extends CustomTab {
         String code = item.getErrorCode() == null ? "" : item.getErrorCode().trim();
         // 错误号及错误信息（历史恢复的行错误号已并入错误文本，无需重复拼接）
         String codeAndError = code.isEmpty() ? error : code + ": " + error;
+        String sqlLabel = I18n.t("migration.detail.error_sql", "Error SQL:");
         String content = sql.isEmpty() ? codeAndError
-                : (codeAndError.isEmpty() ? sql : sql + "\n\n" + codeAndError);
+                : (codeAndError.isEmpty() ? sqlLabel + "\n" + sql
+                        : codeAndError + "\n\n" + sqlLabel + "\n" + sql);
         TextArea area = new TextArea(content);
         area.setEditable(false);
         area.setWrapText(true);

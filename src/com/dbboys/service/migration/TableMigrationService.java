@@ -86,6 +86,8 @@ public class TableMigrationService {
 
     public enum ItemStatus { SUCCESS, FAILED }
 
+    private enum FailureSide { SOURCE, TARGET }
+
     public record MigrationRequest(Connect source, Connect target,
                                    String targetDatabase, String targetSchema,
                                    List<MigrationObjectRef> objects,
@@ -842,11 +844,9 @@ public class TableMigrationService {
                     if (isConnectionFailure(e)) {
                         throw e;
                     }
-                    // 源连接打开失败等对象级错误：记 FAILED 后继续下一对象
-                    String reason = errorMessage(e);
-                    log(ctx.listener, String.format(
-                            I18n.t("migration.log.failed", "%s failed: %s"), object.displayName(), reason));
-                    ItemResult result = new ItemResult(object, ItemStatus.FAILED, 0, reason, null, null);
+                    // 源端对象级错误：记录完整源端错误号和错误信息后继续下一对象。
+                    ItemResult result = failureResult(
+                            ctx, ws, object, FailureSide.SOURCE, e);
                     results.add(result);
                     if (ctx.listener != null) {
                         ctx.listener.onItemDone(local, ctx.total, result);
@@ -871,10 +871,8 @@ public class TableMigrationService {
                     if (isConnectionFailure(e)) {
                         throw e;
                     }
-                    String reason = errorMessage(e);
                     plan = new PostDdlPlan(work, null, null,
-                            new ItemResult(work.object(), ItemStatus.FAILED,
-                                    0, reason, null, null));
+                            failureResult(ctx, ws, work.object(), FailureSide.SOURCE, e));
                 }
                 postDdlQueues.get(work.lane()).add(plan);
             }
@@ -950,6 +948,7 @@ public class TableMigrationService {
                 throw e; // 管道未建立（取列元数据等失败）：走对象级失败
             }
             pipe.failure = e;
+            pipe.failureSide = FailureSide.SOURCE;
             pipe.produceDone = true;
         }
         maybeCompletePipe(ctx, pipe, results);
@@ -1084,8 +1083,15 @@ public class TableMigrationService {
                     }
                 }
                 if (request.migrateDdl()) {
-                    String script = rewriteMigrationSchemaQualifiers(
-                            ctx, object, buildDdlScript(ctx, ws, object));
+                    String script;
+                    try {
+                        script = rewriteMigrationSchemaQualifiers(
+                                ctx, object, buildDdlScript(ctx, ws, object));
+                    } catch (CancellationException e) {
+                        throw e;
+                    } catch (Exception e) {
+                        return failureResult(ctx, ws, object, FailureSide.SOURCE, e);
+                    }
                     logDdlFile(object, "TARGET DDL", script);
                     executeScript(ctx, ws, script);
                     commitTarget(ctx, ws);
@@ -1132,9 +1138,15 @@ public class TableMigrationService {
 
     /** 对象级失败收尾：回滚 + 解包 SqlFailedException/链式 SQLException，生成 FAILED ItemResult 并打日志。 */
     private ItemResult failureResult(MigrationContext ctx, WorkerSession ws, MigrationObjectRef object, Exception e) {
+        return failureResult(ctx, ws, object, FailureSide.TARGET, e);
+    }
+
+    private ItemResult failureResult(MigrationContext ctx, WorkerSession ws,
+                                     MigrationObjectRef object, FailureSide side, Exception e) {
         rollbackTargetQuietly(ctx, ws);
         String errorSql = null;
         if (e instanceof SqlFailedException sqlFailed) {
+            side = sqlFailed.getSide();
             errorSql = sqlFailed.getSql();
             if (sqlFailed.getCause() instanceof Exception cause) {
                 e = cause;
@@ -1152,10 +1164,11 @@ public class TableMigrationService {
                 errorCode = sqlEx.getSQLState();
             }
         }
-        String reason = errorMessage(e);
+        String reason = endpointErrorMessage(side, errorCode, errorMessage(e));
         log(ctx.listener, String.format(
-                I18n.t("migration.log.failed", "%s failed: %s"), object.displayName(), reason));
-        return new ItemResult(object, ItemStatus.FAILED, 0, reason, errorSql, errorCode);
+                I18n.t("migration.log.failed", "%s failed: %s"),
+                object.displayName(), reason));
+        return new ItemResult(object, ItemStatus.FAILED, 0, reason, errorSql, null);
     }
 
     /**
@@ -1291,6 +1304,7 @@ public class TableMigrationService {
                         // 首错定格后该表后续批次全部丢弃；出错语句从缓存移除
                         if (pipe.failure == null) {
                             pipe.failure = e;
+                            pipe.failureSide = FailureSide.TARGET;
                             pipe.failureSql = pipe.insertSql;
                         }
                         rollbackTargetQuietly(ctx, ws);
@@ -1429,8 +1443,10 @@ public class TableMigrationService {
         }
         // SqlFailedException 解包：取出错 SQL；驱动链式包装（如 BatchUpdateException）下钻到链尾真实错误
         Exception e = pipe.failure;
+        FailureSide side = pipe.failureSide == null ? FailureSide.TARGET : pipe.failureSide;
         String errorSql = pipe.failureSql;
         if (e instanceof SqlFailedException sqlFailed) {
+            side = sqlFailed.getSide();
             errorSql = sqlFailed.getSql();
             if (sqlFailed.getCause() instanceof Exception cause) {
                 e = cause;
@@ -1448,10 +1464,11 @@ public class TableMigrationService {
                 errorCode = sqlEx.getSQLState();
             }
         }
-        String reason = errorMessage(e);
+        String reason = endpointErrorMessage(side, errorCode, errorMessage(e));
         log(ctx.listener, String.format(
-                I18n.t("migration.log.failed", "%s failed: %s"), displayName, reason));
-        return new ItemResult(pipe.table, ItemStatus.FAILED, copiedRows, reason, errorSql, errorCode);
+                I18n.t("migration.log.failed", "%s failed: %s"),
+                displayName, reason));
+        return new ItemResult(pipe.table, ItemStatus.FAILED, copiedRows, reason, errorSql, null);
     }
 
     // ==================================================================
@@ -1528,14 +1545,9 @@ public class TableMigrationService {
                             "Custom mapping applied for table %s, DDL generated from structure"),
                     objectName));
         }
-        try {
-            DdlRepository sourceDdlRepository = ctx.resolver.ddl(ws.sourceSessionConnect);
-            logDdlFile(object, "SOURCE DDL",
-                    sourceDdlRepository.printTableForMigration(ws.sourceConn, objectName));
-        } catch (Exception e) {
-            logFile("SOURCE DDL unavailable for " + object.displayName()
-                    + ": " + errorMessage(e));
-        }
+        DdlRepository sourceDdlRepository = ctx.resolver.ddl(ws.sourceSessionConnect);
+        logDdlFile(object, "SOURCE DDL",
+                sourceDdlRepository.printTableForMigration(ws.sourceConn, objectName));
         // 字段类型映射只使用源库实际类型，SQLMODE 用于目标 DDL 语法转换
         ArrayList<ColumnsInfo> columns = ctx.sourceMeta.getColumns(ws.sourceConn, objectName);
         List<String> primaryKeyColumns = ctx.sourceMeta.getPrimaryKeyColumns(ws.sourceConn, objectName);
@@ -2111,7 +2123,7 @@ public class TableMigrationService {
                 ctx.backSqlTask.setStmt(null);
             }
         } catch (SQLException e) {
-            throw new SqlFailedException(pipe.selectSql, e);
+            throw new SqlFailedException(pipe.selectSql, e, FailureSide.SOURCE);
         } finally {
             long readMillis = elapsedMillis(readStartedNanos);
             long enqueueWaitMillis = enqueueWaitNanos / 1_000_000L;
@@ -2303,7 +2315,7 @@ public class TableMigrationService {
             try {
                 stmt.execute(execSql);
             } catch (SQLException e) {
-                throw new SqlFailedException(execSql, e);
+                throw new SqlFailedException(execSql, e, FailureSide.TARGET);
             } finally {
                 ctx.sessions.untrack(stmt);
                 ctx.backSqlTask.setStmt(null);
@@ -2453,6 +2465,14 @@ public class TableMigrationService {
     }
 
     /** 原始错误文本：驱动链式包装（如 BatchUpdateException）取链尾的真实 DB 错误，不再二次包装。 */
+    private static String endpointErrorMessage(FailureSide side, String errorCode, String detail) {
+        String message = detail == null || detail.isBlank() ? "unknown error" : detail;
+        String detailWithCode = errorCode == null || errorCode.isBlank()
+                ? message : errorCode + ": " + message;
+        String source = side == FailureSide.SOURCE ? "Source error" : "Target error";
+        return source + ": " + detailWithCode;
+    }
+
     private static String errorMessage(Exception e) {
         while (e instanceof SQLException sqlEx && sqlEx.getNextException() != null) {
             e = sqlEx.getNextException();
@@ -2464,14 +2484,20 @@ public class TableMigrationService {
     /** 携带出错 SQL 的包装异常：{@link #produceObject}/{@link #buildPipeResult} 解包后把 SQL 附到 {@link ItemResult#errorSql}。 */
     private static final class SqlFailedException extends SQLException {
         private final String sql;
+        private final FailureSide side;
 
-        SqlFailedException(String sql, SQLException cause) {
+        SqlFailedException(String sql, SQLException cause, FailureSide side) {
             super(cause);
             this.sql = sql;
+            this.side = side;
         }
 
         String getSql() {
             return sql;
+        }
+
+        FailureSide getSide() {
+            return side;
         }
     }
 
@@ -2578,6 +2604,7 @@ public class TableMigrationService {
         final AtomicLong commitNanos = new AtomicLong();
         final AtomicLong maxBatchNanos = new AtomicLong();
         volatile boolean produceDone;
+        volatile FailureSide failureSide;
         boolean completed;              // guarded by this pipe's monitor
         volatile Exception failure;     // 读/写首错，非空即 FAILED
         volatile String failureSql;     // 写失败时归因的 INSERT（读失败经 SqlFailedException 携带 selectSql）
