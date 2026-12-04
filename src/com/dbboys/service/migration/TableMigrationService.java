@@ -198,6 +198,7 @@ public class TableMigrationService {
                                               ProgressListener listener,
                                               BackgroundSqlTask backSqlTask,
                                               SessionHolder sessions) throws Exception {
+        long migrationStartedNanos = System.nanoTime();
         // 1. 平台守卫：GENERAL JDBC 不参与类型映射，整任务直接失败
         if (isGeneralJdbc(request.source()) || isGeneralJdbc(request.target())) {
             String reason = I18n.t("migration.error.platform_unsupported",
@@ -294,6 +295,7 @@ public class TableMigrationService {
                     I18n.t("migration.log.failed", "%s failed: %s"), "-", errorMessage(e)));
             throw e;
         } finally {
+            logFile("Migration execution finished: elapsedMs=" + elapsedMillis(migrationStartedNanos));
             sessions.closeAll();
             backSqlTask.setStmt(null);
             backSqlTask.setConnection(null);
@@ -314,6 +316,7 @@ public class TableMigrationService {
                               List<GroupKey> tableGroups, List<MigrationObjectRef> tableObjects,
                               List<GroupKey> otherGroups, List<MigrationObjectRef> otherObjects,
                               List<ItemResult> results) throws Exception {
+        long pipelineStartedNanos = System.nanoTime();
         migratePreTableObjects(ctx, preTableGroups, preTableObjects, results);
         int tableCount = tableObjects.size();
         int readers = readerCountFor(
@@ -322,15 +325,26 @@ public class TableMigrationService {
                 tableCount, ctx.request.migrateData(), otherObjects.size(),
                 ctx.request.writeThreadCount());
         // 有界队列形成反压：读快写慢时读线程在 offer 上等待，不会无限攒行
+        // 每张表固定投递到所属 writer lane，避免所有 writer 集中抢写同一张大表。
         int queueCapacity = Math.max(16, writers * 4);
-        BlockingQueue<RowBatch> dataQueue = new ArrayBlockingQueue<>(queueCapacity);
+        int laneQueueCapacity = Math.max(4, (queueCapacity + writers - 1) / Math.max(1, writers));
+        List<BlockingQueue<RowBatch>> dataQueues = new ArrayList<>(writers);
+        for (int i = 0; i < writers; i++) {
+            dataQueues.add(new ArrayBlockingQueue<>(laneQueueCapacity));
+        }
+        AtomicInteger[] queueActiveWriters = new AtomicInteger[writers];
+        for (int i = 0; i < writers; i++) {
+            queueActiveWriters[i] = new AtomicInteger();
+        }
         BlockingQueue<TableDdlWork> tableDdlQueue =
                 new LinkedBlockingQueue<>(Math.max(1, tableCount));
         AtomicInteger dataCursor = new AtomicInteger();     // 读线程取表游标
         AtomicInteger readersRunning = new AtomicInteger(readers);
         AtomicInteger activeWriters = new AtomicInteger();  // 正在写批次的写线程数（阶段 C 屏障）
+        AtomicInteger stealCursor = new AtomicInteger();
         AtomicReference<Exception> workerFatal = new AtomicReference<>();
         Map<String, Integer> tablePostLanes = buildTableLanes(tableObjects, writers);
+        List<List<Integer>> tableWriterLanes = buildTableWriterLanes(tableCount, writers);
         List<List<PostDdlWork>> tablePostWorksByLane = new ArrayList<>(writers);
         List<List<PostDdlWork>> standaloneWorksByLane = new ArrayList<>(writers);
         List<ConcurrentLinkedQueue<PostDdlPlan>> postDdlQueues = new ArrayList<>(writers);
@@ -363,8 +377,10 @@ public class TableMigrationService {
         logFile("Thread plan: tableWorkers=" + readers
                 + ", writers=" + writers
                 + ", queueCapacity=" + queueCapacity
+                + ", laneQueueCapacity=" + laneQueueCapacity
                 + ", tables=" + tableCount
                 + ", postObjects=" + otherObjects.size());
+        logFile("Table writer lanes: " + tableWriterLanes);
         ExecutorService pool = Executors.newFixedThreadPool(
                 readers + writers, new ThreadFactory() {
             private final AtomicInteger seq = new AtomicInteger();
@@ -385,7 +401,10 @@ public class TableMigrationService {
                         ctx,
                         lane,
                         tableDdlQueue,
-                        dataQueue,
+                        dataQueues.get(lane),
+                        dataQueues,
+                        stealCursor,
+                        queueActiveWriters,
                         readersRunning,
                         activeWriters,
                         tablePostLanes,
@@ -396,7 +415,8 @@ public class TableMigrationService {
             for (int r = 0; r < readers; r++) {
                 int readerIndex = r;
                 logFile("SUBMIT table reader/DDL worker index=" + readerIndex);
-                pool.submit(() -> runReader(ctx, tableGroups, tableObjects, dataCursor, dataQueue,
+                pool.submit(() -> runReader(ctx, tableGroups, tableObjects, dataCursor, dataQueues,
+                        tableWriterLanes,
                         tableDdlQueue, postDdlWorks, postDdlQueues, postDdlCursor,
                         results, readersRunning, workerFatal));
             }
@@ -414,6 +434,7 @@ public class TableMigrationService {
         if (workerFatal.get() != null) {
             throw workerFatal.get();
         }
+        logFile("Thread pipeline completed: elapsedMs=" + elapsedMillis(pipelineStartedNanos));
     }
 
     /** 兼容旧调用：只按表数量计算读线程。 */
@@ -452,6 +473,30 @@ public class TableMigrationService {
 
     static int writerLaneForTable(int tableIndex, int writerCount) {
         return Math.floorMod(tableIndex, Math.max(1, writerCount));
+    }
+
+    /**
+     * 每张表先分配一个主 writer；writer 有富余时，把额外 writer
+     * 均匀作为辅助 writer 分配给各表，使同一张表的批次可并行写入。
+     */
+    static List<List<Integer>> buildTableWriterLanes(int tableCount, int writerCount) {
+        List<List<Integer>> lanes = new ArrayList<>(Math.max(0, tableCount));
+        if (tableCount <= 0 || writerCount <= 0) {
+            return lanes;
+        }
+        int writers = Math.max(1, writerCount);
+        for (int table = 0; table < tableCount; table++) {
+            List<Integer> tableLanes = new ArrayList<>();
+            tableLanes.add(writers >= tableCount
+                    ? table : writerLaneForTable(table, writers));
+            lanes.add(tableLanes);
+        }
+        if (writers > tableCount) {
+            for (int writer = tableCount; writer < writers; writer++) {
+                lanes.get(writer % tableCount).add(writer);
+            }
+        }
+        return lanes;
     }
 
     static Map<String, Integer> buildTableLanes(List<MigrationObjectRef> tables, int writerCount) {
@@ -722,7 +767,8 @@ public class TableMigrationService {
      * 表工作线程：仅持源连接，生成目标 DDL 后交给 Writer 执行，随后读取该表数据。
      */
     private void runReader(MigrationContext ctx, List<GroupKey> tableGroups, List<MigrationObjectRef> tableObjects,
-                           AtomicInteger dataCursor, BlockingQueue<RowBatch> dataQueue,
+                           AtomicInteger dataCursor, List<BlockingQueue<RowBatch>> dataQueues,
+                           List<List<Integer>> tableWriterLanes,
                            BlockingQueue<TableDdlWork> tableDdlQueue,
                            List<PostDdlWork> postDdlWorks,
                            List<ConcurrentLinkedQueue<PostDdlPlan>> postDdlQueues,
@@ -751,8 +797,11 @@ public class TableMigrationService {
                         continue;
                     }
                     ws.ensureSource(tableGroups.get(local));
+                    long planStartedNanos = System.nanoTime();
                     TableDdlPlan plan = prepareTableDdl(ctx, ws, object);
+                    long planMillis = elapsedMillis(planStartedNanos);
                     TableDdlWork work = new TableDdlWork(local, object, plan);
+                    long queuedStartedNanos = System.nanoTime();
                     while (!tableDdlQueue.offer(work, 100, TimeUnit.MILLISECONDS)) {
                         checkCancelled(ctx.backSqlTask);
                         if (workerFatal.get() != null) {
@@ -766,11 +815,17 @@ public class TableMigrationService {
                         }
                     }
                     ItemResult ddlResult = work.result.get();
+                    logFile("TABLE DDL plan ready: table=" + object.displayName()
+                            + ", planMs=" + planMillis
+                            + ", writerWaitMs=" + elapsedMillis(queuedStartedNanos)
+                            + ", result=" + (ddlResult == null ? "pending-data" : ddlResult.status()));
                     if (ddlResult != null) {
                         // Writer 已记录无数据成功或失败结果。
                         continue;
                     }
-                    ItemResult immediate = produceTableData(ctx, ws, object, local, dataQueue, results, workerFatal);
+                    ItemResult immediate = produceTableData(
+                            ctx, ws, object, local, dataQueues,
+                            tableWriterLanes.get(local), results, workerFatal);
                     if (immediate != null) {
                         // 无列信息/产批前失败：当场出结果；其余由管道完成时异步出结果
                         results.add(immediate);
@@ -873,7 +928,8 @@ public class TableMigrationService {
      * 返回非 null 表示当场出结果（无列信息按 0 行成功）；其余经 {@link #maybeCompletePipe} 异步出。
      */
     private ItemResult produceTableData(MigrationContext ctx, WorkerSession ws, MigrationObjectRef object,
-                                        int index, BlockingQueue<RowBatch> dataQueue, List<ItemResult> results,
+                                        int index, List<BlockingQueue<RowBatch>> dataQueues,
+                                        List<Integer> writerLanes, List<ItemResult> results,
                                         AtomicReference<Exception> workerFatal) throws Exception {
         TablePipe pipe = null;
         try {
@@ -882,7 +938,7 @@ public class TableMigrationService {
                 // 无列信息：沿用旧 copyData 的早退语义，按 0 行成功处理
                 return new ItemResult(object, ItemStatus.SUCCESS, 0, null, null, null);
             }
-            streamProduce(ctx, ws, pipe, dataQueue, workerFatal);
+            streamProduce(ctx, ws, pipe, dataQueues, writerLanes, workerFatal);
             pipe.produceDone = true;
         } catch (CancellationException e) {
             throw e;
@@ -1110,7 +1166,11 @@ public class TableMigrationService {
      */
     private void runWriter(MigrationContext ctx, int writerLane,
                            BlockingQueue<TableDdlWork> tableDdlQueue,
-                           BlockingQueue<RowBatch> dataQueue, AtomicInteger readersRunning,
+                           BlockingQueue<RowBatch> dataQueue,
+                           List<BlockingQueue<RowBatch>> dataQueues,
+                           AtomicInteger stealCursor,
+                           AtomicInteger[] queueActiveWriters,
+                           AtomicInteger readersRunning,
                            AtomicInteger activeWriters,
                            Map<String, Integer> tablePostLanes,
                            ConcurrentLinkedQueue<PostDdlPlan> postDdlQueue,
@@ -1120,17 +1180,23 @@ public class TableMigrationService {
         try (WorkerSession ws = new WorkerSession(ctx)) {
             // —— 阶段 B/C：消费数据队列；全部表数据完成后转非表对象 DDL ——
             Map<TablePipe, PreparedStatement> stmtCache = new java.util.HashMap<>();
+            java.util.Set<Integer> assistedTables = new java.util.HashSet<>();
             try {
                 while (true) {
                     TableDdlWork tableDdlWork = tableDdlQueue.poll();
                     if (tableDdlWork != null) {
                         ItemResult ddlResult = null;
+                        long ddlStartedNanos = System.nanoTime();
                         try {
                             ddlResult = executeTableDdl(ctx, ws, tableDdlWork);
                             tableDdlWork.result.set(ddlResult);
                         } finally {
                             tableDdlWork.done.countDown();
                         }
+                        logFile("TABLE DDL executed: lane=" + writerLane
+                                + ", table=" + tableDdlWork.object.displayName()
+                                + ", elapsedMs=" + elapsedMillis(ddlStartedNanos)
+                                + ", result=" + (ddlResult == null ? "data" : ddlResult.status()));
                         if (ddlResult != null) {
                             results.add(ddlResult);
                             if (ctx.listener != null) {
@@ -1140,16 +1206,18 @@ public class TableMigrationService {
                         }
                         continue;
                     }
-                    RowBatch batch;
+                    QueuedBatch queuedBatch;
                     try {
-                        batch = dataQueue.poll(100, TimeUnit.MILLISECONDS);
+                        queuedBatch = takeQueuedBatch(
+                                dataQueue, dataQueues, writerLane, stealCursor,
+                                queueActiveWriters);
                     } catch (InterruptedException e) {
                         Thread.currentThread().interrupt();
                         throw new CancellationException("table migration cancelled");
                     }
-                    if (batch == null) {
+                    if (queuedBatch == null) {
                         // 表工作线程未尽、队列未空或有在写批次：继续等
-                        if (readersRunning.get() != 0 || !dataQueue.isEmpty()
+                        if (readersRunning.get() != 0 || hasQueuedBatches(dataQueues)
                                 || activeWriters.get() != 0) {
                             checkCancelled(ctx.backSqlTask);
                             if (workerFatal.get() != null) {
@@ -1165,10 +1233,19 @@ public class TableMigrationService {
                         executePostDdlPlans(ctx, ws, postDdlQueue, results, workerFatal);
                         return;
                     }
+                    RowBatch batch = queuedBatch.batch();
+                    if (queuedBatch.queueLane() != writerLane
+                            && assistedTables.add(batch.pipe.index)) {
+                        logFile("WRITE ASSIST: helperLane=" + writerLane
+                                + ", queueLane=" + queuedBatch.queueLane()
+                                + ", table=" + batch.pipe.table.displayName());
+                    }
                     TablePipe pipe = batch.pipe;
                     activeWriters.incrementAndGet();
+                    long batchStartedNanos = System.nanoTime();
                     try {
                         if (pipe.failure == null) {
+                            long bindStartedNanos = System.nanoTime();
                             PreparedStatement ps = stmtCache.get(pipe);
                             if (ps == null) {
                                 ps = ws.targetConn.prepareStatement(pipe.insertSql);
@@ -1183,8 +1260,28 @@ public class TableMigrationService {
                                 }
                                 ps.addBatch();
                             }
+                            long bindNanos = System.nanoTime() - bindStartedNanos;
+                            long executeStartedNanos = System.nanoTime();
                             ps.executeBatch();
+                            long executeNanos = System.nanoTime() - executeStartedNanos;
+                            long commitStartedNanos = System.nanoTime();
                             commitTarget(ctx, ws);
+                            long commitNanos = System.nanoTime() - commitStartedNanos;
+                            pipe.bindNanos.addAndGet(bindNanos);
+                            pipe.executeNanos.addAndGet(executeNanos);
+                            pipe.commitNanos.addAndGet(commitNanos);
+                            pipe.writtenBatches.incrementAndGet();
+                            long batchNanos = System.nanoTime() - batchStartedNanos;
+                            pipe.maxBatchNanos.accumulateAndGet(batchNanos, Math::max);
+                            if (batchNanos >= TimeUnit.MILLISECONDS.toNanos(1_000)) {
+                                logFile("WRITE SLOW: lane=" + writerLane
+                                        + ", table=" + pipe.table.displayName()
+                                        + ", rows=" + batch.rows.size()
+                                        + ", bindMs=" + bindNanos / 1_000_000L
+                                        + ", executeMs=" + executeNanos / 1_000_000L
+                                        + ", commitMs=" + commitNanos / 1_000_000L
+                                        + ", totalMs=" + batchNanos / 1_000_000L);
+                            }
                             long copied = pipe.copied.addAndGet(batch.rows.size());
                             emitDataProgress(ctx, pipe.table, pipe.totalRows, copied);
                         }
@@ -1206,6 +1303,7 @@ public class TableMigrationService {
                             }
                         }
                     } finally {
+                        queueActiveWriters[queuedBatch.queueLane()].decrementAndGet();
                         activeWriters.decrementAndGet();
                         pipe.pending.decrementAndGet();
                         maybeCompletePipe(ctx, pipe, results);
@@ -1233,6 +1331,66 @@ public class TableMigrationService {
     }
 
     /** 管道完成判定（读产完 + 产出批次全部出结果），恰好出一次 ItemResult；读写线程都会调用。 */
+    private static boolean hasQueuedBatches(List<BlockingQueue<RowBatch>> dataQueues) {
+        for (BlockingQueue<RowBatch> queue : dataQueues) {
+            if (!queue.isEmpty()) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static QueuedBatch takeQueuedBatch(
+            BlockingQueue<RowBatch> homeQueue,
+            List<BlockingQueue<RowBatch>> dataQueues,
+            int writerLane,
+            AtomicInteger stealCursor,
+            AtomicInteger[] queueActiveWriters) throws InterruptedException {
+        RowBatch own = homeQueue.poll(25, TimeUnit.MILLISECONDS);
+        if (own != null) {
+            queueActiveWriters[writerLane].incrementAndGet();
+            return new QueuedBatch(writerLane, own);
+        }
+        int queueCount = dataQueues.size();
+        if (queueCount == 0) {
+            return null;
+        }
+        int start = Math.floorMod(stealCursor.getAndIncrement(), queueCount);
+        java.util.BitSet skipped = new java.util.BitSet(queueCount);
+        for (int attempt = 0; attempt < queueCount; attempt++) {
+            int bestLane = -1;
+            int bestActive = Integer.MAX_VALUE;
+            int bestBacklog = -1;
+            for (int offset = 0; offset < queueCount; offset++) {
+                int lane = (start + offset) % queueCount;
+                if (lane == writerLane || skipped.get(lane)) {
+                    continue;
+                }
+                int backlog = dataQueues.get(lane).size();
+                if (backlog <= 0) {
+                    continue;
+                }
+                int active = queueActiveWriters[lane].get();
+                if (active < bestActive
+                        || (active == bestActive && backlog > bestBacklog)) {
+                    bestLane = lane;
+                    bestActive = active;
+                    bestBacklog = backlog;
+                }
+            }
+            if (bestLane < 0) {
+                return null;
+            }
+            RowBatch stolen = dataQueues.get(bestLane).poll();
+            if (stolen != null) {
+                queueActiveWriters[bestLane].incrementAndGet();
+                return new QueuedBatch(bestLane, stolen);
+            }
+            skipped.set(bestLane);
+        }
+        return null;
+    }
+
     private void maybeCompletePipe(MigrationContext ctx, TablePipe pipe, List<ItemResult> results) {
         synchronized (pipe) {
             if (pipe.completed || !pipe.produceDone || pipe.pending.get() != 0) {
@@ -1251,6 +1409,18 @@ public class TableMigrationService {
     private ItemResult buildPipeResult(MigrationContext ctx, TablePipe pipe) {
         String displayName = pipe.table.displayName();
         long copiedRows = pipe.copied.get();
+        int batches = pipe.writtenBatches.get();
+        long bindMillis = pipe.bindNanos.get() / 1_000_000L;
+        long executeMillis = pipe.executeNanos.get() / 1_000_000L;
+        long commitMillis = pipe.commitNanos.get() / 1_000_000L;
+        long maxBatchMillis = pipe.maxBatchNanos.get() / 1_000_000L;
+        logFile("DATA WRITE done: table=" + displayName
+                + ", rows=" + copiedRows
+                + ", batches=" + batches
+                + ", bindMs=" + bindMillis
+                + ", executeMs=" + executeMillis
+                + ", commitMs=" + commitMillis
+                + ", maxBatchMs=" + maxBatchMillis);
         if (pipe.failure == null) {
             log(ctx.listener, String.format(
                     I18n.t("migration.log.data_ok", "%s data migrated, %d rows copied"),
@@ -1811,9 +1981,15 @@ public class TableMigrationService {
      */
     private TablePipe preparePipe(MigrationContext ctx, WorkerSession ws, MigrationObjectRef table,
                                   int index) throws Exception {
+        long prepareStartedNanos = System.nanoTime();
         String tableName = table.name();
+        long columnsStartedNanos = System.nanoTime();
         ArrayList<ColumnsInfo> columns = ctx.sourceMeta.getColumns(ws.sourceConn, tableName);
+        long columnsMillis = elapsedMillis(columnsStartedNanos);
         if (columns == null || columns.isEmpty()) {
+            logFile("DATA PREP no columns: table=" + table.displayName()
+                    + ", columnsMs=" + columnsMillis
+                    + ", totalMs=" + elapsedMillis(prepareStartedNanos));
             return null;
         }
         // 自定义数据映射：剔除排除列（绑值数组同步缩小）
@@ -1861,13 +2037,21 @@ public class TableMigrationService {
 
         // 源表行数（含 WHERE 过滤）：供明细 tab"行数"列展示；统计失败按未知 -1，不影响迁移
         long totalRows = -1;
+        long countStartedNanos = System.nanoTime();
         try {
             totalRows = querySourceRowCount(ws.sourceConn, tableName, whereSql);
         } catch (Exception e) {
             log.trace("count source rows failed for {}", tableName, e);
         }
+        long countMillis = elapsedMillis(countStartedNanos);
         TablePipe pipe = new TablePipe(table, index, selectSql, insertSql, types, totalRows);
         emitDataProgress(ctx, table, totalRows, 0);
+        logFile("DATA PREP done: table=" + table.displayName()
+                + ", columns=" + columnCount
+                + ", totalRows=" + totalRows
+                + ", columnsMs=" + columnsMillis
+                + ", countMs=" + countMillis
+                + ", totalMs=" + elapsedMillis(prepareStartedNanos));
         return pipe;
     }
 
@@ -1877,8 +2061,13 @@ public class TableMigrationService {
      * 出错归 SELECT：抛 {@link SqlFailedException}（携带 selectSql）。
      */
     private void streamProduce(MigrationContext ctx, WorkerSession ws, TablePipe pipe,
-                               BlockingQueue<RowBatch> dataQueue,
+                               List<BlockingQueue<RowBatch>> dataQueues,
+                               List<Integer> writerLanes,
                                AtomicReference<Exception> workerFatal) throws Exception {
+        long readStartedNanos = System.nanoTime();
+        long rowsRead = 0;
+        int batchCount = 0;
+        long enqueueWaitNanos = 0;
         try (PreparedStatement selectStmt = ws.sourceConn.prepareStatement(
                 pipe.selectSql, ResultSet.TYPE_FORWARD_ONLY, ResultSet.CONCUR_READ_ONLY)) {
             try {
@@ -1900,15 +2089,22 @@ public class TableMigrationService {
                         row[i] = readValue(rs, i + 1, pipe.types[i]);
                     }
                     rows.add(row);
+                    rowsRead++;
                     if (rows.size() >= BATCH_SIZE) {
                         pipe.pending.incrementAndGet();
-                        enqueue(ctx, dataQueue, new RowBatch(pipe, rows), workerFatal);
+                        long enqueueStartedNanos = System.nanoTime();
+                        enqueueForTable(ctx, dataQueues, writerLanes, pipe, rows, workerFatal);
+                        enqueueWaitNanos += System.nanoTime() - enqueueStartedNanos;
+                        batchCount++;
                         rows = new ArrayList<>(BATCH_SIZE);
                     }
                 }
                 if (!rows.isEmpty()) {
                     pipe.pending.incrementAndGet();
-                    enqueue(ctx, dataQueue, new RowBatch(pipe, rows), workerFatal);
+                    long enqueueStartedNanos = System.nanoTime();
+                    enqueueForTable(ctx, dataQueues, writerLanes, pipe, rows, workerFatal);
+                    enqueueWaitNanos += System.nanoTime() - enqueueStartedNanos;
+                    batchCount++;
                 }
             } finally {
                 ctx.sessions.untrack(selectStmt);
@@ -1916,10 +2112,34 @@ public class TableMigrationService {
             }
         } catch (SQLException e) {
             throw new SqlFailedException(pipe.selectSql, e);
+        } finally {
+            long readMillis = elapsedMillis(readStartedNanos);
+            long enqueueWaitMillis = enqueueWaitNanos / 1_000_000L;
+            long rowsPerSecond = readMillis <= 0 ? rowsRead : rowsRead * 1000L / readMillis;
+            logFile("DATA READ done: table=" + pipe.table.displayName()
+                    + ", rows=" + rowsRead
+                    + ", batches=" + batchCount
+                    + ", readMs=" + readMillis
+                    + ", enqueueWaitMs=" + enqueueWaitMillis
+                    + ", rowsPerSec=" + rowsPerSecond);
         }
     }
 
     /** 有界队列反压入队：写线程全灭（workerFatal）或任务取消时退出等待，避免死锁。 */
+    private static void enqueueForTable(MigrationContext ctx,
+                                        List<BlockingQueue<RowBatch>> dataQueues,
+                                        List<Integer> writerLanes,
+                                        TablePipe pipe,
+                                        List<Object[]> rows,
+                                        AtomicReference<Exception> workerFatal)
+            throws InterruptedException {
+        int lane = writerLanes == null || writerLanes.isEmpty()
+                ? writerLaneForTable(pipe.index, dataQueues.size())
+                : writerLanes.get(Math.floorMod(
+                        pipe.nextWriterLane.getAndIncrement(), writerLanes.size()));
+        enqueue(ctx, dataQueues.get(lane), new RowBatch(pipe, rows), workerFatal);
+    }
+
     private static void enqueue(MigrationContext ctx, BlockingQueue<RowBatch> dataQueue, RowBatch batch,
                                 AtomicReference<Exception> workerFatal) throws InterruptedException {
         while (!dataQueue.offer(batch, 100, TimeUnit.MILLISECONDS)) {
@@ -2286,6 +2506,10 @@ public class TableMigrationService {
         log.info("[{}] {}", Thread.currentThread().getName(), line);
     }
 
+    private static long elapsedMillis(long startedNanos) {
+        return (System.nanoTime() - startedNanos) / 1_000_000L;
+    }
+
     private static void logDdlFile(MigrationObjectRef object, String label, String ddl) {
         if (ddl == null || ddl.isBlank()) {
             return;
@@ -2321,6 +2545,9 @@ public class TableMigrationService {
     }
 
     /** 一批已物化的行数据：读线程产出、写线程消费。 */
+    private record QueuedBatch(int queueLane, RowBatch batch) {
+    }
+
     private static final class RowBatch {
         final TablePipe pipe;
         final List<Object[]> rows;
@@ -2344,6 +2571,12 @@ public class TableMigrationService {
         final long totalRows;
         final AtomicLong copied = new AtomicLong();
         final AtomicInteger pending = new AtomicInteger();
+        final AtomicInteger nextWriterLane = new AtomicInteger();
+        final AtomicInteger writtenBatches = new AtomicInteger();
+        final AtomicLong bindNanos = new AtomicLong();
+        final AtomicLong executeNanos = new AtomicLong();
+        final AtomicLong commitNanos = new AtomicLong();
+        final AtomicLong maxBatchNanos = new AtomicLong();
         volatile boolean produceDone;
         boolean completed;              // guarded by this pipe's monitor
         volatile Exception failure;     // 读/写首错，非空即 FAILED
