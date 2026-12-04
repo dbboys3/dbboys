@@ -477,7 +477,7 @@ public final class DamengDialect implements DatabasePlatform, ConnectionSupport,
 
     @Override
     public Set<String> systemDatabaseNames() {
-        return Set.of("sys");
+        return Set.of("sys", "sysauditor", "sysdba", "syssso");
     }
 
     @Override

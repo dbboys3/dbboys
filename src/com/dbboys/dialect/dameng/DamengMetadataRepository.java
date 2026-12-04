@@ -118,7 +118,15 @@ public final class DamengMetadataRepository extends OracleFamilyMetadataReposito
               on tc.owner = t.owner
              and tc.table_name = t.table_name
             where t.owner = ?
+              and t.table_name not like 'SREF_CON_TAB%'
             order by t.table_name
+            """;
+
+    private static final String SQL_USER_TABLES_COUNT = """
+            select count(*)
+            from all_tables
+            where owner = ?
+              and table_name not like 'SREF_CON_TAB%'
             """;
 
     private static final String SQL_SEQUENCES = """
@@ -267,6 +275,14 @@ public final class DamengMetadataRepository extends OracleFamilyMetadataReposito
     @Override
     protected String sqlUserTables() {
         return SQL_USER_TABLES;
+    }
+
+    @Override
+    public int getUserTablesCount(Connection conn) throws SQLException {
+        String owner = currentSchema(conn);
+        SqlRunner runner = new SqlRunner(conn, 30);
+        Integer value = runner.queryOne(SQL_USER_TABLES_COUNT, List.of(owner), rs -> rs.getInt(1));
+        return value == null ? 0 : value;
     }
 
     @Override
