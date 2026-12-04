@@ -42,6 +42,15 @@ public interface DatabasePlatform {
         return false;
     }
 
+    /**
+     * 是否支持 SQLMODE 兼容模式（GBase 8S、openGauss 系 openGauss/GBase 8c、达梦、人大金仓）；
+     * 与 sqlexe 仓储实现 {@link SqlModeCapability} 对应，供仅需能力判断的调用方使用
+     * （避免为不支持的平台白建探测连接）。
+     */
+    default boolean supportsSqlMode() {
+        return false;
+    }
+
     /** When true, schema/database object tree shows an object types folder (Oracle / GBase 8S). */
     default boolean supportsObjectTypesFolder() {
         return false;

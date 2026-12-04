@@ -343,6 +343,11 @@ public final class DamengDialect implements DatabasePlatform, ConnectionSupport,
     }
 
     @Override
+    public boolean supportsSqlMode() {
+        return true;
+    }
+
+    @Override
     public boolean supportsObjectTypesFolder() {
         return true;
     }

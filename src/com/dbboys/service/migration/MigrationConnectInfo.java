@@ -8,9 +8,14 @@ import java.sql.Connection;
 import java.util.List;
 
 /**
- * 迁移界面展示用：连接的数据库类型 + sqlmode 探测。
- * 仅实现了 {@link SqlModeCapability} 的平台（GBase 8S、openGauss 系 openGauss/GBase 8c）能探测到 sqlmode；
- * 探测打开一个不做会话初始化的临时连接，取支持清单首项（与 SQL 页"当前模式"同口径）。
+ * 迁移/粘贴界面的数据库类型 + sqlmode 口径。
+ * 仅实现了 {@link SqlModeCapability} 的平台（GBase 8S、openGauss 系 openGauss/GBase 8c）有 sqlmode。
+ * sqlmode 一律取"当前列表里连接的 sqlmode"（见 {@link #resolveSqlMode}）：连接上已探测的
+ * 运行时值优先（列表连接、任务保存后由运行器回填的会话连接），其次连接属性显式配置，
+ * 最后对连接本身探测一次；不按迁移时选择的库/模式另建会话探测。
+ * 例外：sqlmode 是库级属性的平台（openGauss 系的 DBCOMPATIBILITY），按迁移/粘贴所选的库
+ * 直读库属性（{@link #resolveSqlMode(Connect, String, String)}），切换库时展示与映射随之刷新。
+ * 源端与目标端同口径，数据映射以 sqlmode 为准：两端库类型与 sqlmode 完全一致才无需映射转换。
  */
 public final class MigrationConnectInfo {
 
@@ -18,20 +23,20 @@ public final class MigrationConnectInfo {
 
     /**
      * "GBASE 8S（sqlmode=gbase）" 形式的展示文本；平台不支持 sqlmode 或探测失败时只回 dbtype。
-     * 会建临时连接探测，耗时操作，请在后台线程调用。
+     * 可能建临时连接探测（见 {@link #resolveSqlMode}），耗时操作，请在后台线程调用。
      */
     public static String dbTypeWithSqlMode(Connect connect) {
         if (connect == null) {
             return "";
         }
         String dbtype = connect.getDbtype() == null ? "" : connect.getDbtype();
-        String sqlMode = probeSqlMode(connect);
+        String sqlMode = resolveSqlMode(connect);
         return sqlMode == null ? dbtype : dbtype + "（" + sqlMode + "）";
     }
 
     /**
-     * 迁移页展示用：优先读取当前源/目标库会话的实时 SQLMODE，
-     * 避免连接属性中残留的旧 SQLMODE 覆盖用户刚切换的库。
+     * 迁移页展示用：库级 sqlmode 的平台（openGauss 系）按所选库直读库属性，
+     * 其余平台与 {@link #dbTypeWithSqlMode} 同口径（当前列表里连接的 sqlmode）。
      */
     public static String dbTypeWithLiveSqlMode(Connect connect,
                                                String databaseName,
@@ -40,19 +45,18 @@ public final class MigrationConnectInfo {
             return "";
         }
         String dbtype = connect.getDbtype() == null ? "" : connect.getDbtype();
-        String sqlMode = liveSqlModeForDisplay(connect, databaseName, schemaName);
+        String sqlMode = resolveSqlMode(connect, databaseName, schemaName);
         return sqlMode == null ? dbtype : dbtype + "（" + sqlMode + "）";
     }
 
-    /** 编辑器展示与保存缓存共用的 SQLMODE：实时值优先，失败回退显式连接属性。 */
+    /**
+     * 编辑器展示与保存缓存共用的 SQLMODE：库级 sqlmode 的平台（openGauss 系）
+     * 按所选库直读库属性，其余平台取当前列表里连接的 sqlmode，不做迁移会话探测。
+     */
     public static String liveSqlModeForDisplay(Connect connect,
                                                String databaseName,
                                                String schemaName) {
-        String sqlMode = probeLiveSqlMode(connect, databaseName, schemaName);
-        if (sqlMode == null) {
-            sqlMode = SqlModeCapability.sqlModeFromProps(connect);
-        }
-        return sqlMode;
+        return resolveSqlMode(connect, databaseName, schemaName);
     }
 
     /** 类型映射/展示用的有效平台类型：有 sqlmode 以 sqlmode 为准（oracle→ORACLE、mysql→MYSQL、
@@ -61,8 +65,7 @@ public final class MigrationConnectInfo {
         if (connect == null) {
             return null;
         }
-        String sqlMode = probeSqlMode(connect);
-        return resolveDbTypeFromSqlMode(sqlMode, connect.getDbtype());
+        return resolveDbTypeFromSqlMode(resolveSqlMode(connect), connect.getDbtype());
     }
 
     /**
@@ -87,80 +90,53 @@ public final class MigrationConnectInfo {
         return fallbackDbType;
     }
 
-    /** 迁移/粘贴类型映射的源端类型只取源连接的数据库类型，不使用源 SQLMODE。 */
+    /**
+     * 迁移/粘贴类型映射的源端类型：与目标端同口径，以源连接的 sqlmode 为准
+     * （oracle→ORACLE、mysql→MYSQL、gbase→GBASE 8S），无 sqlmode 时为源库类型。
+     */
     public static String sourceMappingType(Connect connect) {
-        return connect == null ? null : connect.getDbtype();
+        return effectiveDbType(connect);
     }
 
     /**
-     * 源端语义类型：DDL 原生回放等语义判断使用源库当前 SQLMODE；
-     * 字段类型映射仍使用 {@link #sourceMappingType(Connect)}。
+     * 源端语义类型：与 {@link #sourceMappingType(Connect)} 同口径（当前列表里连接的 sqlmode）；
+     * conn 参数保留仅为兼容调用方，不再读取迁移会话的实时 SQLMODE。
      */
     public static String resolveSourceEffectiveType(Connect connect, Connection conn) {
-        return resolveEffectiveType(connect, conn);
+        return sourceMappingType(connect);
     }
 
-    /** 按源端选择的库/模式探测语义类型。 */
+    /** 源端语义类型：库级 sqlmode 的平台按所选源库直读库属性，其余平台用连接口径。 */
     public static String resolveSourceEffectiveType(Connect connect,
                                                     String databaseName,
                                                     String schemaName) {
-        return resolveEffectiveTypeByScope(connect, databaseName, schemaName);
+        if (connect == null) {
+            return null;
+        }
+        return resolveDbTypeFromSqlMode(
+                resolveSqlMode(connect, databaseName, schemaName), connect.getDbtype());
     }
 
     /**
-     * 迁移/粘贴类型映射的目标端有效类型：显式 SQLMODE、探测 SQLMODE、数据库类型依次兜底。
-     * conn 可传入已打开的目标连接，避免重复创建临时连接。
+     * 迁移/粘贴类型映射的目标端有效类型：以目标连接的 sqlmode 为准，无 sqlmode 时为数据库类型。
+     * conn 参数保留仅为兼容调用方，不再读取迁移会话的实时 SQLMODE。
      */
     public static String resolveTargetMappingType(Connect connect, Connection conn) {
-        return resolveEffectiveType(connect, conn);
+        return effectiveDbType(connect);
     }
 
     /**
-     * 目标类型映射使用任务当前选择的目标库/模式。实时连接能探测到 SQLMODE 时，
-     * 以实时值为准；否则沿用连接配置值，最后回退到数据库类型。
+     * 目标端类型映射：库级 sqlmode 的平台（openGauss 系）按所选目标库直读库属性，
+     * 其余平台用连接口径（当前列表里连接的 sqlmode），不做迁移会话探测。
      */
     public static String resolveTargetMappingType(Connect connect,
                                                   String databaseName,
                                                   String schemaName) {
-        return resolveEffectiveTypeByScope(connect, databaseName, schemaName);
-    }
-
-    private static String resolveEffectiveTypeByScope(Connect connect,
-                                                      String databaseName,
-                                                      String schemaName) {
         if (connect == null) {
             return null;
         }
-        try {
-            Connect sessionConnect = targetSessionConnect(connect, databaseName, schemaName);
-            try (Connection conn = MigrationConnections.create(sessionConnect)) {
-                return resolveEffectiveType(sessionConnect, conn);
-            }
-        } catch (Exception ignored) {
-            return resolveTargetMappingTypeFromModes(
-                    null, SqlModeCapability.sqlModeFromProps(connect), connect.getDbtype());
-        }
-    }
-
-    private static String resolveEffectiveType(Connect connect, Connection conn) {
-        if (connect == null) {
-            return null;
-        }
-        String liveMode = null;
-        if (conn != null) {
-            liveMode = readSqlMode(connect, conn);
-        }
-        String configured = SqlModeCapability.sqlModeFromProps(connect);
-        if (liveMode != null || configured != null) {
-            return resolveTargetMappingTypeFromModes(liveMode, configured, connect.getDbtype());
-        }
-        if (conn == null) {
-            String probed = probeSqlMode(connect);
-            if (probed != null) {
-                return resolveDbTypeFromSqlMode(probed, connect.getDbtype());
-            }
-        }
-        return connect.getDbtype();
+        return resolveDbTypeFromSqlMode(
+                resolveSqlMode(connect, databaseName, schemaName), connect.getDbtype());
     }
 
     static String resolveTargetMappingTypeFromModes(String liveSqlMode,
@@ -171,7 +147,7 @@ public final class MigrationConnectInfo {
         return resolveDbTypeFromSqlMode(effectiveMode, fallbackDbType);
     }
 
-    /** 源库类型与目标有效类型不同才需要 TypeMapper 数据类型映射。 */
+    /** 源端类型与目标端类型不同（库类型与 sqlmode 未完全一致）才需要 TypeMapper 数据类型映射。 */
     public static boolean requiresTypeMapping(String sourceType, String targetType) {
         String source = sourceType == null ? "" : sourceType.trim();
         String target = targetType == null ? "" : targetType.trim();
@@ -269,7 +245,55 @@ public final class MigrationConnectInfo {
                 || "GBASE 8C".equalsIgnoreCase(dbtype);
     }
 
-    /** 探测当前 sqlmode；不支持/失败返回 null。连接属性中显式配置的 SQLMODE 优先。 */
+    /**
+     * 迁移/粘贴统一的 sqlmode 口径——当前列表里连接的 sqlmode：
+     * 连接上已探测的运行时值优先（列表连接、任务保存后由运行器回填的会话连接），
+     * 其次连接属性显式配置，最后对连接本身探测一次；不做迁移会话级（按库/模式）探测。
+     */
+    public static String resolveSqlMode(Connect connect) {
+        if (connect == null) {
+            return null;
+        }
+        String sqlmode = connect.getSqlmode();
+        if (sqlmode != null && !sqlmode.isBlank() && !"sqlmode=none".equals(sqlmode.trim())) {
+            return sqlmode.trim();
+        }
+        return probeSqlMode(connect);
+    }
+
+    /**
+     * 按迁移/粘贴选择的库解析 sqlmode：库级 sqlmode 的平台（openGauss 系的
+     * DBCOMPATIBILITY 建库属性）直读所选库的属性，不探测会话；其余平台回退连接口径
+     * {@link #resolveSqlMode(Connect)}。可能建临时连接读库属性，请在后台线程调用。
+     */
+    public static String resolveSqlMode(Connect connect, String databaseName, String schemaName) {
+        String databaseMode = databaseLevelSqlMode(connect, databaseName);
+        return databaseMode != null ? databaseMode : resolveSqlMode(connect);
+    }
+
+    /** 库级 sqlmode（openGauss 系）：对连接本身建临时连接直读所选库的属性；不支持/失败返回 null。 */
+    private static String databaseLevelSqlMode(Connect connect, String databaseName) {
+        if (connect == null || databaseName == null || databaseName.isBlank()
+                || "N/A".equalsIgnoreCase(databaseName.trim())) {
+            return null;
+        }
+        try {
+            var repo = PlatformResolvers.get().sqlexe(connect);
+            if (!(repo instanceof SqlModeCapability capability)
+                    || !capability.isDatabaseLevelSqlMode()) {
+                return null;
+            }
+            // 只读库属性（如 pg_database.datcompatibility），与会话落在哪个库无关
+            try (Connection conn = MigrationConnections.create(connect)) {
+                String mode = capability.sqlModeOfDatabase(conn, databaseName.trim());
+                return mode == null || mode.isBlank() ? null : mode;
+            }
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    /** 探测连接本身的 sqlmode；不支持/失败返回 null。连接属性中显式配置的 SQLMODE 优先。 */
     public static String probeSqlMode(Connect connect) {
         String configuredMode = SqlModeCapability.sqlModeFromProps(connect);
         if (configuredMode != null) {
@@ -278,28 +302,27 @@ public final class MigrationConnectInfo {
         return probeLiveSqlMode(connect);
     }
 
-    /** 探测当前目标库的实际 SQLMODE，不读取连接属性中的旧配置值。 */
-    public static String probeLiveSqlMode(Connect connect,
-                                          String databaseName,
-                                          String schemaName) {
+    /**
+     * 对连接本身建临时连接探测实际 SQLMODE；方言声明不支持 sqlmode 时不建连接直接返回 null。
+     * 可能建临时连接探测，耗时操作，请在后台线程调用。
+     */
+    public static String probeLiveSqlMode(Connect connect) {
         if (connect == null) {
             return null;
         }
         try {
-            Connect sessionConnect = targetSessionConnect(connect, databaseName, schemaName);
+            if (!PlatformResolvers.get().requirePlatform(connect).supportsSqlMode()) {
+                return null;
+            }
             // 不走 getConnectionWithSessionInit：GBase 8S 的 sessionInit 会强制
-            // SET ENVIRONMENT SQLMODE 'gbase'，探测到的就不是目标库当前实际模式。
+            // SET ENVIRONMENT SQLMODE 'gbase'，探测到的就不是连接实际配置的模式。
             // MigrationConnections.create 对两层模型不 init，模式类平台仍按 schema 初始化。
-            try (Connection conn = MigrationConnections.create(sessionConnect)) {
-                return readSqlMode(sessionConnect, conn);
+            try (Connection conn = MigrationConnections.create(connect)) {
+                return readSqlMode(connect, conn);
             }
         } catch (Exception e) {
             return null;
         }
-    }
-
-    public static String probeLiveSqlMode(Connect connect) {
-        return probeLiveSqlMode(connect, null, null);
     }
 
     private static String readSqlMode(Connect connect, Connection conn) {
@@ -320,40 +343,5 @@ public final class MigrationConnectInfo {
         } catch (Exception ignored) {
             return null;
         }
-    }
-
-    private static Connect targetSessionConnect(Connect target,
-                                                String databaseName,
-                                                String schemaName) {
-        Connect sessionConnect = new Connect(target);
-        var platform = PlatformResolvers.get().requirePlatform(sessionConnect);
-        String database = scopeValue(databaseName);
-        String schema = scopeValue(schemaName);
-        switch (platform.catalogModel()) {
-            case DATABASE -> {
-                if (database != null) {
-                    platform.connection().setSessionCatalog(sessionConnect, database);
-                }
-            }
-            case SCHEMA -> {
-                if (schema != null) {
-                    platform.connection().setSessionCatalog(sessionConnect, schema);
-                }
-            }
-            case DATABASE_SCHEMA -> {
-                if (database != null) {
-                    sessionConnect.setCatalog(database);
-                }
-                if (schema != null) {
-                    sessionConnect.setSessionCatalog(schema);
-                }
-            }
-        }
-        return sessionConnect;
-    }
-
-    private static String scopeValue(String value) {
-        return value == null || value.isBlank() || "N/A".equalsIgnoreCase(value.trim())
-                ? null : value.trim();
     }
 }

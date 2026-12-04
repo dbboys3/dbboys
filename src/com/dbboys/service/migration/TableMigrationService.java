@@ -1509,30 +1509,19 @@ public class TableMigrationService {
         return indexName;
     }
 
-    /** 类型映射的源端类型只取源连接的数据库类型，不使用源表 SQLMODE。 */
+    /** 类型映射的源端类型：以当前列表里源连接的 sqlmode 为准，无 sqlmode 时为源库类型。 */
     private static String sourceMappingType(MigrationContext ctx) {
         return MigrationConnectInfo.sourceMappingType(ctx.request.source());
     }
 
-    /** 源端语义转换基准：按当前源库连接探测 SQLMODE，失败时回退源库类型。 */
+    /** 源端语义转换基准：与类型映射同口径（当前列表里源连接的 sqlmode），不建迁移会话探测。 */
     private String resolveSourceEffectiveType(MigrationContext ctx, GroupKey group) {
-        if (group == null) {
-            return sourceMappingType(ctx);
-        }
-        Connect sourceSessionConnect = buildSourceSessionConnect(
-                ctx.request.source(), group, ctx.resolver);
-        try (Connection sourceConn = openSourceConnection(sourceSessionConnect)) {
-            return MigrationConnectInfo.resolveSourceEffectiveType(
-                    sourceSessionConnect, sourceConn);
-        } catch (Exception e) {
-            log.debug("resolve source effective type failed", e);
-            return sourceMappingType(ctx);
-        }
+        return MigrationConnectInfo.sourceMappingType(ctx.request.source());
     }
 
-    /** 目标端类型映射基准：目标库支持 sqlmode 时以探测到的当前 sqlmode 为准
+    /** 目标端类型映射基准：以当前列表里目标连接的 sqlmode 为准
      *  （mysql→MYSQL、oracle→ORACLE、gbase→GBASE 8S；openGauss 兼容模式显示为具体兼容库，
-     *  oracle→ORACLE、mysql→MYSQL、postgres/teradata 回退 OPENGAUSS），探测不到/失败用连接的数据库类型。 */
+     *  oracle→ORACLE、mysql→MYSQL、postgres/teradata 回退 OPENGAUSS），无 sqlmode 时用连接的数据库类型。 */
     private static String resolveTargetMappingType(Connect targetSessionConnect, Connection targetConn) {
         return MigrationConnectInfo.resolveTargetMappingType(
                 targetSessionConnect, targetConn);
@@ -1688,7 +1677,7 @@ public class TableMigrationService {
         }
         int columnCount = columns.size();
         TypeMapper.GenericType[] types = new TypeMapper.GenericType[columnCount];
-        // 字段类型转换只使用源库实际类型
+        // 字段类型转换以源端 sqlmode 有效类型为准
         String sourceType = sourceMappingType(ctx);
         StringBuilder columnList = new StringBuilder();
         StringBuilder placeholders = new StringBuilder();

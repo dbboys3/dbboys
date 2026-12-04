@@ -3,6 +3,7 @@ package com.dbboys.dialect.common;
 import com.dbboys.core.SqlModeCapability;
 
 import java.sql.Connection;
+import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Statement;
@@ -21,6 +22,9 @@ public abstract class OpenGaussFamilySqlexeRepository extends PostgreSqlFamilySq
     private static final String SQL_CURRENT_DBCOMPATIBILITY =
             "SELECT datcompatibility FROM pg_database WHERE datname = current_database()";
 
+    private static final String SQL_DBCOMPATIBILITY_OF_DATABASE =
+            "SELECT datcompatibility FROM pg_database WHERE datname = ?";
+
     @Override
     public List<String> getSqlModes(Connection conn) throws SQLException {
         try (Statement stmt = conn.createStatement();
@@ -33,6 +37,30 @@ public abstract class OpenGaussFamilySqlexeRepository extends PostgreSqlFamilySq
                 return List.of();
             }
             return List.of("sqlmode=" + OpenGaussCompatModes.displayName(mode));
+        }
+    }
+
+    /** DBCOMPATIBILITY 是建库属性：迁移/粘贴按所选库名直读 pg_database，不做会话级探测。 */
+    @Override
+    public boolean isDatabaseLevelSqlMode() {
+        return true;
+    }
+
+    @Override
+    public String sqlModeOfDatabase(Connection conn, String databaseName) throws SQLException {
+        if (databaseName == null || databaseName.isBlank()) {
+            return null;
+        }
+        try (PreparedStatement ps = conn.prepareStatement(SQL_DBCOMPATIBILITY_OF_DATABASE)) {
+            ps.setString(1, databaseName.trim());
+            try (ResultSet rs = ps.executeQuery()) {
+                if (!rs.next()) {
+                    return null;
+                }
+                String mode = rs.getString(1);
+                return mode == null || mode.isBlank()
+                        ? null : "sqlmode=" + OpenGaussCompatModes.displayName(mode);
+            }
         }
     }
 

@@ -143,6 +143,11 @@ public final class OpenGaussDialect extends PostgreSqlFamilyDialect {
     }
 
     @Override
+    public boolean supportsSqlMode() {
+        return true;
+    }
+
+    @Override
     public boolean supportsObjectTypesFolder() {
         return false;
     }

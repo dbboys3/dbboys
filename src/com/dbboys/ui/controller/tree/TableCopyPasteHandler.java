@@ -306,11 +306,9 @@ public final class TableCopyPasteHandler {
         okButton.setDisable(true);
 
         AppExecutor.runAsync(() -> {
-            // GBase 8S 源端取数由 sessionInit 统一强制 gbase 模式，sqlmode 展示没有区分意义，只显示库类型
-            String sourceConnectionInfo = isGbase8s(src)
-                    ? src.getDbtype()
-                    : MigrationConnectInfo.dbTypeWithLiveSqlMode(
-                            src, sourceCatalog, sourceSchema);
+            // 源端与目标端同口径：显示当前列表里连接的 sqlmode
+            String sourceConnectionInfo = MigrationConnectInfo.dbTypeWithLiveSqlMode(
+                    src, sourceCatalog, sourceSchema);
             String targetConnectionInfo = MigrationConnectInfo.dbTypeWithLiveSqlMode(
                     targetSession, targetDatabase, targetSchema);
             Platform.runLater(() -> {
@@ -848,6 +846,7 @@ public final class TableCopyPasteHandler {
                                                           String targetDatabase,
                                                           String targetSchema) {
         Connect sessionConnect = new Connect(target);
+        sessionConnect.setSqlmode(target == null ? "" : target.getSqlmode());
         DatabasePlatform platform = platform(target);
         switch (platform.catalogModel()) {
             case DATABASE -> {
@@ -882,6 +881,10 @@ public final class TableCopyPasteHandler {
                                             String srcTable, String dstTable, String where,
                                             TreeItem<TreeData> treeItem,
                                             List<String> deferredStatements) {
+        // 库级 sqlmode（openGauss 系 DBCOMPATIBILITY）：数据迁移以粘贴目标库的属性为准，
+        // 覆盖从列表连接复制的连接级 sqlmode；其余平台解析结果与连接口径一致
+        String scopedSqlMode = MigrationConnectInfo.resolveSqlMode(dst, targetDatabase, targetSchema);
+        dst.setSqlmode(scopedSqlMode == null ? "" : scopedSqlMode);
         // where 条件过滤源表数据（可带或不带 WHERE 关键字，由迁移引擎归一化）
         MigrationObjectRef ref = new MigrationObjectRef(sourceCatalog, sourceSchema,
                 MigrationObjectRef.Kind.TABLE, srcTable, where);
@@ -1064,17 +1067,12 @@ public final class TableCopyPasteHandler {
         return sb.toString();
     }
 
-    /** 粘贴转换的源端类型只取源连接的数据库类型，不使用源表 SQLMODE。 */
+    /** 粘贴转换的源端类型：以当前列表里源连接的 sqlmode 为准，无 sqlmode 时为源库类型。 */
     private static String sourceMappingType(Connect src) {
         return MigrationConnectInfo.sourceMappingType(src);
     }
 
-    private static boolean isGbase8s(Connect connect) {
-        return connect != null && connect.getDbtype() != null
-                && "GBASE 8S".equalsIgnoreCase(connect.getDbtype().trim());
-    }
-
-    /** 粘贴目标方言：显式或探测到的 SQLMODE 优先，否则使用目标连接数据库类型。 */
+    /** 粘贴目标方言：以当前列表里目标连接的 sqlmode 为准，无 sqlmode 时使用目标连接数据库类型。 */
     private static String targetMappingType(Connect dst) {
         return MigrationConnectInfo.resolveTargetMappingType(
                 dst, dst.getCatalog(), dst.getSessionCatalog());

@@ -127,6 +127,11 @@ public final class KingbaseDialect extends PostgreSqlFamilyDialect {
     }
 
     @Override
+    public boolean supportsSqlMode() {
+        return true;
+    }
+
+    @Override
     public boolean supportsObjectTypesFolder() {
         return true;
     }

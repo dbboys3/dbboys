@@ -44,6 +44,23 @@ public interface SqlModeCapability {
 
     List<String> getSqlModes(Connection conn) throws SQLException;
 
+    /**
+     * sqlmode 是否为库级属性（如 openGauss 的 DBCOMPATIBILITY：建库时固定、随库不同而不同）。
+     * 为 true 时迁移/粘贴按所选库名直读库属性（{@link #sqlModeOfDatabase}），不做会话级探测。
+     */
+    default boolean isDatabaseLevelSqlMode() {
+        return false;
+    }
+
+    /**
+     * 按库名读取库级 sqlmode，返回 "sqlmode=xxx" 形式；库不存在或读取失败返回 null。
+     * 仅 {@link #isDatabaseLevelSqlMode()} 为 true 的平台需要实现；
+     * 连接可落在任意库（如 openGauss 的 pg_database 是集群级视图）。
+     */
+    default String sqlModeOfDatabase(Connection conn, String databaseName) throws SQLException {
+        return null;
+    }
+
     void changeSqlMode(Connection conn, String sqlMode) throws SQLException;
 
     /**

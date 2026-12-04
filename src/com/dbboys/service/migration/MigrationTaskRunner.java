@@ -394,10 +394,12 @@ public final class MigrationTaskRunner {
             // 通配展开期间已被其他途径启动
             return;
         }
+        Connect sourceSession = new Connect(source);
+        sourceSession.setSqlmode(task.getSourceSqlmode());
         Connect targetSession = new Connect(target);
         targetSession.setSqlmode(task.getTargetSqlmode());
         TableMigrationService.MigrationRequest request = new TableMigrationService.MigrationRequest(
-                source, targetSession,
+                sourceSession, targetSession,
                 task.getTargetDatabase(), task.getTargetSchema(),
                 objects,
                 task.isMigrateDdl(), task.isMigrateData(), task.isOverwrite(),

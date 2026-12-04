@@ -1364,9 +1364,12 @@ public class MigrationDialogController {
         String taskName = nameField.getText() == null ? "" : nameField.getText().trim();
         String targetDatabase = targetDbChoiceBox.getValue();
         String targetSchema = targetSchemaChoiceBox.getValue();
-        // 字段类型映射看源实际库类型和目标 SQLMODE/库类型
+        // 字段类型映射看源/目标所选库的 SQLMODE（库级属性按所选库直读）与库类型
+        String sourceDatabase = sourceDbChoiceBox.getValue();
+        String sourceSchema = sourceSchemaChoiceBox.getValue();
         AppExecutor.runAsync(() -> {
-            String sourceDbType = MigrationConnectInfo.sourceMappingType(source);
+            String sourceDbType = MigrationConnectInfo.resolveSourceEffectiveType(
+                    source, sourceDatabase, sourceSchema);
             String targetDbType = MigrationConnectInfo.resolveTargetMappingType(
                     target, targetDatabase, targetSchema);
             Platform.runLater(() -> {
@@ -1390,16 +1393,11 @@ public class MigrationDialogController {
         editMappingButton.setDisable(!enabled || !tableSelected);
     }
 
-    /** 源数据库类型显示：dbtype 即时上屏；支持 sqlmode 的平台后台探测后补齐显示。 */
+    /** 源数据库类型显示：dbtype 即时上屏；支持 sqlmode 的平台后台探测后补齐显示（与目标端同口径）。 */
     private void refreshSourceDbTypeLabel() {
         Connect source = sourceChoiceBox.getValue();
         sourceDbTypeValue.setText(source == null || source.getDbtype() == null ? "" : source.getDbtype());
         if (source == null) {
-            return;
-        }
-        // GBase 8S 源端取数由 sessionInit 统一强制 gbase 模式，sqlmode 展示没有区分意义，只显示库类型
-        if ("GBASE 8S".equalsIgnoreCase(source.getDbtype() == null ? "" : source.getDbtype().trim())) {
-            sourceTaskSqlmode = "";
             return;
         }
         String sourceDatabase = sourceDbChoiceBox.getValue();

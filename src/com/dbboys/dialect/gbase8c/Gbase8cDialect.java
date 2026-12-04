@@ -150,6 +150,11 @@ public final class Gbase8cDialect extends PostgreSqlFamilyDialect {
     }
 
     @Override
+    public boolean supportsSqlMode() {
+        return true;
+    }
+
+    @Override
     public boolean supportsObjectTypesFolder() {
         return false;
     }
