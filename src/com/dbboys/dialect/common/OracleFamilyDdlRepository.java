@@ -951,14 +951,18 @@ public abstract class OracleFamilyDdlRepository implements DdlRepository {
         if (n == 0) {
             return completed;
         }
-        ddl.append(DdlRepository.sectionStart(DdlRepository.SECTION_FOREIGN_KEY));
-        ddl.append("\n");
+        boolean sectionStarted = false;
         for (String consName : refRows) {
             if (Thread.currentThread().isInterrupted()) {
                 throw new CancellationException("Export cancelled");
             }
             String objDdl = stripTrailingSqlPlusTerminators(getDdlSafe(conn, "REF_CONSTRAINT", consName, schema));
             if (!objDdl.isEmpty()) {
+                if (!sectionStarted) {
+                    ddl.append(DdlRepository.sectionStart(DdlRepository.SECTION_FOREIGN_KEY));
+                    ddl.append("\n");
+                    sectionStarted = true;
+                }
                 ddl.append(objDdl.stripTrailing());
                 if (!objDdl.endsWith(";")) {
                     ddl.append(";");
@@ -970,7 +974,9 @@ public abstract class OracleFamilyDdlRepository implements DdlRepository {
                 progressCallback.accept(completed);
             }
         }
-        ddl.append(DdlRepository.sectionEnd(DdlRepository.SECTION_FOREIGN_KEY));
+        if (sectionStarted) {
+            ddl.append(DdlRepository.sectionEnd(DdlRepository.SECTION_FOREIGN_KEY));
+        }
         return completed;
     }
 
