@@ -22,23 +22,62 @@ public final class SqlIdentifierUtil {
     }
 
     public static String quoteIdentifier(Connect connect, String identifier) {
+        if (connect == null) {
+            return quotePath(identifier, "", "");
+        }
+        return quoteIdentifier(identifier, connect.getDbtype(), connect.getSqlmode());
+    }
+
+    public static String quotePath(String qualifiedName, String dbType, String sqlMode) {
+        String value = qualifiedName == null ? "" : qualifiedName.trim();
+        if (value.isBlank()) {
+            return "";
+        }
+        String product = dbType == null ? "" : dbType.trim().toUpperCase(Locale.ROOT);
+        String mode = sqlMode == null ? "" : sqlMode.trim().toUpperCase(Locale.ROOT);
+        if ("INFORMIX".equals(product) || ("GBASE 8S".equals(product) && !mode.contains("MYSQL"))) {
+            return value;
+        }
+        List<String> quoted = new ArrayList<>();
+        for (String part : splitQualifiedName(value)) {
+            quoted.add(quoteIdentifier(part.trim(), product, mode));
+        }
+        return String.join(".", quoted);
+    }
+
+    private static String quoteIdentifier(String identifier, String dbType, String sqlMode) {
         String value = identifier == null ? "" : identifier.trim();
         if (value.isEmpty() || alreadyQuoted(value)) {
             return value;
         }
-        String dbType = connect == null || connect.getDbtype() == null
-                ? "" : connect.getDbtype().trim().toUpperCase(Locale.ROOT);
-        String sqlMode = connect == null || connect.getSqlmode() == null
-                ? "" : connect.getSqlmode().toUpperCase(Locale.ROOT);
-        if ("MYSQL".equals(dbType)
-                || (("GBASE 8S".equals(dbType) || "INFORMIX".equals(dbType))
-                && sqlMode.contains("MYSQL"))) {
+        String product = dbType == null ? "" : dbType.trim().toUpperCase(Locale.ROOT);
+        String mode = sqlMode == null ? "" : sqlMode.trim().toUpperCase(Locale.ROOT);
+        if ("MYSQL".equals(product)
+                || ("GBASE 8S".equals(product) && mode.contains("MYSQL"))) {
             return "`" + value.replace("`", "``") + "`";
         }
-        if ("SQLSERVER".equals(dbType)) {
+        if ("SQLSERVER".equals(product)) {
             return "[" + value.replace("]", "]]") + "]";
         }
         return "\"" + value.replace("\"", "\"\"") + "\"";
+    }
+
+    /** Oracle-family metadata object path, always using double-quoted identifiers. */
+    public static String quoteOraclePath(String qualifiedName) {
+        String value = qualifiedName == null ? "" : qualifiedName.trim();
+        if (value.isBlank()) {
+            return "";
+        }
+        List<String> quoted = new ArrayList<>();
+        for (String part : splitQualifiedName(value)) {
+            String segment = part.trim();
+            if (segment.isEmpty() || alreadyQuoted(segment)) {
+                quoted.add(segment);
+            } else {
+                quoted.add("\"" + segment.replace("\"", "\"\"") + "\"");
+            }
+        }
+        return String.join(".", quoted);
     }
 
     private static String quoteQualifiedPath(Connect connect, String name) {

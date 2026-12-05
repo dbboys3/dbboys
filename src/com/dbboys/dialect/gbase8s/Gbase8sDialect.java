@@ -14,6 +14,7 @@ import com.dbboys.core.ReconnectFallbackCapability;
 import com.dbboys.core.SqlParser;
 import com.dbboys.core.SqlexeRepository;
 import com.dbboys.infra.i18n.I18n;
+import com.dbboys.infra.util.SqlIdentifierUtil;
 import com.dbboys.ui.icon.IconPaths;
 import com.dbboys.dialect.common.InstanceHealthCheckUtil;
 import com.dbboys.dialect.common.InstanceMutationUtil;
@@ -358,8 +359,93 @@ public final class Gbase8sDialect implements DatabasePlatform, ConnectionSupport
     }
 
     @Override
+    public String metadataTreeDragTableSelectSql(Connect connect, String qualifiedTable) {
+        String quoted = quoteMetadata(connect, qualifiedTable);
+        return "select rowid,* from " + stripOwnerForDragSql(quoted) + ";";
+    }
+
+    @Override
     public String metadataTreeDragFragmentTableSelectSql(String qualifiedTable) {
         return "select ifx_row_id,* from " + stripOwnerForDragSql(qualifiedTable) + ";";
+    }
+
+    @Override
+    public String metadataTreeDragFragmentTableSelectSql(Connect connect, String qualifiedTable) {
+        String quoted = quoteMetadata(connect, qualifiedTable);
+        return "select ifx_row_id,* from " + stripOwnerForDragSql(quoted) + ";";
+    }
+
+    @Override
+    public String metadataTreeDragViewSelectSql(Connect connect, String qualifiedView) {
+        return "select * from " + quoteMetadata(connect, qualifiedView) + ";";
+    }
+
+    @Override
+    public String truncateTableSql(Connect connect, String tableName) {
+        return "truncate table " + quoteMetadata(connect, tableName);
+    }
+
+    @Override
+    public String dropObjectSql(Connect connect, String objectType, String objectName) {
+        return "drop " + objectType + " " + quoteMetadata(connect, objectName);
+    }
+
+    @Override
+    public List<String> dropObjectStatements(Connect connect, String objectType,
+                                             String objectName) {
+        String sql = dropObjectSql(connect, objectType, objectName);
+        if ("package".equalsIgnoreCase(objectType) || "type".equalsIgnoreCase(objectType)) {
+            return List.of(Gbase8sSqlexeRepository.SQLMODE_ORACLE, sql);
+        }
+        return sql == null || sql.isBlank() ? List.of() : List.of(sql);
+    }
+
+    @Override
+    public String dropIndexSql(Connect connect, String indexName, String tableName) {
+        return "drop index " + quoteMetadata(connect, indexName);
+    }
+
+    @Override
+    public String dropTriggerSql(Connect connect, String triggerName, String tableName) {
+        return "drop trigger " + quoteMetadata(connect, triggerName);
+    }
+
+    @Override
+    public String renameObjectSql(Connect connect, String objectType,
+                                  String oldName, String newName) {
+        return "rename " + objectType + " " + quoteMetadata(connect, oldName) + " to " + newName;
+    }
+
+    @Override
+    public String renameIndexSql(Connect connect, String indexName,
+                                 String tableName, String newName) {
+        return "rename index " + quoteMetadata(connect, indexName) + " to " + newName;
+    }
+
+    @Override
+    public String alterTableLoggingSql(Connect connect, String tableName, boolean logging) {
+        if (tableName == null || tableName.isBlank()) {
+            return null;
+        }
+        return "alter table " + quoteMetadata(connect, tableName)
+                + (logging ? " logging" : " nologging");
+    }
+
+    @Override
+    public String toggleIndexSql(Connect connect, String indexName, boolean enabled) {
+        return "set indexes " + quoteMetadata(connect, indexName)
+                + (enabled ? " enabled" : " disabled");
+    }
+
+    @Override
+    public String toggleTriggerSql(Connect connect, String triggerName, boolean enabled) {
+        return "set triggers " + quoteMetadata(connect, triggerName)
+                + (enabled ? " enabled" : " disabled");
+    }
+
+    private static String quoteMetadata(Connect connect, String name) {
+        return SqlIdentifierUtil.quotePath(
+                name, "GBASE 8S", connect == null ? "" : connect.getSqlmode());
     }
 
     @Override

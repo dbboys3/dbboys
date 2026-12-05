@@ -344,7 +344,23 @@ public final class SqlserverDialect implements DatabasePlatform, ConnectionSuppo
 
     @Override
     public String metadataTreeDragTableSelectSql(String qualifiedTable) {
-        return DatabasePlatform.defaultMetadataTreeDragStarFromSql(qualifiedTable);
+        return DatabasePlatform.defaultMetadataTreeDragStarFromSql(
+                quoteQualifiedPath(qualifiedTable));
+    }
+
+    @Override
+    public String metadataTreeDragFragmentTableSelectSql(String qualifiedTable) {
+        return metadataTreeDragTableSelectSql(qualifiedTable);
+    }
+
+    @Override
+    public String metadataTreeDragViewSelectSql(String qualifiedView) {
+        return metadataTreeDragTableSelectSql(qualifiedView);
+    }
+
+    @Override
+    public String truncateTableSql(String tableName) {
+        return "TRUNCATE TABLE " + quoteQualifiedPath(tableName);
     }
 
     /**
@@ -483,6 +499,19 @@ public final class SqlserverDialect implements DatabasePlatform, ConnectionSuppo
             return quoteBracket(object);
         }
         return quoteBracket(schemaName) + "." + quoteBracket(object);
+    }
+
+    private static String quoteQualifiedPath(String qualifiedName) {
+        String value = qualifiedName == null ? "" : qualifiedName.trim();
+        if (value.isBlank()) {
+            return "";
+        }
+        String[] parts = value.split("\\.");
+        String[] quoted = new String[parts.length];
+        for (int i = 0; i < parts.length; i++) {
+            quoted[i] = quoteBracket(parts[i].trim());
+        }
+        return String.join(".", quoted);
     }
 
     @Override

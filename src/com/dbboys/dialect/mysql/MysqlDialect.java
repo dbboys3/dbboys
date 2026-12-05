@@ -510,7 +510,17 @@ public final class MysqlDialect implements DatabasePlatform, ConnectionSupport, 
 
     @Override
     public String metadataTreeDragTableSelectSql(String qualifiedTable) {
-        return DatabasePlatform.defaultMetadataTreeDragStarFromSql(qualifiedTable);
+        return DatabasePlatform.defaultMetadataTreeDragStarFromSql(qualify(null, qualifiedTable));
+    }
+
+    @Override
+    public String metadataTreeDragFragmentTableSelectSql(String qualifiedTable) {
+        return metadataTreeDragTableSelectSql(qualifiedTable);
+    }
+
+    @Override
+    public String metadataTreeDragViewSelectSql(String qualifiedView) {
+        return metadataTreeDragTableSelectSql(qualifiedView);
     }
 
     @Override

@@ -15,6 +15,7 @@ import com.dbboys.model.HealthCheck;
 import com.dbboys.app.AppContext;
 import com.dbboys.core.ConnectionService;
 import com.dbboys.core.ConnectionServiceImpl;
+import com.dbboys.infra.util.SqlIdentifierUtil;
 import org.json.JSONArray;
 import org.json.JSONObject;
 
@@ -387,13 +388,26 @@ public final class DamengDialect implements DatabasePlatform, ConnectionSupport,
         if (tableName == null || tableName.isBlank()) {
             return null;
         }
-        return "alter table " + tableName + (logging ? " logging" : " nologging");
+        return "alter table " + SqlIdentifierUtil.quoteOraclePath(tableName)
+                + (logging ? " logging" : " nologging");
     }
 
     @Override
     public String metadataTreeDragTableSelectSql(String qualifiedTable) {
-        String q = qualifiedTable == null ? "" : qualifiedTable.trim();
+        String q = SqlIdentifierUtil.quoteOraclePath(qualifiedTable);
         return "SELECT ROWID, t.* FROM " + q + " t;";
+    }
+
+    @Override
+    public String metadataTreeDragFragmentTableSelectSql(String qualifiedTable) {
+        return DatabasePlatform.defaultMetadataTreeDragStarFromSql(
+                SqlIdentifierUtil.quoteOraclePath(qualifiedTable));
+    }
+
+    @Override
+    public String metadataTreeDragViewSelectSql(String qualifiedView) {
+        return DatabasePlatform.defaultMetadataTreeDragStarFromSql(
+                SqlIdentifierUtil.quoteOraclePath(qualifiedView));
     }
 
     @Override
@@ -408,15 +422,21 @@ public final class DamengDialect implements DatabasePlatform, ConnectionSupport,
 
     @Override
     public String renameObjectSql(String objectType, String oldName, String newName) {
-        return "ALTER " + objectType.toUpperCase(Locale.ROOT) + " " + oldName + " RENAME TO " + newName;
+        return "ALTER " + objectType.toUpperCase(Locale.ROOT) + " "
+                + SqlIdentifierUtil.quoteOraclePath(oldName) + " RENAME TO " + newName;
     }
 
     @Override
     public String dropObjectSql(String objectType, String objectName) {
         if ("user".equalsIgnoreCase(objectType)) {
-            return "drop user " + objectName + " cascade";
+            return "drop user " + SqlIdentifierUtil.quoteOraclePath(objectName) + " cascade";
         }
-        return "drop " + objectType + " " + objectName;
+        return "drop " + objectType + " " + SqlIdentifierUtil.quoteOraclePath(objectName);
+    }
+
+    @Override
+    public String truncateTableSql(String tableName) {
+        return "truncate table " + SqlIdentifierUtil.quoteOraclePath(tableName);
     }
 
     @Override
@@ -427,12 +447,14 @@ public final class DamengDialect implements DatabasePlatform, ConnectionSupport,
 
     @Override
     public String toggleIndexSql(String indexName, boolean enabled) {
-        return enabled ? "ALTER INDEX " + indexName + " REBUILD" : "ALTER INDEX " + indexName + " UNUSABLE";
+        String index = SqlIdentifierUtil.quoteOraclePath(indexName);
+        return enabled ? "ALTER INDEX " + index + " REBUILD" : "ALTER INDEX " + index + " UNUSABLE";
     }
 
     @Override
     public String toggleTriggerSql(String triggerName, boolean enabled) {
-        return "ALTER TRIGGER " + triggerName + (enabled ? " ENABLE" : " DISABLE");
+        return "ALTER TRIGGER " + SqlIdentifierUtil.quoteOraclePath(triggerName)
+                + (enabled ? " ENABLE" : " DISABLE");
     }
 
     @Override

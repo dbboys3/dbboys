@@ -9,6 +9,7 @@ import com.dbboys.core.InstanceAdminRepository;
 import com.dbboys.core.MetadataRepository;
 import com.dbboys.core.SqlParser;
 import com.dbboys.core.SqlexeRepository;
+import com.dbboys.infra.util.SqlIdentifierUtil;
 import com.dbboys.ui.icon.IconPaths;
 import com.dbboys.model.Connect;
 
@@ -219,6 +220,22 @@ public final class SqliteDialect implements DatabasePlatform, ConnectionSupport 
     public SqlParser parser() { return new SqliteSqlParser(); }
 
     // === SQL generation ===
+
+    @Override
+    public String metadataTreeDragTableSelectSql(String qualifiedTable) {
+        return DatabasePlatform.defaultMetadataTreeDragStarFromSql(
+                SqlIdentifierUtil.quotePath(qualifiedTable, getDbType(), ""));
+    }
+
+    @Override
+    public String metadataTreeDragFragmentTableSelectSql(String qualifiedTable) {
+        return metadataTreeDragTableSelectSql(qualifiedTable);
+    }
+
+    @Override
+    public String metadataTreeDragViewSelectSql(String qualifiedView) {
+        return metadataTreeDragTableSelectSql(qualifiedView);
+    }
 
     @Override
     public String truncateTableSql(String tableName) {

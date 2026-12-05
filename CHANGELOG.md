@@ -1,10 +1,5 @@
 ### 20261206  
-修复达梦和Oracle表数据导出未引用保留字表名导致模式导出失败
-修复达梦索引列表和计数仍包含主键及系统生成索引
-统一所有数据库的库级DDL导出以元数据可见对象清单为准
-修复达梦库级DDL导出包含SREF_CON_TAB系统表和系统生成索引
-修复Oracle迁移时把系统生成的单列IS NOT NULL CHECK重复输出
-修复Oracle迁移或粘贴到GBase时CHECK表达式保留双引号标识符
+修复各数据库元数据操作SQL按平台使用双引号、反引号或方括号引用  
 修复跨库迁移和表粘贴丢失表级UNIQUE、CHECK约束  
 修复Oracle自动命名的用户CHECK约束被GENERATED过滤而丢失  
 修复Oracle迁移到MySQL或MySQL模式时CHECK表达式保留双引号标识符  

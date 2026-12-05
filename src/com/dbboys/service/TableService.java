@@ -163,7 +163,7 @@ public class TableService implements MetaObjectService {
         if (!platform.supportsTableLoggingToggle()) {
             return;
         }
-        String sql = platform.alterTableLoggingSql(tableName, logging);
+        String sql = platform.alterTableLoggingSql(connect, tableName, logging);
         if (sql != null && !sql.isBlank()) {
             executeObjectSql(connect, sql, onSucceededUi);
         }
@@ -171,7 +171,7 @@ public class TableService implements MetaObjectService {
 
     public void truncateTable(Connect connect, String tableName, Runnable onSucceededUi) {
         var platform = platformResolver.requirePlatform(connect);
-        executeObjectSql(connect, platform.truncateTableSql(tableName), onSucceededUi);
+        executeObjectSql(connect, platform.truncateTableSql(connect, tableName), onSucceededUi);
     }
 
     /** 无会话级模式切换的方言（SQL Server）需要显式模式限定；其余方言原样返回。 */

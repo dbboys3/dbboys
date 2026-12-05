@@ -183,6 +183,7 @@ public class TreeObjectCrudHandler {
                                              boolean useSysmaster) {
         String oldName = selectedItem.getValue().getName();
         String objectDisplayName = getDeleteObjectDisplayName(objectType);
+        Connect connect = buildObjectConnect(selectedItem, useSysmaster);
         String sql;
         if ("user".equalsIgnoreCase(objectType) && selectedItem.getValue() instanceof CatalogNode
                 && !(selectedItem.getValue() instanceof Schema)) {
@@ -191,16 +192,15 @@ public class TreeObjectCrudHandler {
             DatabasePlatform renamePlatform = TreeNavigator.resolvePlatform(selectedItem);
             if (renamePlatform != null && selectedItem.getValue() instanceof Index index) {
                 // GBase/Informix MySQL 模式索引内部名为 表名$$索引名（树显示截取名），RENAME 需要用内部名
-                sql = renamePlatform.renameIndexSql(index.getEffectiveInternalName(),
+                sql = renamePlatform.renameIndexSql(connect, index.getEffectiveInternalName(),
                         TreeNavigator.qualifyObjectNameForDdl(selectedItem, index.getTabname()), newName);
             } else if (renamePlatform != null) {
-                sql = renamePlatform.renameObjectSql(objectType,
+                sql = renamePlatform.renameObjectSql(connect, objectType,
                         TreeNavigator.qualifyObjectNameForDdl(selectedItem, oldName), newName);
             } else {
                 sql = "rename " + objectType + " " + oldName + " to " + newName;
             }
         }
-        Connect connect = buildObjectConnect(selectedItem, useSysmaster);
         if (sql == null) {
             NotificationUtil.showMainNotification(
                     I18n.t("metadata.notice.rename_not_supported", "%s不支持重命名")
@@ -225,6 +225,7 @@ public class TreeObjectCrudHandler {
         String confirmContentKey = getDeleteConfirmContentKey(objectType);
         String objectName = selectedItem.getValue().getName();
         DatabasePlatform dropPlatform = TreeNavigator.resolvePlatform(selectedItem);
+        Connect connect = buildObjectConnect(selectedItem, useSysmaster);
         boolean deleteSchemaWithObjects = "schema".equalsIgnoreCase(objectType)
                 && dropPlatform != null
                 && dropPlatform.deleteSchemaWithObjects();
@@ -247,18 +248,17 @@ public class TreeObjectCrudHandler {
         List<String> dropStatements;
         if (dropPlatform != null && selectedItem.getValue() instanceof Index index) {
             // GBase/Informix MySQL 模式索引内部名为 表名$$索引名（树显示截取名），DROP 需要用内部名
-            dropStatements = List.of(dropPlatform.dropIndexSql(index.getEffectiveInternalName(),
+            dropStatements = List.of(dropPlatform.dropIndexSql(connect, index.getEffectiveInternalName(),
                     TreeNavigator.qualifyObjectNameForDdl(selectedItem, index.getTabname())));
         } else if (dropPlatform != null && selectedItem.getValue() instanceof Trigger trigger) {
-            dropStatements = List.of(dropPlatform.dropTriggerSql(
+            dropStatements = List.of(dropPlatform.dropTriggerSql(connect,
                     TreeNavigator.qualifyObjectNameForDdl(selectedItem, trigger.getName()), trigger.getTableName()));
         } else {
             String qualifiedName = TreeNavigator.qualifyObjectNameForDdl(selectedItem, selectedItem.getValue().getName());
             dropStatements = dropPlatform != null
-                    ? dropPlatform.dropObjectStatements(objectType, qualifiedName)
+                    ? dropPlatform.dropObjectStatements(connect, objectType, qualifiedName)
                     : List.of("drop " + objectType + " " + selectedItem.getValue().getName());
         }
-        Connect connect = buildObjectConnect(selectedItem, useSysmaster);
         if (deleteSchemaWithObjects) {
             connect.setSessionCatalog(dropPlatform.schemaDeletionSessionCatalog(connect, objectName));
         }
@@ -493,7 +493,8 @@ public class TreeObjectCrudHandler {
         }
         // GBase/Informix MySQL 模式索引内部名为 表名$$索引名（树显示截取名），SET INDEXES 需要用内部名
         String sql = platform != null
-                ? platform.toggleIndexSql(((Index) treeData).getEffectiveInternalName(), enabled)
+                ? platform.toggleIndexSql(connect,
+                        ((Index) treeData).getEffectiveInternalName(), enabled)
                 : "set indexes " + ((Index) treeData).getEffectiveInternalName() + (enabled ? " enabled" : " disabled");
         Runnable onSucceeded = () -> {
             ((Index)treeData).setIsdisabled(!enabled);
@@ -527,7 +528,7 @@ public class TreeObjectCrudHandler {
             return;
         }
         String sql = platform != null
-                ? platform.toggleTriggerSql(
+                ? platform.toggleTriggerSql(connect,
                         TreeNavigator.qualifyObjectNameForDdl(selectedItem, treeData.getName()),
                         ((Trigger) treeData).getTableName(), enabled)
                 : "set triggers " + treeData.getName() + (enabled ? " enabled" : " disabled");

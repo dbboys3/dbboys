@@ -502,7 +502,7 @@ public class TreeContextMenuBuilder {
                 for (TreeItem<TreeData> item : selectedItems) {
                     String truncateName = TreeNavigator.qualifyObjectNameForDdl(item, item.getValue().getName());
                     sqlList.add(truncPlatform != null
-                            ? truncPlatform.truncateTableSql(truncateName)
+                            ? truncPlatform.truncateTableSql(connect, truncateName)
                             : "truncate table " + truncateName);
                 }
                 TreeViewUtil.tableService.executeObjectSqls(connect, sqlList, () -> {
@@ -1018,7 +1018,7 @@ public class TreeContextMenuBuilder {
                 for (TreeItem<TreeData> item : selectedItems) {
                     String dropName = TreeNavigator.qualifyObjectNameForDdl(item, item.getValue().getName());
                     sqlList.addAll(dropPlatform != null
-                            ? dropPlatform.dropObjectStatements("table", dropName)
+                            ? dropPlatform.dropObjectStatements(connect, "table", dropName)
                             : java.util.List.of("drop table " + dropName));
                 }
                 TreeViewUtil.tableService.executeObjectSqls(connect, sqlList, () -> {
@@ -1057,15 +1057,15 @@ public class TreeContextMenuBuilder {
                 for (TreeItem<TreeData> item : selectedItems) {
                     if (batchDropPlatform != null && item.getValue() instanceof Index index) {
                         // GBase/Informix MySQL 模式索引内部名为 表名$$索引名（树显示截取名），DROP 需要用内部名
-                        sqlList.add(batchDropPlatform.dropIndexSql(index.getEffectiveInternalName(),
+                        sqlList.add(batchDropPlatform.dropIndexSql(connect, index.getEffectiveInternalName(),
                                 TreeNavigator.qualifyObjectNameForDdl(item, index.getTabname())));
                     } else if (batchDropPlatform != null && item.getValue() instanceof Trigger trigger) {
-                        sqlList.add(batchDropPlatform.dropTriggerSql(
+                        sqlList.add(batchDropPlatform.dropTriggerSql(connect,
                                 TreeNavigator.qualifyObjectNameForDdl(item, trigger.getName()), trigger.getTableName()));
                     } else {
                         String dropName = TreeNavigator.qualifyObjectNameForDdl(item, item.getValue().getName());
                         sqlList.addAll(batchDropPlatform != null
-                                ? batchDropPlatform.dropObjectStatements(objectType, dropName)
+                                ? batchDropPlatform.dropObjectStatements(connect, objectType, dropName)
                                 : java.util.List.of("drop " + objectType + " " + dropName));
                     }
                 }

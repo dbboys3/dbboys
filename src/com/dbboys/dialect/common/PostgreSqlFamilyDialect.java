@@ -1,5 +1,7 @@
 package com.dbboys.dialect.common;
 
+import com.dbboys.infra.util.SqlIdentifierUtil;
+
 import com.dbboys.core.ChangeDatabaseFailureKind;
 import com.dbboys.core.ConnectionSupport;
 import com.dbboys.core.DatabasePlatform;
@@ -292,7 +294,18 @@ public abstract class PostgreSqlFamilyDialect implements DatabasePlatform, Conne
 
     @Override
     public String metadataTreeDragTableSelectSql(String qualifiedTable) {
-        return "select * from " + qualifiedTable + ";";
+        return "select * from " + SqlIdentifierUtil.quotePath(
+                qualifiedTable, getDbType(), "") + ";";
+    }
+
+    @Override
+    public String metadataTreeDragFragmentTableSelectSql(String qualifiedTable) {
+        return metadataTreeDragTableSelectSql(qualifiedTable);
+    }
+
+    @Override
+    public String metadataTreeDragViewSelectSql(String qualifiedView) {
+        return metadataTreeDragTableSelectSql(qualifiedView);
     }
 
     @Override

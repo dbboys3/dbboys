@@ -13,6 +13,7 @@ import com.dbboys.ui.dialog.PopupWindowUtil;
 import com.dbboys.ui.util.TabpaneUtil;
 import com.dbboys.ui.controller.tree.TreeDdlViewHandler;
 import com.dbboys.ui.controller.tree.TreeNavigator;
+import com.dbboys.ui.controller.tree.TreeObjectCrudHandler;
 import com.dbboys.ui.controller.tree.TreeViewUtil;
 import com.dbboys.model.*;
 import javafx.beans.binding.Bindings;
@@ -841,15 +842,16 @@ public class CustomTreeCell extends TreeCell<TreeData> {
 
     private String buildSelectSql(TreeData item) {
         DatabasePlatform platform = resolveDragPlatform();
+        Connect connect = resolveDragConnect();
         if (item instanceof Table table) {
             String qual = qualifiedTableForDragSql(table);
             if (table.getIsfragment() == 1) {
                 return platform != null
-                        ? platform.metadataTreeDragFragmentTableSelectSql(qual)
+                        ? platform.metadataTreeDragFragmentTableSelectSql(connect, qual)
                         : DatabasePlatform.defaultMetadataTreeDragStarFromSql(qual);
             }
             return platform != null
-                    ? platform.metadataTreeDragTableSelectSql(qual)
+                    ? platform.metadataTreeDragTableSelectSql(connect, qual)
                     : DatabasePlatform.defaultMetadataTreeDragTableSelectSql(qual);
         }
         if (item instanceof View v) {
@@ -857,13 +859,19 @@ public class CustomTreeCell extends TreeCell<TreeData> {
                     ? qualifiedViewForDragSql(v)
                     : v.getName();
             return platform != null
-                    ? platform.metadataTreeDragViewSelectSql(qual)
+                    ? platform.metadataTreeDragViewSelectSql(connect, qual)
                     : DatabasePlatform.defaultMetadataTreeDragStarFromSql(qual);
         }
         String name = item.getName();
         return platform != null
-                ? platform.metadataTreeDragViewSelectSql(name)
+                ? platform.metadataTreeDragViewSelectSql(connect, name)
                 : DatabasePlatform.defaultMetadataTreeDragStarFromSql(name);
+    }
+
+    private Connect resolveDragConnect() {
+        TreeItem<TreeData> item = getTreeItem();
+        return item == null ? null
+                : TreeObjectCrudHandler.buildObjectConnect(item, false);
     }
 
     private DatabasePlatform resolveDragPlatform() {

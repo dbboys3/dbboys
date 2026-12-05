@@ -1066,7 +1066,7 @@ public class TableMigrationService {
         }
         boolean recreated = request.overwrite() && request.migrateDdl();
         if (request.migrateData() && !recreated && request.truncateTable()) {
-            truncateSql = ctx.targetPlatform.truncateTableSql(objectName);
+            truncateSql = ctx.targetPlatform.truncateTableSql(ctx.request.target(), objectName);
             if (truncateSql == null || truncateSql.isBlank()) {
                 truncateSql = "DELETE FROM " + objectName;
             }
@@ -1768,14 +1768,16 @@ public class TableMigrationService {
             if (tableName == null || tableName.isBlank()) {
                 return null;
             }
-            return DdlTextSupport.withoutDropIfExists(ctx.targetPlatform.dropTriggerSql(object.name(), tableName));
+            return DdlTextSupport.withoutDropIfExists(ctx.targetPlatform.dropTriggerSql(
+                    ctx.request.target(), object.name(), tableName));
         }
         if (object.kind() == MigrationObjectRef.Kind.INDEX) {
             String tableName = object.parent();
             if (tableName == null || tableName.isBlank()) {
                 return null;
             }
-            return DdlTextSupport.withoutDropIfExists(ctx.targetPlatform.dropIndexSql(object.name(), tableName));
+            return DdlTextSupport.withoutDropIfExists(ctx.targetPlatform.dropIndexSql(
+                    ctx.request.target(), object.name(), tableName));
         }
         if (object.kind() == MigrationObjectRef.Kind.FOREIGN_KEY) {
             String tableName = object.parent();
@@ -1788,7 +1790,8 @@ public class TableMigrationService {
                     + (mysqlFamily ? " DROP FOREIGN KEY " : " DROP CONSTRAINT ") + object.name());
         }
         return DdlTextSupport.withoutDropIfExists(
-                ctx.targetPlatform.dropObjectSql(dropObjectType(object.kind()), object.name()));
+                ctx.targetPlatform.dropObjectSql(
+                        ctx.request.target(), dropObjectType(object.kind()), object.name()));
     }
 
     /**

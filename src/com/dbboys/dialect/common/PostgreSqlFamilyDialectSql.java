@@ -1,5 +1,7 @@
 package com.dbboys.dialect.common;
 
+import com.dbboys.infra.util.SqlIdentifierUtil;
+
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
@@ -128,55 +130,59 @@ public final class PostgreSqlFamilyDialectSql {
     /** PG 系统一 ALTER ... RENAME TO；模式节点（USER/SCHEMA）用 ALTER SCHEMA。 */
     public static String renameObjectSql(String objectType, String oldName, String newName) {
         String type = objectType.toUpperCase();
+        String oldIdentifier = quotePostgresName(oldName);
         if ("TABLE".equals(type)) {
-            return "ALTER TABLE " + oldName + " RENAME TO " + newName;
+            return "ALTER TABLE " + oldIdentifier + " RENAME TO " + newName;
         }
         if ("INDEX".equals(type)) {
-            return "ALTER INDEX " + oldName + " RENAME TO " + newName;
+            return "ALTER INDEX " + oldIdentifier + " RENAME TO " + newName;
         }
         if ("VIEW".equals(type)) {
-            return "ALTER VIEW " + oldName + " RENAME TO " + newName;
+            return "ALTER VIEW " + oldIdentifier + " RENAME TO " + newName;
         }
         if ("SEQUENCE".equals(type)) {
-            return "ALTER SEQUENCE " + oldName + " RENAME TO " + newName;
+            return "ALTER SEQUENCE " + oldIdentifier + " RENAME TO " + newName;
         }
         if ("USER".equals(type) || "SCHEMA".equals(type)) {
-            return "ALTER SCHEMA " + oldName + " RENAME TO " + newName;
+            return "ALTER SCHEMA " + oldIdentifier + " RENAME TO " + newName;
         }
-        return "ALTER " + type + " " + oldName + " RENAME TO " + newName;
+        return "ALTER " + type + " " + oldIdentifier + " RENAME TO " + newName;
     }
 
     /** DROP DATABASE 没有 CASCADE；模式节点（USER/SCHEMA）用 DROP SCHEMA。 */
     public static String dropObjectSql(String objectType, String objectName) {
         String type = objectType == null ? "" : objectType.toUpperCase();
+        String identifier = quotePostgresName(objectName);
         if ("DATABASE".equals(type)) {
-            return "DROP DATABASE IF EXISTS " + objectName;
+            return "DROP DATABASE IF EXISTS " + identifier;
         }
         if ("USER".equals(type) || "SCHEMA".equals(type)) {
-            return "DROP SCHEMA IF EXISTS " + objectName + " CASCADE";
+            return "DROP SCHEMA IF EXISTS " + identifier + " CASCADE";
         }
-        return "DROP " + type + " IF EXISTS " + objectName + " CASCADE";
+        return "DROP " + type + " IF EXISTS " + identifier + " CASCADE";
     }
 
     public static String dropTriggerSql(String triggerName, String tableName) {
-        String onTable = tableName == null || tableName.isBlank() ? "" : " ON " + tableName;
-        return "DROP TRIGGER IF EXISTS " + triggerName + onTable + " CASCADE";
+        String onTable = tableName == null || tableName.isBlank()
+                ? "" : " ON " + quotePostgresName(tableName);
+        return "DROP TRIGGER IF EXISTS " + quotePostgresName(triggerName) + onTable + " CASCADE";
     }
 
     /** openGauss 系（openGauss/GBase 8c）：DROP PROCEDURE/FUNCTION 不支持 CASCADE 关键字。 */
     public static String dropRoutineSql(String objectType, String objectName) {
         String type = objectType == null ? "" : objectType.toUpperCase();
-        return "DROP " + type + " IF EXISTS " + objectName;
+        return "DROP " + type + " IF EXISTS " + quotePostgresName(objectName);
     }
 
     /** openGauss 系（openGauss/GBase 8c）：DROP TRIGGER 不支持 CASCADE 关键字。 */
     public static String dropTriggerSqlNoCascade(String triggerName, String tableName) {
-        String onTable = tableName == null || tableName.isBlank() ? "" : " ON " + tableName;
-        return "DROP TRIGGER IF EXISTS " + triggerName + onTable;
+        String onTable = tableName == null || tableName.isBlank()
+                ? "" : " ON " + quotePostgresName(tableName);
+        return "DROP TRIGGER IF EXISTS " + quotePostgresName(triggerName) + onTable;
     }
 
     public static String truncateTableSql(String tableName) {
-        return "TRUNCATE TABLE " + tableName + " CASCADE";
+        return "TRUNCATE TABLE " + quotePostgresName(tableName) + " CASCADE";
     }
 
     /**
@@ -193,5 +199,9 @@ public final class PostgreSqlFamilyDialectSql {
                 + "(SELECT event_object_schema FROM information_schema.triggers WHERE trigger_name = '" + name + "' LIMIT 1), "
                 + "(SELECT event_object_table FROM information_schema.triggers WHERE trigger_name = '" + name + "' LIMIT 1), "
                 + "'" + name + "'); END $$;";
+    }
+
+    private static String quotePostgresName(String name) {
+        return SqlIdentifierUtil.quotePath(name, "POSTGRESQL", "");
     }
 }

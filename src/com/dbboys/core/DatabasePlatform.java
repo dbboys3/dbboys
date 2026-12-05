@@ -2,6 +2,7 @@ package com.dbboys.core;
 
 import com.dbboys.model.CatalogNode;
 import com.dbboys.model.Connect;
+import com.dbboys.infra.util.SqlIdentifierUtil;
 
 import java.sql.Connection;
 import java.sql.DatabaseMetaData;
@@ -341,8 +342,22 @@ public interface DatabasePlatform {
         return null;
     }
 
+    default String alterTableLoggingSql(Connect connect, String tableName, boolean logging) {
+        return alterTableLoggingSql(tableName, logging);
+    }
+
+    /** Quotes an identifier originating from metadata using this platform's rules. */
+    default String metadataIdentifier(String identifier) {
+        return SqlIdentifierUtil.quotePath(identifier, getDbType(), "");
+    }
+
     default String renameObjectSql(String objectType, String oldName, String newName) {
-        return "rename " + objectType + " " + oldName + " to " + newName;
+        return "rename " + objectType + " " + metadataIdentifier(oldName) + " to " + newName;
+    }
+
+    default String renameObjectSql(Connect connect, String objectType,
+                                   String oldName, String newName) {
+        return renameObjectSql(objectType, oldName, newName);
     }
 
     /**
@@ -383,8 +398,17 @@ public interface DatabasePlatform {
         return renameObjectSql("index", indexName, newName);
     }
 
+    default String renameIndexSql(Connect connect, String indexName,
+                                  String tableName, String newName) {
+        return renameIndexSql(indexName, tableName, newName);
+    }
+
     default String dropObjectSql(String objectType, String objectName) {
-        return "drop " + objectType + " " + objectName;
+        return "drop " + objectType + " " + metadataIdentifier(objectName);
+    }
+
+    default String dropObjectSql(Connect connect, String objectType, String objectName) {
+        return dropObjectSql(objectType, objectName);
     }
 
     /**
@@ -394,6 +418,10 @@ public interface DatabasePlatform {
     default List<String> dropObjectStatements(String objectType, String objectName) {
         String sql = dropObjectSql(objectType, objectName);
         return sql == null || sql.isBlank() ? List.of() : List.of(sql);
+    }
+
+    default List<String> dropObjectStatements(Connect connect, String objectType, String objectName) {
+        return dropObjectStatements(objectType, objectName);
     }
 
     default String createUserSql(String userName, String password) {
@@ -408,8 +436,16 @@ public interface DatabasePlatform {
         return dropObjectSql("index", indexName);
     }
 
+    default String dropIndexSql(Connect connect, String indexName, String tableName) {
+        return dropIndexSql(indexName, tableName);
+    }
+
     default String truncateTableSql(String tableName) {
-        return "truncate table " + tableName;
+        return "truncate table " + metadataIdentifier(tableName);
+    }
+
+    default String truncateTableSql(Connect connect, String tableName) {
+        return truncateTableSql(tableName);
     }
 
     /**
@@ -418,7 +454,11 @@ public interface DatabasePlatform {
      * @param qualifiedTable identifier as used in FROM (e.g. {@code owner.table} or {@code table})
      */
     default String metadataTreeDragTableSelectSql(String qualifiedTable) {
-        return defaultMetadataTreeDragTableSelectSql(qualifiedTable);
+        return defaultMetadataTreeDragTableSelectSql(metadataIdentifier(qualifiedTable));
+    }
+
+    default String metadataTreeDragTableSelectSql(Connect connect, String qualifiedTable) {
+        return metadataTreeDragTableSelectSql(qualifiedTable);
     }
 
     static String defaultMetadataTreeDragTableSelectSql(String qualifiedTable) {
@@ -429,14 +469,22 @@ public interface DatabasePlatform {
      * SQL inserted when dragging a fragment table from the metadata tree into the SQL editor.
      */
     default String metadataTreeDragFragmentTableSelectSql(String qualifiedTable) {
-        return defaultMetadataTreeDragStarFromSql(qualifiedTable);
+        return defaultMetadataTreeDragStarFromSql(metadataIdentifier(qualifiedTable));
+    }
+
+    default String metadataTreeDragFragmentTableSelectSql(Connect connect, String qualifiedTable) {
+        return metadataTreeDragFragmentTableSelectSql(qualifiedTable);
     }
 
     /**
      * SQL inserted when dragging a view from the metadata tree into the SQL editor.
      */
     default String metadataTreeDragViewSelectSql(String qualifiedView) {
-        return defaultMetadataTreeDragStarFromSql(qualifiedView);
+        return defaultMetadataTreeDragStarFromSql(metadataIdentifier(qualifiedView));
+    }
+
+    default String metadataTreeDragViewSelectSql(Connect connect, String qualifiedView) {
+        return metadataTreeDragViewSelectSql(qualifiedView);
     }
 
     static String defaultMetadataTreeDragStarFromSql(String qualified) {
@@ -444,7 +492,11 @@ public interface DatabasePlatform {
     }
 
     default String toggleIndexSql(String indexName, boolean enabled) {
-        return "set indexes " + indexName + (enabled ? " enabled" : " disabled");
+        return "set indexes " + metadataIdentifier(indexName) + (enabled ? " enabled" : " disabled");
+    }
+
+    default String toggleIndexSql(Connect connect, String indexName, boolean enabled) {
+        return toggleIndexSql(indexName, enabled);
     }
 
     default boolean supportsToggleIndex() {
@@ -452,12 +504,21 @@ public interface DatabasePlatform {
     }
 
     default String toggleTriggerSql(String triggerName, boolean enabled) {
-        return "set triggers " + triggerName + (enabled ? " enabled" : " disabled");
+        return "set triggers " + metadataIdentifier(triggerName) + (enabled ? " enabled" : " disabled");
+    }
+
+    default String toggleTriggerSql(Connect connect, String triggerName, boolean enabled) {
+        return toggleTriggerSql(triggerName, enabled);
     }
 
     /** 启停语法需要宿主表名的触发器（如 SQL Server 的 ALTER TABLE ... DISABLE TRIGGER）。 */
     default String toggleTriggerSql(String triggerName, String tableName, boolean enabled) {
         return toggleTriggerSql(triggerName, enabled);
+    }
+
+    default String toggleTriggerSql(Connect connect, String triggerName,
+                                    String tableName, boolean enabled) {
+        return toggleTriggerSql(triggerName, tableName, enabled);
     }
 
     default boolean supportsToggleTrigger() {
@@ -467,6 +528,10 @@ public interface DatabasePlatform {
     /** Drops a trigger. PostgreSQL requires ON <table>, other dialects do not. */
     default String dropTriggerSql(String triggerName, String tableName) {
         return dropObjectSql("trigger", triggerName);
+    }
+
+    default String dropTriggerSql(Connect connect, String triggerName, String tableName) {
+        return dropTriggerSql(triggerName, tableName);
     }
 
     default String gatherSchemaSql(String schemaName) {

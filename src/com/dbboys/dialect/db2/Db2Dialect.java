@@ -1,5 +1,7 @@
 package com.dbboys.dialect.db2;
 
+import com.dbboys.infra.util.SqlIdentifierUtil;
+
 import com.dbboys.core.ChangeDatabaseFailureKind;
 import com.dbboys.core.ConnectionAddressType;
 import com.dbboys.core.ConnectionSupport;
@@ -319,7 +321,18 @@ public final class Db2Dialect implements DatabasePlatform, ConnectionSupport {
 
     @Override
     public String metadataTreeDragTableSelectSql(String qualifiedTable) {
-        return DatabasePlatform.defaultMetadataTreeDragStarFromSql(qualifiedTable);
+        return DatabasePlatform.defaultMetadataTreeDragStarFromSql(
+                SqlIdentifierUtil.quotePath(qualifiedTable, getDbType(), ""));
+    }
+
+    @Override
+    public String metadataTreeDragFragmentTableSelectSql(String qualifiedTable) {
+        return metadataTreeDragTableSelectSql(qualifiedTable);
+    }
+
+    @Override
+    public String metadataTreeDragViewSelectSql(String qualifiedView) {
+        return metadataTreeDragTableSelectSql(qualifiedView);
     }
 
     /** DB2 模式是独立对象（非用户=模式模型）；不支持重命名模式。 */
@@ -348,7 +361,9 @@ public final class Db2Dialect implements DatabasePlatform, ConnectionSupport {
         if ("schema".equalsIgnoreCase(objectType)) {
             return null;
         }
-        return DatabasePlatform.super.renameObjectSql(objectType, oldName, newName);
+        return "RENAME " + objectType.toUpperCase(Locale.ROOT) + " "
+                + SqlIdentifierUtil.quotePath(oldName, getDbType(), "")
+                + " TO " + newName;
     }
 
     @Override
@@ -369,17 +384,20 @@ public final class Db2Dialect implements DatabasePlatform, ConnectionSupport {
                     + "END IF;\n"
                     + "END";
         }
-        return DatabasePlatform.super.dropObjectSql(objectType, objectName);
+        return "DROP " + objectType.toUpperCase(Locale.ROOT) + " "
+                + SqlIdentifierUtil.quotePath(objectName, getDbType(), "");
     }
 
     @Override
     public String truncateTableSql(String tableName) {
-        return "TRUNCATE TABLE " + tableName + " IMMEDIATE";
+        return "TRUNCATE TABLE "
+                + SqlIdentifierUtil.quotePath(tableName, getDbType(), "") + " IMMEDIATE";
     }
 
     @Override
     public String renameTableSql(String oldName, String newName) {
-        return "RENAME TABLE " + oldName + " TO " + newName;
+        return "RENAME TABLE " + SqlIdentifierUtil.quotePath(oldName, getDbType(), "")
+                + " TO " + newName;
     }
 
     @Override
