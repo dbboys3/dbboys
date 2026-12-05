@@ -71,6 +71,8 @@ public class MigrationTask extends TreeData {
     private final javafx.collections.ObservableList<MigrationRunItem> runItems =
             javafx.collections.FXCollections.observableArrayList();
     private transient javafx.concurrent.Task<?> runningTask;
+    /** 保存任务时写入迁移明细的对象；仅在当前保存调用链中传递，不额外持久化快照。 */
+    private transient List<MigrationObjectRef> pendingDetailObjects;
 
     public MigrationTask() {}
 
@@ -234,6 +236,15 @@ public class MigrationTask extends TreeData {
 
     public void setObjectRefs(List<MigrationObjectRef> refs) {
         setObjectsJson(MigrationObjectRef.toJsonArray(refs));
+    }
+
+    public List<MigrationObjectRef> getPendingDetailObjects() {
+        return pendingDetailObjects;
+    }
+
+    public void setPendingDetailObjects(List<MigrationObjectRef> pendingDetailObjects) {
+        this.pendingDetailObjects = pendingDetailObjects == null
+                ? null : new java.util.ArrayList<>(pendingDetailObjects);
     }
 
     private MigrationObjectRef firstObjectRef() {

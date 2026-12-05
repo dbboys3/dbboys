@@ -798,7 +798,6 @@ public final class MigrationTaskRunner {
         task.setRunCountsJson(objectTotals);
         task.getRunItems().clear();
         LocalDbRepository.updateMigrationTaskRunInfo(task.getId(), "", "", objectTotals);
-        LocalDbRepository.deleteMigrationTaskRunItemsByTask(task.getId());
     }
 
     // ==================================================================

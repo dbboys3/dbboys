@@ -25,7 +25,6 @@ package com.dbboys.model;
  * </pre>
  */
 public class MigrationTaskRunItem {
-
     private int id;
     private int taskId;
     private String kind = "";

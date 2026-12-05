@@ -2,6 +2,7 @@ package com.dbboys.infra.db;
 
 import com.dbboys.ui.treemodel.ConnectFolder;
 import com.dbboys.model.Connect;
+import com.dbboys.model.MigrationObjectRef;
 import com.dbboys.model.MigrationTask;
 import com.dbboys.model.MigrationTaskRunItem;
 import com.dbboys.ui.treemodel.MigrationFolder;
@@ -1062,7 +1063,7 @@ public  class LocalDbRepository {
             try (ResultSet keys = ps.getGeneratedKeys()) {
                 if (keys.next()) task.setId(keys.getInt(1));
             }
-            return true;
+            return replaceMigrationTaskDetails(task);
         } catch (Exception e) {
             log.error("Failed to create migration task", e);
             return false;
@@ -1085,7 +1086,7 @@ public  class LocalDbRepository {
             ps.setString(10, task.getInfo());
             ps.setInt(11, task.getId());
             ps.executeUpdate();
-            return true;
+            return replaceMigrationTaskDetails(task);
         } catch (Exception e) {
             log.error("Failed to update migration task", e);
             return false;
@@ -1158,6 +1159,42 @@ public  class LocalDbRepository {
     }
 
     // ---- MIGRATION TASK RUN ITEM（逐对象明细，每次运行整批替换） ----
+    /** 保存任务时直接以当前对象列表替换迁移详情行，不额外保存快照副本。 */
+    public static boolean replaceMigrationTaskDetails(MigrationTask task) {
+        if (task == null || task.getId() <= 0 || task.getPendingDetailObjects() == null) {
+            return true;
+        }
+        if (!deleteMigrationTaskRunItemsByTask(task.getId())) {
+            return false;
+        }
+        List<MigrationTaskRunItem> rows = new ArrayList<>();
+        for (MigrationObjectRef ref : task.getPendingDetailObjects()) {
+            if (ref == null || ref.name() == null || ref.name().isBlank()) {
+                continue;
+            }
+            MigrationTaskRunItem row = new MigrationTaskRunItem();
+            row.setTaskId(task.getId());
+            row.setKind(ref.kind().name());
+            row.setName(ref.name());
+            row.setStatus("PENDING");
+            row.setSourceRows(-1);
+            row.setTargetRows(-1);
+            row.setSpeed(-1);
+            row.setElapsed(-1);
+            row.setProgress(-1);
+            org.json.JSONObject info = new org.json.JSONObject();
+            if (ref.parent() != null && !ref.parent().isBlank()) {
+                info.put("parent", ref.parent());
+            }
+            if (ref.where() != null && !ref.where().isBlank()) {
+                info.put("where", ref.where());
+            }
+            row.setInfo(info.toString());
+            rows.add(row);
+        }
+        return createMigrationTaskRunItems(rows);
+    }
+
     public static boolean createMigrationTaskRunItems(List<MigrationTaskRunItem> items) {
         if (items == null || items.isEmpty()) {
             return true;
@@ -1198,7 +1235,7 @@ public  class LocalDbRepository {
         List<MigrationTaskRunItem> list = new ArrayList<>();
         String sql = "SELECT c_id, c_task_id, c_kind, c_name, c_status, c_start_time, c_end_time, "
                 + "c_source_rows, c_target_rows, c_speed, c_elapsed, c_progress, c_error, c_error_sql, c_checksum, c_info "
-                + "FROM t_migration_task_run_item WHERE c_task_id=?";
+                + "FROM t_migration_task_run_item WHERE c_task_id=? ORDER BY c_id";
         try (PreparedStatement ps = conn.prepareStatement(sql)) {
             ps.setInt(1, taskId);
             try (ResultSet rs = ps.executeQuery()) {

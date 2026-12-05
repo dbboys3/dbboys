@@ -63,6 +63,8 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
+import java.util.concurrent.Future;
+import java.util.concurrent.atomic.AtomicReference;
 
 /**
  * 数据迁移任务编辑器对话框（纯代码范式，参照 {@link SshConnectDialogController}）。
@@ -76,7 +78,8 @@ import java.util.Set;
  * 编辑结果只写回传入（或新建的）{@link MigrationTask}，不落库，由调用方持久化。
  * 对象 ref 定位约定：DATABASE 模型 catalog=库名、schema=null；SCHEMA 模型 catalog=模式名、
  * schema=null；DATABASE_SCHEMA 模型 catalog=库名、schema=模式名。
- * 元数据读取全部走独立复制 Connect 会话，不用主树连接。
+ * 元数据读取全部走独立复制 Connect 会话，不用主树连接。刷新时一次性读取完整对象列表，
+ * 数量直接取列表大小；保存任务时对象写入迁移明细，首次打开任务不再查询源库列表。
  */
 public class MigrationDialogController {
     private static final Logger log = LogManager.getLogger(MigrationDialogController.class);
@@ -109,6 +112,7 @@ public class MigrationDialogController {
     private TextField readThreadCountField;
     private TextField writeThreadCountField;
     private Button editMappingButton;
+    private Button saveButton;
     private VBox typeRowsBox;
     private CheckBox selectAllTypesCheckBox;
 
@@ -131,9 +135,27 @@ public class MigrationDialogController {
     private String echoTargetSchema;
     /** 当前自定义挑选所属的源范围 key（scope 变更后旧挑选失效）。 */
     private String picksScopeKey;
-    /** 数量加载代数：丢弃过期的后台回调。 */
-    private int countGeneration;
-    /** 编辑任务打开时只恢复原选择，不主动查询数量；打开后用户变更源范围或点击刷新按钮时仍会刷新。 */
+    /** 对象列表加载代数：源范围变化时取消旧任务并丢弃其回调。 */
+    private int objectListLoadGeneration;
+    /** 当前源范围完整对象列表（类型 → 对象引用）。 */
+    private final Map<MigrationObjectRef.Kind, List<MigrationObjectRef>> objectLists =
+            new EnumMap<>(MigrationObjectRef.Kind.class);
+    private int objectListSourceId = -1;
+    private String objectListCatalog;
+    private String objectListSchema;
+    private boolean objectListsLoaded;
+    private boolean restoringScopeSelection;
+    private boolean selectingSourceCatalogValue;
+    private boolean sourceObjectListLoading;
+    private int sourceCatalogGeneration;
+    private int sourceSchemaGeneration;
+    private Future<?> sourceCatalogFuture;
+    private Future<?> sourceSchemaFuture;
+    private Future<?> sourceObjectListFuture;
+    private final AtomicReference<Connection> sourceCatalogConnection = new AtomicReference<>();
+    private final AtomicReference<Connection> sourceSchemaConnection = new AtomicReference<>();
+    private final AtomicReference<Connection> sourceObjectListConnection = new AtomicReference<>();
+    /** 编辑任务打开时只恢复本地总数；用户变更源范围或点击刷新按钮时才获取对象列表。 */
     private boolean manualCountRefreshOnly;
     /** 索引/外键/触发器按宿主表过滤的加载代数与当前范围缓存。 */
     private int parentSelectionGeneration;
@@ -149,6 +171,14 @@ public class MigrationDialogController {
      * 取消/关闭返回 null。点了"保存并启动"时 {@link #isStartRequested()} 为 true。
      */
     public MigrationTask showAndWait(MigrationTask taskOrNull, List<Connect> connects) {
+        cancelSourceCatalogLoad();
+        cancelSourceSchemaLoad();
+        cancelSourceObjectListLoad();
+        objectLists.clear();
+        objectListsLoaded = false;
+        objectListSourceId = -1;
+        objectListCatalog = null;
+        objectListSchema = null;
         editingTask = taskOrNull;
         resultTask = null;
         startRequested = false;
@@ -180,6 +210,11 @@ public class MigrationDialogController {
             dialogStage.setX(owner.getX() + (owner.getWidth() - DIALOG_W) / 2);
             dialogStage.setY(owner.getY() + (owner.getHeight() - DIALOG_H) / 2);
         }
+        dialogStage.setOnHidden(event -> {
+            cancelSourceCatalogLoad();
+            cancelSourceSchemaLoad();
+            cancelSourceObjectListLoad();
+        });
         dialogStage.showAndWait();
         return resultTask;
     }
@@ -278,16 +313,16 @@ public class MigrationDialogController {
 
         // ---- 中部：对象类型选择 ----
         Label objectsLabel = boundLabel("migration.label.objects", "Objects to Migrate");
-        Button refreshCountsButton = new Button();
-        refreshCountsButton.setGraphic(IconFactory.group(IconPaths.METADATA_REFRESH_ITEM, 0.7));
-        refreshCountsButton.getStyleClass().add("small");
-        Tooltip refreshCountsTip = new Tooltip();
-        refreshCountsTip.textProperty().bind(
-                I18n.bind("migration.editor.refresh_counts", "Refresh object counts"));
-        refreshCountsButton.setTooltip(refreshCountsTip);
-        refreshCountsButton.setOnAction(e -> {
+        Button refreshObjectListButton = new Button();
+        refreshObjectListButton.setGraphic(IconFactory.group(IconPaths.METADATA_REFRESH_ITEM, 0.7));
+        refreshObjectListButton.getStyleClass().add("small");
+        Tooltip refreshObjectListTip = new Tooltip();
+        refreshObjectListTip.textProperty().bind(
+                I18n.bind("migration.editor.refresh_counts", "Refresh object list"));
+        refreshObjectListButton.setTooltip(refreshObjectListTip);
+        refreshObjectListButton.setOnAction(e -> {
             if (sourceScopeComplete()) {
-                reloadTypeCounts(true);
+                reloadObjectLists(true);
             }
         });
         selectAllTypesCheckBox = boundCheckBox(
@@ -296,7 +331,7 @@ public class MigrationDialogController {
         selectAllTypesCheckBox.setOnAction(e -> setAllTypeSelections(
                 selectAllTypesCheckBox.isSelected()));
         HBox objectsHeader = new HBox(8, objectsLabel, selectAllTypesCheckBox,
-                refreshCountsButton);
+                refreshObjectListButton);
         objectsHeader.setAlignment(Pos.CENTER_LEFT);
         typeRowsBox = new VBox(6);
         typeRowsBox.setPadding(new Insets(4, 0, 0, 12));
@@ -347,20 +382,33 @@ public class MigrationDialogController {
             if (!applyingEcho) {
                 echoSourceCatalog = null;
                 echoSourceSchema = null;
+                invalidateObjectListState();
             }
             reloadSourceCatalogs();
         });
         sourceDbChoiceBox.getSelectionModel().selectedItemProperty().addListener((obs, o, n) -> {
+            boolean restoring = applyingEcho || restoringScopeSelection;
+            if (!restoring && !selectingSourceCatalogValue) {
+                echoSourceCatalog = null;
+                echoSourceSchema = null;
+                cancelSourceCatalogLoad();
+                cancelSourceSchemaLoad();
+            }
             Connect source = sourceChoiceBox.getValue();
             if (source != null && n != null && isCatalogSchemaModel(source)) {
-                loadSourceSchemas(n);
+                loadSourceSchemas(n, restoring);
             }
-            // 打开回显（applyingEcho）不查数量；用户手动变更源库/模式后强制刷新对象列表
-            reloadTypeCounts(!applyingEcho);
+            cancelSourceObjectListLoad();
+            reloadObjectLists(!restoring);
             refreshSourceDbTypeLabel();
         });
         sourceSchemaChoiceBox.getSelectionModel().selectedItemProperty().addListener((obs, o, n) -> {
-            reloadTypeCounts(!applyingEcho);
+            boolean restoring = applyingEcho || restoringScopeSelection;
+            if (!restoring) {
+                echoSourceSchema = null;
+            }
+            cancelSourceObjectListLoad();
+            reloadObjectLists(!restoring);
             // SCHEMA 模型（Oracle/Dameng）的源范围在模式行，变更同样刷新类型显示
             refreshSourceDbTypeLabel();
         });
@@ -399,7 +447,7 @@ public class MigrationDialogController {
                 I18n.t("migration.button.close", "Close"), ButtonBar.ButtonData.CANCEL_CLOSE);
         dialogPane.getButtonTypes().addAll(saveType, closeType);
 
-        Button saveButton = (Button) dialogPane.lookupButton(saveType);
+        saveButton = (Button) dialogPane.lookupButton(saveType);
         saveButton.getStyleClass().add("accent");
         saveButton.setOnAction(e -> save(false));
 
@@ -551,6 +599,126 @@ public class MigrationDialogController {
         }
     }
 
+    private void setObjectListScope(int sourceId, String catalog, String schema) {
+        objectListSourceId = sourceId;
+        objectListCatalog = blankToNull(catalog);
+        objectListSchema = blankToNull(schema);
+    }
+
+    private boolean objectListsMatch(int sourceId, String catalog, String schema) {
+        return objectListsLoaded
+                && objectListSourceId == sourceId
+                && Objects.equals(objectListCatalog, blankToNull(catalog))
+                && Objects.equals(objectListSchema, blankToNull(schema));
+    }
+
+    private void invalidateObjectListState() {
+        cancelSourceObjectListLoad();
+        objectLists.clear();
+        objectListsLoaded = false;
+        objectListSourceId = -1;
+        objectListCatalog = null;
+        objectListSchema = null;
+    }
+
+    private void applyObjectListCounts() {
+        for (TypeSelection ts : typeSelections) {
+            ts.count = objectLists.getOrDefault(ts.kind, List.of()).size();
+            ts.countLabel.setText("(" + ts.count + ")");
+            setCountLoading(ts, false);
+            updateSelectedLabel(ts);
+        }
+        updateParentObjectCacheFromObjectLists();
+        refreshMappingEditButton();
+    }
+
+    private void updateParentObjectCacheFromObjectLists() {
+        parentObjectCache.clear();
+        for (MigrationObjectRef.Kind kind : List.of(
+                MigrationObjectRef.Kind.INDEX,
+                MigrationObjectRef.Kind.FOREIGN_KEY,
+                MigrationObjectRef.Kind.TRIGGER)) {
+            Map<String, String> parents = new LinkedHashMap<>();
+            for (MigrationObjectRef ref : objectLists.getOrDefault(kind, List.of())) {
+                if (ref.name() != null) {
+                    parents.put(ref.name(), ref.parent() == null ? "" : ref.parent());
+                }
+            }
+            parentObjectCache.put(kind, parents);
+        }
+        parentSelectionScopeKey = scopeKey(objectListCatalog, objectListSchema);
+    }
+
+    private void applyLocalTypeTotals() {
+        for (TypeSelection ts : typeSelections) {
+            applyLocalTypeTotal(ts);
+            setCountLoading(ts, false);
+        }
+        refreshMappingEditButton();
+    }
+
+    private void pruneCustomObjectsForLoadedLists() {
+        for (TypeSelection ts : typeSelections) {
+            if (!ts.custom || ts.customObjects.isEmpty()) {
+                continue;
+            }
+            Set<String> available = new java.util.HashSet<>();
+            for (MigrationObjectRef ref : objectLists.getOrDefault(ts.kind, List.of())) {
+                available.add(ref.name());
+            }
+            ts.customObjects.keySet().removeIf(name -> !available.contains(name));
+            updateSelectedLabel(ts);
+        }
+    }
+
+    private void setObjectListLoading(boolean loading) {
+        sourceObjectListLoading = loading;
+        if (saveButton != null) {
+            saveButton.setDisable(loading);
+        }
+    }
+
+    private void cancelSourceCatalogLoad() {
+        sourceCatalogGeneration++;
+        Future<?> future = sourceCatalogFuture;
+        sourceCatalogFuture = null;
+        if (future != null) {
+            future.cancel(true);
+        }
+        closeQuietly(sourceCatalogConnection.getAndSet(null));
+    }
+
+    private void cancelSourceSchemaLoad() {
+        sourceSchemaGeneration++;
+        Future<?> future = sourceSchemaFuture;
+        sourceSchemaFuture = null;
+        if (future != null) {
+            future.cancel(true);
+        }
+        closeQuietly(sourceSchemaConnection.getAndSet(null));
+    }
+
+    private void cancelSourceObjectListLoad() {
+        objectListLoadGeneration++;
+        Future<?> future = sourceObjectListFuture;
+        sourceObjectListFuture = null;
+        if (future != null) {
+            future.cancel(true);
+        }
+        closeQuietly(sourceObjectListConnection.getAndSet(null));
+        setObjectListLoading(false);
+    }
+
+    private static void closeQuietly(Connection connection) {
+        if (connection == null) {
+            return;
+        }
+        try {
+            connection.close();
+        } catch (Exception ignored) {
+        }
+    }
+
     private static void setNoDataState(ChoiceBox<String> choiceBox) {
         choiceBox.getItems().setAll("N/A");
         choiceBox.getSelectionModel().select(0);
@@ -568,6 +736,10 @@ public class MigrationDialogController {
     }
 
     private void reloadSourceCatalogs() {
+        cancelSourceCatalogLoad();
+        cancelSourceSchemaLoad();
+        int generation = sourceCatalogGeneration;
+        boolean restoringSnapshot = applyingEcho;
         Connect source = sourceChoiceBox.getValue();
         sourceDbChoiceBox.getItems().clear();
         sourceSchemaChoiceBox.getItems().clear();
@@ -605,19 +777,23 @@ public class MigrationDialogController {
         if (showDb && preferred != null && !preferred.isBlank()) {
             sourceDbChoiceBox.setDisable(false);
             sourceDbChoiceBox.getItems().setAll(preferred);
-            sourceDbChoiceBox.getSelectionModel().select(0);
+            selectSourceCatalogValue(sourceDbChoiceBox);
         } else if (showSchema && preferred != null && !preferred.isBlank()) {
             sourceSchemaChoiceBox.setDisable(false);
             sourceSchemaChoiceBox.getItems().setAll(preferred);
-            sourceSchemaChoiceBox.getSelectionModel().select(0);
+            selectSourceCatalogValue(sourceSchemaChoiceBox);
         } else if (showDb) {
             setNoDataState(sourceDbChoiceBox);
         } else {
             setNoDataState(sourceSchemaChoiceBox);
         }
-        AppExecutor.runAsync(() -> {
+        sourceCatalogFuture = AppExecutor.submit(() -> {
             List<String> names = new ArrayList<>();
             try (Connection conn = BackgroundSqlService.getConnectionService().getConnectionWithSessionInit(new Connect(source))) {
+                sourceCatalogConnection.set(conn);
+                if (generation != sourceCatalogGeneration) {
+                    return;
+                }
                 // SCHEMA 模型：一层模式经 getDatabases 适配返回，装入模式行
                 for (Database db : PlatformResolvers.get().metadata(source).getDatabases(conn)) {
                     if (!platform.isSystemDatabase(db.getName())) {
@@ -625,23 +801,46 @@ public class MigrationDialogController {
                     }
                 }
             } catch (Exception e) {
-                log.warn("load source catalogs failed", e);
+                if (generation == sourceCatalogGeneration) {
+                    log.warn("load source catalogs failed", e);
+                }
             }
             Platform.runLater(() -> {
-                if (sourceChoiceBox.getValue() != source) {
+                if (generation != sourceCatalogGeneration
+                        || sourceChoiceBox.getValue() != source) {
                     return;
                 }
-                if (showDb) {
-                    setDataState(sourceDbChoiceBox, names, preferred);
-                } else if (showSchema) {
-                    setDataState(sourceSchemaChoiceBox, names, preferred);
+                sourceCatalogFuture = null;
+                sourceCatalogConnection.set(null);
+                restoringScopeSelection = restoringSnapshot;
+                selectingSourceCatalogValue = true;
+                try {
+                    if (showDb) {
+                        setDataState(sourceDbChoiceBox, names, preferred);
+                    } else if (showSchema) {
+                        setDataState(sourceSchemaChoiceBox, names, preferred);
+                    }
+                } finally {
+                    selectingSourceCatalogValue = false;
+                    restoringScopeSelection = false;
                 }
             });
         });
     }
 
+    private void selectSourceCatalogValue(ChoiceBox<String> choiceBox) {
+        selectingSourceCatalogValue = true;
+        try {
+            choiceBox.getSelectionModel().select(0);
+        } finally {
+            selectingSourceCatalogValue = false;
+        }
+    }
+
     /** DATABASE_SCHEMA：选源库后联动加载该库下的模式。 */
-    private void loadSourceSchemas(String dbName) {
+    private void loadSourceSchemas(String dbName, boolean restoringSnapshot) {
+        cancelSourceSchemaLoad();
+        int generation = sourceSchemaGeneration;
         Connect source = sourceChoiceBox.getValue();
         if (source == null || dbName == null || dbName.isBlank()) {
             setNoDataState(sourceSchemaChoiceBox);
@@ -655,13 +854,17 @@ public class MigrationDialogController {
         } else {
             setNoDataState(sourceSchemaChoiceBox);
         }
-        AppExecutor.runAsync(() -> {
+        sourceSchemaFuture = AppExecutor.submit(() -> {
             List<String> names = new ArrayList<>();
             try {
                 Connect sessionConnect = new Connect(source);
                 sessionConnect.setCatalog(dbName);
                 sessionConnect.setSessionCatalog("");
                 try (Connection conn = BackgroundSqlService.getConnectionService().getConnectionWithSessionInit(sessionConnect)) {
+                    sourceSchemaConnection.set(conn);
+                    if (generation != sourceSchemaGeneration) {
+                        return;
+                    }
                     DatabasePlatform sessionPlatform =
                             PlatformResolvers.get().requirePlatform(sessionConnect);
                     for (Schema schema : PlatformResolvers.get().metadata(sessionConnect).getSchemas(conn)) {
@@ -671,14 +874,24 @@ public class MigrationDialogController {
                     }
                 }
             } catch (Exception e) {
-                log.warn("load source schemas failed", e);
+                if (generation == sourceSchemaGeneration) {
+                    log.warn("load source schemas failed", e);
+                }
             }
             Platform.runLater(() -> {
-                if (sourceChoiceBox.getValue() != source
+                if (generation != sourceSchemaGeneration
+                        || sourceChoiceBox.getValue() != source
                         || !dbName.equals(sourceDbChoiceBox.getValue())) {
                     return;
                 }
-                setDataState(sourceSchemaChoiceBox, names, preferred);
+                sourceSchemaFuture = null;
+                sourceSchemaConnection.set(null);
+                restoringScopeSelection = restoringSnapshot;
+                try {
+                    setDataState(sourceSchemaChoiceBox, names, preferred);
+                } finally {
+                    restoringScopeSelection = false;
+                }
             });
         });
     }
@@ -1023,7 +1236,7 @@ public class MigrationDialogController {
             typeSelections.add(ts);
             typeRowsBox.getChildren().add(row);
         }
-        reloadTypeCounts();
+        reloadObjectLists();
         refreshMappingEditButton();
         refreshSelectAllState();
     }
@@ -1065,16 +1278,19 @@ public class MigrationDialogController {
         return null;
     }
 
-    /** 源范围变化后后台加载各类型对象数量；scope 变更会使旧的自定义挑选失效。 */
-    private void reloadTypeCounts() {
-        reloadTypeCounts(false);
+    /** 源范围变化后后台加载完整对象列表；数量直接取列表大小，不执行 SQL COUNT。 */
+    private void reloadObjectLists() {
+        reloadObjectLists(false);
     }
 
-    private void reloadTypeCounts(boolean manual) {
+    private void reloadObjectLists(boolean manual) {
         if (manualCountRefreshOnly && !manual) {
-            for (TypeSelection ts : typeSelections) {
-                setCountLoading(ts, false);
-                updateSelectedLabel(ts);
+            if (objectListsMatch(sourceChoiceBox.getValue() == null ? -1
+                            : sourceChoiceBox.getValue().getId(),
+                    currentSourceCatalog(), currentSourceSchema())) {
+                applyObjectListCounts();
+            } else {
+                applyLocalTypeTotals();
             }
             return;
         }
@@ -1096,7 +1312,6 @@ public class MigrationDialogController {
         }
         Connect source = sourceChoiceBox.getValue();
         if (source == null || !complete || typeSelections.isEmpty()) {
-            // 类型行保持可见可点，数量维持未加载的 (0)
             for (TypeSelection ts : typeSelections) {
                 ts.countLabel.setText("(0)");
                 ts.count = 0;
@@ -1106,12 +1321,15 @@ public class MigrationDialogController {
             refreshMappingEditButton();
             return;
         }
-        int generation = ++countGeneration;
+        if (!manual && objectListsLoaded && objectListsMatch(source.getId(), catalog, schema)) {
+            applyObjectListCounts();
+            return;
+        }
+        int generation = ++objectListLoadGeneration;
         DatabasePlatform platform = null;
         try {
             platform = PlatformResolvers.get().requirePlatform(source);
         } catch (Exception ignored) {
-            // keep unsupported kinds at (0)
         }
         List<MigrationObjectRef.Kind> kinds = new ArrayList<>();
         for (TypeSelection ts : typeSelections) {
@@ -1119,33 +1337,68 @@ public class MigrationDialogController {
                 kinds.add(ts.kind);
             }
         }
+        if (kinds.isEmpty()) {
+            objectLists.clear();
+            objectListsLoaded = true;
+            setObjectListScope(source.getId(), catalog, schema);
+            applyLocalTypeTotals();
+            return;
+        }
+        setObjectListLoading(true);
         for (TypeSelection ts : typeSelections) {
             setCountLoading(ts, kinds.contains(ts.kind));
         }
-        AppExecutor.runAsync(() -> {
-            Map<MigrationObjectRef.Kind, Integer> counts = new EnumMap<>(MigrationObjectRef.Kind.class);
+        sourceObjectListFuture = AppExecutor.submit(() -> {
+            Map<MigrationObjectRef.Kind, List<MigrationObjectRef>> loaded =
+                    new EnumMap<>(MigrationObjectRef.Kind.class);
+            java.util.concurrent.atomic.AtomicBoolean loadedAll =
+                    new java.util.concurrent.atomic.AtomicBoolean(false);
             try {
                 Connect sessionConnect = buildSessionConnect(source, catalog, schema);
                 String dbName = schema != null && !schema.isBlank() ? schema : catalog;
                 try (Connection conn = BackgroundSqlService.getConnectionService().getConnectionWithSessionInit(sessionConnect)) {
+                    sourceObjectListConnection.set(conn);
+                    if (generation != objectListLoadGeneration) {
+                        return;
+                    }
                     MetadataRepository meta = PlatformResolvers.get().metadata(sessionConnect);
                     for (MigrationObjectRef.Kind kind : kinds) {
-                        counts.put(kind, countObjects(meta, conn, dbName, kind));
+                        List<MigrationObjectRef> refs = toObjectRefs(
+                                fetchObjects(meta, conn, dbName, kind),
+                                catalog, schema, kind);
+                        loaded.put(kind, refs);
                     }
+                    loadedAll.set(true);
                 }
             } catch (Exception e) {
-                log.warn("load migration object counts failed", e);
+                if (generation == objectListLoadGeneration) {
+                    log.warn("load migration object lists failed", e);
+                }
             }
             Platform.runLater(() -> {
-                if (generation != countGeneration) {
+                if (generation != objectListLoadGeneration) {
                     return;
                 }
+                sourceObjectListFuture = null;
+                sourceObjectListConnection.set(null);
+                setObjectListLoading(false);
+                if (!loadedAll.get()) {
+                    for (TypeSelection ts : typeSelections) {
+                        setCountLoading(ts, false);
+                    }
+                    return;
+                }
+                objectLists.clear();
+                objectLists.putAll(loaded);
+                objectListsLoaded = true;
+                setObjectListScope(source.getId(), catalog, schema);
+                applyObjectListCounts();
+                pruneCustomObjectsForLoadedLists();
+                if (tableCheckBox != null && tableCheckBox.isSelected()) {
+                    syncParentedSelectionsToTables();
+                }
                 for (TypeSelection ts : typeSelections) {
-                    Integer count = counts.get(ts.kind);
-                    ts.count = count == null ? 0 : count;
-                    ts.countLabel.setText(count == null ? "(0)" : "(" + count + ")");
                     setCountLoading(ts, false);
-                    updateSelectedLabel(ts);
                 }
             });
         });
@@ -1159,36 +1412,29 @@ public class MigrationDialogController {
         selection.loadingIcon.setManaged(loading);
     }
 
-    /** 优先用 count 方法，失败回退到清单大小。 */
-    private static int countObjects(MetadataRepository meta, Connection conn, String dbName,
-                                    MigrationObjectRef.Kind kind) throws Exception {
-        try {
-            boolean filterProcedureType = (kind == MigrationObjectRef.Kind.FUNCTION
-                    || kind == MigrationObjectRef.Kind.PROCEDURE)
-                    && meta.hasSysProcTypeColumn(conn);
-            return switch (kind) {
-                case TABLE -> meta.getUserTablesCount(conn);
-                case VIEW -> meta.getViewCount(conn);
-                case SEQUENCE -> meta.getSequenceCount(conn);
-                case SYNONYM -> meta.getSynonymCount(conn);
-                case TRIGGER -> meta.getTriggerCount(conn);
-                case FUNCTION -> meta.getFunctionCount(conn, filterProcedureType);
-                case PROCEDURE -> meta.getProcedureCount(conn, filterProcedureType);
-                case PACKAGE -> meta.getPackageCount(conn);
-                case TYPE -> meta.getObjectTypeCount(conn, dbName);
-                case INDEX -> meta.getIndexCount(conn, dbName);
-                case FOREIGN_KEY -> {
-                    // 无外键计数方法：直接按清单大小（逐表读 JDBC 元数据，表多时偏慢）
-                    List<? extends TreeData> fks = fetchObjects(meta, conn, dbName, kind);
-                    yield fks == null ? 0 : fks.size();
-                }
-                case ALL -> 0;
-            };
-        } catch (Exception e) {
-            log.debug("count method failed for {}, fallback to list size", kind, e);
-            List<? extends TreeData> objects = fetchObjects(meta, conn, dbName, kind);
-            return objects == null ? 0 : objects.size();
+    private static List<MigrationObjectRef> toObjectRefs(List<? extends TreeData> objects,
+                                                         String catalog, String schema,
+                                                         MigrationObjectRef.Kind kind) {
+        List<MigrationObjectRef> refs = new ArrayList<>();
+        if (objects == null) {
+            return refs;
         }
+        for (TreeData object : objects) {
+            if (object == null || object.getName() == null || object.getName().isBlank()) {
+                continue;
+            }
+            String parent = "";
+            if (object instanceof com.dbboys.model.Index index) {
+                parent = index.getTableName();
+            } else if (object instanceof com.dbboys.model.ForeignKey foreignKey) {
+                parent = foreignKey.getTableName();
+            } else if (object instanceof com.dbboys.model.Trigger trigger) {
+                parent = trigger.getTableName();
+            }
+            refs.add(new MigrationObjectRef(
+                    catalog, schema, kind, object.getName(), null, parent));
+        }
+        return refs;
     }
 
     /** 对象挑选子对话框：确认返回选中的对象 ref（含 WHERE 条件），取消返回 null。 */
@@ -1199,11 +1445,16 @@ public class MigrationDialogController {
         }
         // 范围按钮任何时候可点：源范围缺失时打开空列表（显示 (0)）
         boolean complete = sourceScopeComplete();
+        List<MigrationObjectRef> cachedObjects = objectListsLoaded
+                && objectListsMatch(source.getId(), currentSourceCatalog(), currentSourceSchema())
+                ? objectLists.getOrDefault(ts.kind, List.of())
+                : persistedDetailObjectsForPicker(ts.kind);
         List<MigrationObjectRef> picked = ObjectPickerDialog.showAndWait(dialogStage, ts.kind,
                 source,
                 complete ? currentSourceCatalog() : null,
                 complete ? currentSourceSchema() : null,
-                ts.customObjects);
+                ts.customObjects,
+                cachedObjects);
         if (picked == null) {
             return;
         }
@@ -1228,6 +1479,50 @@ public class MigrationDialogController {
                 && !previousTables.equals(normalizedTableNames(ts.customObjects.keySet()))) {
             syncParentedSelectionsToTables();
         }
+    }
+
+    /** 当前编辑会话未刷新列表时，对象挑选直接读取 SQLite 中已保存的迁移明细。 */
+    private List<MigrationObjectRef> persistedDetailObjectsForPicker(
+            MigrationObjectRef.Kind targetKind) {
+        if (editingTask == null || editingTask.getId() <= 0) {
+            return null;
+        }
+        List<com.dbboys.model.MigrationTaskRunItem> rows =
+                LocalDbRepository.getMigrationTaskRunItems(editingTask.getId());
+        if (rows.isEmpty()) {
+            return null;
+        }
+        List<MigrationObjectRef> refs = new ArrayList<>();
+        for (com.dbboys.model.MigrationTaskRunItem row : rows) {
+            MigrationObjectRef.Kind kind;
+            try {
+                kind = MigrationObjectRef.Kind.valueOf(
+                        row.getKind() == null ? "" : row.getKind().trim().toUpperCase(Locale.ROOT));
+            } catch (IllegalArgumentException ignored) {
+                continue;
+            }
+            if (kind != targetKind) {
+                continue;
+            }
+            String parent = "";
+            String where = "";
+            try {
+                org.json.JSONObject info = new org.json.JSONObject(
+                        row.getInfo() == null || row.getInfo().isBlank() ? "{}" : row.getInfo());
+                parent = info.optString("parent", "");
+                where = info.optString("where", "");
+            } catch (Exception ignored) {
+                where = row.getInfo() == null ? "" : row.getInfo();
+            }
+            refs.add(new MigrationObjectRef(
+                    editingTask.getSourceDatabase(),
+                    editingTask.getSourceSchema(),
+                    kind,
+                    row.getName(),
+                    where,
+                    parent));
+        }
+        return refs;
     }
 
     /**
@@ -1392,7 +1687,7 @@ public class MigrationDialogController {
                 selected, ts.count));
     }
 
-    /** 编辑任务时类别总数取本地保存的最近运行计数，不访问源库。 */
+    /** 编辑任务时优先用当前已加载列表；未刷新时回退到已保存数量。 */
     private void applyLocalTypeTotal(TypeSelection selection) {
         if (selection == null) {
             return;
@@ -1405,6 +1700,9 @@ public class MigrationDialogController {
     private int localTypeTotal(MigrationObjectRef.Kind kind) {
         if (editingTask == null) {
             return 0;
+        }
+        if (objectListsLoaded) {
+            return objectLists.getOrDefault(kind, List.of()).size();
         }
         int savedTotal = editingTask.getObjectTotal(kind);
         if (savedTotal >= 0) {
@@ -1589,7 +1887,9 @@ public class MigrationDialogController {
     private static List<? extends TreeData> fetchObjects(MetadataRepository meta, Connection conn,
                                                          String dbName,
                                                          MigrationObjectRef.Kind kind) throws Exception {
-        boolean filterProcedureType = meta.hasSysProcTypeColumn(conn);
+        boolean filterProcedureType = (kind == MigrationObjectRef.Kind.FUNCTION
+                || kind == MigrationObjectRef.Kind.PROCEDURE)
+                && meta.hasSysProcTypeColumn(conn);
         return switch (kind) {
             case TABLE -> meta.getUserTables(conn, dbName);
             case VIEW -> meta.getViews(conn, dbName);
@@ -1744,6 +2044,11 @@ public class MigrationDialogController {
     // ==================================================================
 
     private boolean validateInput() {
+        if (sourceObjectListLoading) {
+            showError(I18n.t("migration.error.object_list_loading",
+                    "The source object list is still loading. Please wait."));
+            return false;
+        }
         if (nameField.getText() == null || nameField.getText().isBlank()) {
             showError(I18n.t("migration.error.no_name", "Please enter a task name"));
             return false;
@@ -1814,6 +2119,7 @@ public class MigrationDialogController {
         task.setTargetSqlmode(targetSqlMode);
         task.setSourceDatabase(currentSourceCatalog());
         task.setSourceSchema(currentSourceSchema());
+        task.setPendingDetailObjects(collectPendingDetailObjects());
         task.setTargetDatabase(targetDbChoiceBox.getValue());
         task.setTargetSchema(targetSchemaChoiceBox.getValue());
         task.setMigrateDdl(ddlCheckBox.isSelected());
@@ -1834,6 +2140,39 @@ public class MigrationDialogController {
         resultTask = task;
         startRequested = startAfter;
         dialogStage.close();
+    }
+
+    /**
+     * 将当前完整列表按勾选范围展开为迁移详情；列表未刷新时返回 null，
+     * 保留 SQLite 中已有明细，不额外写入列表快照。
+     */
+    private List<MigrationObjectRef> collectPendingDetailObjects() {
+        Connect source = sourceChoiceBox.getValue();
+        String catalog = currentSourceCatalog();
+        String schema = currentSourceSchema();
+        if (source == null || !objectListsLoaded
+                || !objectListsMatch(source.getId(), catalog, schema)) {
+            return null;
+        }
+        List<MigrationObjectRef> details = new ArrayList<>();
+        for (TypeSelection ts : typeSelections) {
+            if (ts.checkBox == null || !ts.checkBox.isSelected()) {
+                continue;
+            }
+            if (!ts.custom) {
+                details.addAll(objectLists.getOrDefault(ts.kind, List.of()));
+                continue;
+            }
+            for (Map.Entry<String, String> entry : ts.customObjects.entrySet()) {
+                String slot = entry.getValue();
+                details.add(isParentedKind(ts.kind)
+                        ? new MigrationObjectRef(catalog, schema, ts.kind,
+                                entry.getKey(), null, slot)
+                        : new MigrationObjectRef(catalog, schema, ts.kind,
+                                entry.getKey(), slot, null));
+            }
+        }
+        return details;
     }
 
     private void showError(String message) {
@@ -1885,7 +2224,8 @@ public class MigrationDialogController {
         /** 返回选中对象的 ref 列表（master 列表顺序，含 WHERE 条件）；取消返回 null。 */
         static List<MigrationObjectRef> showAndWait(Window owner, MigrationObjectRef.Kind kind,
                                         Connect source, String catalog, String schema,
-                                        java.util.Map<String, String> initialWhereByName) {
+                                        java.util.Map<String, String> initialWhereByName,
+                                        List<MigrationObjectRef> cachedObjects) {
             Stage stage = new Stage();
 
             TextField searchField = new TextField();
@@ -1938,48 +2278,70 @@ public class MigrationDialogController {
 
             List<MigrationObjectRef> result = new ArrayList<>();
 
-            // 后台加载对象清单（索引/外键顺带加载宿主表映射）
-            AppExecutor.runAsync(() -> {
-                List<String> names;
-                java.util.Map<String, String> parents = java.util.Map.of();
-                String error = null;
-                try {
-                    if (isParentedKind(kind)) {
-                        parents = loadObjectParents(source, catalog, schema, kind);
-                        names = new ArrayList<>(parents.keySet());
-                    } else {
-                        names = loadObjectNames(source, catalog, schema, kind);
+            if (cachedObjects != null) {
+                List<PickItem> items = new ArrayList<>(cachedObjects.size());
+                for (MigrationObjectRef ref : cachedObjects) {
+                    if (ref == null || ref.name() == null || ref.name().isBlank()) {
+                        continue;
                     }
-                } catch (Exception e) {
-                    log.warn("load picker objects failed", e);
-                    names = List.of();
-                    error = e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage();
-                }
-                String loadError = error;
-                List<PickItem> items = new ArrayList<>();
-                for (String name : names) {
-                    String slot = initialWhereByName == null ? null : initialWhereByName.get(name);
-                    // 索引/外键/触发器：slot 槽与新鲜元数据都是宿主表名，优先用新鲜的
+                    String slot = initialWhereByName == null ? null
+                            : initialWhereByName.get(ref.name());
                     String parent = isParentedKind(kind)
-                            ? parents.getOrDefault(name, slot == null ? "" : slot)
-                            : null;
-                    items.add(new PickItem(name,
-                            initialWhereByName != null && initialWhereByName.containsKey(name),
+                            ? firstNonBlank(ref.parent(), slot) : null;
+                    items.add(new PickItem(ref.name(),
+                            initialWhereByName != null
+                                    && initialWhereByName.containsKey(ref.name()),
                             slot, parent));
                 }
-                Platform.runLater(() -> {
-                    master.setAll(items);
-                    itemsLoaded.set(true);
-                    placeholder.textProperty().unbind();
-                    if (loadError != null) {
-                        placeholder.setText(loadError);
-                    } else if (items.isEmpty()) {
-                        placeholder.setText("(0)");
-                    } else if (filtered.isEmpty()) {
-                        placeholder.setText("");
+                master.setAll(items);
+                itemsLoaded.set(true);
+                placeholder.textProperty().unbind();
+                placeholder.setText(items.isEmpty() ? "(0)" : "");
+            } else {
+                // 当前编辑会话没有对象列表时才按需读取；刷新后直接复用内存列表。
+                AppExecutor.runAsync(() -> {
+                    List<String> names;
+                    java.util.Map<String, String> parents = java.util.Map.of();
+                    String error = null;
+                    try {
+                        if (isParentedKind(kind)) {
+                            parents = loadObjectParents(source, catalog, schema, kind);
+                            names = new ArrayList<>(parents.keySet());
+                        } else {
+                            names = loadObjectNames(source, catalog, schema, kind);
+                        }
+                    } catch (Exception e) {
+                        log.warn("load picker objects failed", e);
+                        names = List.of();
+                        error = e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage();
                     }
+                    String loadError = error;
+                    List<PickItem> items = new ArrayList<>();
+                    for (String name : names) {
+                        String slot = initialWhereByName == null ? null
+                                : initialWhereByName.get(name);
+                        String parent = isParentedKind(kind)
+                                ? parents.getOrDefault(name, slot == null ? "" : slot)
+                                : null;
+                        items.add(new PickItem(name,
+                                initialWhereByName != null
+                                        && initialWhereByName.containsKey(name),
+                                slot, parent));
+                    }
+                    Platform.runLater(() -> {
+                        master.setAll(items);
+                        itemsLoaded.set(true);
+                        placeholder.textProperty().unbind();
+                        if (loadError != null) {
+                            placeholder.setText(loadError);
+                        } else if (items.isEmpty()) {
+                            placeholder.setText("(0)");
+                        } else if (filtered.isEmpty()) {
+                            placeholder.setText("");
+                        }
+                    });
                 });
-            });
+            }
 
             String kindLabel = I18n.t(kindKey(kind), kindFallback(kind));
             ButtonType okType = new ButtonType(
