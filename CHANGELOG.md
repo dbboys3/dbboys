@@ -1,4 +1,5 @@
 ### 20261206  
+修复Oracle迁移时把系统生成的单列IS NOT NULL CHECK重复输出
 修复Oracle迁移或粘贴到GBase时CHECK表达式保留双引号标识符
 修复跨库迁移和表粘贴丢失表级UNIQUE、CHECK约束  
 修复Oracle自动命名的用户CHECK约束被GENERATED过滤而丢失  

@@ -1201,6 +1201,10 @@ public final class TypeMapper {
                 if (constraint == null || !constraint.hasDefinition()) {
                     continue;
                 }
+                if (isRedundantNotNullCheck(
+                        constraint.definition(), columns, primaryKeyColumns)) {
+                    continue;
+                }
                 boolean excluded = mapping != null && mapping.isEmpty() == false
                         && constraint.columns().stream().anyMatch(mapping::isExcluded);
                 if (!excluded) {
@@ -1456,6 +1460,65 @@ public final class TypeMapper {
             return 2;
         }
         return 3;
+    }
+
+    private static boolean isRedundantNotNullCheck(String definition,
+                                                    List<ColumnsInfo> columns,
+                                                    List<String> primaryKeyColumns) {
+        String expression = definition == null ? "" : definition.trim();
+        if (expression.regionMatches(true, 0, "CHECK", 0, 5)) {
+            expression = expression.substring(5).trim();
+        }
+        while (expression.length() >= 2 && expression.startsWith("(")
+                && expression.endsWith(")")) {
+            expression = expression.substring(1, expression.length() - 1).trim();
+        }
+        java.util.regex.Matcher matcher = java.util.regex.Pattern.compile(
+                        "(?is)^(.+?)\\s+IS\\s+NOT\\s+NULL$")
+                .matcher(expression);
+        if (!matcher.matches()) {
+            return false;
+        }
+        String wanted = normalizeConstraintColumn(matcher.group(1));
+        if (wanted.isEmpty()) {
+            return false;
+        }
+        if (primaryKeyColumns != null) {
+            for (String primaryKey : primaryKeyColumns) {
+                if (wanted.equals(normalizeConstraintColumn(primaryKey))) {
+                    return true;
+                }
+            }
+        }
+        if (columns != null) {
+            for (ColumnsInfo column : columns) {
+                if (column != null && !column.isIsNullable()
+                        && wanted.equals(normalizeConstraintColumn(column.getColName()))) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    private static String normalizeConstraintColumn(String column) {
+        String value = column == null ? "" : column.trim();
+        if (value.length() >= 2) {
+            char first = value.charAt(0);
+            char last = value.charAt(value.length() - 1);
+            if ((first == '"' && last == '"')
+                    || (first == '`' && last == '`')
+                    || (first == '[' && last == ']')) {
+                value = value.substring(1, value.length() - 1)
+                        .replace("\"\"", "\"").replace("``", "`").replace("]]", "]")
+                        .trim();
+            }
+        }
+        int dot = value.lastIndexOf('.');
+        if (dot >= 0) {
+            value = value.substring(dot + 1).trim();
+        }
+        return value.toLowerCase(Locale.ROOT);
     }
 
     /** MySQL 目标标识符：去掉已有引号后整体小写，每个点分段用反引号包裹。 */
