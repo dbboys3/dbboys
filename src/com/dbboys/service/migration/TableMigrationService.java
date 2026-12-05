@@ -1737,7 +1737,7 @@ public class TableMigrationService {
                                              String tableDdl) {
         String targetType = targetTypeForDdl(ctx);
         if (!ForeignKeyDdlSplitter.supportsSeparatedForeignKeys(targetType)) {
-            return tableDdl;
+            return DdlNormalizer.removeConstraintNames(tableDdl);
         }
         ForeignKeyDdlSplitter.Parts parts = ForeignKeyDdlSplitter.split(tableDdl);
         for (SqlParserUtil.Segment segment : SqlParserUtil.split(parts.postDataSql())) {
@@ -1745,14 +1745,15 @@ public class TableMigrationService {
             if (!SqlParserUtil.isExecutableStatement(statement)) {
                 continue;
             }
+            String targetStatement = DdlNormalizer.removeConstraintNames(statement);
             ctx.deferredConstraints.add(new DeferredTableDdl(
-                    object, rewriteMigrationSchemaQualifiers(ctx, object, statement)));
+                    object, rewriteMigrationSchemaQualifiers(ctx, object, targetStatement)));
             String foreignKeyName = DdlTextSupport.extractForeignConstraintName(statement);
             if (!foreignKeyName.isBlank()) {
                 ctx.deferredForeignKeyNames.add(DdlTextSupport.normalizeObjectName(foreignKeyName));
             }
         }
-        return parts.preDataSql();
+        return DdlNormalizer.removeConstraintNames(parts.preDataSql());
     }
 
     /**

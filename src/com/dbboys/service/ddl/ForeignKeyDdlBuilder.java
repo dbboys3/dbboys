@@ -31,22 +31,13 @@ public final class ForeignKeyDdlBuilder {
         String refColumns = oracle
                 ? (quoteOracle ? DdlTextSupport.quoteOracleColumnList(fk.getRefColumns())
                 : DdlTextSupport.unquotedOracleColumnList(fk.getRefColumns())) : fk.getRefColumns();
-        StringBuilder sb = new StringBuilder("ALTER TABLE ").append(tableName);
-        String name = oracle
-                ? (quoteOracle ? DdlTextSupport.quoteOracleIdentifier(fk.getName())
-                : DdlTextSupport.unquotedOracleIdentifier(fk.getName())) : fk.getName();
+        StringBuilder sb = new StringBuilder("ALTER TABLE ").append(tableName).append(" ADD ");
         if (isGbaseConstraintSyntax(targetType)) {
-            sb.append(" ADD CONSTRAINT FOREIGN KEY (").append(columns).append(")")
+            sb.append("CONSTRAINT FOREIGN KEY (").append(columns).append(")")
                     .append(" REFERENCES ").append(refTableName)
                     .append(" (").append(refColumns).append(")");
-            if (name != null && !name.isBlank()) {
-                sb.append(" CONSTRAINT ").append(name);
-            }
         } else {
-            if (name != null && !name.isBlank()) {
-                sb.append(" ADD CONSTRAINT ").append(name);
-            }
-            sb.append(" FOREIGN KEY (").append(columns).append(")")
+            sb.append("FOREIGN KEY (").append(columns).append(")")
                     .append(" REFERENCES ").append(refTableName)
                     .append(" (").append(refColumns).append(")");
         }

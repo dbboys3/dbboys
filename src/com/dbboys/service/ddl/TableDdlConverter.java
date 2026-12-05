@@ -63,17 +63,22 @@ public final class TableDdlConverter {
             }
             if (!ForeignKeyDdlSplitter.supportsSeparatedForeignKeys(targetType)) {
                 return new ConvertedDdl(
-                        baseDdl, prepareDeferredStatements(triggerStatements), dstTable);
+                        DdlNormalizer.removeConstraintNames(baseDdl),
+                        prepareDeferredStatements(triggerStatements), dstTable);
             }
             ForeignKeyDdlSplitter.Parts parts = ForeignKeyDdlSplitter.split(baseDdl);
-            List<String> deferred = new ArrayList<>(
+            List<String> rawDeferred = new ArrayList<>(
                     executableStatements(parts.postDataSql()));
             Set<String> deferredForeignKeyNames = new HashSet<>();
-            for (String statement : deferred) {
+            for (String statement : rawDeferred) {
                 String name = DdlTextSupport.extractForeignConstraintName(statement);
                 if (!name.isBlank()) {
                     deferredForeignKeyNames.add(DdlTextSupport.normalizeObjectName(name));
                 }
+            }
+            List<String> deferred = new ArrayList<>(rawDeferred.size());
+            for (String statement : rawDeferred) {
+                deferred.add(DdlNormalizer.removeConstraintNames(statement));
             }
             for (ForeignKey foreignKey : sourceForeignKeys) {
                 String name = DdlTextSupport.normalizeObjectName(foreignKey.getName());
@@ -89,7 +94,8 @@ public final class TableDdlConverter {
             }
             deferred.addAll(triggerStatements);
             return new ConvertedDdl(
-                    parts.preDataSql(), prepareDeferredStatements(deferred), dstTable);
+                    DdlNormalizer.removeConstraintNames(parts.preDataSql()),
+                    prepareDeferredStatements(deferred), dstTable);
         }
         ArrayList<ColumnsInfo> columns = sourcePlatform.metadata().getColumns(sourceConn, srcTable);
         List<String> primaryKeyColumns = sourcePlatform.metadata().getPrimaryKeyColumns(sourceConn, srcTable);

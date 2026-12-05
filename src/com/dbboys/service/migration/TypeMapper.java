@@ -1312,17 +1312,9 @@ public final class TypeMapper {
         }
 
         for (TableConstraint constraint : effectiveConstraints) {
-            String constraintName = constraint.name();
-            String outputName = constraintName == null
-                    ? null
-                    : oracleTarget
-                    ? (quoteOracleIdentifiers ? quoteOracleName(constraintName)
-                    : unquotedOracleName(constraintName))
-                    : quoteMysqlIdentifiers ? quoteMysqlName(constraintName) : constraintName;
             String definition = rewriteConstraintDefinitionForTarget(
                     constraint.definition(), sourceDbType, targetDbType);
-            lines.add("  " + (outputName == null ? "" : "CONSTRAINT " + outputName + " ")
-                    + definition);
+            lines.add("  " + definition);
         }
 
         StringBuilder create = new StringBuilder();
