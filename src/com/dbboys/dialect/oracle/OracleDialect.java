@@ -41,8 +41,13 @@ public final class OracleDialect implements DatabasePlatform, ConnectionSupport,
 
     private static final String DB_TYPE = "ORACLE";
     private static final Set<String> SYSTEM_SCHEMAS = Set.of(
-            "sys", "system", "dbsfwuser", "gsmrootuser",
-            "orddata", "ordplugins", "ordsys");
+            "anonymous", "appqossys", "audsys", "ctxsys", "dbsfwuser", "dbsnmp",
+            "dip", "dmsys", "dvf", "dvsys", "flows_files", "ggsys", "gsmadmin_internal",
+            "gsmcatuser", "gsmrootuser", "gsmuser", "lbacsys", "mddata", "mdsys",
+            "ojvmsys", "olapsys", "oracle_ocm", "orddata", "ordplugins", "ordsys",
+            "outln", "remote_scheduler_agent", "si_informtn_schema",
+            "spatial_csw_admin_usr", "spatial_wfs_admin_usr", "sys", "sys$umf",
+            "sysbackup", "sysdg", "syskm", "sysrac", "system", "wmsys", "xdb", "xs$null");
     private static final String DRIVER_CLASS = "oracle.jdbc.OracleDriver";
     private static final String DEFAULT_CONNECTION_PROPS = buildDefaultConnectionProps(
             "AccumulateBatchResult",

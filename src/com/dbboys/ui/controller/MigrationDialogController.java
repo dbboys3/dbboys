@@ -146,7 +146,6 @@ public class MigrationDialogController {
     private boolean objectListsLoaded;
     private boolean restoringScopeSelection;
     private boolean selectingSourceCatalogValue;
-    private boolean sourceObjectListLoading;
     private int sourceCatalogGeneration;
     private int sourceSchemaGeneration;
     private Future<?> sourceCatalogFuture;
@@ -672,7 +671,6 @@ public class MigrationDialogController {
     }
 
     private void setObjectListLoading(boolean loading) {
-        sourceObjectListLoading = loading;
         if (saveButton != null) {
             saveButton.setDisable(loading);
         }
@@ -738,7 +736,6 @@ public class MigrationDialogController {
     private void reloadSourceCatalogs() {
         cancelSourceCatalogLoad();
         cancelSourceSchemaLoad();
-        int generation = sourceCatalogGeneration;
         boolean restoringSnapshot = applyingEcho;
         Connect source = sourceChoiceBox.getValue();
         sourceDbChoiceBox.getItems().clear();
@@ -766,10 +763,10 @@ public class MigrationDialogController {
         boolean showSchema = model != DatabasePlatform.CatalogModel.DATABASE;
         setSourceCatalogRowsVisible(showDb, showSchema);
         if (!showDb) {
-            setNoDataState(sourceDbChoiceBox);
+            setSourceCatalogNoDataState(sourceDbChoiceBox);
         }
         if (!showSchema) {
-            setNoDataState(sourceSchemaChoiceBox);
+            setSourceCatalogNoDataState(sourceSchemaChoiceBox);
         }
         rebuildTypeRows(platform);
 
@@ -787,6 +784,7 @@ public class MigrationDialogController {
         } else {
             setNoDataState(sourceSchemaChoiceBox);
         }
+        final int generation = sourceCatalogGeneration;
         sourceCatalogFuture = AppExecutor.submit(() -> {
             List<String> names = new ArrayList<>();
             try (Connection conn = BackgroundSqlService.getConnectionService().getConnectionWithSessionInit(new Connect(source))) {
@@ -832,6 +830,16 @@ public class MigrationDialogController {
         selectingSourceCatalogValue = true;
         try {
             choiceBox.getSelectionModel().select(0);
+        } finally {
+            selectingSourceCatalogValue = false;
+        }
+    }
+
+    /** 隐藏行程序化设为 N/A 时，不能触发“用户切换源库”而取消正在加载的模式列表。 */
+    private void setSourceCatalogNoDataState(ChoiceBox<String> choiceBox) {
+        selectingSourceCatalogValue = true;
+        try {
+            setNoDataState(choiceBox);
         } finally {
             selectingSourceCatalogValue = false;
         }
@@ -2044,11 +2052,6 @@ public class MigrationDialogController {
     // ==================================================================
 
     private boolean validateInput() {
-        if (sourceObjectListLoading) {
-            showError(I18n.t("migration.error.object_list_loading",
-                    "The source object list is still loading. Please wait."));
-            return false;
-        }
         if (nameField.getText() == null || nameField.getText().isBlank()) {
             showError(I18n.t("migration.error.no_name", "Please enter a task name"));
             return false;

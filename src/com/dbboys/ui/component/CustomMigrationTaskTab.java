@@ -417,7 +417,7 @@ public class CustomMigrationTaskTab extends CustomTab {
         }
     }
 
-    /** 任务编辑保存后同步本页：路由描述重建，明细行按新对象清单重新预填（跳过历史恢复）。 */
+    /** 任务编辑保存后同步本页：路由描述重建，并直接重新读取 SQLite 中刚保存的明细。 */
     public void refreshAfterEdit() {
         if (task.isRunning()) {
             return;
@@ -425,7 +425,9 @@ public class CustomMigrationTaskTab extends CustomTab {
         routeLabel.setText(buildRouteText());
         refreshTypeLabel();
         task.getRunItems().clear();
-        loadRunItems(true);
+        MigrationTaskRunner.restoreLatestRunItems(task);
+        detailLoadingIndicator.setVisible(false);
+        detailLoadingIndicator.setManaged(false);
     }
 
     /** 点击后先锁定按钮；启动校验/通配展开失败或任务已进入运行态后释放临时锁定。 */

@@ -181,63 +181,26 @@ public final class MigrationTaskRunner {
         prepareRunItems(task, false, null);
     }
 
-    /**
-     * 同 {@link #prepareRunItems(MigrationTask)}；forcePreview=true 时跳过历史记录恢复，
-     * 直接按当前对象清单展开预填（任务定义刚被编辑过时用）。
-     */
+    /** 同 {@link #prepareRunItems(MigrationTask)}；参数保留用于兼容现有调用。 */
     public static void prepareRunItems(MigrationTask task, boolean forcePreview) {
         prepareRunItems(task, forcePreview, null);
     }
 
-    /** 预填明细行；onFinished 在恢复历史或异步展开完成后回调（FX 线程）。 */
+    /** 预填明细行：只读取 SQLite 中保存的当前任务明细，不访问源端。 */
     public static void prepareRunItems(MigrationTask task, boolean forcePreview, Runnable onFinished) {
         if (task == null || task.isRunning() || !task.getRunItems().isEmpty()) {
             notifyStartHandled(onFinished);
             return;
         }
-        // 有历史运行记录时直接恢复上次逐对象结果
-        if (!forcePreview && restoreLatestRunItems(task)) {
+        // 保存任务时已把当前对象写入 SQLite 明细；编辑后刷新也直接读取，不再展开源端列表。
+        if (restoreLatestRunItems(task)) {
             if (objectRefsFromRunItems(task) != null) {
                 notifyStartHandled(onFinished);
                 return;
             }
             task.getRunItems().clear();
         }
-        Connect source = findConnect(task.getSourceId());
-        if (source == null) {
-            notifyStartHandled(onFinished);
-            return;
-        }
-        List<MigrationObjectRef> refs = task.getObjectRefs();
-        if (refs.isEmpty()) {
-            notifyStartHandled(onFinished);
-            return;
-        }
-        AppExecutor.runAsync(() -> {
-            List<MigrationObjectRef> expanded;
-            try {
-                expanded = expandWildcards(source, refs);
-            } catch (Exception e) {
-                log.warn("prepare migration run items failed for task {}", task.getName(), e);
-                Platform.runLater(() -> notifyStartHandled(onFinished));
-                return;
-            }
-            Platform.runLater(() -> {
-                // 展开期间任务已被启动或已有明细行时，不覆盖
-                if (task.isRunning() || !task.getRunItems().isEmpty()) {
-                    notifyStartHandled(onFinished);
-                    return;
-                }
-                List<MigrationRunItem> pendingItems = new ArrayList<>(expanded.size());
-                for (MigrationObjectRef ref : expanded) {
-                    pendingItems.add(new MigrationRunItem(ref));
-                }
-                moveTypeItemsToTop(pendingItems);
-                persistPendingRunItems(task, pendingItems, expanded);
-                task.getRunItems().setAll(pendingItems);
-                notifyStartHandled(onFinished);
-            });
-        });
+        notifyStartHandled(onFinished);
     }
 
     /**
