@@ -1220,7 +1220,7 @@ public class MigrationDialogController {
             ts.selectedLabel = new Label("0/0");
             ts.count = 0;
             HBox row = new HBox(8, ts.checkBox, ts.countLabel,
-                    ts.loadingIcon, ts.selectedLabel, ts.editButton);
+                    ts.selectedLabel, ts.editButton, ts.loadingIcon);
             row.setMinWidth(TYPE_SELECTION_WIDTH);
             row.setPrefWidth(TYPE_SELECTION_WIDTH);
             row.setMaxWidth(TYPE_SELECTION_WIDTH);
