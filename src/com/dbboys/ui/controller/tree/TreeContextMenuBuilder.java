@@ -24,6 +24,7 @@ import com.dbboys.ui.notification.NotificationUtil;
 import com.dbboys.ui.dialog.PopupWindowUtil;
 import com.dbboys.ui.dialog.AlertUtil;
 import com.dbboys.model.*;
+import com.dbboys.service.ddl.DdlTextSupport;
 import javafx.collections.FXCollections;
 import javafx.collections.ObservableList;
 import javafx.event.ActionEvent;
@@ -906,7 +907,7 @@ public class TreeContextMenuBuilder {
             File file = fileChooser.showSaveDialog(AppState.getWindow());
             if (file != null) {
                 try (FileWriter writer = new FileWriter(file)) {
-                    writer.write(ddlText);
+                    writer.write(DdlTextSupport.ensureTrailingNewline(ddlText));
                     NotificationUtil.showMainNotification( I18n.t("metadata.notice.ddl_saved", "DDL已保存到文件"));
                 } catch (IOException e) {
                     AlertUtil.CustomAlert(I18n.t("common.error", "错误"), e.getMessage());
@@ -955,7 +956,7 @@ public class TreeContextMenuBuilder {
             File file = fileChooser.showSaveDialog(AppState.getWindow());
             if (file != null) {
                 try (FileWriter writer = new FileWriter(file)) {
-                    writer.write(ddlText);
+                    writer.write(DdlTextSupport.ensureTrailingNewline(ddlText));
                     NotificationUtil.showMainNotification(I18n.t("metadata.notice.ddl_saved", "DDL已保存到文件"));
                 } catch (IOException e) {
                     AlertUtil.CustomAlert(I18n.t("common.error", "错误"), e.getMessage());

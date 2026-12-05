@@ -49,6 +49,8 @@ import java.util.function.LongConsumer;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 
+import static com.dbboys.service.ddl.DdlTextSupport.ensureTrailingNewline;
+
 public class DatabaseService implements MetaObjectService {
     private static final Logger log = LogManager.getLogger(DatabaseService.class);
     private final DatabasePlatformResolver platformResolver;
@@ -89,13 +91,13 @@ public class DatabaseService implements MetaObjectService {
         if (platform != null && platform.catalogModel() == DatabasePlatform.CatalogModel.DATABASE_SCHEMA
                 && !(database instanceof com.dbboys.model.Schema)) {
             // DATABASE_SCHEMA 库节点：导出所有非系统模式
-            return exportAllSchemaDdl(connect, database, progressListener);
+            return ensureTrailingNewline(exportAllSchemaDdl(connect, database, progressListener));
         }
         String bootstrap = buildBootstrapHeader(connect, database);
-        return bootstrap + withMetaSession(connect, database, conn ->
+        return ensureTrailingNewline(bootstrap + withMetaSession(connect, database, conn ->
                 withExportProgress(conn, connect, database.getName(), progressListener,
                         cb -> printDatabaseWithVisibility(
-                                conn, connect, database.getName(), cb)));
+                                conn, connect, database.getName(), cb))));
     }
 
     /** 统计导出对象数并构造进度回调：先回报 (0,total)，总数未知（<=0）时退化为无回调。 */

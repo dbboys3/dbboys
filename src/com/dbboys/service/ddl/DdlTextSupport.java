@@ -16,6 +16,15 @@ public final class DdlTextSupport {
     private DdlTextSupport() {
     }
 
+    /** Ensure non-empty DDL text ends with a line break, without adding a blank line. */
+    public static String ensureTrailingNewline(String ddl) {
+        if (ddl == null || ddl.isEmpty()
+                || ddl.endsWith("\n") || ddl.endsWith("\r")) {
+            return ddl;
+        }
+        return ddl + "\n";
+    }
+
     /**
      * 替换/剥离 DDL 中的限定词（大小写不敏感，保留原引号风格，替换时大小写跟随源文本）。
      * {@code replacement} 为 null 时剥离 {@code qualifier.} 前缀。

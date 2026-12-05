@@ -32,14 +32,14 @@ public final class DatabaseObjectVisibility {
     private static final Pattern COMMENT_ON = Pattern.compile(
             "(?is)\\bCOMMENT\\s+ON\\s+(TABLE|COLUMN|INDEX)\\s+");
 
-    private enum Kind {
+    enum Kind {
         TABLE, VIEW, SEQUENCE, SYNONYM, TYPE, PACKAGE, PROCEDURE, FUNCTION,
         TRIGGER, INDEX, QUEUE, SCHEDULER_JOB
     }
 
     private final Map<Kind, Set<String>> names;
 
-    private DatabaseObjectVisibility(Map<Kind, Set<String>> names) {
+    DatabaseObjectVisibility(Map<Kind, Set<String>> names) {
         this.names = Map.copyOf(names);
     }
 
@@ -87,24 +87,56 @@ public final class DatabaseObjectVisibility {
         if (target == null) {
             return null;
         }
-        return text -> {
-            String visibleText = filterChunk(text);
-            if (visibleText != null && !visibleText.isBlank()) {
-                target.append(visibleText);
+        return new DdlSink() {
+            private boolean suppressNextTerminator;
+
+            @Override
+            public void append(String text) {
+                if (text == null) {
+                    return;
+                }
+                ObjectRef ref = findObjectRef(text);
+                if (ref != null && !isVisible(ref)) {
+                    suppressNextTerminator = true;
+                    return;
+                }
+                boolean terminatorOnly = isTerminatorOnly(text);
+                if (suppressNextTerminator && terminatorOnly) {
+                    suppressNextTerminator = false;
+                    return;
+                }
+                if (!terminatorOnly && !text.isBlank()) {
+                    suppressNextTerminator = false;
+                }
+                if (!text.isEmpty()) {
+                    target.append(text);
+                }
             }
         };
     }
 
-    private String filterChunk(String text) {
-        if (text == null || text.isBlank()) {
-            return "";
-        }
-        ObjectRef ref = findObjectRef(text);
-        if (ref == null) {
-            return text;
-        }
+    private boolean isVisible(ObjectRef ref) {
         Set<String> visible = names.get(ref.kind());
-        return visible == null || visible.contains(normalize(ref.name())) ? text : "";
+        return visible == null || visible.contains(normalize(ref.name()));
+    }
+
+    /** Terminators are emitted separately by some DDL repositories. */
+    private static boolean isTerminatorOnly(String text) {
+        if (text == null || text.isBlank()) {
+            return false;
+        }
+        boolean found = false;
+        for (String line : text.split("\\R", -1)) {
+            String token = line.strip();
+            if (token.isEmpty()) {
+                continue;
+            }
+            if (!"/".equals(token) && !";".equals(token)) {
+                return false;
+            }
+            found = true;
+        }
+        return found;
     }
 
     private static ObjectRef findObjectRef(String ddl) {

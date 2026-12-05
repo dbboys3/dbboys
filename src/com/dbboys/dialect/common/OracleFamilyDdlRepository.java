@@ -444,6 +444,22 @@ public abstract class OracleFamilyDdlRepository implements DdlRepository {
         return t + "\n/";
     }
 
+    /** Remove SQL*Plus terminators returned as part of an exported object DDL block. */
+    private static String stripTrailingSqlPlusTerminators(String ddl) {
+        if (ddl == null || ddl.isBlank()) {
+            return "";
+        }
+        String text = ddl.strip();
+        while (!text.isEmpty()) {
+            int lineStart = text.lastIndexOf('\n') + 1;
+            if (!"/".equals(text.substring(lineStart).strip())) {
+                break;
+            }
+            text = text.substring(0, lineStart).stripTrailing();
+        }
+        return text;
+    }
+
     /**
      * {@code DBMS_METADATA.GET_DDL('TYPE_BODY', …)} sometimes emits the same {@code CREATE TYPE BODY} unit twice
      * (seen with MAP/ORDER member types). When the second copy is identical, keep one.
@@ -910,11 +926,11 @@ public abstract class OracleFamilyDdlRepository implements DdlRepository {
             if (Thread.currentThread().isInterrupted()) {
                 throw new CancellationException("Export cancelled");
             }
-            String objDdl = getDdlSafe(conn, "INDEX", name, schema);
+            String objDdl = stripTrailingSqlPlusTerminators(getDdlSafe(conn, "INDEX", name, schema));
             if (!objDdl.isEmpty()) {
-                ddl.append(objDdl);
+                ddl.append(objDdl.stripTrailing());
                 if (!objDdl.endsWith(";")) {
-                    ddl.append("\n;");
+                    ddl.append(";");
                 }
                 ddl.append("\n\n");
             }
@@ -941,11 +957,11 @@ public abstract class OracleFamilyDdlRepository implements DdlRepository {
             if (Thread.currentThread().isInterrupted()) {
                 throw new CancellationException("Export cancelled");
             }
-            String objDdl = getDdlSafe(conn, "REF_CONSTRAINT", consName, schema);
+            String objDdl = stripTrailingSqlPlusTerminators(getDdlSafe(conn, "REF_CONSTRAINT", consName, schema));
             if (!objDdl.isEmpty()) {
-                ddl.append(objDdl);
+                ddl.append(objDdl.stripTrailing());
                 if (!objDdl.endsWith(";")) {
-                    ddl.append("\n;");
+                    ddl.append(";");
                 }
                 ddl.append("\n\n");
             }
@@ -976,18 +992,17 @@ public abstract class OracleFamilyDdlRepository implements DdlRepository {
             if (Thread.currentThread().isInterrupted()) {
                 throw new CancellationException("Export cancelled");
             }
-            String objDdl = getDdlSafe(conn, objectType, name, schema);
+            String objDdl = stripTrailingSqlPlusTerminators(getDdlSafe(conn, objectType, name, schema));
             if (!objDdl.isEmpty()) {
-                ddl.append(objDdl);
-                if (plsqlRoutine && !objDdl.startsWith("-- ERROR")) {
-                    ddl.append("\n/\n");
-                } else if (!plsqlRoutine) {
+                ddl.append(objDdl.stripTrailing());
+                if (plsqlRoutine) {
+                    ddl.append(objDdl.startsWith("-- ERROR") ? "\n\n" : "\n/\n\n");
+                } else {
                     if (!objDdl.endsWith(";")) {
-                        ddl.append("\n;");
+                        ddl.append(";");
                     }
-                    ddl.append("\n");
+                    ddl.append("\n\n");
                 }
-                ddl.append("\n");
             }
             completed++;
             if (progressCallback != null) {
@@ -1013,17 +1028,18 @@ public abstract class OracleFamilyDdlRepository implements DdlRepository {
             if (Thread.currentThread().isInterrupted()) {
                 throw new CancellationException("Export cancelled");
             }
-            String specDdl = getDdlSafe(conn, "PACKAGE_SPEC", name, schema);
+            String specDdl = stripTrailingSqlPlusTerminators(
+                    getDdlSafe(conn, "PACKAGE_SPEC", name, schema));
             if (!specDdl.isEmpty()) {
-                ddl.append(specDdl);
-                ddl.append("\n/\n");
+                ddl.append(specDdl.stripTrailing());
+                ddl.append("\n/\n\n");
             }
-            String bodyDdl = getDdlSafe(conn, "PACKAGE_BODY", name, schema);
+            String bodyDdl = stripTrailingSqlPlusTerminators(
+                    getDdlSafe(conn, "PACKAGE_BODY", name, schema));
             if (!bodyDdl.isEmpty() && !bodyDdl.startsWith("-- ERROR")) {
-                ddl.append(bodyDdl);
-                ddl.append("\n/\n");
+                ddl.append(bodyDdl.stripTrailing());
+                ddl.append("\n/\n\n");
             }
-            ddl.append("\n");
             completed++;
             if (progressCallback != null) {
                 progressCallback.accept(completed);
@@ -1050,9 +1066,10 @@ public abstract class OracleFamilyDdlRepository implements DdlRepository {
             if (Thread.currentThread().isInterrupted()) {
                 throw new CancellationException("Export cancelled");
             }
-            String typeDdl = typeObjectDdl(conn, schema, name, bodyNames.contains(name));
-            if (typeDdl != null && !typeDdl.isEmpty()) {
-                ddl.append(typeDdl);
+            String typeDdl = stripTrailingSqlPlusTerminators(
+                    typeObjectDdl(conn, schema, name, bodyNames.contains(name)));
+            if (!typeDdl.isEmpty()) {
+                ddl.append(typeDdl.stripTrailing());
                 ddl.append("\n\n");
             }
             completed++;

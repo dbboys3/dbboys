@@ -329,7 +329,7 @@ public final class DamengDialect implements DatabasePlatform, ConnectionSupport,
         sb.append("-- ### Schema   : ").append(schema).append("\n");
         sb.append("-- ### Datetime : ").append(dateStr).append("\n");
         sb.append("-- ############################################################\n\n");
-        sb.append("CREATE USER ").append(schema).append(" IDENTIFIED BY b0ypwd2o;\n\n");
+        sb.append("CREATE USER ").append(schema).append(" IDENTIFIED BY b0yspwd2o26;\n\n");
         sb.append(buildExportSchemaSessionSql(database));
         return sb.toString();
     }

@@ -19,6 +19,8 @@ import javafx.scene.control.TreeItem;
 import javafx.scene.control.TreeView;
 import javafx.stage.DirectoryChooser;
 import java.io.File;
+import java.io.IOException;
+import java.io.RandomAccessFile;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.sql.Connection;
@@ -115,11 +117,9 @@ public class DatabaseDdlExportHandler {
                                         (completed, total) -> updateProgress(completed, total),
                                         this::updateMessage,
                                         loadingProgressPattern, loadingMessage));
-                        if ("DAMENG".equalsIgnoreCase(exportBaseConnect.getDbtype())) {
-                            preWriter.write('\n');
-                            postWriter.write('\n');
-                        }
                     }
+                    ensureTrailingNewline(preDdlFile);
+                    ensureTrailingNewline(postDdlFile);
                     if (TableDataTransferHandler.isDatabaseExportCancelled(this, runtime)) {
                         throw new CancellationException("Database DDL export cancelled");
                     }
@@ -325,6 +325,23 @@ public class DatabaseDdlExportHandler {
                 if (!failures.isEmpty()) {
                     throw new Exception(buildDatabaseExportFailureMessage(failures));
                 }
+            }
+            ensureTrailingNewline(preDdlFile);
+            ensureTrailingNewline(postDdlFile);
+        }
+    }
+
+    /** Add a final LF only when a non-empty exported SQL file does not already end with a line break. */
+    private static void ensureTrailingNewline(File file) throws IOException {
+        if (file == null || !file.isFile() || file.length() == 0) {
+            return;
+        }
+        try (RandomAccessFile sql = new RandomAccessFile(file, "rw")) {
+            sql.seek(sql.length() - 1);
+            int last = sql.read();
+            if (last != '\n' && last != '\r') {
+                sql.seek(sql.length());
+                sql.write('\n');
             }
         }
     }
