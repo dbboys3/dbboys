@@ -648,7 +648,8 @@ public class DatabaseService implements MetaObjectService {
                     String statement = currentSql.getSqlstr();
                     if (SqlParserUtil.isExecutableStatement(statement)) {
                         affectedRows += executeSingleStatement(
-                                connect, conn, statement.trim(), backSqlTask);
+                                connect, conn, statement.trim(), backSqlTask,
+                                currentSql.isMultiLineSql());
                         updateImportSqlProgress(backSqlTask, executedCount.incrementAndGet(), totalStatements.get());
                         String switchedSqlMode = InformixFamilySqlParser.detectGbaseSqlmodeChange(statement);
                         if (switchedSqlMode != null && !switchedSqlMode.equalsIgnoreCase(activeSqlMode)) {
@@ -669,7 +670,8 @@ public class DatabaseService implements MetaObjectService {
             if (SqlParserUtil.isExecutableStatement(currentSql.getSqlstr())) {
                 checkImportSqlCancelled(backSqlTask);
                 affectedRows += executeSingleStatement(
-                        connect, conn, currentSql.getSqlstr().trim(), backSqlTask);
+                        connect, conn, currentSql.getSqlstr().trim(), backSqlTask,
+                        currentSql.isMultiLineSql());
                 updateImportSqlProgress(backSqlTask, executedCount.incrementAndGet(), totalStatements.get());
             }
 
@@ -682,7 +684,8 @@ public class DatabaseService implements MetaObjectService {
     }
 
     private int executeSingleStatement(Connect connect, Connection conn,
-                                       String sql, BackgroundSqlTask backSqlTask) throws Exception {
+                                       String sql, BackgroundSqlTask backSqlTask,
+                                       boolean multiLineSql) throws Exception {
         String upper = sql.stripLeading().toUpperCase();
         if (isGbaseTrigger(connect, upper)) {
             sql = sql.stripTrailing();
@@ -692,6 +695,24 @@ public class DatabaseService implements MetaObjectService {
             log.info("GBase trigger import SQL:\n{}", sql);
         } else if (!(upper.startsWith("BEGIN") || upper.startsWith("DECLARE")) && sql.endsWith(";")) {
             sql = sql.substring(0, sql.length() - 1).trim();
+        }
+        if (multiLineSql) {
+            try (Statement stmt = conn.createStatement()) {
+                backSqlTask.setStmt(stmt);
+                boolean hasResultSet = stmt.execute(sql);
+                if (hasResultSet) {
+                    try (ResultSet ignored = stmt.getResultSet()) {
+                        // Consume and close result sets; import script runs headlessly.
+                    }
+                }
+                int count = stmt.getUpdateCount();
+                return Math.max(count, 0);
+            } catch (SQLException e) {
+                backSqlTask.setSql(sql);
+                throw e;
+            } finally {
+                backSqlTask.setStmt(null);
+            }
         }
         try (PreparedStatement stmt = conn.prepareStatement(sql)) {
             backSqlTask.setStmt(stmt);

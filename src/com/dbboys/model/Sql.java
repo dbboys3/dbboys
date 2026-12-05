@@ -81,4 +81,9 @@ public class Sql {
     public void setSqlmode(String sqlmode) {
         this.sqlmode = sqlmode != null ? sqlmode : "";
     }
+
+    /** Parser-classified routine/trigger or anonymous block. */
+    public boolean isMultiLineSql() {
+        return "MULTI_LINE_SQL".equals(sql_type) || "CALL_BLOCK".equals(sql_type);
+    }
 }

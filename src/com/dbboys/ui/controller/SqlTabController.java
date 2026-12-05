@@ -107,7 +107,7 @@ public class SqlTabController {
     public String sqlInit = "";  //表或视图拖动新建tab后自动执行的sql
     public String sqlExe;
     public Integer sqlAffect;
-    public PreparedStatement sqlStatement;
+    public Statement sqlStatement;
     public ParameterMetaData parameterMetaData;
     public CallableStatement sqlCallableStatement = null;
     public long sqlUsedTime;

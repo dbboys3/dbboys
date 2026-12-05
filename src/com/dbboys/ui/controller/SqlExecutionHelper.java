@@ -475,7 +475,7 @@ public class SqlExecutionHelper {
         if (sql.getSqlType().equals("SELECT") || sql.getSqlType().equals("CALL")) {
             executeSelectOrCallInBatch(sdf, sql, task);
         } else {
-            executeUpdateStatement(task);
+            executeUpdateStatement(task, isMultiLineSql(sql));
             ctrl.sqlEndTime = System.currentTimeMillis();
         }
 
@@ -556,19 +556,26 @@ public class SqlExecutionHelper {
         }
     }
 
-    private void executeUpdateStatement(Task<?> task) {
+    private void executeUpdateStatement(Task<?> task, boolean ignoreParameters) {
         try {
-            ctrl.sqlStatement = ctrl.sqlConnect.getConn().prepareStatement(ctrl.sqlExe);
-            int discoveredParamCount;
-            try {
-                ctrl.parameterMetaData = ctrl.sqlStatement.getParameterMetaData();
-                discoveredParamCount = ctrl.parameterMetaData.getParameterCount();
-            } catch (SQLException e) {
-                // SQL Server 对不支持元数据发现的语句（CREATE VIEW 等 DDL）在
-                // getParameterMetaData 阶段抛 11527；此类语句无参数，直接执行即可
-                log.debug("getParameterMetaData unsupported, execute without params: {}", e.getMessage());
+            int discoveredParamCount = 0;
+            PreparedStatement preparedStatement = null;
+            if (ignoreParameters) {
                 ctrl.parameterMetaData = null;
-                discoveredParamCount = 0;
+                ctrl.sqlStatement = ctrl.sqlConnect.getConn().createStatement();
+            } else {
+                preparedStatement = ctrl.sqlConnect.getConn().prepareStatement(ctrl.sqlExe);
+                ctrl.sqlStatement = preparedStatement;
+                try {
+                    ctrl.parameterMetaData = preparedStatement.getParameterMetaData();
+                    discoveredParamCount = ctrl.parameterMetaData.getParameterCount();
+                } catch (SQLException e) {
+                    // SQL Server 对不支持元数据发现的语句（CREATE VIEW 等 DDL）在
+                    // getParameterMetaData 阶段抛 11527；此类语句无参数，直接执行即可
+                    log.debug("getParameterMetaData unsupported, execute without params: {}", e.getMessage());
+                    ctrl.parameterMetaData = null;
+                    discoveredParamCount = 0;
+                }
             }
             final int paramCount = discoveredParamCount;
             if (paramCount > 0) {
@@ -585,11 +592,16 @@ public class SqlExecutionHelper {
                 ctrl.sqlStartTime = System.currentTimeMillis();
                 if (ctrl.sqlParamList.size() > 0) {
                     for (int z = 1; z <= ctrl.sqlParamList.size(); z++) {
-                        ctrl.sqlStatement.setObject(z, ctrl.sqlParamList.get(z - 1));
+                        preparedStatement.setObject(z, ctrl.sqlParamList.get(z - 1));
                     }
                 }
             }
-            ctrl.sqlAffect = ctrl.sqlStatement.executeUpdate();
+            if (ignoreParameters) {
+                ctrl.sqlStatement.execute(ctrl.sqlExe);
+                ctrl.sqlAffect = ctrl.sqlStatement.getUpdateCount();
+            } else {
+                ctrl.sqlAffect = preparedStatement.executeUpdate();
+            }
             ctrl.sqlExecutionSuccess = true;
             ctrl.sqlExecutionResult = I18n.t("sql.exec.success");
         } catch (SQLException e) {
@@ -615,6 +627,10 @@ public class SqlExecutionHelper {
             ctrl.sqlExecutionSuccess = false;
             ctrl.sqlExecutionResult = "[" + e.getErrorCode() + "]" + e.getMessage();
         }
+    }
+
+    private static boolean isMultiLineSql(Sql sql) {
+        return sql != null && sql.isMultiLineSql();
     }
 
     private void handlePostExecutionSuccess(Sql sql) throws SQLException {
