@@ -5,6 +5,7 @@ import com.dbboys.app.AppContext;
 import com.dbboys.app.AppErrorHandler;
 import com.dbboys.app.AppState;
 import com.dbboys.infra.i18n.I18n;
+import com.dbboys.infra.util.SqlIdentifierUtil;
 import com.dbboys.model.*;
 import com.dbboys.ui.treemodel.*;
 import com.dbboys.ui.dialog.AlertUtil;
@@ -136,7 +137,8 @@ public class TableDataTransferHandler {
                 file.delete();
             }
 
-            String exportSql = "select * from " + table.getName();
+            String exportSql = "select * from " + SqlIdentifierUtil.qualifiedTable(
+                    connect, table.getTableOwner(), table.getName());
             SqlExportManager.addSqlExportTask(
                     connect,
                     exportSql,
@@ -177,7 +179,8 @@ public class TableDataTransferHandler {
                     databaseName,
                     new Connect(connect),
                     file,
-                    "select * from " + table.getName(),
+                    "select * from " + SqlIdentifierUtil.qualifiedTable(
+                            connect, table.getTableOwner(), table.getName()),
                     table.getNrows()
             ));
         }

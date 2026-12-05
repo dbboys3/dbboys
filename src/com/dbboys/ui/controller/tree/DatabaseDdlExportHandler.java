@@ -4,6 +4,7 @@ import com.dbboys.ui.dialog.SqlExportManager;
 import com.dbboys.app.AppState;
 import com.dbboys.core.DatabasePlatform;
 import com.dbboys.infra.i18n.I18n;
+import com.dbboys.infra.util.SqlIdentifierUtil;
 import com.dbboys.model.*;
 import com.dbboys.ui.treemodel.*;
 import com.dbboys.ui.controller.tree.TableDataTransferHandler.DatabaseExportRuntime;
@@ -190,7 +191,7 @@ public class DatabaseDdlExportHandler {
                             baseConnect == null ? "" : baseConnect.getEffectiveCatalog(),
                             new Connect(baseConnect),
                             new File(dir, table.getName() + ".csv"),
-                            "select * from " + qualifiedExportTableName(table),
+                            "select * from " + qualifiedExportTableName(baseConnect, table),
                             table.getNrows()
                     ));
                 }
@@ -212,16 +213,9 @@ public class DatabaseDdlExportHandler {
      * PostgreSQL 靠 search_path 解析、owner 为空保持原样；SQL Server 无会话级
      * 模式切换，必须显式限定，否则非默认模式会查不到表。
      */
-    private static String qualifiedExportTableName(Table table) {
-        String name = table.getName().trim();
-        if (name.indexOf('.') >= 0) {
-            return name;
-        }
-        String owner = table.getTableOwner();
-        if (owner != null && !owner.isBlank()) {
-            return owner.trim() + "." + name;
-        }
-        return name;
+    private static String qualifiedExportTableName(Connect connect, Table table) {
+        return SqlIdentifierUtil.qualifiedTable(
+                connect, table.getTableOwner(), table.getName());
     }
 
     /**
