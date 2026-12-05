@@ -1209,6 +1209,19 @@ public class MigrationDialogController {
             typeSelections.add(ts);
             typeRowsBox.getChildren().add(row);
         }
+        TypeSelection tableSelection = typeSelectionFor(MigrationObjectRef.Kind.TABLE);
+        if (tableSelection != null) {
+            for (MigrationObjectRef.Kind kind : List.of(
+                    MigrationObjectRef.Kind.INDEX,
+                    MigrationObjectRef.Kind.FOREIGN_KEY,
+                    MigrationObjectRef.Kind.TRIGGER)) {
+                TypeSelection parented = typeSelectionFor(kind);
+                if (parented != null) {
+                    parented.checkBox.disableProperty().bind(
+                            tableSelection.checkBox.selectedProperty().not());
+                }
+            }
+        }
         reloadObjectLists();
         refreshMappingEditButton();
         refreshSelectAllState();
