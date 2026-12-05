@@ -87,6 +87,7 @@ public class MigrationDialogController {
     private static final double DIALOG_W = 680;
     private static final double DIALOG_H = 550;
     private static final double TYPE_SELECTION_WIDTH = 300;
+    private static final double SETTING_INPUT_WIDTH = 100;
 
     private Stage dialogStage;
     private TextField nameField;
@@ -359,15 +360,15 @@ public class MigrationDialogController {
                 "migration.label.commit_batch_size", "Rows per commit");
         // 读/写线程数用普通输入框：默认 10，仅允许数字，保存时解析（非法输入回退 10）
         readThreadCountField = new TextField("10");
-        readThreadCountField.setPrefWidth(80);
+        readThreadCountField.setPrefWidth(SETTING_INPUT_WIDTH);
         readThreadCountField.setTextFormatter(new TextFormatter<>(change ->
                 change.getControlNewText().matches("\\d*") ? change : null));
         writeThreadCountField = new TextField("10");
-        writeThreadCountField.setPrefWidth(80);
+        writeThreadCountField.setPrefWidth(SETTING_INPUT_WIDTH);
         writeThreadCountField.setTextFormatter(new TextFormatter<>(change ->
                 change.getControlNewText().matches("\\d*") ? change : null));
         commitBatchSizeField = new TextField("500");
-        commitBatchSizeField.setPrefWidth(100);
+        commitBatchSizeField.setPrefWidth(SETTING_INPUT_WIDTH);
         commitBatchSizeField.setTextFormatter(new TextFormatter<>(change ->
                 change.getControlNewText().matches("\\d*") ? change : null));
         Label mappingLabel = boundLabel("migration.label.mapping", "Mapping");
@@ -378,9 +379,10 @@ public class MigrationDialogController {
         ddlRow.setAlignment(Pos.CENTER_LEFT);
         HBox overwriteRow = new HBox(10, overwriteCheckBox);
         overwriteRow.setAlignment(Pos.CENTER_LEFT);
-        HBox threadRow = new HBox(10, readThreadCountLabel, readThreadCountField,
-                writeThreadCountLabel, writeThreadCountField);
-        threadRow.setAlignment(Pos.CENTER_LEFT);
+        HBox readThreadRow = new HBox(10, readThreadCountLabel, readThreadCountField);
+        readThreadRow.setAlignment(Pos.CENTER_LEFT);
+        HBox writeThreadRow = new HBox(10, writeThreadCountLabel, writeThreadCountField);
+        writeThreadRow.setAlignment(Pos.CENTER_LEFT);
         HBox commitBatchRow = new HBox(10, commitBatchSizeLabel, commitBatchSizeField);
         commitBatchRow.setAlignment(Pos.CENTER_LEFT);
         Button resetButton = new Button();
@@ -393,7 +395,8 @@ public class MigrationDialogController {
         resetButton.setOnAction(e -> resetMigrationSettings());
         HBox optionsHeader = new HBox(6, optionsLabel, resetButton);
         optionsHeader.setAlignment(Pos.CENTER_LEFT);
-        VBox optionsContent = new VBox(8, ddlRow, overwriteRow, threadRow, commitBatchRow);
+        VBox optionsContent = new VBox(8, ddlRow, overwriteRow,
+                readThreadRow, writeThreadRow, commitBatchRow);
         optionsContent.setPadding(new Insets(4, 0, 0, 0));
 
         form.add(objectsHeader, 0, 6, 2, 1);
