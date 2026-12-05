@@ -1242,8 +1242,8 @@ public final class Gbase8sDdlRepository implements DdlRepository {
         ArrayList<ForeignKeyInfo> foreignKeys = skipIndexesAndConstraints ? new ArrayList<>() : getForeignKeyInfo(connection,tablename);
 
         appendColumnsDefinition(ddl, columns, sqlmode);
-        appendCheckConstraints(ddl, checks, sqlmode, patternConstraint);
         appendPrimaryConstraints(ddl, primaryKeys, sqlmode, patternConstraint);
+        appendCheckConstraints(ddl, checks, sqlmode, patternConstraint);
         ddl.append("\n) ");
 
         // 增加mysql模式下表的comment
@@ -1356,7 +1356,10 @@ public final class Gbase8sDdlRepository implements DdlRepository {
      */
     private static void appendPrimaryConstraints(StringBuilder ddl, ArrayList<PrimaryKeyInfo> primaryKeys, String sqlmode, String patternConstraint) {
         String tmp_keyName = "";
-        for (PrimaryKeyInfo primaryKey : primaryKeys) {
+        ArrayList<PrimaryKeyInfo> orderedKeys = new ArrayList<>(primaryKeys);
+        orderedKeys.sort(java.util.Comparator.comparingInt(
+                Gbase8sDdlRepository::primaryConstraintOrder));
+        for (PrimaryKeyInfo primaryKey : orderedKeys) {
             tmp_keyName = primaryKey.getConstrName();
             ddl.append(",\n ");
             if ("Oracle".equalsIgnoreCase(sqlmode)) {       // Oracle模式下的主键约束及唯一索引
@@ -1393,6 +1396,18 @@ public final class Gbase8sDdlRepository implements DdlRepository {
                 }
             }
         }
+    }
+
+    /** 表定义中的约束顺序：PRIMARY KEY -> UNIQUE -> 其他索引键 -> CHECK。 */
+    private static int primaryConstraintOrder(PrimaryKeyInfo primaryKey) {
+        String type = primaryKey == null || primaryKey.getConstrType() == null
+                ? "" : primaryKey.getConstrType().trim().toUpperCase(java.util.Locale.ROOT);
+        return switch (type) {
+            case "P" -> 0;
+            case "U", "Q" -> 1;
+            case "K" -> 2;
+            default -> 3;
+        };
     }
 
     /**
@@ -3498,12 +3513,11 @@ public final class Gbase8sDdlRepository implements DdlRepository {
             ArrayList<CheckInfo> currentTableCheckInfoList = checkInfoList.stream()
                 .filter(checkInfo -> checkInfo.getTableId() == tableInfo.getTableId()).collect(Collectors.toCollection(ArrayList::new));
             removeRedundantNotNullChecks(currentTableCheckInfoList, currentTableColumnsInfoList);
-            appendCheckConstraints(ddl, currentTableCheckInfoList, tableInfo.getTableSqlMode(),patternConstraint);
-            
             // 输出主键约束定义。需从primaryKeyInfoList中筛选出当前表的主键信息，进行输出。
             ArrayList<PrimaryKeyInfo> currentTablePrimaryKeyInfoList = primaryKeyInfoList.stream()
                 .filter(primaryKeyInfo -> primaryKeyInfo.getTableId() == tableInfo.getTableId()).collect(Collectors.toCollection(ArrayList::new));
             appendPrimaryConstraints(ddl, currentTablePrimaryKeyInfoList, tableInfo.getTableSqlMode(),patternConstraint);
+            appendCheckConstraints(ddl, currentTableCheckInfoList, tableInfo.getTableSqlMode(),patternConstraint);
 
             ddl.append("\n) ");
 

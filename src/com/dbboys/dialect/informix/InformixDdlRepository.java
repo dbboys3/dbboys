@@ -958,8 +958,8 @@ public final class InformixDdlRepository implements DdlRepository {
         ArrayList<ForeignKeyInfo> foreignKeys = skipIndexesAndConstraints ? new ArrayList<>() : getForeignKeyInfo(connection,tablename);
 
         appendColumnsDefinition(ddl, columns, sqlmode);
-        appendCheckConstraints(ddl, checks, sqlmode, patternConstraint);
         appendPrimaryConstraints(ddl, primaryKeys, sqlmode, patternConstraint);
+        appendCheckConstraints(ddl, checks, sqlmode, patternConstraint);
         ddl.append("\n) ");
 
         // E 外部表处理，不考虑maxrows，TODO：没处理外部数据类型对应
@@ -1053,7 +1053,10 @@ public final class InformixDdlRepository implements DdlRepository {
      * @param patternConstraint
      */
     private static void appendPrimaryConstraints(StringBuilder ddl, ArrayList<PrimaryKeyInfo> primaryKeys, String sqlmode, String patternConstraint) {
-        for (PrimaryKeyInfo primaryKey : primaryKeys) {
+        ArrayList<PrimaryKeyInfo> orderedKeys = new ArrayList<>(primaryKeys);
+        orderedKeys.sort(java.util.Comparator.comparingInt(
+                InformixDdlRepository::primaryConstraintOrder));
+        for (PrimaryKeyInfo primaryKey : orderedKeys) {
             if ("Oracle".equalsIgnoreCase(sqlmode)) {
                 if (!Pattern.matches(patternConstraint, primaryKey.getConstrName())) {
                     ddl.append(",\n  CONSTRAINT ").append(getName(primaryKey.getConstrName(),sqlmode));
@@ -1083,6 +1086,12 @@ public final class InformixDdlRepository implements DdlRepository {
                 }
             }
         }
+    }
+
+    private static int primaryConstraintOrder(PrimaryKeyInfo primaryKey) {
+        String type = primaryKey == null || primaryKey.getConstrType() == null
+                ? "" : primaryKey.getConstrType().trim().toUpperCase(java.util.Locale.ROOT);
+        return "P".equals(type) ? 0 : "U".equals(type) ? 1 : 2;
     }
 
     /**

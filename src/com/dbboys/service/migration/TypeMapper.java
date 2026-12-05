@@ -1208,6 +1208,8 @@ public final class TypeMapper {
                 }
             }
         }
+        effectiveConstraints.sort(java.util.Comparator.comparingInt(
+                TypeMapper::tableConstraintOrder));
 
         List<String> lines = new ArrayList<>();
         List<ColumnsInfo> commentedColumns = new ArrayList<>();
@@ -1430,6 +1432,22 @@ public final class TypeMapper {
             i++;
         }
         return result.toString();
+    }
+
+    /** 建表定义中的约束顺序：PRIMARY KEY -> UNIQUE -> CHECK。 */
+    private static int tableConstraintOrder(TableConstraint constraint) {
+        String definition = constraint == null || constraint.definition() == null
+                ? "" : constraint.definition().trim().toUpperCase(Locale.ROOT);
+        if (definition.startsWith("PRIMARY")) {
+            return 0;
+        }
+        if (definition.startsWith("UNIQUE")) {
+            return 1;
+        }
+        if (definition.startsWith("CHECK")) {
+            return 2;
+        }
+        return 3;
     }
 
     /** MySQL 目标标识符：去掉已有引号后整体小写，每个点分段用反引号包裹。 */
