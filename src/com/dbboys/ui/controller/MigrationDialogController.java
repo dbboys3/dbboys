@@ -404,10 +404,10 @@ public class MigrationDialogController {
         characterLengthChangeComboBox.getStyleClass().addAll(
                 "choice-box-with-border", "migration-length-change-combo");
         characterLengthChangeComboBox.setPrefWidth(SETTING_INPUT_WIDTH);
-        characterLengthChangeComboBox.setValue("N/A");
         characterLengthChangeComboBox.getEditor().setTextFormatter(
                 new TextFormatter<>(change -> change.getControlNewText()
                         .matches("[0-9*/+\\-NnAa]*") ? change : null));
+        setCharacterLengthChangeValue("N/A");
         TextFormatter<String> maxLengthFormatter = new TextFormatter<>(change ->
                 change.getControlNewText().matches("\\d*") ? change : null);
         charMaxLengthField = new TextField("");
@@ -583,7 +583,7 @@ public class MigrationDialogController {
             readThreadCountField.setText(String.valueOf(Math.max(1, editingTask.getReadThreadCount())));
             writeThreadCountField.setText(String.valueOf(Math.max(1, editingTask.getWriteThreadCount())));
             commitBatchSizeField.setText(String.valueOf(Math.max(1, editingTask.getCommitBatchSize())));
-            characterLengthChangeComboBox.setValue(editingTask.getCharacterLengthChange());
+            setCharacterLengthChangeValue(editingTask.getCharacterLengthChange());
             charMaxLengthField.setText(editingTask.getCharMaxLength());
             charOverflowTypeField.setText(editingTask.getCharOverflowType());
             charOverflowIncludeLengthCheckBox.setSelected(
@@ -1353,7 +1353,7 @@ public class MigrationDialogController {
         readThreadCountField.setText("10");
         writeThreadCountField.setText("10");
         commitBatchSizeField.setText("500");
-        characterLengthChangeComboBox.setValue("N/A");
+        setCharacterLengthChangeValue("N/A");
         charMaxLengthField.setText("");
         charOverflowTypeField.setText("");
         charOverflowIncludeLengthCheckBox.setSelected(true);
@@ -2390,6 +2390,12 @@ public class MigrationDialogController {
         }
         String normalized = value.trim().replace('×', '*');
         return "N/A".equalsIgnoreCase(normalized) ? "N/A" : normalized;
+    }
+
+    private void setCharacterLengthChangeValue(String value) {
+        String normalized = normalizeCharacterLengthChange(value);
+        characterLengthChangeComboBox.setValue(normalized);
+        characterLengthChangeComboBox.getEditor().setText(normalized);
     }
 
     private static boolean isValidCharacterLengthChange(String value) {
