@@ -144,8 +144,6 @@ public class MigrationDialogController {
     private String objectListCatalog;
     private String objectListSchema;
     private boolean objectListsLoaded;
-    private boolean restoringScopeSelection;
-    private boolean selectingSourceCatalogValue;
     private int sourceCatalogGeneration;
     private int sourceSchemaGeneration;
     private Future<?> sourceCatalogFuture;
@@ -386,28 +384,25 @@ public class MigrationDialogController {
             reloadSourceCatalogs();
         });
         sourceDbChoiceBox.getSelectionModel().selectedItemProperty().addListener((obs, o, n) -> {
-            boolean restoring = applyingEcho || restoringScopeSelection;
-            if (!restoring && !selectingSourceCatalogValue) {
+            if (!applyingEcho) {
                 echoSourceCatalog = null;
                 echoSourceSchema = null;
-                cancelSourceCatalogLoad();
                 cancelSourceSchemaLoad();
             }
             Connect source = sourceChoiceBox.getValue();
             if (source != null && n != null && isCatalogSchemaModel(source)) {
-                loadSourceSchemas(n, restoring);
+                loadSourceSchemas(n);
             }
             cancelSourceObjectListLoad();
-            reloadObjectLists(!restoring);
+            reloadObjectLists(!applyingEcho);
             refreshSourceDbTypeLabel();
         });
         sourceSchemaChoiceBox.getSelectionModel().selectedItemProperty().addListener((obs, o, n) -> {
-            boolean restoring = applyingEcho || restoringScopeSelection;
-            if (!restoring) {
+            if (!applyingEcho) {
                 echoSourceSchema = null;
             }
             cancelSourceObjectListLoad();
-            reloadObjectLists(!restoring);
+            reloadObjectLists(!applyingEcho);
             // SCHEMA 模型（Oracle/Dameng）的源范围在模式行，变更同样刷新类型显示
             refreshSourceDbTypeLabel();
         });
@@ -736,7 +731,6 @@ public class MigrationDialogController {
     private void reloadSourceCatalogs() {
         cancelSourceCatalogLoad();
         cancelSourceSchemaLoad();
-        boolean restoringSnapshot = applyingEcho;
         Connect source = sourceChoiceBox.getValue();
         sourceDbChoiceBox.getItems().clear();
         sourceSchemaChoiceBox.getItems().clear();
@@ -763,10 +757,10 @@ public class MigrationDialogController {
         boolean showSchema = model != DatabasePlatform.CatalogModel.DATABASE;
         setSourceCatalogRowsVisible(showDb, showSchema);
         if (!showDb) {
-            setSourceCatalogNoDataState(sourceDbChoiceBox);
+            setNoDataState(sourceDbChoiceBox);
         }
         if (!showSchema) {
-            setSourceCatalogNoDataState(sourceSchemaChoiceBox);
+            setNoDataState(sourceSchemaChoiceBox);
         }
         rebuildTypeRows(platform);
 
@@ -810,43 +804,21 @@ public class MigrationDialogController {
                 }
                 sourceCatalogFuture = null;
                 sourceCatalogConnection.set(null);
-                restoringScopeSelection = restoringSnapshot;
-                selectingSourceCatalogValue = true;
-                try {
-                    if (showDb) {
-                        setDataState(sourceDbChoiceBox, names, preferred);
-                    } else if (showSchema) {
-                        setDataState(sourceSchemaChoiceBox, names, preferred);
-                    }
-                } finally {
-                    selectingSourceCatalogValue = false;
-                    restoringScopeSelection = false;
+                if (showDb) {
+                    setDataState(sourceDbChoiceBox, names, preferred);
+                } else if (showSchema) {
+                    setDataState(sourceSchemaChoiceBox, names, preferred);
                 }
             });
         });
     }
 
     private void selectSourceCatalogValue(ChoiceBox<String> choiceBox) {
-        selectingSourceCatalogValue = true;
-        try {
-            choiceBox.getSelectionModel().select(0);
-        } finally {
-            selectingSourceCatalogValue = false;
-        }
-    }
-
-    /** 隐藏行程序化设为 N/A 时，不能触发“用户切换源库”而取消正在加载的模式列表。 */
-    private void setSourceCatalogNoDataState(ChoiceBox<String> choiceBox) {
-        selectingSourceCatalogValue = true;
-        try {
-            setNoDataState(choiceBox);
-        } finally {
-            selectingSourceCatalogValue = false;
-        }
+        choiceBox.getSelectionModel().select(0);
     }
 
     /** DATABASE_SCHEMA：选源库后联动加载该库下的模式。 */
-    private void loadSourceSchemas(String dbName, boolean restoringSnapshot) {
+    private void loadSourceSchemas(String dbName) {
         cancelSourceSchemaLoad();
         int generation = sourceSchemaGeneration;
         Connect source = sourceChoiceBox.getValue();
@@ -894,12 +866,7 @@ public class MigrationDialogController {
                 }
                 sourceSchemaFuture = null;
                 sourceSchemaConnection.set(null);
-                restoringScopeSelection = restoringSnapshot;
-                try {
-                    setDataState(sourceSchemaChoiceBox, names, preferred);
-                } finally {
-                    restoringScopeSelection = false;
-                }
+                setDataState(sourceSchemaChoiceBox, names, preferred);
             });
         });
     }
