@@ -5149,6 +5149,14 @@ o6XsZown0t5sfo/4K+vj7PuXPn6i9evDgGGKFQyOjp6Qm3t7d/RDcBGmUYEP7jgoKCzYsWLfJYa7quU2
   -fx-padding: 3px 6px 3px 6px;
   -fx-cursor: text;
 }
+
+.migration-type-separator {
+  -color-input-border: -color-border-default;
+}
+.migration-type-separator > .line {
+  -fx-border-color: -color-input-border transparent transparent transparent;
+  -fx-opacity: 0.4;
+}
 .text-input:focused {
   -fx-background-color: -color-input-border-focused, -color-input-bg-focused;
   -fx-prompt-text-fill: transparent;

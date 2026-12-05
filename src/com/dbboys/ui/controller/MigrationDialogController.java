@@ -38,6 +38,7 @@ import javafx.scene.control.DialogPane;
 import javafx.scene.control.Label;
 import javafx.scene.control.ListCell;
 import javafx.scene.control.ListView;
+import javafx.scene.control.Separator;
 import javafx.scene.control.TextField;
 import javafx.scene.control.TextFormatter;
 import javafx.scene.control.Tooltip;
@@ -307,6 +308,10 @@ public class MigrationDialogController {
         form.add(sourceDbTypeValue, 1, 4);
         form.add(targetDbTypeLabel, 2, 4);
         form.add(targetDbTypeValue, 3, 4);
+        Separator typeSeparator = new Separator();
+        typeSeparator.getStyleClass().add("migration-type-separator");
+        typeSeparator.setMaxWidth(Double.MAX_VALUE);
+        form.add(typeSeparator, 0, 5, 4, 1);
 
         // ---- 中部：对象类型选择 ----
         Label objectsLabel = boundLabel("migration.label.objects", "Objects to Migrate");
@@ -333,7 +338,7 @@ public class MigrationDialogController {
         typeRowsBox = new VBox(6);
         typeRowsBox.setPadding(new Insets(4, 0, 0, 12));
 
-        // ---- 选项（对象列表下方）----
+        // ---- 选项（对象列表右侧，与目标库标签同列）----
         Label optionsLabel = boundLabel("migration.label.options", "Options");
         ddlCheckBox = boundCheckBox("migration.check.ddl", "Migrate table structure (DDL)", true);
         dataCheckBox = boundCheckBox("migration.check.data", "Migrate data", true);
@@ -358,20 +363,30 @@ public class MigrationDialogController {
         writeThreadCountField.setPrefWidth(80);
         writeThreadCountField.setTextFormatter(new TextFormatter<>(change ->
                 change.getControlNewText().matches("\\d*") ? change : null));
-        HBox optionsRow = new HBox(14, overwriteCheckBox, readThreadCountLabel, readThreadCountField,
+        Label mappingLabel = boundLabel("migration.label.mapping", "Mapping");
+        mappingLabel.setLabelFor(editMappingButton);
+        HBox mappingBox = new HBox(4, mappingLabel, editMappingButton);
+        mappingBox.setAlignment(Pos.CENTER_LEFT);
+        HBox ddlRow = new HBox(10, ddlCheckBox, dataCheckBox, truncateCheckBox, mappingBox);
+        ddlRow.setAlignment(Pos.CENTER_LEFT);
+        HBox overwriteRow = new HBox(10, overwriteCheckBox);
+        overwriteRow.setAlignment(Pos.CENTER_LEFT);
+        HBox threadRow = new HBox(10, readThreadCountLabel, readThreadCountField,
                 writeThreadCountLabel, writeThreadCountField);
-        optionsRow.setPadding(new Insets(0, 0, 0, 12));
-        optionsRow.setAlignment(Pos.CENTER_LEFT);
-        VBox optionsBox = new VBox(6, optionsLabel, optionsRow);
-        optionsBox.setPadding(new Insets(6, 0, 0, 0));
+        threadRow.setAlignment(Pos.CENTER_LEFT);
+        VBox optionsContent = new VBox(8, ddlRow, overwriteRow, threadRow);
+        optionsContent.setPadding(new Insets(4, 0, 0, 0));
 
-        VBox middleBox = new VBox(6, objectsHeader, typeRowsBox, optionsBox);
-        VBox.setVgrow(middleBox, Priority.ALWAYS);
-        // 类型行与"迁移对象"之间多加 5px 间距
-        VBox.setMargin(middleBox, new Insets(5, 0, 0, 0));
+        form.add(objectsHeader, 0, 6, 2, 1);
+        form.add(optionsLabel, 2, 6);
+        form.add(typeRowsBox, 0, 7, 2, 1);
+        form.add(optionsContent, 2, 7, 2, 1);
+        VBox.setVgrow(typeRowsBox, Priority.ALWAYS);
+        GridPane.setVgrow(typeRowsBox, Priority.ALWAYS);
 
         // ---- 底部按钮：保存(accent) / 保存并启动 / 关闭 ----
-        content.getChildren().addAll(form, middleBox);
+        VBox.setVgrow(form, Priority.ALWAYS);
+        content.getChildren().add(form);
         dialogPane.setContent(content);
 
         // ---- 联动 ----
@@ -1198,12 +1213,6 @@ public class MigrationDialogController {
                 // 表未勾选或未迁移数据时，"清空表"都无意义
                 truncateCheckBox.disableProperty().bind(
                         tableCheckBox.selectedProperty().not().or(dataCheckBox.selectedProperty().not()));
-                Label mappingLabel = boundLabel("migration.label.mapping", "Mapping");
-                mappingLabel.setLabelFor(editMappingButton);
-                HBox mappingBox = new HBox(0, mappingLabel, editMappingButton);
-                mappingBox.setAlignment(Pos.CENTER_LEFT);
-                row.getChildren().addAll(ddlCheckBox, dataCheckBox, truncateCheckBox,
-                        mappingBox);
             }
             row.setAlignment(Pos.CENTER_LEFT);
             typeSelections.add(ts);
