@@ -1196,7 +1196,7 @@ public class MigrationDialogController {
                         refreshSelectAllState();
                         if (ts.kind == MigrationObjectRef.Kind.TABLE
                                 && !applyingEcho && !suppressParentSelectionSync) {
-                            syncParentedSelectionsToTables();
+                            syncParentedSelectionsToTables(true);
                         }
                     });
             // 数量未加载前显示 0，源范围选定后后台刷新真实数量
@@ -1401,7 +1401,7 @@ public class MigrationDialogController {
                 applyObjectListCounts();
                 pruneCustomObjectsForLoadedLists();
                 if (tableCheckBox != null && tableCheckBox.isSelected()) {
-                    syncParentedSelectionsToTables();
+                    syncParentedSelectionsToTables(false);
                 }
                 for (TypeSelection ts : typeSelections) {
                     setCountLoading(ts, false);
@@ -1484,7 +1484,7 @@ public class MigrationDialogController {
         refreshMappingEditButton();
         if (ts.kind == MigrationObjectRef.Kind.TABLE
                 && !previousTables.equals(normalizedTableNames(ts.customObjects.keySet()))) {
-            syncParentedSelectionsToTables();
+            syncParentedSelectionsToTables(false);
         }
     }
 
@@ -1543,8 +1543,11 @@ public class MigrationDialogController {
         return refs;
     }
 
-    /** 表选择变化后，索引/外键/触发器的勾选及对象范围同步到所选表。 */
-    private void syncParentedSelectionsToTables() {
+    /**
+     * 表选择变化后同步索引/外键/触发器的对象范围。
+     * syncCheckboxState=true 仅用于表类型复选框变化；表列表改选时只更新数量。
+     */
+    private void syncParentedSelectionsToTables(boolean syncCheckboxState) {
         TypeSelection tableSelection = typeSelectionFor(MigrationObjectRef.Kind.TABLE);
         List<TypeSelection> parented = new ArrayList<>();
         for (MigrationObjectRef.Kind kind : List.of(
@@ -1562,7 +1565,9 @@ public class MigrationDialogController {
         int generation = ++parentSelectionGeneration;
         if (!tableSelection.checkBox.isSelected()) {
             for (TypeSelection ts : parented) {
-                ts.checkBox.setSelected(false);
+                if (syncCheckboxState) {
+                    ts.checkBox.setSelected(false);
+                }
                 ts.custom = true;
                 ts.customObjects.clear();
                 updateSelectedLabel(ts);
@@ -1573,7 +1578,9 @@ public class MigrationDialogController {
         if (!tableSelection.custom) {
             // 表为“全部”时，三类对象也使用当前范围的类型级全量选择。
             for (TypeSelection ts : parented) {
-                ts.checkBox.setSelected(true);
+                if (syncCheckboxState) {
+                    ts.checkBox.setSelected(true);
+                }
                 ts.custom = false;
                 ts.customObjects.clear();
                 updateSelectedLabel(ts);
@@ -1586,7 +1593,9 @@ public class MigrationDialogController {
                 normalizedTableNames(tableSelection.customObjects.keySet());
         if (selectedTables.isEmpty() || !sourceScopeComplete()) {
             for (TypeSelection ts : parented) {
-                ts.checkBox.setSelected(false);
+                if (syncCheckboxState) {
+                    ts.checkBox.setSelected(false);
+                }
                 ts.custom = true;
                 ts.customObjects.clear();
                 updateSelectedLabel(ts);
@@ -1605,7 +1614,8 @@ public class MigrationDialogController {
                         MigrationObjectRef.Kind.FOREIGN_KEY,
                         MigrationObjectRef.Kind.TRIGGER));
         if (cacheMatches) {
-            applyParentedSelections(parented, selectedTables, parentObjectCache);
+            applyParentedSelections(parented, selectedTables, parentObjectCache,
+                    syncCheckboxState);
             return;
         }
 
@@ -1631,14 +1641,16 @@ public class MigrationDialogController {
                 parentSelectionScopeKey = scopeKey;
                 parentObjectCache.clear();
                 parentObjectCache.putAll(loaded);
-                applyParentedSelections(parented, selectedTables, loaded);
+                applyParentedSelections(parented, selectedTables, loaded,
+                        syncCheckboxState);
             });
         });
     }
 
     private void applyParentedSelections(List<TypeSelection> parented,
                                          java.util.Set<String> selectedTables,
-                                         Map<MigrationObjectRef.Kind, Map<String, String>> parentMaps) {
+                                         Map<MigrationObjectRef.Kind, Map<String, String>> parentMaps,
+                                         boolean syncCheckboxState) {
         for (TypeSelection ts : parented) {
             Map<String, String> filtered = new LinkedHashMap<>();
             for (Map.Entry<String, String> entry
@@ -1647,7 +1659,9 @@ public class MigrationDialogController {
                     filtered.put(entry.getKey(), entry.getValue());
                 }
             }
-            ts.checkBox.setSelected(!filtered.isEmpty());
+            if (syncCheckboxState) {
+                ts.checkBox.setSelected(!filtered.isEmpty());
+            }
             ts.custom = true;
             ts.customObjects.clear();
             ts.customObjects.putAll(filtered);
