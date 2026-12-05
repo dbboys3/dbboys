@@ -1319,8 +1319,10 @@ public final class TypeMapper {
                     ? (quoteOracleIdentifiers ? quoteOracleName(constraintName)
                     : unquotedOracleName(constraintName))
                     : quoteMysqlIdentifiers ? quoteMysqlName(constraintName) : constraintName;
+            String definition = rewriteConstraintDefinitionForTarget(
+                    constraint.definition(), sourceDbType, targetDbType);
             lines.add("  " + (outputName == null ? "" : "CONSTRAINT " + outputName + " ")
-                    + constraint.definition());
+                    + definition);
         }
 
         StringBuilder create = new StringBuilder();
@@ -1372,6 +1374,70 @@ public final class TypeMapper {
             return "ALTER TABLE " + tableName + " ADD CONSTRAINT PRIMARY KEY (" + cols + ")";
         }
         return "ALTER TABLE " + tableName + " ADD PRIMARY KEY (" + cols + ")";
+    }
+
+    /**
+     * Oracle 系 CHECK 表达式中的双引号是标识符；MySQL 默认把双引号当字符串。
+     * 目标为 MySQL/MySQL 模式时转换为与列定义一致的小写反引号标识符。
+     */
+    private static String rewriteConstraintDefinitionForTarget(
+            String definition, String sourceDbType, String targetDbType) {
+        if (definition == null || definition.isBlank()
+                || !is(targetDbType, "MYSQL") || is(sourceDbType, "MYSQL")) {
+            return definition;
+        }
+        StringBuilder result = new StringBuilder(definition.length());
+        for (int i = 0; i < definition.length();) {
+            char ch = definition.charAt(i);
+            if (ch == '\'') {
+                int end = i + 1;
+                while (end < definition.length()) {
+                    if (definition.charAt(end) == '\'') {
+                        if (end + 1 < definition.length() && definition.charAt(end + 1) == '\'') {
+                            end += 2;
+                            continue;
+                        }
+                        end++;
+                        break;
+                    }
+                    end++;
+                }
+                result.append(definition, i, end);
+                i = end;
+                continue;
+            }
+            if (ch == '"') {
+                StringBuilder identifier = new StringBuilder();
+                int end = i + 1;
+                boolean closed = false;
+                while (end < definition.length()) {
+                    char current = definition.charAt(end);
+                    if (current == '"') {
+                        if (end + 1 < definition.length() && definition.charAt(end + 1) == '"') {
+                            identifier.append('"');
+                            end += 2;
+                            continue;
+                        }
+                        end++;
+                        closed = true;
+                        break;
+                    }
+                    identifier.append(current);
+                    end++;
+                }
+                if (closed) {
+                    result.append('`')
+                            .append(identifier.toString().toLowerCase(Locale.ROOT)
+                                    .replace("`", "``"))
+                            .append('`');
+                    i = end;
+                    continue;
+                }
+            }
+            result.append(ch);
+            i++;
+        }
+        return result.toString();
     }
 
     /** MySQL 目标标识符：去掉已有引号后整体小写，每个点分段用反引号包裹。 */
