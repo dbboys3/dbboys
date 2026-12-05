@@ -298,10 +298,10 @@ public class DatabaseDdlExportHandler {
                          postDdlFile.toPath(), StandardCharsets.UTF_8)) {
                 // 逐模式流式落盘：复用本模式已打开的连接，外键逐块拆到 post
                 if (platform != null) {
-                    com.dbboys.core.DdlSink postSink = com.dbboys.core.DdlSink.of(postWriter);
-                    com.dbboys.core.DdlSink preSink = com.dbboys.core.DdlSink.separatingForeignKeys(
-                            exportBaseConnect.getDbtype(), com.dbboys.core.DdlSink.of(preWriter), postSink);
-                    platform.ddl().streamDatabaseDdlParts(conn, schema.getName(), preSink, postSink, null);
+                    TreeViewUtil.databaseService.streamDatabaseDdlParts(
+                            exportBaseConnect, schemaNode,
+                            com.dbboys.core.DdlSink.of(preWriter),
+                            com.dbboys.core.DdlSink.of(postWriter), null);
                 }
                 preWriter.flush();
                 postWriter.flush();

@@ -24,13 +24,15 @@ public final class DamengDdlRepository extends OracleFamilyDdlRepository {
             SELECT
               (SELECT COUNT(*) FROM all_objects WHERE owner = ? AND object_type = 'TYPE')
             + (SELECT COUNT(*) FROM all_objects WHERE owner = ? AND object_type = 'SEQUENCE')
-            + (SELECT COUNT(*) FROM all_objects WHERE owner = ? AND object_type = 'TABLE')
+            + (SELECT COUNT(*) FROM all_objects WHERE owner = ? AND object_type = 'TABLE'
+               AND object_name NOT LIKE 'SREF_CON_TAB%')
             + (SELECT COUNT(*) FROM all_objects WHERE owner = ? AND object_type = 'VIEW')
             + (SELECT COUNT(*) FROM all_objects WHERE owner = ? AND object_type = 'SYNONYM')
             + (SELECT COUNT(*) FROM all_objects WHERE owner = ? AND object_type = 'FUNCTION')
             + (SELECT COUNT(*) FROM all_objects WHERE owner = ? AND object_type = 'PROCEDURE')
             + (SELECT COUNT(*) FROM all_objects WHERE owner = ? AND object_type = 'PACKAGE')
             + (SELECT COUNT(*) FROM all_objects i WHERE i.owner = ? AND i.object_type = 'INDEX'
+               AND i.generated = 'N'
                AND NOT EXISTS (
                    SELECT 1 FROM all_constraints c
                    WHERE c.owner = i.owner
@@ -50,6 +52,7 @@ public final class DamengDdlRepository extends OracleFamilyDdlRepository {
             FROM all_objects i
             WHERE i.owner = ?
               AND i.object_type = 'INDEX'
+              AND i.generated = 'N'
               AND NOT EXISTS (
                   SELECT 1 FROM all_constraints c
                   WHERE c.owner = i.owner
@@ -61,6 +64,7 @@ public final class DamengDdlRepository extends OracleFamilyDdlRepository {
     private static final String SQL_SCHEMA_OBJECTS = """
             SELECT object_name, object_type FROM all_objects
             WHERE owner = ? AND object_type = ?
+              AND (object_type <> 'TABLE' OR object_name NOT LIKE 'SREF_CON_TAB%')
             ORDER BY object_name
             """;
 

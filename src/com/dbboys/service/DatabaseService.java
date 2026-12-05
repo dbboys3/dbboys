@@ -2,6 +2,8 @@ package com.dbboys.service;
 
 import com.dbboys.core.DatabasePlatform;
 import com.dbboys.core.DatabasePlatformResolver;
+import com.dbboys.core.DatabaseObjectVisibility;
+import com.dbboys.core.DdlSink;
 import com.dbboys.core.ForeignKeyDdlSplitter;
 import com.dbboys.core.MetaObjectService;
 import com.dbboys.core.DdlRepository;
@@ -74,7 +76,8 @@ public class DatabaseService implements MetaObjectService {
     }
     @Override
     public DdlFetcher ddlFetcher() {
-        return (connect, conn, objectName) -> platformResolver.ddl(connect).printDatabase(conn, objectName);
+        return (connect, conn, objectName) ->
+                printDatabaseWithVisibility(conn, connect, objectName, null);
     }
 
     public String exportDatabaseDdl(Connect connect, CatalogNode database) throws Exception {
@@ -91,7 +94,8 @@ public class DatabaseService implements MetaObjectService {
         String bootstrap = buildBootstrapHeader(connect, database);
         return bootstrap + withMetaSession(connect, database, conn ->
                 withExportProgress(conn, connect, database.getName(), progressListener,
-                        cb -> platformResolver.ddl(connect).printDatabase(conn, database.getName(), cb)));
+                        cb -> printDatabaseWithVisibility(
+                                conn, connect, database.getName(), cb)));
     }
 
     /** 统计导出对象数并构造进度回调：先回报 (0,total)，总数未知（<=0）时退化为无回调。 */
@@ -137,7 +141,7 @@ public class DatabaseService implements MetaObjectService {
         int idx = 0;
         for (Schema s : exportSchemas) {
             String schemaDdl = withMetaSession(connect, s,
-                    conn -> platformResolver.ddl(connect).printDatabase(conn, s.getName()));
+                    conn -> printDatabaseWithVisibility(conn, connect, s.getName(), null));
             result.append(schemaDdl);
             idx++;
             if (progressListener != null) {
@@ -170,8 +174,8 @@ public class DatabaseService implements MetaObjectService {
         }
         return separateForeignKeys(connect, withMetaSession(connect, database, conn ->
                 withExportProgress(conn, connect, database.getName(), progressListener,
-                        cb -> platformResolver.ddl(connect)
-                                .exportDatabaseDdlParts(conn, database.getName(), cb))));
+                        cb -> exportDatabaseDdlPartsWithVisibility(
+                                conn, connect, database.getName(), cb))));
     }
 
     /** 汇总 DATABASE_SCHEMA 库下所有非系统模式的导出片段（pre/post 分别拼接）。 */
@@ -194,7 +198,8 @@ public class DatabaseService implements MetaObjectService {
         StringBuilder post = new StringBuilder();
         int idx = 0;
         for (Schema s : exportSchemas) {
-            var parts = platformResolver.ddl(connect).exportDatabaseDdlParts(conn, s.getName(), (LongConsumer) null);
+            var parts = exportDatabaseDdlPartsWithVisibility(
+                    conn, connect, s.getName(), null);
             appendDdlPart(pre, parts.getPreDataSql());
             appendDdlPart(post, parts.getPostDataSql());
             idx++;
@@ -229,10 +234,10 @@ public class DatabaseService implements MetaObjectService {
                 return separateForeignKeys(sessionConnect,
                         exportAllSchemaDdlParts(conn, sessionConnect, database.getName(), progressListener));
             }
-            var ddlRepository = platformResolver.ddl(sessionConnect);
             return withExportProgress(conn, sessionConnect, database.getName(), progressListener,
                     cb -> separateForeignKeys(sessionConnect,
-                            ddlRepository.exportDatabaseDdlParts(conn, database.getName(), cb)));
+                            exportDatabaseDdlPartsWithVisibility(
+                                    conn, sessionConnect, database.getName(), cb)));
         }
     }
 
@@ -256,13 +261,17 @@ public class DatabaseService implements MetaObjectService {
                         preDataSink, postDataSink, progressListener);
                 return;
             }
-            com.dbboys.core.DdlSink preSink = foreignKeySplittingSink(
-                    sessionConnect, preDataSink, postDataSink);
+            DatabaseObjectVisibility visibility = captureVisibility(
+                    conn, sessionConnect, database.getName());
+            DdlSink visiblePre = visibility.filter(preDataSink);
+            DdlSink visiblePost = visibility.filter(postDataSink);
+            DdlSink preSink = foreignKeySplittingSink(
+                    sessionConnect, visiblePre, visiblePost);
             var ddlRepository = platformResolver.ddl(sessionConnect);
             withExportProgress(conn, sessionConnect, database.getName(), progressListener,
                     cb -> {
                         ddlRepository.streamDatabaseDdlParts(conn, database.getName(),
-                                preSink, postDataSink, cb);
+                                preSink, visiblePost, cb);
                         return null;
                     });
         }
@@ -288,9 +297,13 @@ public class DatabaseService implements MetaObjectService {
         SeparatingDdlSink post = new SeparatingDdlSink(postDataSink);
         int idx = 0;
         for (Schema s : exportSchemas) {
-            com.dbboys.core.DdlSink schemaPre = foreignKeySplittingSink(sessionConnect, pre, post);
+            DatabaseObjectVisibility visibility = captureVisibility(conn, sessionConnect, s.getName());
+            DdlSink visiblePre = visibility.filter(pre);
+            DdlSink visiblePost = visibility.filter(post);
+            DdlSink schemaPre = foreignKeySplittingSink(
+                    sessionConnect, visiblePre, visiblePost);
             platformResolver.ddl(sessionConnect)
-                    .streamDatabaseDdlParts(conn, s.getName(), schemaPre, post, null);
+                    .streamDatabaseDdlParts(conn, s.getName(), schemaPre, visiblePost, null);
             idx++;
             if (progressListener != null) {
                 progressListener.accept((long) idx, (long) exportSchemas.size());
@@ -303,6 +316,37 @@ public class DatabaseService implements MetaObjectService {
             Connect connect, com.dbboys.core.DdlSink preSink, com.dbboys.core.DdlSink postSink) {
         return com.dbboys.core.DdlSink.separatingForeignKeys(
                 connect == null ? null : connect.getDbtype(), preSink, postSink);
+    }
+
+    private DatabaseObjectVisibility captureVisibility(Connection conn, Connect connect,
+                                                       String databaseName) throws SQLException {
+        DatabasePlatform platform = platformResolver.getPlatform(connect.getDbtype());
+        return DatabaseObjectVisibility.capture(
+                platformResolver.metadata(connect), platform, conn, databaseName);
+    }
+
+    private DdlRepository.DatabaseDdlParts exportDatabaseDdlPartsWithVisibility(
+            Connection conn, Connect connect, String databaseName,
+            LongConsumer progressCallback) throws Exception {
+        StringBuilder pre = new StringBuilder();
+        StringBuilder post = new StringBuilder();
+        DatabaseObjectVisibility visibility = captureVisibility(conn, connect, databaseName);
+        DdlSink visiblePre = visibility.filter(DdlSink.of(pre));
+        DdlSink visiblePost = visibility.filter(DdlSink.of(post));
+        DdlSink splitPre = foreignKeySplittingSink(connect, visiblePre, visiblePost);
+        platformResolver.ddl(connect).streamDatabaseDdlParts(
+                conn, databaseName, splitPre, visiblePost, progressCallback);
+        return new DdlRepository.DatabaseDdlParts(pre.toString(), post.toString());
+    }
+
+    private String printDatabaseWithVisibility(Connection conn, Connect connect,
+                                               String databaseName,
+                                               LongConsumer progressCallback) throws Exception {
+        DdlRepository.DatabaseDdlParts parts = exportDatabaseDdlPartsWithVisibility(
+                conn, connect, databaseName, progressCallback);
+        return parts.getPostDataSql().isBlank()
+                ? parts.getPreDataSql()
+                : parts.getPreDataSql() + "\n\n" + parts.getPostDataSql();
     }
 
     /** 段间插入 "\n\n" 并对每段 strip 的 sink（与 appendDdlPart 同口径）。 */

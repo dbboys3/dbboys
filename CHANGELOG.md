@@ -1,4 +1,6 @@
 ### 20261206  
+统一所有数据库的库级DDL导出以元数据可见对象清单为准
+修复达梦库级DDL导出包含SREF_CON_TAB系统表和系统生成索引
 修复Oracle迁移时把系统生成的单列IS NOT NULL CHECK重复输出
 修复Oracle迁移或粘贴到GBase时CHECK表达式保留双引号标识符
 修复跨库迁移和表粘贴丢失表级UNIQUE、CHECK约束  
