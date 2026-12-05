@@ -1371,13 +1371,17 @@ public final class TypeMapper {
     }
 
     /**
-     * Oracle 系 CHECK 表达式中的双引号是标识符；MySQL 默认把双引号当字符串。
-     * 目标为 MySQL/MySQL 模式时转换为与列定义一致的小写反引号标识符。
+     * Oracle 系 CHECK 表达式中的双引号是标识符。目标为 MySQL/MySQL 模式时
+     * 转换为小写反引号；目标为 GBase 8s/Informix 时去掉双引号并保留原大小写。
      */
     private static String rewriteConstraintDefinitionForTarget(
             String definition, String sourceDbType, String targetDbType) {
+        boolean mysqlTarget = is(targetDbType, "MYSQL");
+        boolean gbaseTarget = isInformixFamily(targetDbType);
         if (definition == null || definition.isBlank()
-                || !is(targetDbType, "MYSQL") || is(sourceDbType, "MYSQL")) {
+                || (!mysqlTarget && !gbaseTarget)
+                || (mysqlTarget && is(sourceDbType, "MYSQL"))
+                || (gbaseTarget && isInformixFamily(sourceDbType))) {
             return definition;
         }
         StringBuilder result = new StringBuilder(definition.length());
@@ -1420,10 +1424,14 @@ public final class TypeMapper {
                     end++;
                 }
                 if (closed) {
-                    result.append('`')
-                            .append(identifier.toString().toLowerCase(Locale.ROOT)
-                                    .replace("`", "``"))
-                            .append('`');
+                    if (mysqlTarget) {
+                        result.append('`')
+                                .append(identifier.toString().toLowerCase(Locale.ROOT)
+                                        .replace("`", "``"))
+                                .append('`');
+                    } else {
+                        result.append(identifier);
+                    }
                     i = end;
                     continue;
                 }
