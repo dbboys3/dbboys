@@ -81,7 +81,6 @@ import java.util.concurrent.atomic.AtomicReference;
  */
 public class TableMigrationService {
     private static final Logger log = LogManager.getLogger(TableMigrationService.class);
-    private static final int BATCH_SIZE = 500;
     private static final String GENERAL_JDBC = "GENERAL JDBC";
 
     public enum ItemStatus { SUCCESS, FAILED }
@@ -94,14 +93,29 @@ public class TableMigrationService {
                                    boolean migrateDdl, boolean migrateData, boolean overwrite,
                                    boolean truncateTable, int readThreadCount, int writeThreadCount,
                                    java.util.Map<String, TableMapping> mappings,
-                                   java.util.Map<String, String> targetTableNames) {
+                                   java.util.Map<String, String> targetTableNames,
+                                   int commitBatchSize) {
         /** 读/写线程数下限 1。 */
         public MigrationRequest {
             readThreadCount = Math.max(1, readThreadCount);
             writeThreadCount = Math.max(1, writeThreadCount);
+            commitBatchSize = Math.max(1, commitBatchSize);
             if (targetTableNames == null) {
                 targetTableNames = java.util.Map.of();
             }
+        }
+
+        /** 兼容旧调用：默认每批提交 500 行。 */
+        public MigrationRequest(Connect source, Connect target,
+                                String targetDatabase, String targetSchema,
+                                List<MigrationObjectRef> objects,
+                                boolean migrateDdl, boolean migrateData, boolean overwrite,
+                                boolean truncateTable, int readThreadCount, int writeThreadCount,
+                                java.util.Map<String, TableMapping> mappings,
+                                java.util.Map<String, String> targetTableNames) {
+            this(source, target, targetDatabase, targetSchema, objects,
+                    migrateDdl, migrateData, overwrite, truncateTable,
+                    readThreadCount, writeThreadCount, mappings, targetTableNames, 500);
         }
 
         /** 数据插入使用的目标表名（默认与源表同名；仅改写 INSERT，DDL 建表脚本不改写）。 */
@@ -2068,7 +2082,7 @@ public class TableMigrationService {
     }
 
     /**
-     * 读线程流式拉数：每 {@link #BATCH_SIZE} 行物化为一批投入有界队列
+     * 读线程流式拉数：每 {@code commitBatchSize} 行物化为一批投入有界队列
      * （先 pending 计数再入队——写线程的完成判定依赖该计数，顺序不能反）。
      * 出错归 SELECT：抛 {@link SqlFailedException}（携带 selectSql）。
      */
@@ -2076,6 +2090,7 @@ public class TableMigrationService {
                                List<BlockingQueue<RowBatch>> dataQueues,
                                List<Integer> writerLanes,
                                AtomicReference<Exception> workerFatal) throws Exception {
+        int batchSize = ctx.request.commitBatchSize();
         long readStartedNanos = System.nanoTime();
         long rowsRead = 0;
         int batchCount = 0;
@@ -2083,14 +2098,14 @@ public class TableMigrationService {
         try (PreparedStatement selectStmt = ws.sourceConn.prepareStatement(
                 pipe.selectSql, ResultSet.TYPE_FORWARD_ONLY, ResultSet.CONCUR_READ_ONLY)) {
             try {
-                selectStmt.setFetchSize(BATCH_SIZE);
+                selectStmt.setFetchSize(batchSize);
             } catch (Exception e) {
                 log.trace("setFetchSize not supported", e);
             }
             ctx.sessions.track(selectStmt);
             ctx.backSqlTask.setStmt(selectStmt);
             try (ResultSet rs = selectStmt.executeQuery()) {
-                List<Object[]> rows = new ArrayList<>(BATCH_SIZE);
+                List<Object[]> rows = new ArrayList<>(batchSize);
                 while (rs.next()) {
                     checkCancelled(ctx.backSqlTask);
                     if (pipe.failure != null) {
@@ -2102,13 +2117,13 @@ public class TableMigrationService {
                     }
                     rows.add(row);
                     rowsRead++;
-                    if (rows.size() >= BATCH_SIZE) {
+                    if (rows.size() >= batchSize) {
                         pipe.pending.incrementAndGet();
                         long enqueueStartedNanos = System.nanoTime();
                         enqueueForTable(ctx, dataQueues, writerLanes, pipe, rows, workerFatal);
                         enqueueWaitNanos += System.nanoTime() - enqueueStartedNanos;
                         batchCount++;
-                        rows = new ArrayList<>(BATCH_SIZE);
+                        rows = new ArrayList<>(batchSize);
                     }
                 }
                 if (!rows.isEmpty()) {

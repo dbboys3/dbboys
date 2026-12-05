@@ -25,7 +25,7 @@ import java.util.concurrent.CopyOnWriteArrayList;
  *   c_target_id       INTEGER                             -- 目标连接ID（t_connect.c_id）
  *   c_target_database VARCHAR(200)                        -- 目标库（按目标平台目录模型解释）
  *   c_target_schema   VARCHAR(200)                        -- 目标模式
- *   c_options         TEXT                                -- 配置参数 JSON：{"ddl":1,"data":1,"overwrite":0,"truncate":0,"readThreads":10,"writeThreads":10}
+ *   c_options         TEXT                                -- 配置参数 JSON（含 DDL/数据/覆盖/清空/线程数/每批提交行数）
  *   c_objects         TEXT                                -- 迁移对象 JSON 数组（见 MigrationObjectRef）
  *   c_info            VARCHAR(3200)                       -- 备注
  * </pre>
@@ -55,6 +55,7 @@ public class MigrationTask extends TreeData {
     private final BooleanProperty truncateTable = new SimpleBooleanProperty(true);
     private final IntegerProperty readThreadCount = new SimpleIntegerProperty(10);
     private final IntegerProperty writeThreadCount = new SimpleIntegerProperty(10);
+    private final IntegerProperty commitBatchSize = new SimpleIntegerProperty(500);
     private final StringProperty objectsJson = new SimpleStringProperty("[]");
     private final StringProperty mappingsJson = new SimpleStringProperty("{}");
     private final StringProperty info = new SimpleStringProperty();
@@ -165,8 +166,14 @@ public class MigrationTask extends TreeData {
     public IntegerProperty writeThreadCountProperty() { return writeThreadCount; }
     public void setWriteThreadCount(int writeThreadCount) { this.writeThreadCount.set(Math.max(1, writeThreadCount)); }
 
+    public int getCommitBatchSize() { return commitBatchSize.get(); }
+    public IntegerProperty commitBatchSizeProperty() { return commitBatchSize; }
+    public void setCommitBatchSize(int commitBatchSize) {
+        this.commitBatchSize.set(Math.max(1, commitBatchSize));
+    }
+
     // --- 配置参数（迁移结构/迁移数据/覆盖/清空表/读写线程数，持久化为单列 c_options JSON） ---
-    /** 编码配置参数：{"ddl":1,"data":1,"overwrite":0,"truncate":0,"readThreads":10,"writeThreads":10}。 */
+    /** 编码配置参数，包含读写线程数及每批提交行数。 */
     public String encodeOptions() {
         org.json.JSONObject obj = new org.json.JSONObject();
         obj.put("ddl", isMigrateDdl() ? 1 : 0);
@@ -175,6 +182,7 @@ public class MigrationTask extends TreeData {
         obj.put("truncate", isTruncateTable() ? 1 : 0);
         obj.put("readThreads", getReadThreadCount());
         obj.put("writeThreads", getWriteThreadCount());
+        obj.put("commitBatchSize", getCommitBatchSize());
         obj.put("sourceSqlmode", getSourceSqlmode());
         obj.put("targetSqlmode", getTargetSqlmode());
         MigrationObjectRef first = firstObjectRef();
@@ -210,6 +218,9 @@ public class MigrationTask extends TreeData {
             }
             if (obj.has("writeThreads")) {
                 setWriteThreadCount(obj.optInt("writeThreads", 10));
+            }
+            if (obj.has("commitBatchSize")) {
+                setCommitBatchSize(obj.optInt("commitBatchSize", 500));
             }
             setSourceSqlmode(obj.optString("sourceSqlmode", ""));
             setTargetSqlmode(obj.optString("targetSqlmode", ""));

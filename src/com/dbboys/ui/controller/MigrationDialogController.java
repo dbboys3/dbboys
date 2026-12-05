@@ -85,7 +85,7 @@ import java.util.concurrent.atomic.AtomicReference;
 public class MigrationDialogController {
     private static final Logger log = LogManager.getLogger(MigrationDialogController.class);
     private static final double DIALOG_W = 680;
-    private static final double DIALOG_H = 570;
+    private static final double DIALOG_H = 550;
     private static final double TYPE_SELECTION_WIDTH = 300;
 
     private Stage dialogStage;
@@ -112,6 +112,7 @@ public class MigrationDialogController {
     private CheckBox tableCheckBox;
     private TextField readThreadCountField;
     private TextField writeThreadCountField;
+    private TextField commitBatchSizeField;
     private Button editMappingButton;
     private Button saveButton;
     private VBox typeRowsBox;
@@ -354,6 +355,8 @@ public class MigrationDialogController {
         editMappingButton.setOnAction(e -> openMappingDialog());
         Label readThreadCountLabel = boundLabel("migration.label.read_threads", "Read threads");
         Label writeThreadCountLabel = boundLabel("migration.label.write_threads", "Write threads");
+        Label commitBatchSizeLabel = boundLabel(
+                "migration.label.commit_batch_size", "Rows per commit");
         // 读/写线程数用普通输入框：默认 10，仅允许数字，保存时解析（非法输入回退 10）
         readThreadCountField = new TextField("10");
         readThreadCountField.setPrefWidth(80);
@@ -362,6 +365,10 @@ public class MigrationDialogController {
         writeThreadCountField = new TextField("10");
         writeThreadCountField.setPrefWidth(80);
         writeThreadCountField.setTextFormatter(new TextFormatter<>(change ->
+                change.getControlNewText().matches("\\d*") ? change : null));
+        commitBatchSizeField = new TextField("500");
+        commitBatchSizeField.setPrefWidth(100);
+        commitBatchSizeField.setTextFormatter(new TextFormatter<>(change ->
                 change.getControlNewText().matches("\\d*") ? change : null));
         Label mappingLabel = boundLabel("migration.label.mapping", "Mapping");
         mappingLabel.setLabelFor(editMappingButton);
@@ -374,6 +381,8 @@ public class MigrationDialogController {
         HBox threadRow = new HBox(10, readThreadCountLabel, readThreadCountField,
                 writeThreadCountLabel, writeThreadCountField);
         threadRow.setAlignment(Pos.CENTER_LEFT);
+        HBox commitBatchRow = new HBox(10, commitBatchSizeLabel, commitBatchSizeField);
+        commitBatchRow.setAlignment(Pos.CENTER_LEFT);
         Button resetButton = new Button();
         resetButton.setGraphic(IconFactory.group(IconPaths.METADATA_REFRESH_ITEM, 0.63));
         resetButton.getStyleClass().addAll("small", "migration-reset-button");
@@ -384,7 +393,7 @@ public class MigrationDialogController {
         resetButton.setOnAction(e -> resetMigrationSettings());
         HBox optionsHeader = new HBox(6, optionsLabel, resetButton);
         optionsHeader.setAlignment(Pos.CENTER_LEFT);
-        VBox optionsContent = new VBox(8, ddlRow, overwriteRow, threadRow);
+        VBox optionsContent = new VBox(8, ddlRow, overwriteRow, threadRow, commitBatchRow);
         optionsContent.setPadding(new Insets(4, 0, 0, 0));
 
         form.add(objectsHeader, 0, 6, 2, 1);
@@ -502,6 +511,7 @@ public class MigrationDialogController {
             overwriteCheckBox.setSelected(editingTask.isOverwrite());
             readThreadCountField.setText(String.valueOf(Math.max(1, editingTask.getReadThreadCount())));
             writeThreadCountField.setText(String.valueOf(Math.max(1, editingTask.getWriteThreadCount())));
+            commitBatchSizeField.setText(String.valueOf(Math.max(1, editingTask.getCommitBatchSize())));
             selectConnectById(sourceChoiceBox, editingTask.getSourceId());
             selectConnectById(targetChoiceBox, editingTask.getTargetId());
             // 类型行已在源连接选择监听器里同步重建，这里按 refs 勾选/恢复自定义集
@@ -1267,6 +1277,7 @@ public class MigrationDialogController {
         overwriteCheckBox.setSelected(true);
         readThreadCountField.setText("10");
         writeThreadCountField.setText("10");
+        commitBatchSizeField.setText("500");
         mappings = new LinkedHashMap<>();
         refreshMappingEditButton();
     }
@@ -2168,6 +2179,7 @@ public class MigrationDialogController {
         // 读/写线程数输入框：非法输入/小于 1 回退为默认值 10
         task.setReadThreadCount(parseThreadCount(readThreadCountField));
         task.setWriteThreadCount(parseThreadCount(writeThreadCountField));
+        task.setCommitBatchSize(parseCommitBatchSize(commitBatchSizeField));
         task.setObjectRefs(collectObjectRefs());
         task.setMappings(mappings);
         Map<MigrationObjectRef.Kind, Integer> objectTotals =
@@ -2253,6 +2265,14 @@ public class MigrationDialogController {
             return Math.max(1, Integer.parseInt(field.getText().trim()));
         } catch (NumberFormatException ignored) {
             return 10;
+        }
+    }
+
+    private static int parseCommitBatchSize(TextField field) {
+        try {
+            return Math.max(1, Integer.parseInt(field.getText().trim()));
+        } catch (NumberFormatException ignored) {
+            return 500;
         }
     }
 
