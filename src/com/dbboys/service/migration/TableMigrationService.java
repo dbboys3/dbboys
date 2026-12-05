@@ -830,7 +830,8 @@ public class TableMigrationService {
                 } catch (InterruptedException e) {
                     Thread.currentThread().interrupt();
                     throw new CancellationException("table migration cancelled");
-                } catch (Exception e) {
+                } catch (Throwable error) {
+                    Exception e = asException(error);
                     if (isConnectionFailure(e)) {
                         throw e;
                     }
@@ -865,6 +866,8 @@ public class TableMigrationService {
                     return;
                 }
                 MigrationObjectRef object = tableObjects.get(local);
+                logFile("Reader claimed table index=" + local
+                        + ", table=" + object.displayName());
                 if (ctx.listener != null) {
                     ctx.listener.onItemStart(local, ctx.total, object.name());
                 }
@@ -878,8 +881,10 @@ public class TableMigrationService {
                         continue;
                     }
                     ws.ensureSource(tableGroups.get(local));
+                    logFile("Reader source ready, table=" + object.displayName());
                     long planStartedNanos = System.nanoTime();
                     TableDdlPlan plan = prepareTableDdl(ctx, ws, object);
+                    logFile("Reader DDL prepared, table=" + object.displayName());
                     long planMillis = elapsedMillis(planStartedNanos);
                     TableDdlWork work = new TableDdlWork(local, object, plan);
                     long queuedStartedNanos = System.nanoTime();
@@ -921,8 +926,12 @@ public class TableMigrationService {
                     throw new CancellationException("table migration cancelled");
                 } catch (Exception e) {
                     if (isConnectionFailure(e)) {
+                        log.error("Migration reader connection failure: object={}",
+                                object.displayName(), e);
                         throw e;
                     }
+                    log.error("Migration reader object failure: object={}",
+                            object.displayName(), e);
                     // 源端对象级错误：记录完整源端错误号和错误信息后继续下一对象。
                     ItemResult result = failureResult(
                             ctx, ws, object, FailureSide.SOURCE, e);
@@ -956,9 +965,13 @@ public class TableMigrationService {
                 postDdlQueues.get(work.lane()).add(plan);
             }
         } catch (CancellationException e) {
+            logFile("Reader thread cancelled: " + e.getMessage());
             // 取消：安静退出
-        } catch (Exception e) {
+        } catch (Throwable error) {
+            Exception e = asException(error);
             recordWorkerFatal(ctx, workerFatal, e);
+            log.error("Migration reader worker failure", error);
+            logFile("Reader worker failed: " + errorMessage(error));
             log(ctx.listener, String.format(
                     I18n.t("migration.log.failed", "%s failed: %s"), "-", errorMessage(e)));
         } finally {
@@ -1247,6 +1260,8 @@ public class TableMigrationService {
         log(ctx.listener, String.format(
                 I18n.t("migration.log.failed", "%s failed: %s"),
                 object.displayName(), reason));
+        logFile(object.displayName() + " FAILED: " + reason
+                + (errorSql == null || errorSql.isBlank() ? "" : ", sql=" + errorSql));
         return new ItemResult(object, ItemStatus.FAILED, 0, reason, errorSql, null);
     }
 
@@ -1413,9 +1428,13 @@ public class TableMigrationService {
                 }
             }
         } catch (CancellationException e) {
+            logFile("Writer thread cancelled: " + e.getMessage());
             // 取消：安静退出
-        } catch (Exception e) {
+        } catch (Throwable error) {
+            Exception e = asException(error);
             recordWorkerFatal(ctx, workerFatal, e);
+            log.error("Migration writer worker failure", error);
+            logFile("Writer worker failed: " + errorMessage(error));
             log(ctx.listener, String.format(
                     I18n.t("migration.log.failed", "%s failed: %s"), "-", errorMessage(e)));
         } finally {
@@ -1566,8 +1585,8 @@ public class TableMigrationService {
                 : Map.of();
         boolean applyMapping = mapping != null && !mapping.isEmpty();
         boolean applyGlobal = !globalTypes.isEmpty();
-        boolean charOverflowConfigured = ctx.request.charOverflowType() != null
-                && !"N/A".equalsIgnoreCase(ctx.request.charOverflowType().trim());
+        boolean charOverflowConfigured = ctx.request.characterOverflowType() != null
+                && !"N/A".equalsIgnoreCase(ctx.request.characterOverflowType().trim());
         boolean varcharOverflowConfigured = ctx.request.varcharOverflowType() != null
                 && !"N/A".equalsIgnoreCase(ctx.request.varcharOverflowType().trim());
         boolean applyCharacterLengthChange = isTable
@@ -2577,7 +2596,12 @@ public class TableMigrationService {
         return source + ": " + detailWithCode;
     }
 
-    private static String errorMessage(Exception e) {
+    private static Exception asException(Throwable error) {
+        return error instanceof Exception exception
+                ? exception : new RuntimeException(error);
+    }
+
+    private static String errorMessage(Throwable e) {
         while (e instanceof SQLException sqlEx && sqlEx.getNextException() != null) {
             e = sqlEx.getNextException();
         }

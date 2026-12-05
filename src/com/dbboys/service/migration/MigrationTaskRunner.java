@@ -232,6 +232,10 @@ public final class MigrationTaskRunner {
             } catch (Exception e) {
                 status = MigrationRunItem.Status.PENDING;
             }
+            boolean interruptedRun = status == MigrationRunItem.Status.RUNNING;
+            if (interruptedRun) {
+                status = MigrationRunItem.Status.FAILED;
+            }
             MigrationRunItem item = new MigrationRunItem(kind, record.getName());
             StoredObjectInfo storedInfo = decodeObjectInfo(record.getInfo());
             if (storedInfo.recorded()) {
@@ -248,6 +252,11 @@ public final class MigrationTaskRunner {
             item.setDurationMillis(record.getElapsed());
             item.setProgress(record.getProgress());
             item.setErrorMessage(record.getError());
+            if (interruptedRun && (item.getErrorMessage() == null
+                    || item.getErrorMessage().isBlank())) {
+                item.setErrorMessage(I18n.t("migration.status.interrupted",
+                        "Previous migration run did not finish"));
+            }
             item.setErrorSql(record.getErrorSql());
             item.setChecksum(record.getChecksum());
             restored.add(item);
@@ -645,10 +654,17 @@ public final class MigrationTaskRunner {
         task.setLastStartTime(startTimeHolder[0]);
 
         migrationTask.setOnSucceeded(event -> {
-            task.setRunState(MigrationTask.RunState.IDLE);
             TableMigrationService.MigrationSummary summary = migrationTask.getValue();
-            long success = summary == null ? 0 : summary.count(TableMigrationService.ItemStatus.SUCCESS);
-            long failed = summary == null ? 1 : summary.count(TableMigrationService.ItemStatus.FAILED);
+            if (summary != null && summary.results() != null) {
+                for (TableMigrationService.ItemResult result : summary.results()) {
+                    applyItemResult(task, result);
+                }
+            }
+            failUnfinishedItems(task, I18n.t("migration.status.missing_result",
+                    "Migration did not return a result for this object"));
+            long success = countRunItems(task, MigrationRunItem.Status.SUCCESS);
+            long failed = countRunItems(task, MigrationRunItem.Status.FAILED);
+            task.setRunState(MigrationTask.RunState.IDLE);
             task.setLastRunResult(failed > 0
                     ? MigrationTask.RunResult.FAILED
                     : MigrationTask.RunResult.SUCCESS);
@@ -669,12 +685,13 @@ public final class MigrationTaskRunner {
             persistRun(task, startTimeHolder[0]);
         });
         migrationTask.setOnFailed(event -> {
-            task.setRunState(MigrationTask.RunState.IDLE);
-            task.setLastRunResult(MigrationTask.RunResult.FAILED);
             Throwable ex = migrationTask.getException();
             String message = ex == null || ex.getMessage() == null || ex.getMessage().isBlank()
                     ? String.valueOf(ex)
                     : ex.getMessage();
+            failUnfinishedItems(task, message);
+            task.setRunState(MigrationTask.RunState.IDLE);
+            task.setLastRunResult(MigrationTask.RunResult.FAILED);
             boolean connectionFailure = TableMigrationService.isConnectionFailure(ex);
             if (connectionFailure) {
                 AlertUtil.CustomAlert(I18n.t("common.error", "错误"), message);
@@ -687,6 +704,30 @@ public final class MigrationTaskRunner {
             persistRun(task, startTimeHolder[0]);
         });
         BackgroundSqlService.backSqlExecutor.submit(migrationTask);
+    }
+
+    private static long countRunItems(MigrationTask task, MigrationRunItem.Status status) {
+        return task.getRunItems().stream().filter(item -> item.getStatus() == status).count();
+    }
+
+    private static void failUnfinishedItems(MigrationTask task, String message) {
+        String endTime = LocalDateTime.now().format(RUN_ITEM_TIME_FORMAT);
+        long endMillis = System.currentTimeMillis();
+        for (MigrationRunItem item : task.getRunItems()) {
+            if (item.getStatus() != MigrationRunItem.Status.RUNNING
+                    && item.getStatus() != MigrationRunItem.Status.PENDING) {
+                continue;
+            }
+            item.setStatus(MigrationRunItem.Status.FAILED);
+            item.setEndTime(endTime);
+            item.setEndMillis(endMillis);
+            item.setDurationMillis(item.getStartMillis() > 0
+                    ? Math.max(0, endMillis - item.getStartMillis()) : -1);
+            item.setProgress(0.0);
+            if (item.getErrorMessage() == null || item.getErrorMessage().isBlank()) {
+                item.setErrorMessage(message == null ? "" : message);
+            }
+        }
     }
 
     /** 运行结束持久化：按类型成功/失败计数与起止时间写到任务表，逐对象明细整批替换。 */
