@@ -593,9 +593,11 @@ public final class MigrationTaskRunner {
                 task.isMigrateDdl(), task.isMigrateData(), task.isOverwrite(),
                 task.isTruncateTable(), task.getReadThreadCount(), task.getWriteThreadCount(),
                 task.getMappings(), java.util.Map.of(), task.getCommitBatchSize(),
-                task.getCharacterLengthChange(), task.getCharacterMaxLength(),
-                task.getCharacterOverflowType(),
-                task.isCharacterOverflowIncludeLength());
+                task.getCharacterLengthChange(), task.getCharMaxLength(),
+                task.getCharOverflowType(),
+                task.isCharOverflowIncludeLength(),
+                task.getVarcharMaxLength(), task.getVarcharOverflowType(),
+                task.isVarcharOverflowIncludeLength());
 
         // 明细行：按展开后对象生成 PENDING 行（明细中央 tab 的 TableView 直接绑定；只显示对象名）
         List<MigrationRunItem> pendingItems = new ArrayList<>(objects.size());

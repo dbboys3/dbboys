@@ -89,6 +89,10 @@ public class MigrationDialogController {
     private static final double DIALOG_H = 550;
     private static final double TYPE_SELECTION_WIDTH = 300;
     private static final double SETTING_INPUT_WIDTH = 100;
+    private static final double CHARACTER_LENGTH_INPUT_WIDTH = 49;
+    private static final double CHARACTER_TYPE_INPUT_WIDTH = 57;
+    private static final double OPTION_LABEL_WIDTH = 77;
+    private static final double SOURCE_READ_LABEL_WIDTH = OPTION_LABEL_WIDTH;
 
     private Stage dialogStage;
     private TextField nameField;
@@ -116,9 +120,12 @@ public class MigrationDialogController {
     private TextField writeThreadCountField;
     private TextField commitBatchSizeField;
     private ComboBox<String> characterLengthChangeComboBox;
-    private TextField characterMaxLengthField;
-    private TextField characterOverflowTypeField;
-    private CheckBox characterOverflowIncludeLengthCheckBox;
+    private TextField charMaxLengthField;
+    private TextField charOverflowTypeField;
+    private CheckBox charOverflowIncludeLengthCheckBox;
+    private TextField varcharMaxLengthField;
+    private TextField varcharOverflowTypeField;
+    private CheckBox varcharOverflowIncludeLengthCheckBox;
     private Button editMappingButton;
     private Button saveButton;
     private VBox typeRowsBox;
@@ -365,11 +372,19 @@ public class MigrationDialogController {
                 "migration.label.commit_batch_size", "Rows per commit");
         Label characterLengthChangeLabel = boundLabel(
                 "migration.label.character_length_change", "Character length change");
-        Label characterMaxLengthLabel = boundLabel(
-                "migration.label.character_max_length", "Max character length");
-        Label characterOverflowTypeLabel = boundLabel(
-                "migration.label.character_overflow_type",
-                "Type for oversized character columns");
+        Label charMaxLengthLabel = boundLabel("migration.label.char_max_length", "CHAR max");
+        Label charOverflowTypeLabel = boundLabel(
+                "migration.label.overflow_use", "Use when max exceeded");
+        Label varcharMaxLengthLabel = boundLabel(
+                "migration.label.varchar_max_length", "VARCHAR max");
+        Label varcharOverflowTypeLabel = boundLabel(
+                "migration.label.overflow_use", "Use when max exceeded");
+        setFixedWidth(readThreadCountLabel, SOURCE_READ_LABEL_WIDTH);
+        setOptionLabelWidth(writeThreadCountLabel);
+        setOptionLabelWidth(commitBatchSizeLabel);
+        setOptionLabelWidth(characterLengthChangeLabel);
+        setFixedWidth(charMaxLengthLabel, SOURCE_READ_LABEL_WIDTH);
+        setFixedWidth(varcharMaxLengthLabel, SOURCE_READ_LABEL_WIDTH);
         // 读/写线程数用普通输入框：默认 10，仅允许数字，保存时解析（非法输入回退 10）
         readThreadCountField = new TextField("10");
         readThreadCountField.setPrefWidth(SETTING_INPUT_WIDTH);
@@ -392,15 +407,23 @@ public class MigrationDialogController {
         characterLengthChangeComboBox.getEditor().setTextFormatter(
                 new TextFormatter<>(change -> change.getControlNewText()
                         .matches("[0-9*/+\\-NnAa]*") ? change : null));
-        characterMaxLengthField = new TextField("");
-        characterMaxLengthField.setPrefWidth(SETTING_INPUT_WIDTH);
-        characterMaxLengthField.setEditable(true);
-        characterMaxLengthField.setTextFormatter(new TextFormatter<>(change ->
+        TextFormatter<String> maxLengthFormatter = new TextFormatter<>(change ->
+                change.getControlNewText().matches("\\d*") ? change : null);
+        charMaxLengthField = new TextField("");
+        setFixedWidth(charMaxLengthField, CHARACTER_LENGTH_INPUT_WIDTH);
+        charMaxLengthField.setTextFormatter(maxLengthFormatter);
+        charOverflowTypeField = new TextField("");
+        setFixedWidth(charOverflowTypeField, CHARACTER_TYPE_INPUT_WIDTH);
+        charOverflowIncludeLengthCheckBox = boundCheckBox(
+                "migration.check.include_length", "Length", true);
+        varcharMaxLengthField = new TextField("");
+        setFixedWidth(varcharMaxLengthField, CHARACTER_LENGTH_INPUT_WIDTH);
+        varcharMaxLengthField.setTextFormatter(new TextFormatter<>(change ->
                 change.getControlNewText().matches("\\d*") ? change : null));
-        characterOverflowTypeField = new TextField("");
-        characterOverflowTypeField.setPrefWidth(SETTING_INPUT_WIDTH);
-        characterOverflowIncludeLengthCheckBox = boundCheckBox(
-                "migration.check.include_length", "Include length", true);
+        varcharOverflowTypeField = new TextField("");
+        setFixedWidth(varcharOverflowTypeField, CHARACTER_TYPE_INPUT_WIDTH);
+        varcharOverflowIncludeLengthCheckBox = boundCheckBox(
+                "migration.check.include_length", "Length", true);
         Label mappingLabel = boundLabel("migration.label.mapping", "Mapping");
         mappingLabel.setLabelFor(editMappingButton);
         HBox mappingBox = new HBox(4, mappingLabel, editMappingButton);
@@ -418,13 +441,16 @@ public class MigrationDialogController {
         HBox characterLengthChangeRow = new HBox(10,
                 characterLengthChangeLabel, characterLengthChangeComboBox);
         characterLengthChangeRow.setAlignment(Pos.CENTER_LEFT);
-        HBox characterMaxLengthRow = new HBox(10,
-                characterMaxLengthLabel, characterMaxLengthField);
-        characterMaxLengthRow.setAlignment(Pos.CENTER_LEFT);
-        HBox characterOverflowTypeRow = new HBox(10,
-                characterOverflowTypeLabel, characterOverflowTypeField,
-                characterOverflowIncludeLengthCheckBox);
-        characterOverflowTypeRow.setAlignment(Pos.CENTER_LEFT);
+        HBox charLengthRuleRow = new HBox(6,
+                charMaxLengthLabel, charMaxLengthField,
+                charOverflowTypeLabel, charOverflowTypeField,
+                charOverflowIncludeLengthCheckBox);
+        charLengthRuleRow.setAlignment(Pos.CENTER_LEFT);
+        HBox varcharLengthRuleRow = new HBox(6,
+                varcharMaxLengthLabel, varcharMaxLengthField,
+                varcharOverflowTypeLabel, varcharOverflowTypeField,
+                varcharOverflowIncludeLengthCheckBox);
+        varcharLengthRuleRow.setAlignment(Pos.CENTER_LEFT);
         Button resetButton = new Button();
         resetButton.setGraphic(IconFactory.group(IconPaths.METADATA_REFRESH_ITEM, 0.63));
         resetButton.getStyleClass().addAll("small", "migration-reset-button");
@@ -437,7 +463,7 @@ public class MigrationDialogController {
         optionsHeader.setAlignment(Pos.CENTER_LEFT);
         VBox optionsContent = new VBox(8, ddlRow, overwriteRow,
                 readThreadRow, writeThreadRow, commitBatchRow,
-                characterLengthChangeRow, characterMaxLengthRow, characterOverflowTypeRow);
+                characterLengthChangeRow, charLengthRuleRow, varcharLengthRuleRow);
         optionsContent.setPadding(new Insets(4, 0, 0, 0));
 
         form.add(objectsHeader, 0, 6, 2, 1);
@@ -557,10 +583,14 @@ public class MigrationDialogController {
             writeThreadCountField.setText(String.valueOf(Math.max(1, editingTask.getWriteThreadCount())));
             commitBatchSizeField.setText(String.valueOf(Math.max(1, editingTask.getCommitBatchSize())));
             characterLengthChangeComboBox.setValue(editingTask.getCharacterLengthChange());
-            characterMaxLengthField.setText(editingTask.getCharacterMaxLength());
-            characterOverflowTypeField.setText(editingTask.getCharacterOverflowType());
-            characterOverflowIncludeLengthCheckBox.setSelected(
-                    editingTask.isCharacterOverflowIncludeLength());
+            charMaxLengthField.setText(editingTask.getCharMaxLength());
+            charOverflowTypeField.setText(editingTask.getCharOverflowType());
+            charOverflowIncludeLengthCheckBox.setSelected(
+                    editingTask.isCharOverflowIncludeLength());
+            varcharMaxLengthField.setText(editingTask.getVarcharMaxLength());
+            varcharOverflowTypeField.setText(editingTask.getVarcharOverflowType());
+            varcharOverflowIncludeLengthCheckBox.setSelected(
+                    editingTask.isVarcharOverflowIncludeLength());
             selectConnectById(sourceChoiceBox, editingTask.getSourceId());
             selectConnectById(targetChoiceBox, editingTask.getTargetId());
             // 类型行已在源连接选择监听器里同步重建，这里按 refs 勾选/恢复自定义集
@@ -1323,9 +1353,12 @@ public class MigrationDialogController {
         writeThreadCountField.setText("10");
         commitBatchSizeField.setText("500");
         characterLengthChangeComboBox.setValue("N/A");
-        characterMaxLengthField.setText("");
-        characterOverflowTypeField.setText("");
-        characterOverflowIncludeLengthCheckBox.setSelected(true);
+        charMaxLengthField.setText("");
+        charOverflowTypeField.setText("");
+        charOverflowIncludeLengthCheckBox.setSelected(true);
+        varcharMaxLengthField.setText("");
+        varcharOverflowTypeField.setText("");
+        varcharOverflowIncludeLengthCheckBox.setSelected(true);
         mappings = new LinkedHashMap<>();
         refreshMappingEditButton();
     }
@@ -2153,7 +2186,12 @@ public class MigrationDialogController {
                     "Character length change must be N/A or an operator followed by a positive integer"));
             return false;
         }
-        if (!isValidCharacterMaxLength(characterMaxLengthField.getText())) {
+        if (!isValidCharacterMaxLength(charMaxLengthField.getText())) {
+            showError(I18n.t("migration.error.invalid_character_max_length",
+                    "Maximum character length must be empty or a positive integer"));
+            return false;
+        }
+        if (!isValidCharacterMaxLength(varcharMaxLengthField.getText())) {
             showError(I18n.t("migration.error.invalid_character_max_length",
                     "Maximum character length must be empty or a positive integer"));
             return false;
@@ -2241,12 +2279,14 @@ public class MigrationDialogController {
         task.setCommitBatchSize(parseCommitBatchSize(commitBatchSizeField));
         task.setCharacterLengthChange(normalizeCharacterLengthChange(
                 characterLengthChangeComboBox.getEditor().getText()));
-        task.setCharacterMaxLength(normalizeCharacterMaxLength(
-                characterMaxLengthField.getText()));
-        task.setCharacterOverflowType(normalizeCharacterOverflowType(
-                characterOverflowTypeField.getText()));
-        task.setCharacterOverflowIncludeLength(
-                characterOverflowIncludeLengthCheckBox.isSelected());
+        task.setCharMaxLength(normalizeCharacterMaxLength(charMaxLengthField.getText()));
+        task.setCharOverflowType(normalizeCharacterOverflowType(charOverflowTypeField.getText()));
+        task.setCharOverflowIncludeLength(charOverflowIncludeLengthCheckBox.isSelected());
+        task.setVarcharMaxLength(normalizeCharacterMaxLength(varcharMaxLengthField.getText()));
+        task.setVarcharOverflowType(normalizeCharacterOverflowType(
+                varcharOverflowTypeField.getText()));
+        task.setVarcharOverflowIncludeLength(
+                varcharOverflowIncludeLengthCheckBox.isSelected());
         task.setObjectRefs(collectObjectRefs());
         task.setMappings(mappings);
         Map<MigrationObjectRef.Kind, Integer> objectTotals =
@@ -2397,6 +2437,16 @@ public class MigrationDialogController {
         }
         String normalized = value.trim();
         return "N/A".equalsIgnoreCase(normalized) ? "" : normalized;
+    }
+
+    private static void setFixedWidth(Region control, double width) {
+        control.setMinWidth(width);
+        control.setPrefWidth(width);
+        control.setMaxWidth(width);
+    }
+
+    private static void setOptionLabelWidth(Label label) {
+        setFixedWidth(label, OPTION_LABEL_WIDTH);
     }
 
     private static boolean isBlank(String value) {

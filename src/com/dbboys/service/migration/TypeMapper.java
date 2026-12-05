@@ -337,6 +337,16 @@ public final class TypeMapper {
     public static Map<String, String> applyCharacterLengthChange(
             String sourceDbType, List<ColumnsInfo> columns, String change,
             String maxLength, String overflowType, boolean includeOverflowLength) {
+        return applyCharacterLengthChange(sourceDbType, columns, change,
+                maxLength, overflowType, includeOverflowLength,
+                maxLength, overflowType, includeOverflowLength);
+    }
+
+    public static Map<String, String> applyCharacterLengthChange(
+            String sourceDbType, List<ColumnsInfo> columns, String change,
+            String charMaxLength, String charOverflowType, boolean charIncludeLength,
+            String varcharMaxLength, String varcharOverflowType,
+            boolean varcharIncludeLength) {
         if (columns == null || columns.isEmpty()) {
             return Map.of();
         }
@@ -361,21 +371,13 @@ public final class TypeMapper {
                 adjustmentActive = false;
             }
         }
-        int maximum = 0;
-        if (maxLength != null && !maxLength.isBlank()
-                && !"N/A".equalsIgnoreCase(maxLength.trim())) {
-            try {
-                maximum = Math.max(0, Integer.parseInt(maxLength.trim()));
-            } catch (NumberFormatException ignored) {
-                maximum = 0;
-            }
-        }
-        if (!adjustmentActive && maximum <= 0) {
+        CharacterLengthRule charRule =
+                characterLengthRule(charMaxLength, charOverflowType, charIncludeLength);
+        CharacterLengthRule varcharRule =
+                characterLengthRule(varcharMaxLength, varcharOverflowType, varcharIncludeLength);
+        if (!adjustmentActive && charRule.maximum() <= 0 && varcharRule.maximum() <= 0) {
             return Map.of();
         }
-        String overflow = overflowType == null ? "" : overflowType.trim();
-        boolean overflowActive = maximum > 0 && !overflow.isBlank()
-                && !"N/A".equalsIgnoreCase(overflow);
         Map<String, String> overrides = new LinkedHashMap<>();
         for (ColumnsInfo column : columns) {
             if (column == null) {
@@ -385,6 +387,7 @@ public final class TypeMapper {
             if (type != GenericType.CHAR && type != GenericType.VARCHAR) {
                 continue;
             }
+            CharacterLengthRule rule = type == GenericType.CHAR ? charRule : varcharRule;
             int current = charLen(column);
             if (current <= 0) {
                 continue;
@@ -405,18 +408,38 @@ public final class TypeMapper {
                     adjusted = number;
                 }
             }
-            if (maximum > 0 && adjusted > maximum) {
-                if (overflowActive) {
-                    overrides.put(colName(column), overflow
-                            + (includeOverflowLength ? "(" + adjusted + ")" : ""));
+            if (rule.maximum() > 0 && adjusted > rule.maximum()) {
+                if (!rule.overflowType().isBlank()) {
+                    overrides.put(colName(column), rule.overflowType()
+                            + (rule.includeLength() ? "(" + adjusted + ")" : ""));
                 } else {
-                    adjusted = maximum;
+                    adjusted = rule.maximum();
                 }
             }
             column.setTypeP(adjusted);
             column.setColLength(adjusted);
         }
         return overrides;
+    }
+
+    private record CharacterLengthRule(int maximum, String overflowType, boolean includeLength) {}
+
+    private static CharacterLengthRule characterLengthRule(
+            String maxLength, String overflowType, boolean includeLength) {
+        int maximum = 0;
+        if (maxLength != null && !maxLength.isBlank()
+                && !"N/A".equalsIgnoreCase(maxLength.trim())) {
+            try {
+                maximum = Math.max(0, Integer.parseInt(maxLength.trim()));
+            } catch (NumberFormatException ignored) {
+                maximum = 0;
+            }
+        }
+        String overflow = overflowType == null ? "" : overflowType.trim();
+        if ("N/A".equalsIgnoreCase(overflow)) {
+            overflow = "";
+        }
+        return new CharacterLengthRule(maximum, overflow, includeLength);
     }
 
     /**

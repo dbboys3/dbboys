@@ -57,10 +57,12 @@ public class MigrationTask extends TreeData {
     private final IntegerProperty writeThreadCount = new SimpleIntegerProperty(10);
     private final IntegerProperty commitBatchSize = new SimpleIntegerProperty(500);
     private final StringProperty characterLengthChange = new SimpleStringProperty("N/A");
-    private final StringProperty characterMaxLength = new SimpleStringProperty("");
-    private final StringProperty characterOverflowType = new SimpleStringProperty("");
-    private final BooleanProperty characterOverflowIncludeLength =
-            new SimpleBooleanProperty(true);
+    private final StringProperty charMaxLength = new SimpleStringProperty("");
+    private final StringProperty charOverflowType = new SimpleStringProperty("");
+    private final BooleanProperty charOverflowIncludeLength = new SimpleBooleanProperty(true);
+    private final StringProperty varcharMaxLength = new SimpleStringProperty("");
+    private final StringProperty varcharOverflowType = new SimpleStringProperty("");
+    private final BooleanProperty varcharOverflowIncludeLength = new SimpleBooleanProperty(true);
     private final StringProperty objectsJson = new SimpleStringProperty("[]");
     private final StringProperty mappingsJson = new SimpleStringProperty("{}");
     private final StringProperty info = new SimpleStringProperty();
@@ -184,28 +186,25 @@ public class MigrationTask extends TreeData {
                 || characterLengthChange.isBlank() ? "N/A" : characterLengthChange.trim());
     }
 
-    public String getCharacterMaxLength() { return characterMaxLength.get(); }
-    public StringProperty characterMaxLengthProperty() { return characterMaxLength; }
-    public void setCharacterMaxLength(String characterMaxLength) {
-        String value = characterMaxLength == null ? "" : characterMaxLength.trim();
-        this.characterMaxLength.set("N/A".equalsIgnoreCase(value) ? "" : value);
+    public String getCharMaxLength() { return charMaxLength.get(); }
+    public void setCharMaxLength(String value) { charMaxLength.set(normalizeLengthSetting(value)); }
+    public String getCharOverflowType() { return charOverflowType.get(); }
+    public void setCharOverflowType(String value) { charOverflowType.set(normalizeLengthSetting(value)); }
+    public boolean isCharOverflowIncludeLength() { return charOverflowIncludeLength.get(); }
+    public void setCharOverflowIncludeLength(boolean value) { charOverflowIncludeLength.set(value); }
+
+    public String getVarcharMaxLength() { return varcharMaxLength.get(); }
+    public void setVarcharMaxLength(String value) { varcharMaxLength.set(normalizeLengthSetting(value)); }
+    public String getVarcharOverflowType() { return varcharOverflowType.get(); }
+    public void setVarcharOverflowType(String value) { varcharOverflowType.set(normalizeLengthSetting(value)); }
+    public boolean isVarcharOverflowIncludeLength() { return varcharOverflowIncludeLength.get(); }
+    public void setVarcharOverflowIncludeLength(boolean value) {
+        varcharOverflowIncludeLength.set(value);
     }
 
-    public String getCharacterOverflowType() { return characterOverflowType.get(); }
-    public StringProperty characterOverflowTypeProperty() { return characterOverflowType; }
-    public void setCharacterOverflowType(String characterOverflowType) {
-        String value = characterOverflowType == null ? "" : characterOverflowType.trim();
-        this.characterOverflowType.set("N/A".equalsIgnoreCase(value) ? "" : value);
-    }
-
-    public boolean isCharacterOverflowIncludeLength() {
-        return characterOverflowIncludeLength.get();
-    }
-    public BooleanProperty characterOverflowIncludeLengthProperty() {
-        return characterOverflowIncludeLength;
-    }
-    public void setCharacterOverflowIncludeLength(boolean includeLength) {
-        characterOverflowIncludeLength.set(includeLength);
+    private static String normalizeLengthSetting(String value) {
+        String normalized = value == null ? "" : value.trim();
+        return "N/A".equalsIgnoreCase(normalized) ? "" : normalized;
     }
 
     // --- 配置参数（迁移结构/迁移数据/覆盖/清空表/读写线程数，持久化为单列 c_options JSON） ---
@@ -220,9 +219,12 @@ public class MigrationTask extends TreeData {
         obj.put("writeThreads", getWriteThreadCount());
         obj.put("commitBatchSize", getCommitBatchSize());
         obj.put("characterLengthChange", getCharacterLengthChange());
-        obj.put("characterMaxLength", getCharacterMaxLength());
-        obj.put("characterOverflowType", getCharacterOverflowType());
-        obj.put("characterOverflowIncludeLength", isCharacterOverflowIncludeLength() ? 1 : 0);
+        obj.put("charMaxLength", getCharMaxLength());
+        obj.put("charOverflowType", getCharOverflowType());
+        obj.put("charOverflowIncludeLength", isCharOverflowIncludeLength() ? 1 : 0);
+        obj.put("varcharMaxLength", getVarcharMaxLength());
+        obj.put("varcharOverflowType", getVarcharOverflowType());
+        obj.put("varcharOverflowIncludeLength", isVarcharOverflowIncludeLength() ? 1 : 0);
         obj.put("sourceSqlmode", getSourceSqlmode());
         obj.put("targetSqlmode", getTargetSqlmode());
         MigrationObjectRef first = firstObjectRef();
@@ -263,9 +265,17 @@ public class MigrationTask extends TreeData {
                 setCommitBatchSize(obj.optInt("commitBatchSize", 500));
             }
             setCharacterLengthChange(obj.optString("characterLengthChange", "N/A"));
-            setCharacterMaxLength(obj.optString("characterMaxLength", ""));
-            setCharacterOverflowType(obj.optString("characterOverflowType", ""));
-            setCharacterOverflowIncludeLength(obj.optInt("characterOverflowIncludeLength", 1) != 0);
+            String legacyMax = obj.optString("characterMaxLength", "");
+            String legacyOverflow = obj.optString("characterOverflowType", "");
+            boolean legacyInclude = obj.optInt("characterOverflowIncludeLength", 1) != 0;
+            setCharMaxLength(obj.optString("charMaxLength", legacyMax));
+            setCharOverflowType(obj.optString("charOverflowType", legacyOverflow));
+            setCharOverflowIncludeLength(
+                    obj.optInt("charOverflowIncludeLength", legacyInclude ? 1 : 0) != 0);
+            setVarcharMaxLength(obj.optString("varcharMaxLength", legacyMax));
+            setVarcharOverflowType(obj.optString("varcharOverflowType", legacyOverflow));
+            setVarcharOverflowIncludeLength(
+                    obj.optInt("varcharOverflowIncludeLength", legacyInclude ? 1 : 0) != 0);
             setSourceSqlmode(obj.optString("sourceSqlmode", ""));
             setTargetSqlmode(obj.optString("targetSqlmode", ""));
             setSourceDatabase(obj.optString("sourceDatabase", ""));

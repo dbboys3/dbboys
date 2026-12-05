@@ -96,7 +96,9 @@ public class TableMigrationService {
                                    java.util.Map<String, String> targetTableNames,
                                    int commitBatchSize, String characterLengthChange,
                                    String characterMaxLength, String characterOverflowType,
-                                   boolean characterOverflowIncludeLength) {
+                                   boolean characterOverflowIncludeLength,
+                                   String varcharMaxLength, String varcharOverflowType,
+                                   boolean varcharOverflowIncludeLength) {
         /** 读/写线程数下限 1。 */
         public MigrationRequest {
             readThreadCount = Math.max(1, readThreadCount);
@@ -108,6 +110,10 @@ public class TableMigrationService {
                     || characterMaxLength.isBlank() ? "N/A" : characterMaxLength.trim();
             characterOverflowType = characterOverflowType == null
                     || characterOverflowType.isBlank() ? "N/A" : characterOverflowType.trim();
+            varcharMaxLength = varcharMaxLength == null
+                    || varcharMaxLength.isBlank() ? "N/A" : varcharMaxLength.trim();
+            varcharOverflowType = varcharOverflowType == null
+                    || varcharOverflowType.isBlank() ? "N/A" : varcharOverflowType.trim();
             if (targetTableNames == null) {
                 targetTableNames = java.util.Map.of();
             }
@@ -127,7 +133,7 @@ public class TableMigrationService {
                     migrateDdl, migrateData, overwrite, truncateTable,
                     readThreadCount, writeThreadCount, mappings, targetTableNames,
                     commitBatchSize, characterLengthChange, characterMaxLength,
-                    "N/A", false);
+                    "N/A", false, characterMaxLength, "N/A", false);
         }
 
         /** 兼容旧调用：不设置字符类型最大长度。 */
@@ -142,7 +148,8 @@ public class TableMigrationService {
             this(source, target, targetDatabase, targetSchema, objects,
                     migrateDdl, migrateData, overwrite, truncateTable,
                     readThreadCount, writeThreadCount, mappings, targetTableNames,
-                    commitBatchSize, characterLengthChange, "N/A", "N/A", false);
+                    commitBatchSize, characterLengthChange, "N/A", "N/A", false,
+                    "N/A", "N/A", false);
         }
 
         /** 兼容旧调用：不调整字符类型长度。 */
@@ -157,7 +164,8 @@ public class TableMigrationService {
             this(source, target, targetDatabase, targetSchema, objects,
                     migrateDdl, migrateData, overwrite, truncateTable,
                     readThreadCount, writeThreadCount, mappings, targetTableNames,
-                    commitBatchSize, "N/A", "N/A");
+                    commitBatchSize, "N/A", "N/A", "N/A", false,
+                    "N/A", "N/A", false);
         }
 
         /** 兼容旧调用：默认每批提交 500 行。 */
@@ -171,7 +179,8 @@ public class TableMigrationService {
             this(source, target, targetDatabase, targetSchema, objects,
                     migrateDdl, migrateData, overwrite, truncateTable,
                     readThreadCount, writeThreadCount, mappings, targetTableNames,
-                    500, "N/A", "N/A", "N/A", false);
+                    500, "N/A", "N/A", "N/A", false,
+                    "N/A", "N/A", false);
         }
 
         /** 数据插入使用的目标表名（默认与源表同名；仅改写 INSERT，DDL 建表脚本不改写）。 */
@@ -1561,7 +1570,9 @@ public class TableMigrationService {
                 && ((ctx.request.characterLengthChange() != null
                 && !"N/A".equalsIgnoreCase(ctx.request.characterLengthChange().trim()))
                 || (ctx.request.characterMaxLength() != null
-                && !"N/A".equalsIgnoreCase(ctx.request.characterMaxLength().trim())));
+                && !"N/A".equalsIgnoreCase(ctx.request.characterMaxLength().trim()))
+                || (ctx.request.varcharMaxLength() != null
+                && !"N/A".equalsIgnoreCase(ctx.request.varcharMaxLength().trim())));
         String sourceMappingType = isTable ? sourceMappingType(ctx) : null;
         boolean useNativeTableDdl = object.kind() == MigrationObjectRef.Kind.TABLE
                 && !applyMapping && !applyGlobal && !applyCharacterLengthChange
@@ -1628,7 +1639,9 @@ public class TableMigrationService {
         Map<String, String> overflowOverrides = TypeMapper.applyCharacterLengthChange(
                 sourceMappingType, columns, ctx.request.characterLengthChange(),
                 ctx.request.characterMaxLength(), ctx.request.characterOverflowType(),
-                ctx.request.characterOverflowIncludeLength());
+                ctx.request.characterOverflowIncludeLength(),
+                ctx.request.varcharMaxLength(), ctx.request.varcharOverflowType(),
+                ctx.request.varcharOverflowIncludeLength());
         if (!overflowOverrides.isEmpty()) {
             Map<String, String> combinedOverrides = new LinkedHashMap<>();
             if (mapping != null) {
