@@ -226,9 +226,8 @@ public class TreeObjectCrudHandler {
         String objectName = selectedItem.getValue().getName();
         DatabasePlatform dropPlatform = TreeNavigator.resolvePlatform(selectedItem);
         Connect connect = buildObjectConnect(selectedItem, useSysmaster);
-        boolean deleteSchemaWithObjects = "schema".equalsIgnoreCase(objectType)
-                && dropPlatform != null
-                && dropPlatform.deleteSchemaWithObjects();
+        boolean switchSchemaSessionForDeletion = dropPlatform != null
+                && ("schema".equalsIgnoreCase(objectType) || selectedItem.getValue() instanceof Schema);
         String confirmContent;
         if (confirmContentKey != null) {
             confirmContent = I18n.t(confirmContentKey, "确定要删除\"%s\"吗？")
@@ -259,7 +258,7 @@ public class TreeObjectCrudHandler {
                     ? dropPlatform.dropObjectStatements(connect, objectType, qualifiedName)
                     : List.of("drop " + objectType + " " + selectedItem.getValue().getName());
         }
-        if (deleteSchemaWithObjects) {
+        if (switchSchemaSessionForDeletion) {
             connect.setSessionCatalog(dropPlatform.schemaDeletionSessionCatalog(connect, objectName));
         }
         service.executeObjectSqls(connect, dropStatements, () -> {

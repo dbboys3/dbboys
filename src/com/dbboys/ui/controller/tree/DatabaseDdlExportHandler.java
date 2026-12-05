@@ -98,6 +98,7 @@ public class DatabaseDdlExportHandler {
                         return null;
                     }
                     String bootstrapSql = buildDatabaseBootstrapSql(exportBaseConnect, database);
+                    String postDataSessionSql = buildExportSchemaSessionSql(exportBaseConnect, database);
                     // 流式落盘：DDL 全程复用一个会话连接（不随对象数新增连接），逐段写出，
                     // 内存峰值从整库 DDL 降为单个导出块（Informix/GBase8s 已逐表流式）
                     try (java.io.BufferedWriter preWriter = Files.newBufferedWriter(
@@ -105,6 +106,7 @@ public class DatabaseDdlExportHandler {
                          java.io.BufferedWriter postWriter = Files.newBufferedWriter(
                                  postDdlFile.toPath(), StandardCharsets.UTF_8)) {
                         preWriter.write(bootstrapSql);
+                        postWriter.write(postDataSessionSql);
                         TreeViewUtil.databaseService.streamDatabaseDdlParts(exportBaseConnect, database,
                                 com.dbboys.core.DdlSink.of(preWriter), com.dbboys.core.DdlSink.of(postWriter),
                                 ExportProgressSupport.bind(
@@ -113,6 +115,10 @@ public class DatabaseDdlExportHandler {
                                         (completed, total) -> updateProgress(completed, total),
                                         this::updateMessage,
                                         loadingProgressPattern, loadingMessage));
+                        if ("DAMENG".equalsIgnoreCase(exportBaseConnect.getDbtype())) {
+                            preWriter.write('\n');
+                            postWriter.write('\n');
+                        }
                     }
                     if (TableDataTransferHandler.isDatabaseExportCancelled(this, runtime)) {
                         throw new CancellationException("Database DDL export cancelled");
@@ -367,6 +373,14 @@ public class DatabaseDdlExportHandler {
             return "";
         }
         return platform.buildBootstrapSql(database);
+    }
+
+    private static String buildExportSchemaSessionSql(Connect connect, CatalogNode database) {
+        if (connect == null || database == null) {
+            return "";
+        }
+        DatabasePlatform platform = TreeNavigator.resolvePlatformByDbtype(connect.getDbtype());
+        return platform == null ? "" : platform.buildExportSchemaSessionSql(database);
     }
 
     private static String buildCreateDatabaseScript(DatabasePlatform platform, CatalogNode database) {

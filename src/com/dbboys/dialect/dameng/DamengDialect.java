@@ -329,8 +329,28 @@ public final class DamengDialect implements DatabasePlatform, ConnectionSupport,
         sb.append("-- ### Schema   : ").append(schema).append("\n");
         sb.append("-- ### Datetime : ").append(dateStr).append("\n");
         sb.append("-- ############################################################\n\n");
-        sb.append("CREATE USER ").append(schema).append(" IDENTIFIED BY ").append(schema).append(";\n\n");
+        sb.append("CREATE USER ").append(schema).append(" IDENTIFIED BY b0ypwd2o;\n\n");
+        sb.append(buildExportSchemaSessionSql(database));
         return sb.toString();
+    }
+
+    @Override
+    public String buildExportSchemaSessionSql(CatalogNode database) {
+        if (database == null || database.getName() == null || database.getName().isBlank()) {
+            return "";
+        }
+        String schema = database.getName().trim().toUpperCase(Locale.ROOT);
+        return "SET SCHEMA " + schema + ";\n\n";
+    }
+
+    @Override
+    public String schemaDeletionSessionCatalog(Connect connect, String schemaName) {
+        String userName = connect == null ? "" : connect.getUsername();
+        if (userName != null && !userName.isBlank()
+                && (schemaName == null || !userName.equalsIgnoreCase(schemaName.trim()))) {
+            return userName.trim();
+        }
+        return defaultDatabase();
     }
 
     @Override

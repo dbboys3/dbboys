@@ -240,6 +240,11 @@ public interface DatabasePlatform {
         return "";
     }
 
+    /** SQL required at the start of an exported DDL file to select the target schema. */
+    default String buildExportSchemaSessionSql(CatalogNode database) {
+        return "";
+    }
+
     default List<String> createDatabaseCharsetOptions() {
         return List.of(
                 "ZH_CN.UTF8(推荐)",
