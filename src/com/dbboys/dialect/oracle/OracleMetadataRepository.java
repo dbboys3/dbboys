@@ -92,7 +92,6 @@ public final class OracleMetadataRepository extends OracleFamilyMetadataReposito
             where c.owner = ?
               and c.table_name = ?
               and c.constraint_type = 'U'
-              and (c.generated is null or c.generated = 'USER NAME')
             order by c.constraint_name, cc.position
             """;
 
@@ -103,7 +102,6 @@ public final class OracleMetadataRepository extends OracleFamilyMetadataReposito
               and c.table_name = ?
               and c.constraint_type = 'C'
               and c.search_condition_vc is not null
-              and (c.generated is null or c.generated = 'USER NAME')
             order by c.constraint_name
             """;
 

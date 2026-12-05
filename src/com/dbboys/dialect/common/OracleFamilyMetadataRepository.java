@@ -107,11 +107,7 @@ public abstract class OracleFamilyMetadataRepository implements MetadataReposito
             select sys_context('USERENV', 'CURRENT_SCHEMA') from dual
             """;
 
-    /**
-     * User-defined table-level UNIQUE and CHECK constraints.  Oracle stores a
-     * table's NOT NULL constraints as system-generated CHECK constraints, so
-     * only constraints whose name was supplied by the user are returned.
-     */
+    /** User-defined table-level UNIQUE and CHECK constraints, including unnamed constraints. */
     private static final String SQL_TABLE_UNIQUE_CONSTRAINTS = """
             select c.constraint_name, cc.column_name, cc.position
             from all_constraints c
@@ -121,7 +117,6 @@ public abstract class OracleFamilyMetadataRepository implements MetadataReposito
             where upper(c.owner) = upper(?)
               and upper(c.table_name) = upper(?)
               and c.constraint_type = 'U'
-              and (c.generated is null or upper(c.generated) = 'USER NAME')
             order by c.constraint_name, cc.position
             """;
 
@@ -132,7 +127,6 @@ public abstract class OracleFamilyMetadataRepository implements MetadataReposito
               and upper(c.table_name) = upper(?)
               and c.constraint_type = 'C'
               and c.search_condition is not null
-              and (c.generated is null or upper(c.generated) = 'USER NAME')
             order by c.constraint_name
             """;
 
