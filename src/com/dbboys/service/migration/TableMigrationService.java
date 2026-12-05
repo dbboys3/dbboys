@@ -94,15 +94,70 @@ public class TableMigrationService {
                                    boolean truncateTable, int readThreadCount, int writeThreadCount,
                                    java.util.Map<String, TableMapping> mappings,
                                    java.util.Map<String, String> targetTableNames,
-                                   int commitBatchSize) {
+                                   int commitBatchSize, String characterLengthChange,
+                                   String characterMaxLength, String characterOverflowType,
+                                   boolean characterOverflowIncludeLength) {
         /** 读/写线程数下限 1。 */
         public MigrationRequest {
             readThreadCount = Math.max(1, readThreadCount);
             writeThreadCount = Math.max(1, writeThreadCount);
             commitBatchSize = Math.max(1, commitBatchSize);
+            characterLengthChange = characterLengthChange == null
+                    || characterLengthChange.isBlank() ? "N/A" : characterLengthChange.trim();
+            characterMaxLength = characterMaxLength == null
+                    || characterMaxLength.isBlank() ? "N/A" : characterMaxLength.trim();
+            characterOverflowType = characterOverflowType == null
+                    || characterOverflowType.isBlank() ? "N/A" : characterOverflowType.trim();
             if (targetTableNames == null) {
                 targetTableNames = java.util.Map.of();
             }
+        }
+
+        /** 兼容旧调用：超长字符不替换类型、不附加长度。 */
+        public MigrationRequest(Connect source, Connect target,
+                                String targetDatabase, String targetSchema,
+                                List<MigrationObjectRef> objects,
+                                boolean migrateDdl, boolean migrateData, boolean overwrite,
+                                boolean truncateTable, int readThreadCount, int writeThreadCount,
+                                java.util.Map<String, TableMapping> mappings,
+                                java.util.Map<String, String> targetTableNames,
+                                int commitBatchSize, String characterLengthChange,
+                                String characterMaxLength) {
+            this(source, target, targetDatabase, targetSchema, objects,
+                    migrateDdl, migrateData, overwrite, truncateTable,
+                    readThreadCount, writeThreadCount, mappings, targetTableNames,
+                    commitBatchSize, characterLengthChange, characterMaxLength,
+                    "N/A", false);
+        }
+
+        /** 兼容旧调用：不设置字符类型最大长度。 */
+        public MigrationRequest(Connect source, Connect target,
+                                String targetDatabase, String targetSchema,
+                                List<MigrationObjectRef> objects,
+                                boolean migrateDdl, boolean migrateData, boolean overwrite,
+                                boolean truncateTable, int readThreadCount, int writeThreadCount,
+                                java.util.Map<String, TableMapping> mappings,
+                                java.util.Map<String, String> targetTableNames,
+                                int commitBatchSize, String characterLengthChange) {
+            this(source, target, targetDatabase, targetSchema, objects,
+                    migrateDdl, migrateData, overwrite, truncateTable,
+                    readThreadCount, writeThreadCount, mappings, targetTableNames,
+                    commitBatchSize, characterLengthChange, "N/A", "N/A", false);
+        }
+
+        /** 兼容旧调用：不调整字符类型长度。 */
+        public MigrationRequest(Connect source, Connect target,
+                                String targetDatabase, String targetSchema,
+                                List<MigrationObjectRef> objects,
+                                boolean migrateDdl, boolean migrateData, boolean overwrite,
+                                boolean truncateTable, int readThreadCount, int writeThreadCount,
+                                java.util.Map<String, TableMapping> mappings,
+                                java.util.Map<String, String> targetTableNames,
+                                int commitBatchSize) {
+            this(source, target, targetDatabase, targetSchema, objects,
+                    migrateDdl, migrateData, overwrite, truncateTable,
+                    readThreadCount, writeThreadCount, mappings, targetTableNames,
+                    commitBatchSize, "N/A", "N/A");
         }
 
         /** 兼容旧调用：默认每批提交 500 行。 */
@@ -115,7 +170,8 @@ public class TableMigrationService {
                                 java.util.Map<String, String> targetTableNames) {
             this(source, target, targetDatabase, targetSchema, objects,
                     migrateDdl, migrateData, overwrite, truncateTable,
-                    readThreadCount, writeThreadCount, mappings, targetTableNames, 500);
+                    readThreadCount, writeThreadCount, mappings, targetTableNames,
+                    500, "N/A", "N/A", "N/A", false);
         }
 
         /** 数据插入使用的目标表名（默认与源表同名；仅改写 INSERT，DDL 建表脚本不改写）。 */
@@ -1501,9 +1557,14 @@ public class TableMigrationService {
                 : Map.of();
         boolean applyMapping = mapping != null && !mapping.isEmpty();
         boolean applyGlobal = !globalTypes.isEmpty();
+        boolean applyCharacterLengthChange = isTable
+                && ((ctx.request.characterLengthChange() != null
+                && !"N/A".equalsIgnoreCase(ctx.request.characterLengthChange().trim()))
+                || (ctx.request.characterMaxLength() != null
+                && !"N/A".equalsIgnoreCase(ctx.request.characterMaxLength().trim())));
         String sourceMappingType = isTable ? sourceMappingType(ctx) : null;
         boolean useNativeTableDdl = object.kind() == MigrationObjectRef.Kind.TABLE
-                && !applyMapping && !applyGlobal
+                && !applyMapping && !applyGlobal && !applyCharacterLengthChange
                 && MigrationConnectInfo.canReplayNativeTableDdl(
                         ctx.request.source(), ctx.request.target(), ctx.targetMappingType,
                         ctx.sourceEffectiveType);
@@ -1564,6 +1625,20 @@ public class TableMigrationService {
                 sourceDdlRepository.printTableForMigration(ws.sourceConn, objectName));
         // 字段类型映射只使用源库实际类型，SQLMODE 用于目标 DDL 语法转换
         ArrayList<ColumnsInfo> columns = ctx.sourceMeta.getColumns(ws.sourceConn, objectName);
+        Map<String, String> overflowOverrides = TypeMapper.applyCharacterLengthChange(
+                sourceMappingType, columns, ctx.request.characterLengthChange(),
+                ctx.request.characterMaxLength(), ctx.request.characterOverflowType(),
+                ctx.request.characterOverflowIncludeLength());
+        if (!overflowOverrides.isEmpty()) {
+            Map<String, String> combinedOverrides = new LinkedHashMap<>();
+            if (mapping != null) {
+                combinedOverrides.putAll(mapping.typeOverrides());
+            }
+            combinedOverrides.putAll(overflowOverrides);
+            mapping = new TableMapping(
+                    mapping == null ? Set.of() : mapping.excludedColumns(),
+                    combinedOverrides);
+        }
         List<String> primaryKeyColumns = ctx.sourceMeta.getPrimaryKeyColumns(ws.sourceConn, objectName);
         String tableComment = null;
         try {

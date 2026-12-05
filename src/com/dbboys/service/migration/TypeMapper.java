@@ -3,6 +3,7 @@ package com.dbboys.service.migration;
 import com.dbboys.model.ColumnsInfo;
 
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -306,6 +307,116 @@ public final class TypeMapper {
     private static int charLen(ColumnsInfo column) {
         int p = column == null ? 0 : column.getTypeP();
         return p > 0 ? p : (column == null ? 0 : column.getColLength());
+    }
+
+    /**
+     * 按迁移任务设置调整 CHAR/VARCHAR 类列长度。支持 *N、/N（向上取整）、+N、-N、
+     * 直接输入正整数作为固定长度；N/A、空值或无法识别的值保持原长度。
+     */
+    public static void applyCharacterLengthChange(String sourceDbType,
+                                                  List<ColumnsInfo> columns,
+                                                  String change) {
+        applyCharacterLengthChange(sourceDbType, columns, change, "N/A");
+    }
+
+    /**
+     * 调整字符列长度并应用最大长度上限。最大长度仅接受 N/A 或正整数。
+     */
+    public static void applyCharacterLengthChange(String sourceDbType,
+                                                  List<ColumnsInfo> columns,
+                                                  String change,
+                                                  String maxLength) {
+        applyCharacterLengthChange(sourceDbType, columns, change, maxLength,
+                "N/A", false);
+    }
+
+    /**
+     * 调整字符列长度并应用最大长度规则。超过最大长度且配置了替代类型时，
+     * 返回列名到替代类型 DDL 的覆盖映射；替代类型可附加实际长度。
+     */
+    public static Map<String, String> applyCharacterLengthChange(
+            String sourceDbType, List<ColumnsInfo> columns, String change,
+            String maxLength, String overflowType, boolean includeOverflowLength) {
+        if (columns == null || columns.isEmpty()) {
+            return Map.of();
+        }
+        String value = change == null ? "N/A" : change.trim().replace('×', '*').replace(" ", "");
+        boolean adjustmentActive = !value.isBlank() && !"N/A".equalsIgnoreCase(value);
+        char operator = adjustmentActive ? value.charAt(0) : 0;
+        boolean multiply = operator == '*';
+        boolean divide = operator == '/';
+        boolean add = operator == '+';
+        boolean subtract = operator == '-';
+        String operand = adjustmentActive
+                ? (multiply || divide || add || subtract ? value.substring(1) : value)
+                : "";
+        int number = 0;
+        if (adjustmentActive) {
+            try {
+                number = Integer.parseInt(operand);
+            } catch (NumberFormatException ignored) {
+                adjustmentActive = false;
+            }
+            if (number <= 0) {
+                adjustmentActive = false;
+            }
+        }
+        int maximum = 0;
+        if (maxLength != null && !maxLength.isBlank()
+                && !"N/A".equalsIgnoreCase(maxLength.trim())) {
+            try {
+                maximum = Math.max(0, Integer.parseInt(maxLength.trim()));
+            } catch (NumberFormatException ignored) {
+                maximum = 0;
+            }
+        }
+        if (!adjustmentActive && maximum <= 0) {
+            return Map.of();
+        }
+        String overflow = overflowType == null ? "" : overflowType.trim();
+        boolean overflowActive = maximum > 0 && !overflow.isBlank()
+                && !"N/A".equalsIgnoreCase(overflow);
+        Map<String, String> overrides = new LinkedHashMap<>();
+        for (ColumnsInfo column : columns) {
+            if (column == null) {
+                continue;
+            }
+            GenericType type = normalize(sourceDbType, column);
+            if (type != GenericType.CHAR && type != GenericType.VARCHAR) {
+                continue;
+            }
+            int current = charLen(column);
+            if (current <= 0) {
+                continue;
+            }
+            int adjusted = current;
+            if (adjustmentActive) {
+                if (multiply) {
+                    long multiplied = (long) current * number;
+                    adjusted = multiplied > Integer.MAX_VALUE ? Integer.MAX_VALUE : (int) multiplied;
+                } else if (divide) {
+                    adjusted = current / number + (current % number == 0 ? 0 : 1);
+                } else if (add) {
+                    long added = (long) current + number;
+                    adjusted = added > Integer.MAX_VALUE ? Integer.MAX_VALUE : (int) added;
+                } else if (subtract) {
+                    adjusted = Math.max(1, current - number);
+                } else {
+                    adjusted = number;
+                }
+            }
+            if (maximum > 0 && adjusted > maximum) {
+                if (overflowActive) {
+                    overrides.put(colName(column), overflow
+                            + (includeOverflowLength ? "(" + adjusted + ")" : ""));
+                } else {
+                    adjusted = maximum;
+                }
+            }
+            column.setTypeP(adjusted);
+            column.setColLength(adjusted);
+        }
+        return overrides;
     }
 
     /**

@@ -34,6 +34,7 @@ import javafx.scene.control.ButtonBar;
 import javafx.scene.control.ButtonType;
 import javafx.scene.control.CheckBox;
 import javafx.scene.control.ChoiceBox;
+import javafx.scene.control.ComboBox;
 import javafx.scene.control.DialogPane;
 import javafx.scene.control.Label;
 import javafx.scene.control.ListCell;
@@ -114,6 +115,10 @@ public class MigrationDialogController {
     private TextField readThreadCountField;
     private TextField writeThreadCountField;
     private TextField commitBatchSizeField;
+    private ComboBox<String> characterLengthChangeComboBox;
+    private TextField characterMaxLengthField;
+    private TextField characterOverflowTypeField;
+    private CheckBox characterOverflowIncludeLengthCheckBox;
     private Button editMappingButton;
     private Button saveButton;
     private VBox typeRowsBox;
@@ -358,6 +363,13 @@ public class MigrationDialogController {
         Label writeThreadCountLabel = boundLabel("migration.label.write_threads", "Write threads");
         Label commitBatchSizeLabel = boundLabel(
                 "migration.label.commit_batch_size", "Rows per commit");
+        Label characterLengthChangeLabel = boundLabel(
+                "migration.label.character_length_change", "Character length change");
+        Label characterMaxLengthLabel = boundLabel(
+                "migration.label.character_max_length", "Max character length");
+        Label characterOverflowTypeLabel = boundLabel(
+                "migration.label.character_overflow_type",
+                "Type for oversized character columns");
         // 读/写线程数用普通输入框：默认 10，仅允许数字，保存时解析（非法输入回退 10）
         readThreadCountField = new TextField("10");
         readThreadCountField.setPrefWidth(SETTING_INPUT_WIDTH);
@@ -371,6 +383,24 @@ public class MigrationDialogController {
         commitBatchSizeField.setPrefWidth(SETTING_INPUT_WIDTH);
         commitBatchSizeField.setTextFormatter(new TextFormatter<>(change ->
                 change.getControlNewText().matches("\\d*") ? change : null));
+        characterLengthChangeComboBox = new ComboBox<>(FXCollections.observableArrayList(
+                "N/A", "100", "*2", "*4", "/2", "/4", "+10", "-10"));
+        characterLengthChangeComboBox.setEditable(true);
+        characterLengthChangeComboBox.getStyleClass().add("mapping-type-combo");
+        characterLengthChangeComboBox.setPrefWidth(SETTING_INPUT_WIDTH);
+        characterLengthChangeComboBox.setValue("N/A");
+        characterLengthChangeComboBox.getEditor().setTextFormatter(
+                new TextFormatter<>(change -> change.getControlNewText()
+                        .matches("[0-9*/+\\-NnAa]*") ? change : null));
+        characterMaxLengthField = new TextField("");
+        characterMaxLengthField.setPrefWidth(SETTING_INPUT_WIDTH);
+        characterMaxLengthField.setEditable(true);
+        characterMaxLengthField.setTextFormatter(new TextFormatter<>(change ->
+                change.getControlNewText().matches("\\d*") ? change : null));
+        characterOverflowTypeField = new TextField("");
+        characterOverflowTypeField.setPrefWidth(SETTING_INPUT_WIDTH);
+        characterOverflowIncludeLengthCheckBox = boundCheckBox(
+                "migration.check.include_length", "Include length", true);
         Label mappingLabel = boundLabel("migration.label.mapping", "Mapping");
         mappingLabel.setLabelFor(editMappingButton);
         HBox mappingBox = new HBox(4, mappingLabel, editMappingButton);
@@ -385,6 +415,16 @@ public class MigrationDialogController {
         writeThreadRow.setAlignment(Pos.CENTER_LEFT);
         HBox commitBatchRow = new HBox(10, commitBatchSizeLabel, commitBatchSizeField);
         commitBatchRow.setAlignment(Pos.CENTER_LEFT);
+        HBox characterLengthChangeRow = new HBox(10,
+                characterLengthChangeLabel, characterLengthChangeComboBox);
+        characterLengthChangeRow.setAlignment(Pos.CENTER_LEFT);
+        HBox characterMaxLengthRow = new HBox(10,
+                characterMaxLengthLabel, characterMaxLengthField);
+        characterMaxLengthRow.setAlignment(Pos.CENTER_LEFT);
+        HBox characterOverflowTypeRow = new HBox(10,
+                characterOverflowTypeLabel, characterOverflowTypeField,
+                characterOverflowIncludeLengthCheckBox);
+        characterOverflowTypeRow.setAlignment(Pos.CENTER_LEFT);
         Button resetButton = new Button();
         resetButton.setGraphic(IconFactory.group(IconPaths.METADATA_REFRESH_ITEM, 0.63));
         resetButton.getStyleClass().addAll("small", "migration-reset-button");
@@ -396,7 +436,8 @@ public class MigrationDialogController {
         HBox optionsHeader = new HBox(6, optionsLabel, resetButton);
         optionsHeader.setAlignment(Pos.CENTER_LEFT);
         VBox optionsContent = new VBox(8, ddlRow, overwriteRow,
-                readThreadRow, writeThreadRow, commitBatchRow);
+                readThreadRow, writeThreadRow, commitBatchRow,
+                characterLengthChangeRow, characterMaxLengthRow, characterOverflowTypeRow);
         optionsContent.setPadding(new Insets(4, 0, 0, 0));
 
         form.add(objectsHeader, 0, 6, 2, 1);
@@ -515,6 +556,11 @@ public class MigrationDialogController {
             readThreadCountField.setText(String.valueOf(Math.max(1, editingTask.getReadThreadCount())));
             writeThreadCountField.setText(String.valueOf(Math.max(1, editingTask.getWriteThreadCount())));
             commitBatchSizeField.setText(String.valueOf(Math.max(1, editingTask.getCommitBatchSize())));
+            characterLengthChangeComboBox.setValue(editingTask.getCharacterLengthChange());
+            characterMaxLengthField.setText(editingTask.getCharacterMaxLength());
+            characterOverflowTypeField.setText(editingTask.getCharacterOverflowType());
+            characterOverflowIncludeLengthCheckBox.setSelected(
+                    editingTask.isCharacterOverflowIncludeLength());
             selectConnectById(sourceChoiceBox, editingTask.getSourceId());
             selectConnectById(targetChoiceBox, editingTask.getTargetId());
             // 类型行已在源连接选择监听器里同步重建，这里按 refs 勾选/恢复自定义集
@@ -1276,6 +1322,10 @@ public class MigrationDialogController {
         readThreadCountField.setText("10");
         writeThreadCountField.setText("10");
         commitBatchSizeField.setText("500");
+        characterLengthChangeComboBox.setValue("N/A");
+        characterMaxLengthField.setText("");
+        characterOverflowTypeField.setText("");
+        characterOverflowIncludeLengthCheckBox.setSelected(true);
         mappings = new LinkedHashMap<>();
         refreshMappingEditButton();
     }
@@ -2097,6 +2147,17 @@ public class MigrationDialogController {
     // ==================================================================
 
     private boolean validateInput() {
+        if (!isValidCharacterLengthChange(
+                characterLengthChangeComboBox.getEditor().getText())) {
+            showError(I18n.t("migration.error.invalid_character_length_change",
+                    "Character length change must be N/A or an operator followed by a positive integer"));
+            return false;
+        }
+        if (!isValidCharacterMaxLength(characterMaxLengthField.getText())) {
+            showError(I18n.t("migration.error.invalid_character_max_length",
+                    "Maximum character length must be empty or a positive integer"));
+            return false;
+        }
         if (nameField.getText() == null || nameField.getText().isBlank()) {
             showError(I18n.t("migration.error.no_name", "Please enter a task name"));
             return false;
@@ -2178,6 +2239,14 @@ public class MigrationDialogController {
         task.setReadThreadCount(parseThreadCount(readThreadCountField));
         task.setWriteThreadCount(parseThreadCount(writeThreadCountField));
         task.setCommitBatchSize(parseCommitBatchSize(commitBatchSizeField));
+        task.setCharacterLengthChange(normalizeCharacterLengthChange(
+                characterLengthChangeComboBox.getEditor().getText()));
+        task.setCharacterMaxLength(normalizeCharacterMaxLength(
+                characterMaxLengthField.getText()));
+        task.setCharacterOverflowType(normalizeCharacterOverflowType(
+                characterOverflowTypeField.getText()));
+        task.setCharacterOverflowIncludeLength(
+                characterOverflowIncludeLengthCheckBox.isSelected());
         task.setObjectRefs(collectObjectRefs());
         task.setMappings(mappings);
         Map<MigrationObjectRef.Kind, Integer> objectTotals =
@@ -2272,6 +2341,62 @@ public class MigrationDialogController {
         } catch (NumberFormatException ignored) {
             return 500;
         }
+    }
+
+    private static String normalizeCharacterLengthChange(String value) {
+        if (value == null || value.isBlank()) {
+            return "N/A";
+        }
+        String normalized = value.trim().replace('×', '*');
+        return "N/A".equalsIgnoreCase(normalized) ? "N/A" : normalized;
+    }
+
+    private static boolean isValidCharacterLengthChange(String value) {
+        String normalized = normalizeCharacterLengthChange(value);
+        if ("N/A".equals(normalized)) {
+            return true;
+        }
+        if (!normalized.matches("[*/+\\-]?\\d+")) {
+            return false;
+        }
+        String digits = normalized.matches("[*/+\\-].*")
+                ? normalized.substring(1) : normalized;
+        try {
+            return Integer.parseInt(digits) > 0;
+        } catch (NumberFormatException ignored) {
+            return false;
+        }
+    }
+
+    private static String normalizeCharacterMaxLength(String value) {
+        if (value == null || value.isBlank()) {
+            return "";
+        }
+        String normalized = value.trim();
+        return "N/A".equalsIgnoreCase(normalized) ? "" : normalized;
+    }
+
+    private static boolean isValidCharacterMaxLength(String value) {
+        String normalized = normalizeCharacterMaxLength(value);
+        if (normalized.isEmpty()) {
+            return true;
+        }
+        if (!normalized.matches("\\d+")) {
+            return false;
+        }
+        try {
+            return Integer.parseInt(normalized) > 0;
+        } catch (NumberFormatException ignored) {
+            return false;
+        }
+    }
+
+    private static String normalizeCharacterOverflowType(String value) {
+        if (value == null || value.isBlank()) {
+            return "";
+        }
+        String normalized = value.trim();
+        return "N/A".equalsIgnoreCase(normalized) ? "" : normalized;
     }
 
     private static boolean isBlank(String value) {

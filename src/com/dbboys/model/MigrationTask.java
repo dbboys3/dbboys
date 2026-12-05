@@ -56,6 +56,11 @@ public class MigrationTask extends TreeData {
     private final IntegerProperty readThreadCount = new SimpleIntegerProperty(10);
     private final IntegerProperty writeThreadCount = new SimpleIntegerProperty(10);
     private final IntegerProperty commitBatchSize = new SimpleIntegerProperty(500);
+    private final StringProperty characterLengthChange = new SimpleStringProperty("N/A");
+    private final StringProperty characterMaxLength = new SimpleStringProperty("");
+    private final StringProperty characterOverflowType = new SimpleStringProperty("");
+    private final BooleanProperty characterOverflowIncludeLength =
+            new SimpleBooleanProperty(true);
     private final StringProperty objectsJson = new SimpleStringProperty("[]");
     private final StringProperty mappingsJson = new SimpleStringProperty("{}");
     private final StringProperty info = new SimpleStringProperty();
@@ -172,6 +177,37 @@ public class MigrationTask extends TreeData {
         this.commitBatchSize.set(Math.max(1, commitBatchSize));
     }
 
+    public String getCharacterLengthChange() { return characterLengthChange.get(); }
+    public StringProperty characterLengthChangeProperty() { return characterLengthChange; }
+    public void setCharacterLengthChange(String characterLengthChange) {
+        this.characterLengthChange.set(characterLengthChange == null
+                || characterLengthChange.isBlank() ? "N/A" : characterLengthChange.trim());
+    }
+
+    public String getCharacterMaxLength() { return characterMaxLength.get(); }
+    public StringProperty characterMaxLengthProperty() { return characterMaxLength; }
+    public void setCharacterMaxLength(String characterMaxLength) {
+        String value = characterMaxLength == null ? "" : characterMaxLength.trim();
+        this.characterMaxLength.set("N/A".equalsIgnoreCase(value) ? "" : value);
+    }
+
+    public String getCharacterOverflowType() { return characterOverflowType.get(); }
+    public StringProperty characterOverflowTypeProperty() { return characterOverflowType; }
+    public void setCharacterOverflowType(String characterOverflowType) {
+        String value = characterOverflowType == null ? "" : characterOverflowType.trim();
+        this.characterOverflowType.set("N/A".equalsIgnoreCase(value) ? "" : value);
+    }
+
+    public boolean isCharacterOverflowIncludeLength() {
+        return characterOverflowIncludeLength.get();
+    }
+    public BooleanProperty characterOverflowIncludeLengthProperty() {
+        return characterOverflowIncludeLength;
+    }
+    public void setCharacterOverflowIncludeLength(boolean includeLength) {
+        characterOverflowIncludeLength.set(includeLength);
+    }
+
     // --- 配置参数（迁移结构/迁移数据/覆盖/清空表/读写线程数，持久化为单列 c_options JSON） ---
     /** 编码配置参数，包含读写线程数及每批提交行数。 */
     public String encodeOptions() {
@@ -183,6 +219,10 @@ public class MigrationTask extends TreeData {
         obj.put("readThreads", getReadThreadCount());
         obj.put("writeThreads", getWriteThreadCount());
         obj.put("commitBatchSize", getCommitBatchSize());
+        obj.put("characterLengthChange", getCharacterLengthChange());
+        obj.put("characterMaxLength", getCharacterMaxLength());
+        obj.put("characterOverflowType", getCharacterOverflowType());
+        obj.put("characterOverflowIncludeLength", isCharacterOverflowIncludeLength() ? 1 : 0);
         obj.put("sourceSqlmode", getSourceSqlmode());
         obj.put("targetSqlmode", getTargetSqlmode());
         MigrationObjectRef first = firstObjectRef();
@@ -222,6 +262,10 @@ public class MigrationTask extends TreeData {
             if (obj.has("commitBatchSize")) {
                 setCommitBatchSize(obj.optInt("commitBatchSize", 500));
             }
+            setCharacterLengthChange(obj.optString("characterLengthChange", "N/A"));
+            setCharacterMaxLength(obj.optString("characterMaxLength", ""));
+            setCharacterOverflowType(obj.optString("characterOverflowType", ""));
+            setCharacterOverflowIncludeLength(obj.optInt("characterOverflowIncludeLength", 1) != 0);
             setSourceSqlmode(obj.optString("sourceSqlmode", ""));
             setTargetSqlmode(obj.optString("targetSqlmode", ""));
             setSourceDatabase(obj.optString("sourceDatabase", ""));
