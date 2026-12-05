@@ -91,7 +91,7 @@ public class MigrationDialogController {
     private static final double SETTING_INPUT_WIDTH = 100;
     private static final double CHARACTER_LENGTH_INPUT_WIDTH = 49;
     private static final double CHARACTER_TYPE_INPUT_WIDTH = 57;
-    private static final double OPTION_LABEL_WIDTH = 77;
+    private static final double OPTION_LABEL_WIDTH = 90;
     private static final double SOURCE_READ_LABEL_WIDTH = OPTION_LABEL_WIDTH;
 
     private Stage dialogStage;
@@ -401,7 +401,7 @@ public class MigrationDialogController {
         characterLengthChangeComboBox = new ComboBox<>(FXCollections.observableArrayList(
                 "N/A", "100", "*2", "*4", "/2", "/4", "+10", "-10"));
         characterLengthChangeComboBox.setEditable(true);
-        characterLengthChangeComboBox.getStyleClass().add("mapping-type-combo");
+        characterLengthChangeComboBox.getStyleClass().add("choice-box-with-border");
         characterLengthChangeComboBox.setPrefWidth(SETTING_INPUT_WIDTH);
         characterLengthChangeComboBox.setValue("N/A");
         characterLengthChangeComboBox.getEditor().setTextFormatter(
