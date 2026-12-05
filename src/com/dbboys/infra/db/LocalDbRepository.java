@@ -1159,9 +1159,9 @@ public  class LocalDbRepository {
     }
 
     // ---- MIGRATION TASK RUN ITEM（逐对象明细，每次运行整批替换） ----
-    /** 保存任务时直接以当前对象列表替换迁移详情行，不额外保存快照副本。 */
+    /** 保存任务时先删除原详情行，再按当前设置完整重写。 */
     public static boolean replaceMigrationTaskDetails(MigrationTask task) {
-        if (task == null || task.getId() <= 0 || task.getPendingDetailObjects() == null) {
+        if (task == null || task.getId() <= 0 || !task.isReplaceDetailsOnSave()) {
             return true;
         }
         if (!deleteMigrationTaskRunItemsByTask(task.getId())) {
@@ -1192,7 +1192,11 @@ public  class LocalDbRepository {
             row.setInfo(info.toString());
             rows.add(row);
         }
-        return createMigrationTaskRunItems(rows);
+        boolean replaced = createMigrationTaskRunItems(rows);
+        if (replaced) {
+            task.clearReplaceDetailsOnSave();
+        }
+        return replaced;
     }
 
     public static boolean createMigrationTaskRunItems(List<MigrationTaskRunItem> items) {

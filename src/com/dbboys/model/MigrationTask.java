@@ -73,6 +73,7 @@ public class MigrationTask extends TreeData {
     private transient javafx.concurrent.Task<?> runningTask;
     /** 保存任务时写入迁移明细的对象；仅在当前保存调用链中传递，不额外持久化快照。 */
     private transient List<MigrationObjectRef> pendingDetailObjects;
+    private transient boolean replaceDetailsOnSave;
 
     public MigrationTask() {}
 
@@ -245,6 +246,16 @@ public class MigrationTask extends TreeData {
     public void setPendingDetailObjects(List<MigrationObjectRef> pendingDetailObjects) {
         this.pendingDetailObjects = pendingDetailObjects == null
                 ? null : new java.util.ArrayList<>(pendingDetailObjects);
+        this.replaceDetailsOnSave = true;
+    }
+
+    public boolean isReplaceDetailsOnSave() {
+        return replaceDetailsOnSave;
+    }
+
+    public void clearReplaceDetailsOnSave() {
+        replaceDetailsOnSave = false;
+        pendingDetailObjects = null;
     }
 
     private MigrationObjectRef firstObjectRef() {

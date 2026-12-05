@@ -1184,10 +1184,8 @@ public class MigrationDialogController {
         for (MigrationObjectRef.Kind kind : allKinds()) {
             TypeSelection ts = new TypeSelection(kind);
             ts.checkBox = new CheckBox();
-            // 新建任务默认勾选"表/索引/外键"；编辑已有任务时由 refs 回显覆盖
-            boolean defaultSelected = isNewTask() && (kind == MigrationObjectRef.Kind.TABLE
-                    || kind == MigrationObjectRef.Kind.INDEX
-                    || kind == MigrationObjectRef.Kind.FOREIGN_KEY);
+            // 新建任务默认勾选全部对象类型；编辑已有任务时由 refs 回显覆盖。
+            boolean defaultSelected = isNewTask();
             ts.checkBox.setSelected(defaultSelected);
             ts.checkBox.textProperty().bind(I18n.bind(kindKey(kind), kindFallback(kind)));
             ts.checkBox.setFocusTraversable(false);
@@ -1462,7 +1460,8 @@ public class MigrationDialogController {
                 complete ? currentSourceCatalog() : null,
                 complete ? currentSourceSchema() : null,
                 ts.customObjects,
-                cachedObjects);
+                cachedObjects,
+                !ts.custom);
         if (picked == null) {
             return;
         }
@@ -1492,6 +1491,20 @@ public class MigrationDialogController {
     /** 当前编辑会话未刷新列表时，对象挑选直接读取 SQLite 中已保存的迁移明细。 */
     private List<MigrationObjectRef> persistedDetailObjectsForPicker(
             MigrationObjectRef.Kind targetKind) {
+        List<MigrationObjectRef> all = persistedDetailObjects();
+        if (all == null) {
+            return null;
+        }
+        List<MigrationObjectRef> refs = new ArrayList<>();
+        for (MigrationObjectRef ref : all) {
+            if (ref.kind() == targetKind) {
+                refs.add(ref);
+            }
+        }
+        return refs;
+    }
+
+    private List<MigrationObjectRef> persistedDetailObjects() {
         if (editingTask == null || editingTask.getId() <= 0) {
             return null;
         }
@@ -1507,9 +1520,6 @@ public class MigrationDialogController {
                 kind = MigrationObjectRef.Kind.valueOf(
                         row.getKind() == null ? "" : row.getKind().trim().toUpperCase(Locale.ROOT));
             } catch (IllegalArgumentException ignored) {
-                continue;
-            }
-            if (kind != targetKind) {
                 continue;
             }
             String parent = "";
@@ -1533,10 +1543,7 @@ public class MigrationDialogController {
         return refs;
     }
 
-    /**
-     * 表选择变化后，索引/外键/触发器改为按宿主表过滤的显式选择。
-     * 类型复选框仍由用户控制：未勾选的类型不会迁移，但会预置对应表的默认对象。
-     */
+    /** 表选择变化后，索引/外键/触发器的勾选及对象范围同步到所选表。 */
     private void syncParentedSelectionsToTables() {
         TypeSelection tableSelection = typeSelectionFor(MigrationObjectRef.Kind.TABLE);
         List<TypeSelection> parented = new ArrayList<>();
@@ -1555,6 +1562,7 @@ public class MigrationDialogController {
         int generation = ++parentSelectionGeneration;
         if (!tableSelection.checkBox.isSelected()) {
             for (TypeSelection ts : parented) {
+                ts.checkBox.setSelected(false);
                 ts.custom = true;
                 ts.customObjects.clear();
                 updateSelectedLabel(ts);
@@ -1565,6 +1573,7 @@ public class MigrationDialogController {
         if (!tableSelection.custom) {
             // 表为“全部”时，三类对象也使用当前范围的类型级全量选择。
             for (TypeSelection ts : parented) {
+                ts.checkBox.setSelected(true);
                 ts.custom = false;
                 ts.customObjects.clear();
                 updateSelectedLabel(ts);
@@ -1577,6 +1586,7 @@ public class MigrationDialogController {
                 normalizedTableNames(tableSelection.customObjects.keySet());
         if (selectedTables.isEmpty() || !sourceScopeComplete()) {
             for (TypeSelection ts : parented) {
+                ts.checkBox.setSelected(false);
                 ts.custom = true;
                 ts.customObjects.clear();
                 updateSelectedLabel(ts);
@@ -1637,6 +1647,7 @@ public class MigrationDialogController {
                     filtered.put(entry.getKey(), entry.getValue());
                 }
             }
+            ts.checkBox.setSelected(!filtered.isEmpty());
             ts.custom = true;
             ts.customObjects.clear();
             ts.customObjects.putAll(filtered);
@@ -2145,37 +2156,66 @@ public class MigrationDialogController {
         dialogStage.close();
     }
 
-    /**
-     * 将当前完整列表按勾选范围展开为迁移详情；列表未刷新时返回 null，
-     * 保留 SQLite 中已有明细，不额外写入列表快照。
-     */
+    /** 按当前勾选范围生成迁移详情；未刷新列表时以 SQLite 已有明细作为候选对象。 */
     private List<MigrationObjectRef> collectPendingDetailObjects() {
-        Connect source = sourceChoiceBox.getValue();
-        String catalog = currentSourceCatalog();
-        String schema = currentSourceSchema();
-        if (source == null || !objectListsLoaded
-                || !objectListsMatch(source.getId(), catalog, schema)) {
-            return null;
-        }
+        List<MigrationObjectRef> candidates = currentDetailCandidates();
         List<MigrationObjectRef> details = new ArrayList<>();
-        for (TypeSelection ts : typeSelections) {
-            if (ts.checkBox == null || !ts.checkBox.isSelected()) {
+        Set<String> added = new java.util.HashSet<>();
+        for (MigrationObjectRef selected : collectObjectRefs()) {
+            if (selected == null) {
                 continue;
             }
-            if (!ts.custom) {
-                details.addAll(objectLists.getOrDefault(ts.kind, List.of()));
+            if (selected.name() != null) {
+                addDetailIfAbsent(details, added, selected);
                 continue;
             }
-            for (Map.Entry<String, String> entry : ts.customObjects.entrySet()) {
-                String slot = entry.getValue();
-                details.add(isParentedKind(ts.kind)
-                        ? new MigrationObjectRef(catalog, schema, ts.kind,
-                                entry.getKey(), null, slot)
-                        : new MigrationObjectRef(catalog, schema, ts.kind,
-                                entry.getKey(), slot, null));
+            for (MigrationObjectRef candidate : candidates) {
+                if (candidate == null || candidate.name() == null) {
+                    continue;
+                }
+                if (selected.kind() != MigrationObjectRef.Kind.ALL
+                        && selected.kind() != candidate.kind()) {
+                    continue;
+                }
+                if (!Objects.equals(blankToNull(selected.catalog()),
+                        blankToNull(candidate.catalog()))
+                        || !Objects.equals(blankToNull(selected.schema()),
+                        blankToNull(candidate.schema()))) {
+                    continue;
+                }
+                addDetailIfAbsent(details, added, candidate);
             }
         }
         return details;
+    }
+
+    /** 当前完整列表优先；未刷新时直接使用 SQLite 中已有迁移明细。 */
+    private List<MigrationObjectRef> currentDetailCandidates() {
+        Connect source = sourceChoiceBox.getValue();
+        if (source != null && objectListsLoaded
+                && objectListsMatch(source.getId(), currentSourceCatalog(), currentSourceSchema())) {
+            List<MigrationObjectRef> all = new ArrayList<>();
+            for (List<MigrationObjectRef> refs : objectLists.values()) {
+                all.addAll(refs);
+            }
+            return all;
+        }
+        List<MigrationObjectRef> persisted = persistedDetailObjects();
+        return persisted == null ? List.of() : persisted;
+    }
+
+    private static void addDetailIfAbsent(List<MigrationObjectRef> details,
+                                          Set<String> added,
+                                          MigrationObjectRef ref) {
+        String key = ref.kind().name() + '\n'
+                + (ref.catalog() == null ? "" : ref.catalog()) + '\n'
+                + (ref.schema() == null ? "" : ref.schema()) + '\n'
+                + (ref.name() == null ? "" : ref.name()) + '\n'
+                + (ref.where() == null ? "" : ref.where()) + '\n'
+                + (ref.parent() == null ? "" : ref.parent());
+        if (added.add(key)) {
+            details.add(ref);
+        }
     }
 
     private void showError(String message) {
@@ -2228,7 +2268,8 @@ public class MigrationDialogController {
         static List<MigrationObjectRef> showAndWait(Window owner, MigrationObjectRef.Kind kind,
                                         Connect source, String catalog, String schema,
                                         java.util.Map<String, String> initialWhereByName,
-                                        List<MigrationObjectRef> cachedObjects) {
+                                        List<MigrationObjectRef> cachedObjects,
+                                        boolean defaultSelectAll) {
             Stage stage = new Stage();
 
             TextField searchField = new TextField();
@@ -2292,8 +2333,8 @@ public class MigrationDialogController {
                     String parent = isParentedKind(kind)
                             ? firstNonBlank(ref.parent(), slot) : null;
                     items.add(new PickItem(ref.name(),
-                            initialWhereByName != null
-                                    && initialWhereByName.containsKey(ref.name()),
+                            defaultSelectAll || (initialWhereByName != null
+                                    && initialWhereByName.containsKey(ref.name())),
                             slot, parent));
                 }
                 master.setAll(items);
@@ -2327,8 +2368,8 @@ public class MigrationDialogController {
                                 ? parents.getOrDefault(name, slot == null ? "" : slot)
                                 : null;
                         items.add(new PickItem(name,
-                                initialWhereByName != null
-                                        && initialWhereByName.containsKey(name),
+                                defaultSelectAll || (initialWhereByName != null
+                                        && initialWhereByName.containsKey(name)),
                                 slot, parent));
                     }
                     Platform.runLater(() -> {
