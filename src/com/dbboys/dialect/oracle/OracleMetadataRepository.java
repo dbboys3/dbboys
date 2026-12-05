@@ -32,11 +32,11 @@ public final class OracleMetadataRepository extends OracleFamilyMetadataReposito
             select username
             from all_users
             where username not in (
-                'ANONYMOUS','APPQOSSYS','AUDSYS','CTXSYS','DBSNMP','DIP','DMSYS','DVF','DVSYS',
+                'ANONYMOUS','APPQOSSYS','AUDSYS','CTXSYS','DBSFWUSER','DBSNMP','DIP','DMSYS','DVF','DVSYS',
                 'FLOWS_FILES','GGSYS','GSMADMIN_INTERNAL','GSMCATUSER','GSMUSER','LBACSYS','MDDATA',
                 'MDSYS','OJVMSYS','OLAPSYS','ORACLE_OCM','OUTLN','REMOTE_SCHEDULER_AGENT','SI_INFORMTN_SCHEMA',
                 'SPATIAL_CSW_ADMIN_USR','SPATIAL_WFS_ADMIN_USR','SYS','SYS$UMF','SYSBACKUP','SYSDG',
-                'SYSKM','SYSRAC','SYSTEM','WMSYS','XDB','XS$NULL'
+                'SYSKM','SYSRAC','SYSTEM','WMSYS','XDB','XS$NULL','GSMROOTUSER','ORDDATA','ORDPLUGINS','ORDSYS'
             )
             order by username
             """;
@@ -59,11 +59,11 @@ public final class OracleMetadataRepository extends OracleFamilyMetadataReposito
                 group by owner
             ) s on s.owner = u.username
             where u.username not in (
-                'ANONYMOUS','APPQOSSYS','AUDSYS','CTXSYS','DBSNMP','DIP','DMSYS','DVF','DVSYS',
+                'ANONYMOUS','APPQOSSYS','AUDSYS','CTXSYS','DBSFWUSER','DBSNMP','DIP','DMSYS','DVF','DVSYS',
                 'FLOWS_FILES','GGSYS','GSMADMIN_INTERNAL','GSMCATUSER','GSMUSER','LBACSYS','MDDATA',
                 'MDSYS','OJVMSYS','OLAPSYS','ORACLE_OCM','OUTLN','REMOTE_SCHEDULER_AGENT','SI_INFORMTN_SCHEMA',
                 'SPATIAL_CSW_ADMIN_USR','SPATIAL_WFS_ADMIN_USR','SYS','SYS$UMF','SYSBACKUP','SYSDG',
-                'SYSKM','SYSRAC','SYSTEM','WMSYS','XDB','XS$NULL'
+                'SYSKM','SYSRAC','SYSTEM','WMSYS','XDB','XS$NULL','GSMROOTUSER','ORDDATA','ORDPLUGINS','ORDSYS'
             )
             order by u.username
             """;
@@ -73,11 +73,11 @@ public final class OracleMetadataRepository extends OracleFamilyMetadataReposito
             select username, to_char(created, 'YYYY-MM-DD') as created_time
             from all_users
             where username not in (
-                'ANONYMOUS','APPQOSSYS','AUDSYS','CTXSYS','DBSNMP','DIP','DMSYS','DVF','DVSYS',
+                'ANONYMOUS','APPQOSSYS','AUDSYS','CTXSYS','DBSFWUSER','DBSNMP','DIP','DMSYS','DVF','DVSYS',
                 'FLOWS_FILES','GGSYS','GSMADMIN_INTERNAL','GSMCATUSER','GSMUSER','LBACSYS','MDDATA',
                 'MDSYS','OJVMSYS','OLAPSYS','ORACLE_OCM','OUTLN','REMOTE_SCHEDULER_AGENT','SI_INFORMTN_SCHEMA',
                 'SPATIAL_CSW_ADMIN_USR','SPATIAL_WFS_ADMIN_USR','SYS','SYS$UMF','SYSBACKUP','SYSDG',
-                'SYSKM','SYSRAC','SYSTEM','WMSYS','XDB','XS$NULL'
+                'SYSKM','SYSRAC','SYSTEM','WMSYS','XDB','XS$NULL','GSMROOTUSER','ORDDATA','ORDPLUGINS','ORDSYS'
             )
             order by username
             """;

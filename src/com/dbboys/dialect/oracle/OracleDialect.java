@@ -40,6 +40,9 @@ import java.util.regex.Pattern;
 public final class OracleDialect implements DatabasePlatform, ConnectionSupport, InstanceTabCapability {
 
     private static final String DB_TYPE = "ORACLE";
+    private static final Set<String> SYSTEM_SCHEMAS = Set.of(
+            "sys", "system", "dbsfwuser", "gsmrootuser",
+            "orddata", "ordplugins", "ordsys");
     private static final String DRIVER_CLASS = "oracle.jdbc.OracleDriver";
     private static final String DEFAULT_CONNECTION_PROPS = buildDefaultConnectionProps(
             "AccumulateBatchResult",
@@ -957,7 +960,7 @@ public final class OracleDialect implements DatabasePlatform, ConnectionSupport,
 
     @Override
     public Set<String> systemDatabaseNames() {
-        return Set.of("sys");
+        return SYSTEM_SCHEMAS;
     }
 
     @Override

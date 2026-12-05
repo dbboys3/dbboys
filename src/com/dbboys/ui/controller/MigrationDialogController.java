@@ -615,9 +615,6 @@ public class MigrationDialogController {
         } else {
             setNoDataState(sourceSchemaChoiceBox);
         }
-        if (manualCountRefreshOnly && applyingEcho) {
-            return;
-        }
         AppExecutor.runAsync(() -> {
             List<String> names = new ArrayList<>();
             try (Connection conn = BackgroundSqlService.getConnectionService().getConnectionWithSessionInit(new Connect(source))) {
@@ -657,9 +654,6 @@ public class MigrationDialogController {
             sourceSchemaChoiceBox.getSelectionModel().select(0);
         } else {
             setNoDataState(sourceSchemaChoiceBox);
-        }
-        if (manualCountRefreshOnly && applyingEcho) {
-            return;
         }
         AppExecutor.runAsync(() -> {
             List<String> names = new ArrayList<>();
@@ -800,9 +794,6 @@ public class MigrationDialogController {
         }
         // SCHEMA 模型（Oracle/Dameng）一层是模式：回显用任务保存的目标模式
         String preferredSchema = firstNonBlank(echoTargetSchema, preferredTarget);
-        if (manualCountRefreshOnly && applyingEcho) {
-            return;
-        }
         AppExecutor.runAsync(() -> {
             List<String> names = new ArrayList<>();
             try (Connection conn = BackgroundSqlService.getConnectionService().getConnectionWithSessionInit(new Connect(target))) {
@@ -842,9 +833,6 @@ public class MigrationDialogController {
             targetSchemaChoiceBox.getSelectionModel().select(0);
         } else {
             setNoDataState(targetSchemaChoiceBox);
-        }
-        if (manualCountRefreshOnly && applyingEcho) {
-            return;
         }
         AppExecutor.runAsync(() -> {
             List<String> names = new ArrayList<>();

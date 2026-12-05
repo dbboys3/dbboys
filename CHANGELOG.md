@@ -1,4 +1,6 @@
 ### 20261206  
+修复编辑迁移任务时源端、目标端未加载库或模式列表，无法改选
+修复Oracle迁移任务未过滤SYSTEM、ORDDATA、ORDPLUGINS、ORDSYS等系统模式
 修复部分表粘贴外键语法未正常转换  
 修复sqlite数据库连接编辑丢失浏览按钮  
 修复GBase 8s粘贴到GBase 8s未正常获取索引  
