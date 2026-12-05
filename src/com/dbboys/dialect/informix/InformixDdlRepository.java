@@ -958,8 +958,8 @@ public final class InformixDdlRepository implements DdlRepository {
         ArrayList<ForeignKeyInfo> foreignKeys = skipIndexesAndConstraints ? new ArrayList<>() : getForeignKeyInfo(connection,tablename);
 
         appendColumnsDefinition(ddl, columns, sqlmode);
-        appendPrimaryConstraints(ddl, primaryKeys, sqlmode, patternConstraint);
         appendCheckConstraints(ddl, checks, sqlmode, patternConstraint);
+        appendPrimaryConstraints(ddl, primaryKeys, sqlmode, patternConstraint);
         ddl.append("\n) ");
 
         // E 外部表处理，不考虑maxrows，TODO：没处理外部数据类型对应

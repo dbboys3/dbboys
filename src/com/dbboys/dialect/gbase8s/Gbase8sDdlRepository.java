@@ -1237,8 +1237,8 @@ public final class Gbase8sDdlRepository implements DdlRepository {
         ArrayList<ForeignKeyInfo> foreignKeys = skipIndexesAndConstraints ? new ArrayList<>() : getForeignKeyInfo(connection,tablename);
 
         appendColumnsDefinition(ddl, columns, sqlmode);
-        appendPrimaryConstraints(ddl, primaryKeys, sqlmode, patternConstraint);
         appendCheckConstraints(ddl, checks, sqlmode, patternConstraint);
+        appendPrimaryConstraints(ddl, primaryKeys, sqlmode, patternConstraint);
         ddl.append("\n) ");
 
         // 增加mysql模式下表的comment
@@ -3507,11 +3507,11 @@ public final class Gbase8sDdlRepository implements DdlRepository {
             // 输出check约束定义。需从checkInfoList中筛选出当前表的check信息，进行输出。
             ArrayList<CheckInfo> currentTableCheckInfoList = checkInfoList.stream()
                 .filter(checkInfo -> checkInfo.getTableId() == tableInfo.getTableId()).collect(Collectors.toCollection(ArrayList::new));
+            appendCheckConstraints(ddl, currentTableCheckInfoList, tableInfo.getTableSqlMode(),patternConstraint);
             // 输出主键约束定义。需从primaryKeyInfoList中筛选出当前表的主键信息，进行输出。
             ArrayList<PrimaryKeyInfo> currentTablePrimaryKeyInfoList = primaryKeyInfoList.stream()
                 .filter(primaryKeyInfo -> primaryKeyInfo.getTableId() == tableInfo.getTableId()).collect(Collectors.toCollection(ArrayList::new));
             appendPrimaryConstraints(ddl, currentTablePrimaryKeyInfoList, tableInfo.getTableSqlMode(),patternConstraint);
-            appendCheckConstraints(ddl, currentTableCheckInfoList, tableInfo.getTableSqlMode(),patternConstraint);
 
             ddl.append("\n) ");
 
