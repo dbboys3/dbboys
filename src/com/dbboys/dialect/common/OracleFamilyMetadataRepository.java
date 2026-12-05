@@ -17,6 +17,7 @@ import com.dbboys.model.Sequence;
 import com.dbboys.model.Synonym;
 import com.dbboys.model.SysTable;
 import com.dbboys.model.Table;
+import com.dbboys.model.TableConstraint;
 import com.dbboys.model.Trigger;
 import com.dbboys.model.User;
 import com.dbboys.model.View;
@@ -104,6 +105,35 @@ public abstract class OracleFamilyMetadataRepository implements MetadataReposito
 
     protected static final String SQL_CURRENT_SCHEMA = """
             select sys_context('USERENV', 'CURRENT_SCHEMA') from dual
+            """;
+
+    /**
+     * User-defined table-level UNIQUE and CHECK constraints.  Oracle stores a
+     * table's NOT NULL constraints as system-generated CHECK constraints, so
+     * only constraints whose name was supplied by the user are returned.
+     */
+    private static final String SQL_TABLE_UNIQUE_CONSTRAINTS = """
+            select c.constraint_name, cc.column_name, cc.position
+            from all_constraints c
+            left join all_cons_columns cc
+              on cc.owner = c.owner
+             and cc.constraint_name = c.constraint_name
+            where upper(c.owner) = upper(?)
+              and upper(c.table_name) = upper(?)
+              and c.constraint_type = 'U'
+              and (c.generated is null or upper(c.generated) = 'USER NAME')
+            order by c.constraint_name, cc.position
+            """;
+
+    private static final String SQL_TABLE_CHECK_CONSTRAINTS = """
+            select c.constraint_name, c.search_condition
+            from all_constraints c
+            where upper(c.owner) = upper(?)
+              and upper(c.table_name) = upper(?)
+              and c.constraint_type = 'C'
+              and c.search_condition is not null
+              and (c.generated is null or upper(c.generated) = 'USER NAME')
+            order by c.constraint_name
             """;
 
     private static final String SQL_SESSION_USER = """
@@ -935,6 +965,44 @@ public abstract class OracleFamilyMetadataRepository implements MetadataReposito
             return columnsInfo;
         });
         return new ArrayList<>(rows);
+    }
+
+    @Override
+    public List<TableConstraint> getTableConstraints(Connection conn, String tableName)
+            throws SQLException {
+        if (conn == null || tableName == null || tableName.isBlank()) {
+            return List.of();
+        }
+        QualifiedObjectName objectName = parseObjectName(tableName);
+        String owner = resolveOwner(conn, objectName.owner());
+        Map<String, List<String>> columns = new LinkedHashMap<>();
+        SqlRunner runner = runner(conn);
+        runner.query(SQL_TABLE_UNIQUE_CONSTRAINTS, List.of(owner, objectName.objectName()), rs -> {
+            String name = rs.getString("constraint_name");
+            String column = rs.getString("column_name");
+            if (name != null && column != null && !column.isBlank()) {
+                columns.computeIfAbsent(name, ignored -> new ArrayList<>()).add(column.trim());
+            }
+            return null;
+        });
+        List<TableConstraint> result = new ArrayList<>();
+        for (Map.Entry<String, List<String>> entry : columns.entrySet()) {
+            if (!entry.getValue().isEmpty()) {
+                result.add(new TableConstraint(entry.getKey(), entry.getValue(),
+                        "UNIQUE (" + String.join(", ", entry.getValue()) + ")"));
+            }
+        }
+        runner.query(SQL_TABLE_CHECK_CONSTRAINTS, List.of(owner, objectName.objectName()), rs -> {
+            // LONG 列必须先读取，之后再访问同一行的其他列。
+            String condition = rs.getString("search_condition");
+            String name = rs.getString("constraint_name");
+            if (name != null && condition != null && !condition.isBlank()) {
+                result.add(new TableConstraint(name, List.of(),
+                        "CHECK (" + condition.trim() + ")"));
+            }
+            return null;
+        });
+        return result;
     }
 
     /**

@@ -420,6 +420,28 @@ public abstract class InformixFamilyMetadataRepository implements com.dbboys.cor
             and t.tabname=?
             """;
 
+    private static final String SQL_UNIQUE_CONSTRAINTS = """
+            SELECT TRIM(c.constrname) AS constrname, TRIM(c.idxname) AS idxname
+            FROM sysconstraints c
+            JOIN systables t ON t.tabid = c.tabid
+            WHERE t.tabname = ?
+              AND c.constrtype = 'U'
+            ORDER BY c.constrname
+            """;
+
+    private static final String SQL_CHECK_CONSTRAINTS = """
+            SELECT TRIM(con.constrname) AS constrname,
+                   TRIM(chk.checktext) AS checktext,
+                   chk.seqno
+            FROM sysconstraints con
+            JOIN syschecks chk ON con.constrid = chk.constrid
+            JOIN systables t ON t.tabid = con.tabid
+            WHERE t.tabname = ?
+              AND con.constrtype = 'C'
+              AND chk.TYPE = 'T'
+            ORDER BY con.constrname, chk.seqno
+            """;
+
     @Override
     public List<String> getPrimaryKeyColumns(Connection conn, String tableName) throws SQLException {
         SqlRunner runner = new SqlRunner(conn, DEFAULT_QUERY_TIMEOUT_SECONDS);
@@ -435,6 +457,68 @@ public abstract class InformixFamilyMetadataRepository implements com.dbboys.cor
             }
         }
         return result;
+    }
+
+    @Override
+    public List<TableConstraint> getTableConstraints(Connection conn, String tableName)
+            throws SQLException {
+        if (conn == null || tableName == null || tableName.isBlank()) {
+            return List.of();
+        }
+        String lookupName = normalizeTableLookupName(tableName);
+        SqlRunner runner = new SqlRunner(conn, DEFAULT_QUERY_TIMEOUT_SECONDS);
+        List<TableConstraint> result = new ArrayList<>();
+
+        List<String[]> uniqueConstraints = runner.query(
+                SQL_UNIQUE_CONSTRAINTS, List.of(lookupName), rs -> new String[]{
+                        rs.getString("constrname"), rs.getString("idxname")});
+        for (String[] unique : uniqueConstraints) {
+            String indexName = unique[1];
+            if (indexName == null || indexName.isBlank()) {
+                continue;
+            }
+            Index index = getIndex(conn, null, indexName);
+            if (index == null) {
+                continue;
+            }
+            List<String> columns = index.getCols() == null || index.getCols().isBlank()
+                    ? List.of()
+                    : java.util.Arrays.stream(index.getCols().split(","))
+                    .map(String::trim)
+                    .filter(value -> !value.isEmpty())
+                    .toList();
+            if (!columns.isEmpty()) {
+                result.add(new TableConstraint(
+                        visibleConstraintName(unique[0]),
+                        columns, "UNIQUE (" + String.join(", ", columns) + ")"));
+            }
+        }
+
+        Map<String, StringBuilder> checks = new HashMap<>();
+        runner.query(SQL_CHECK_CONSTRAINTS, List.of(lookupName), rs -> {
+            String name = rs.getString("constrname");
+            String text = rs.getString("checktext");
+            if (name != null && text != null && !text.isBlank()) {
+                checks.computeIfAbsent(name, ignored -> new StringBuilder()).append(text.trim());
+            }
+            return null;
+        });
+        for (Map.Entry<String, StringBuilder> entry : checks.entrySet()) {
+            result.add(new TableConstraint(
+                    visibleConstraintName(entry.getKey()),
+                    List.of(),
+                    "CHECK (" + entry.getValue() + ")"));
+        }
+        return result;
+    }
+
+    /** GBase/Informix 内部约束名（如 u123_456）只用于系统目录，不应带到目标端。 */
+    private static String visibleConstraintName(String name) {
+        if (name == null || name.isBlank()) {
+            return null;
+        }
+        String trimmed = name.trim();
+        return trimmed.matches("^[A-Za-z][0-9]+_[0-9]+$") ? null : trimmed;
     }
 
     /**

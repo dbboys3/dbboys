@@ -9,7 +9,9 @@ import java.sql.Connection;
 import java.sql.SQLException;
 import java.sql.Statement;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 
 /**
  * Db2 metadata repository backed by the SYSCAT catalog views.
@@ -103,6 +105,32 @@ public final class Db2MetadataRepository implements MetadataRepository {
               AND c.TABNAME = ?
               AND c.TYPE = 'P'
             ORDER BY k.COLSEQ
+            """;
+
+    private static final String SQL_UNIQUE_CONSTRAINTS = """
+            SELECT c.CONSTNAME, k.COLNAME
+            FROM SYSCAT.TABCONST c
+            JOIN SYSCAT.KEYCOLUSE k
+              ON k.CONSTNAME = c.CONSTNAME
+             AND k.TABSCHEMA = c.TABSCHEMA
+             AND k.TABNAME = c.TABNAME
+            WHERE c.TABSCHEMA = ?
+              AND c.TABNAME = ?
+              AND c.TYPE = 'U'
+            ORDER BY c.CONSTNAME, k.COLSEQ
+            """;
+
+    private static final String SQL_CHECK_CONSTRAINTS = """
+            SELECT c.CONSTNAME, ch.TEXT
+            FROM SYSCAT.TABCONST c
+            JOIN SYSCAT.CHECKS ch
+              ON ch.CONSTNAME = c.CONSTNAME
+             AND ch.TABSCHEMA = c.TABSCHEMA
+             AND ch.TABNAME = c.TABNAME
+            WHERE c.TABSCHEMA = ?
+              AND c.TABNAME = ?
+              AND c.TYPE = 'C'
+            ORDER BY c.CONSTNAME
             """;
 
     private static final String SQL_INDEXES = """
@@ -422,6 +450,40 @@ public final class Db2MetadataRepository implements MetadataRepository {
         SqlRunner runner = runner(conn);
         String[] parts = splitQualified(tableName, currentSchema(conn));
         return runner.query(SQL_PK_COLUMNS, List.of(parts[0], parts[1]), rs -> rs.getString("COLNAME").trim());
+    }
+
+    @Override
+    public List<TableConstraint> getTableConstraints(Connection conn, String tableName)
+            throws SQLException {
+        SqlRunner runner = runner(conn);
+        String[] parts = splitQualified(tableName, currentSchema(conn));
+        Map<String, List<String>> uniqueColumns = new LinkedHashMap<>();
+        runner.query(SQL_UNIQUE_CONSTRAINTS, List.of(parts[0], parts[1]), rs -> {
+            String name = rs.getString("CONSTNAME");
+            String column = rs.getString("COLNAME");
+            if (name != null && column != null && !column.isBlank()) {
+                uniqueColumns.computeIfAbsent(name.trim(), ignored -> new ArrayList<>())
+                        .add(column.trim());
+            }
+            return null;
+        });
+        List<TableConstraint> result = new ArrayList<>();
+        for (Map.Entry<String, List<String>> entry : uniqueColumns.entrySet()) {
+            result.add(new TableConstraint(entry.getKey(), entry.getValue(),
+                    "UNIQUE (" + String.join(", ", entry.getValue()) + ")"));
+        }
+        runner.query(SQL_CHECK_CONSTRAINTS, List.of(parts[0], parts[1]), rs -> {
+            String name = rs.getString("CONSTNAME");
+            String definition = rs.getString("TEXT");
+            if (name != null && definition != null && !definition.isBlank()) {
+                String expression = definition.trim();
+                result.add(new TableConstraint(name.trim(), List.of(),
+                        expression.startsWith("(") ? "CHECK " + expression
+                                : "CHECK (" + expression + ")"));
+            }
+            return null;
+        });
+        return result;
     }
 
     @Override

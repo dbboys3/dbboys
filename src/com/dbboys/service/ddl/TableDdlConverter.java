@@ -5,6 +5,7 @@ import com.dbboys.core.ForeignKeyDdlSplitter;
 import com.dbboys.infra.util.SqlParserUtil;
 import com.dbboys.model.ColumnsInfo;
 import com.dbboys.model.ForeignKey;
+import com.dbboys.model.TableConstraint;
 import com.dbboys.service.migration.SqlModeDdlSupport;
 import com.dbboys.service.migration.TypeMapper;
 import org.apache.logging.log4j.LogManager;
@@ -92,6 +93,13 @@ public final class TableDdlConverter {
         }
         ArrayList<ColumnsInfo> columns = sourcePlatform.metadata().getColumns(sourceConn, srcTable);
         List<String> primaryKeyColumns = sourcePlatform.metadata().getPrimaryKeyColumns(sourceConn, srcTable);
+        List<TableConstraint> tableConstraints;
+        try {
+            tableConstraints = sourcePlatform.metadata().getTableConstraints(sourceConn, srcTable);
+        } catch (Exception e) {
+            LOG.debug("获取表 UNIQUE/CHECK 约束失败: {}", e.getMessage(), e);
+            tableConstraints = List.of();
+        }
         String tableComment = null;
         try {
             tableComment = sourcePlatform.metadata().getTableComment(sourceConn, srcTable);
@@ -102,7 +110,7 @@ public final class TableDdlConverter {
         String script = TypeMapper.buildCreateTableScript(
                 sourceMappingType, targetType, dstTable, columns, primaryKeyColumns, tableComment,
                 warnings, null, null, "MYSQL".equalsIgnoreCase(targetType),
-                oracleQuoteIdentifiers);
+                oracleQuoteIdentifiers, tableConstraints);
         if (!warnings.isEmpty()) {
             // 类型回退说明作为注释行放在最前，确认执行时会被剔除
             StringBuilder sb = new StringBuilder();

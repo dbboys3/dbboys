@@ -20,6 +20,25 @@ import java.util.regex.Pattern;
 public abstract class PostgreSqlFamilyMetadataRepository implements MetadataRepository {
     protected static final int DEFAULT_QUERY_TIMEOUT_SECONDS = 30;
 
+    private static final String SQL_TABLE_UNIQUE_CHECK_CONSTRAINTS = """
+            SELECT con.conname,
+                   pg_catalog.pg_get_constraintdef(con.oid, true) AS definition,
+                   COALESCE((
+                       SELECT string_agg(att.attname, ',' ORDER BY k.ord)
+                       FROM unnest(con.conkey) WITH ORDINALITY AS k(attnum, ord)
+                       JOIN pg_catalog.pg_attribute att
+                         ON att.attrelid = con.conrelid
+                        AND att.attnum = k.attnum
+                   ), '') AS constrained_columns
+            FROM pg_catalog.pg_constraint con
+            JOIN pg_catalog.pg_class rel ON rel.oid = con.conrelid
+            JOIN pg_catalog.pg_namespace n ON n.oid = rel.relnamespace
+            WHERE n.nspname = ?
+              AND rel.relname = ?
+              AND con.contype IN ('u', 'c')
+            ORDER BY con.conname
+            """;
+
     // ------------------------------------------------------------------
     // Databases (real PG databases, tree level 1)
     // ------------------------------------------------------------------
@@ -662,6 +681,22 @@ public abstract class PostgreSqlFamilyMetadataRepository implements MetadataRepo
         SqlRunner runner = new SqlRunner(conn, DEFAULT_QUERY_TIMEOUT_SECONDS);
         return runner.query(SQL_PRIMARY_KEY_COLUMNS, List.of(parts[0], parts[1]),
                 rs -> rs.getString(1));
+    }
+
+    @Override
+    public List<TableConstraint> getTableConstraints(Connection conn, String tableName)
+            throws SQLException {
+        String[] parts = splitTableName(tableName, currentSchema(conn));
+        SqlRunner runner = new SqlRunner(conn, DEFAULT_QUERY_TIMEOUT_SECONDS);
+        return runner.query(SQL_TABLE_UNIQUE_CHECK_CONSTRAINTS, List.of(parts[0], parts[1]), rs -> {
+            String columnsText = rs.getString("constrained_columns");
+            List<String> columns = columnsText == null || columnsText.isBlank()
+                    ? List.of()
+                    : java.util.Arrays.stream(columnsText.split(","))
+                    .map(String::trim).filter(value -> !value.isEmpty()).toList();
+            return new TableConstraint(rs.getString("conname"), columns,
+                    rs.getString("definition"));
+        });
     }
 
     @Override

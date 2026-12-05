@@ -3,10 +3,14 @@ package com.dbboys.dialect.oracle;
 import com.dbboys.dialect.common.OracleFamilyMetadataRepository;
 import com.dbboys.infra.db.SqlRunner;
 import com.dbboys.model.SysTable;
+import com.dbboys.model.TableConstraint;
 
 import java.sql.Connection;
 import java.sql.SQLException;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 
 /**
  * Oracle metadata repository. All shared logic lives in {@link OracleFamilyMetadataRepository};
@@ -77,6 +81,30 @@ public final class OracleMetadataRepository extends OracleFamilyMetadataReposito
                 sys_context('USERENV', 'LANGUAGE') as db_locale
             from all_users
             where upper(username) = upper(?)
+            """;
+
+    private static final String SQL_TABLE_UNIQUE_CONSTRAINTS = """
+            select c.constraint_name, cc.column_name, cc.position
+            from all_constraints c
+            left join all_cons_columns cc
+              on cc.owner = c.owner
+             and cc.constraint_name = c.constraint_name
+            where c.owner = ?
+              and c.table_name = ?
+              and c.constraint_type = 'U'
+              and (c.generated is null or c.generated = 'USER NAME')
+            order by c.constraint_name, cc.position
+            """;
+
+    private static final String SQL_TABLE_CHECK_CONSTRAINTS = """
+            select c.constraint_name, c.search_condition_vc
+            from all_constraints c
+            where c.owner = ?
+              and c.table_name = ?
+              and c.constraint_type = 'C'
+              and c.search_condition_vc is not null
+              and (c.generated is null or c.generated = 'USER NAME')
+            order by c.constraint_name
             """;
 
     private static final String SQL_USER_TABLES = """
@@ -277,6 +305,49 @@ public final class OracleMetadataRepository extends OracleFamilyMetadataReposito
             st.setTableTypeCode("view");
             return st;
         });
+    }
+
+    @Override
+    public List<TableConstraint> getTableConstraints(Connection conn, String tableName)
+            throws SQLException {
+        if (conn == null || tableName == null || tableName.isBlank()) {
+            return List.of();
+        }
+        String raw = tableName.trim();
+        int dot = raw.lastIndexOf('.');
+        String table = (dot >= 0 ? raw.substring(dot + 1) : raw)
+                .replace("\"", "").trim().toUpperCase(java.util.Locale.ROOT);
+        String schema = dot > 0
+                ? raw.substring(0, dot).replace("\"", "").trim()
+                : currentSchema(conn);
+        Map<String, List<String>> columns = new LinkedHashMap<>();
+        SqlRunner runner = new SqlRunner(conn, 30);
+        runner.query(SQL_TABLE_UNIQUE_CONSTRAINTS, List.of(schema, table), rs -> {
+                    String name = rs.getString("constraint_name");
+                    String column = rs.getString("column_name");
+                    if (name != null && column != null && !column.isBlank()) {
+                        columns.computeIfAbsent(name, ignored -> new ArrayList<>())
+                                .add(column.trim());
+                    }
+                    return null;
+                });
+        List<TableConstraint> result = new ArrayList<>();
+        for (Map.Entry<String, List<String>> entry : columns.entrySet()) {
+            if (!entry.getValue().isEmpty()) {
+                result.add(new TableConstraint(entry.getKey(), entry.getValue(),
+                        "UNIQUE (" + String.join(", ", entry.getValue()) + ")"));
+            }
+        }
+        runner.query(SQL_TABLE_CHECK_CONSTRAINTS, List.of(schema, table), rs -> {
+            String name = rs.getString("constraint_name");
+            String condition = rs.getString("search_condition_vc");
+            if (name != null && condition != null && !condition.isBlank()) {
+                result.add(new TableConstraint(name, List.of(),
+                        "CHECK (" + condition.trim() + ")"));
+            }
+            return null;
+        });
+        return result;
     }
 
     @Override

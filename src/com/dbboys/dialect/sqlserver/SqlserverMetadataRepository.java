@@ -9,6 +9,7 @@ import java.sql.Connection;
 import java.sql.SQLException;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 
 /**
  * SQL Server metadata repository backed by sys catalog views.
@@ -20,6 +21,32 @@ public final class SqlserverMetadataRepository implements MetadataRepository {
     public static final String RECONNECT_REQUIRED_STATE = "25P01";
 
     private static final int QUERY_TIMEOUT_SECONDS = 30;
+
+    private static final String SQL_TABLE_UNIQUE_CHECK_CONSTRAINTS = """
+            SELECT kc.name AS constraint_name,
+                   'U' AS constraint_type,
+                   c.name AS column_name,
+                   CAST(NULL AS nvarchar(max)) AS check_expression,
+                   ic.key_ordinal
+            FROM sys.key_constraints kc
+            JOIN sys.index_columns ic
+              ON ic.object_id = kc.parent_object_id
+             AND ic.index_id = kc.unique_index_id
+            JOIN sys.columns c
+              ON c.object_id = ic.object_id
+             AND c.column_id = ic.column_id
+            WHERE kc.type = 'UQ'
+              AND kc.parent_object_id = OBJECT_ID(?)
+            UNION ALL
+            SELECT cc.name,
+                   'C',
+                   CAST(NULL AS sysname),
+                   cc.definition,
+                   CAST(0 AS tinyint)
+            FROM sys.check_constraints cc
+            WHERE cc.parent_object_id = OBJECT_ID(?)
+            ORDER BY constraint_name, constraint_type, key_ordinal
+            """;
 
     private static final String SQL_DATABASES = """
             SELECT d.name,
@@ -588,6 +615,40 @@ public final class SqlserverMetadataRepository implements MetadataRepository {
         SqlRunner runner = runner(conn);
         String[] parts = splitQualified(tableName, currentSchema(conn));
         return runner.query(SQL_PK_COLUMNS, List.of(parts[0], parts[1]), rs -> rs.getString("name"));
+    }
+
+    @Override
+    public List<TableConstraint> getTableConstraints(Connection conn, String tableName)
+            throws SQLException {
+        String[] parts = splitQualified(tableName, currentSchema(conn));
+        String qualified = parts[0] + "." + parts[1];
+        Map<String, List<String>> uniqueColumns = new java.util.LinkedHashMap<>();
+        Map<String, String> checks = new java.util.LinkedHashMap<>();
+        new SqlRunner(conn, QUERY_TIMEOUT_SECONDS).query(
+                SQL_TABLE_UNIQUE_CHECK_CONSTRAINTS, List.of(qualified, qualified), rs -> {
+                    String name = rs.getString("constraint_name");
+                    if ("U".equals(rs.getString("constraint_type"))) {
+                        uniqueColumns.computeIfAbsent(name, ignored -> new ArrayList<>())
+                                .add(rs.getString("column_name"));
+                    } else {
+                        checks.put(name, rs.getString("check_expression"));
+                    }
+                    return null;
+                });
+        List<TableConstraint> result = new ArrayList<>();
+        for (Map.Entry<String, List<String>> entry : uniqueColumns.entrySet()) {
+            result.add(new TableConstraint(entry.getKey(), entry.getValue(),
+                    "UNIQUE (" + String.join(", ", entry.getValue()) + ")"));
+        }
+        for (Map.Entry<String, String> entry : checks.entrySet()) {
+            if (entry.getValue() != null && !entry.getValue().isBlank()) {
+                String expression = entry.getValue().trim();
+                result.add(new TableConstraint(entry.getKey(), List.of(),
+                        expression.startsWith("(") ? "CHECK " + expression
+                                : "CHECK (" + expression + ")"));
+            }
+        }
+        return result;
     }
 
     @Override

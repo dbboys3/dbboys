@@ -17,6 +17,7 @@ import com.dbboys.model.ForeignKey;
 import com.dbboys.model.Index;
 import com.dbboys.model.MigrationObjectRef;
 import com.dbboys.model.Sql;
+import com.dbboys.model.TableConstraint;
 import com.dbboys.service.BackgroundSqlService;
 import com.dbboys.service.ddl.DdlNormalizer;
 import com.dbboys.service.ddl.DdlTextSupport;
@@ -1656,6 +1657,13 @@ public class TableMigrationService {
                 sourceDdlRepository.printTableForMigration(ws.sourceConn, objectName));
         // 字段类型映射只使用源库实际类型，SQLMODE 用于目标 DDL 语法转换
         ArrayList<ColumnsInfo> columns = ctx.sourceMeta.getColumns(ws.sourceConn, objectName);
+        List<TableConstraint> tableConstraints;
+        try {
+            tableConstraints = ctx.sourceMeta.getTableConstraints(ws.sourceConn, objectName);
+        } catch (Exception e) {
+            log.debug("Read table constraints failed for {}", objectName, e);
+            tableConstraints = List.of();
+        }
         Map<String, String> overflowOverrides = TypeMapper.applyCharacterLengthChange(
                 sourceMappingType, columns, ctx.request.characterLengthChange(),
                 ctx.request.characterMaxLength(), ctx.request.characterOverflowType(),
@@ -1686,7 +1694,7 @@ public class TableMigrationService {
                 ctx.targetMappingType == null ? ctx.request.target().getDbtype() : ctx.targetMappingType,
                 objectName, columns, primaryKeyColumns, tableComment, warnings,
                 mapping, globalTypes, "MYSQL".equalsIgnoreCase(targetTypeForDdl(ctx)),
-                oracleTargetUsesQuotes(ctx));
+                oracleTargetUsesQuotes(ctx), tableConstraints);
         for (String warning : warnings) {
             log(ctx.listener, String.format(
                     I18n.t("migration.log.type_fallback", "%s type fallback: %s"), object.displayName(), warning));

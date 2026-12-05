@@ -152,6 +152,191 @@ public final class SqliteMetadataRepository implements MetadataRepository {
         return pkColumns;
     }
 
+    @Override
+    public List<TableConstraint> getTableConstraints(Connection conn, String tableName)
+            throws SQLException {
+        if (conn == null || tableName == null || tableName.isBlank()) {
+            return List.of();
+        }
+        String table = tableName.trim();
+        int dot = table.lastIndexOf('.');
+        if (dot >= 0 && dot < table.length() - 1) {
+            table = table.substring(dot + 1);
+        }
+        List<TableConstraint> result = new ArrayList<>();
+        List<String> uniqueSignatures = new ArrayList<>();
+        try (Statement stmt = conn.createStatement();
+             ResultSet indexes = stmt.executeQuery(
+                     "PRAGMA index_list(" + quoteSqliteIdentifier(table) + ")")) {
+            while (indexes.next()) {
+                if (indexes.getInt("unique") == 0) {
+                    continue;
+                }
+                String indexName = indexes.getString("name");
+                String origin = hasColumn(indexes, "origin") ? indexes.getString("origin") : null;
+                boolean uniqueConstraint = "u".equalsIgnoreCase(origin)
+                        || (origin == null && indexName != null
+                        && indexName.startsWith("sqlite_autoindex_"));
+                if (!uniqueConstraint || indexName == null || indexName.isBlank()) {
+                    continue;
+                }
+                List<String> columns = readIndexColumns(conn, indexName);
+                if (columns.isEmpty()) {
+                    continue;
+                }
+                String signature = String.join("\u0000", columns).toLowerCase(java.util.Locale.ROOT);
+                if (!uniqueSignatures.contains(signature)) {
+                    uniqueSignatures.add(signature);
+                    result.add(new TableConstraint(null, columns,
+                            "UNIQUE (" + String.join(", ", columns) + ")"));
+                }
+            }
+        }
+        try (java.sql.PreparedStatement ps = conn.prepareStatement(
+                "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = ?")) {
+            ps.setString(1, table);
+            try (ResultSet rs = ps.executeQuery()) {
+                if (rs.next()) {
+                    collectCheckConstraints(rs.getString(1), result);
+                }
+            }
+        }
+        return result;
+    }
+
+    private static List<String> readIndexColumns(Connection conn, String indexName)
+            throws SQLException {
+        List<String> columns = new ArrayList<>();
+        try (Statement stmt = conn.createStatement();
+             ResultSet rs = stmt.executeQuery(
+                     "PRAGMA index_info(" + quoteSqliteIdentifier(indexName) + ")")) {
+            while (rs.next()) {
+                String column = rs.getString("name");
+                if (column != null && !column.isBlank()) {
+                    columns.add(column);
+                }
+            }
+        }
+        return columns;
+    }
+
+    /** SQLite 没有 CHECK 字典视图，从 sqlite_master 的建表 SQL 中提取括号内的表达式。 */
+    private static void collectCheckConstraints(String ddl, List<TableConstraint> result) {
+        if (ddl == null || ddl.isBlank()) {
+            return;
+        }
+        char quote = 0;
+        boolean lineComment = false;
+        boolean blockComment = false;
+        for (int i = 0; i < ddl.length(); i++) {
+            char ch = ddl.charAt(i);
+            char next = i + 1 < ddl.length() ? ddl.charAt(i + 1) : 0;
+            if (lineComment) {
+                if (ch == '\n' || ch == '\r') {
+                    lineComment = false;
+                }
+                continue;
+            }
+            if (blockComment) {
+                if (ch == '*' && next == '/') {
+                    blockComment = false;
+                    i++;
+                }
+                continue;
+            }
+            if (quote != 0) {
+                if (ch == quote) {
+                    if (next == quote) {
+                        i++;
+                    } else {
+                        quote = 0;
+                    }
+                }
+                continue;
+            }
+            if (ch == '-' && next == '-') {
+                lineComment = true;
+                i++;
+                continue;
+            }
+            if (ch == '/' && next == '*') {
+                blockComment = true;
+                i++;
+                continue;
+            }
+            if (ch == '\'' || ch == '"' || ch == '`') {
+                quote = ch;
+                continue;
+            }
+            if (!ddl.regionMatches(true, i, "CHECK", 0, 5)
+                    || (i > 0 && Character.isJavaIdentifierPart(ddl.charAt(i - 1)))
+                    || (i + 5 < ddl.length()
+                    && Character.isJavaIdentifierPart(ddl.charAt(i + 5)))) {
+                continue;
+            }
+            int open = i + 5;
+            while (open < ddl.length() && Character.isWhitespace(ddl.charAt(open))) {
+                open++;
+            }
+            if (open >= ddl.length() || ddl.charAt(open) != '(') {
+                continue;
+            }
+            int close = matchingParen(ddl, open);
+            if (close < 0) {
+                return;
+            }
+            String condition = ddl.substring(open + 1, close).trim();
+            if (!condition.isEmpty()) {
+                result.add(new TableConstraint(null, List.of(), "CHECK (" + condition + ")"));
+            }
+            i = close;
+        }
+    }
+
+    private static int matchingParen(String value, int open) {
+        int depth = 0;
+        char quote = 0;
+        for (int i = open; i < value.length(); i++) {
+            char ch = value.charAt(i);
+            char next = i + 1 < value.length() ? value.charAt(i + 1) : 0;
+            if (quote != 0) {
+                if (ch == quote) {
+                    if (next == quote) {
+                        i++;
+                    } else {
+                        quote = 0;
+                    }
+                }
+                continue;
+            }
+            if (ch == '\'' || ch == '"' || ch == '`') {
+                quote = ch;
+            } else if (ch == '(') {
+                depth++;
+            } else if (ch == ')' && --depth == 0) {
+                return i;
+            }
+        }
+        return -1;
+    }
+
+    private static boolean hasColumn(ResultSet rs, String column) {
+        try {
+            java.sql.ResultSetMetaData metadata = rs.getMetaData();
+            for (int i = 1; i <= metadata.getColumnCount(); i++) {
+                if (column.equalsIgnoreCase(metadata.getColumnLabel(i))) {
+                    return true;
+                }
+            }
+        } catch (SQLException ignored) {
+        }
+        return false;
+    }
+
+    private static String quoteSqliteIdentifier(String name) {
+        return "\"" + name.replace("\"", "\"\"") + "\"";
+    }
+
     @Override public List<Index> getIndexes(Connection conn, String databaseName) throws SQLException {
         List<Index> indexes = new ArrayList<>();
         try (Statement stmt = conn.createStatement();

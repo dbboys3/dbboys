@@ -1,6 +1,7 @@
 package com.dbboys.service.migration;
 
 import com.dbboys.model.ColumnsInfo;
+import com.dbboys.model.TableConstraint;
 
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -1082,11 +1083,21 @@ public final class TypeMapper {
             String tableComment, List<String> warnings, TableMapping mapping,
             Map<String, String> globalTypeOverrides, boolean mysqlQuoteIdentifiers,
             boolean oracleQuoteIdentifiers) {
+        return buildCreateTableScript(sourceDbType, targetDbType, tableName, columns,
+                primaryKeyColumns, tableComment, warnings, mapping, globalTypeOverrides,
+                mysqlQuoteIdentifiers, oracleQuoteIdentifiers, List.of());
+    }
+
+    public static String buildCreateTableScript(String sourceDbType, String targetDbType,
+            String tableName, List<ColumnsInfo> columns, List<String> primaryKeyColumns,
+            String tableComment, List<String> warnings, TableMapping mapping,
+            Map<String, String> globalTypeOverrides, boolean mysqlQuoteIdentifiers,
+            boolean oracleQuoteIdentifiers, List<TableConstraint> tableConstraints) {
         // 多语句用 ";\n" 分隔，整体以 ";" 结尾
         return String.join(";\n", buildStatements(sourceDbType, targetDbType, tableName, columns,
                 primaryKeyColumns, tableComment, warnings, mapping, globalTypeOverrides,
                 mysqlQuoteIdentifiers, oracleQuoteIdentifiers,
-                true, new ArrayList<>())) + ";";
+                true, new ArrayList<>(), tableConstraints)) + ";";
     }
 
     /**
@@ -1102,7 +1113,7 @@ public final class TypeMapper {
         List<String> pkStatements = new ArrayList<>();
         List<String> statements = buildStatements(sourceDbType, targetDbType, tableName, columns,
                 primaryKeyColumns, tableComment, warnings, mapping, globalTypeOverrides,
-                false, is(targetDbType, "ORACLE"), false, pkStatements);
+                false, is(targetDbType, "ORACLE"), false, pkStatements, List.of());
         String createTable = statements.get(0) + ";";
         List<String> constraintStatements = new ArrayList<>();
         for (String pk : pkStatements) {
@@ -1124,7 +1135,8 @@ public final class TypeMapper {
             String tableName, List<ColumnsInfo> columns, List<String> primaryKeyColumns,
             String tableComment, List<String> warnings, TableMapping mapping,
             Map<String, String> globalTypeOverrides, boolean mysqlQuoteIdentifiers,
-            boolean oracleQuoteIdentifiers, boolean inlinePrimaryKey, List<String> pkOut) {
+            boolean oracleQuoteIdentifiers, boolean inlinePrimaryKey, List<String> pkOut,
+            List<TableConstraint> tableConstraints) {
         boolean mysql = is(targetDbType, "MYSQL");
         boolean pg = isPostgresFamily(targetDbType);
         boolean oracleFamily = isOracleFamily(targetDbType);
@@ -1181,6 +1193,20 @@ public final class TypeMapper {
                 }
             }
             primaryKeyColumns = existingPk;
+        }
+
+        List<TableConstraint> effectiveConstraints = new ArrayList<>();
+        if (tableConstraints != null) {
+            for (TableConstraint constraint : tableConstraints) {
+                if (constraint == null || !constraint.hasDefinition()) {
+                    continue;
+                }
+                boolean excluded = mapping != null && mapping.isEmpty() == false
+                        && constraint.columns().stream().anyMatch(mapping::isExcluded);
+                if (!excluded) {
+                    effectiveConstraints.add(constraint);
+                }
+            }
         }
 
         List<String> lines = new ArrayList<>();
@@ -1283,6 +1309,18 @@ public final class TypeMapper {
             } else {
                 pkOut.add(buildAddPrimaryKeySql(targetDbType, outputTableName, outputPk));
             }
+        }
+
+        for (TableConstraint constraint : effectiveConstraints) {
+            String constraintName = constraint.name();
+            String outputName = constraintName == null
+                    ? null
+                    : oracleTarget
+                    ? (quoteOracleIdentifiers ? quoteOracleName(constraintName)
+                    : unquotedOracleName(constraintName))
+                    : quoteMysqlIdentifiers ? quoteMysqlName(constraintName) : constraintName;
+            lines.add("  " + (outputName == null ? "" : "CONSTRAINT " + outputName + " ")
+                    + constraint.definition());
         }
 
         StringBuilder create = new StringBuilder();

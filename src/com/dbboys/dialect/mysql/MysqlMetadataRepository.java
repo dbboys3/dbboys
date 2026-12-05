@@ -1,6 +1,7 @@
 package com.dbboys.dialect.mysql;
 
 import com.dbboys.core.MetadataRepository;
+import com.dbboys.infra.db.SqlRunner;
 import com.dbboys.model.*;
 
 import java.sql.*;
@@ -17,6 +18,32 @@ public final class MysqlMetadataRepository implements MetadataRepository {
 
     private static final Set<String> SYSTEM_DATABASES =
             Set.of("information_schema", "mysql", "performance_schema", "sys");
+
+    private static final String SQL_TABLE_UNIQUE_CONSTRAINTS = """
+            SELECT tc.constraint_name, kcu.column_name
+            FROM information_schema.table_constraints tc
+            JOIN information_schema.key_column_usage kcu
+              ON kcu.constraint_schema = tc.constraint_schema
+             AND kcu.constraint_name = tc.constraint_name
+             AND kcu.table_schema = tc.table_schema
+             AND kcu.table_name = tc.table_name
+            WHERE tc.table_schema = ?
+              AND tc.table_name = ?
+              AND tc.constraint_type = 'UNIQUE'
+            ORDER BY tc.constraint_name, kcu.ordinal_position
+            """;
+
+    private static final String SQL_TABLE_CHECK_CONSTRAINTS = """
+            SELECT tc.constraint_name, cc.check_clause
+            FROM information_schema.table_constraints tc
+            JOIN information_schema.check_constraints cc
+              ON cc.constraint_schema = tc.constraint_schema
+             AND cc.constraint_name = tc.constraint_name
+            WHERE tc.table_schema = ?
+              AND tc.table_name = ?
+              AND tc.constraint_type = 'CHECK'
+            ORDER BY tc.constraint_name
+            """;
     /** MySQL 索引列表：排除主键，以及 MySQL 为外键自动创建的同名支撑索引。 */
     private static final String INDEX_ROWS_SQL = """
             select idx.table_schema, idx.table_name, idx.index_name, idx.non_unique, idx.columns
@@ -528,6 +555,45 @@ public final class MysqlMetadataRepository implements MetadataRepository {
             }
         }
         return new ArrayList<>(columns.values());
+    }
+
+    @Override
+    public List<TableConstraint> getTableConstraints(Connection conn, String tableName)
+            throws SQLException {
+        QualifiedName qn = qualify(conn, tableName);
+        Map<String, List<String>> uniqueColumns = new LinkedHashMap<>();
+        try (PreparedStatement ps = conn.prepareStatement(SQL_TABLE_UNIQUE_CONSTRAINTS)) {
+            ps.setString(1, qn.database());
+            ps.setString(2, qn.object());
+            try (ResultSet rs = ps.executeQuery()) {
+                while (rs.next()) {
+                    uniqueColumns.computeIfAbsent(rs.getString(1), ignored -> new ArrayList<>())
+                            .add(rs.getString(2));
+                }
+            }
+        }
+        List<TableConstraint> result = new ArrayList<>();
+        for (Map.Entry<String, List<String>> entry : uniqueColumns.entrySet()) {
+            result.add(new TableConstraint(entry.getKey(), entry.getValue(),
+                    "UNIQUE (" + String.join(", ", entry.getValue()) + ")"));
+        }
+        try (PreparedStatement ps = conn.prepareStatement(SQL_TABLE_CHECK_CONSTRAINTS)) {
+            ps.setString(1, qn.database());
+            ps.setString(2, qn.object());
+            try (ResultSet rs = ps.executeQuery()) {
+                while (rs.next()) {
+                    String clause = rs.getString(2);
+                    if (clause != null && !clause.isBlank()) {
+                        String definition = clause.trim().startsWith("(")
+                                ? "CHECK " + clause.trim() : "CHECK (" + clause.trim() + ")";
+                        result.add(new TableConstraint(rs.getString(1), List.of(), definition));
+                    }
+                }
+            }
+        } catch (SQLException ignored) {
+            // MySQL 5.7 没有 information_schema.check_constraints，唯一约束仍可迁移。
+        }
+        return result;
     }
 
     private Table readTable(String db, ResultSet rs) throws SQLException {
