@@ -316,7 +316,7 @@ public class MigrationDialogController {
         // ---- 中部：对象类型选择 ----
         Label objectsLabel = boundLabel("migration.label.objects", "Objects to Migrate");
         Button refreshObjectListButton = new Button();
-        refreshObjectListButton.setGraphic(IconFactory.group(IconPaths.METADATA_REFRESH_ITEM, 0.7));
+        refreshObjectListButton.setGraphic(IconFactory.group(IconPaths.METADATA_REFRESH_ITEM, 0.63));
         refreshObjectListButton.getStyleClass().add("small");
         Tooltip refreshObjectListTip = new Tooltip();
         refreshObjectListTip.textProperty().bind(
@@ -374,11 +374,21 @@ public class MigrationDialogController {
         HBox threadRow = new HBox(10, readThreadCountLabel, readThreadCountField,
                 writeThreadCountLabel, writeThreadCountField);
         threadRow.setAlignment(Pos.CENTER_LEFT);
+        Button resetButton = new Button();
+        resetButton.setGraphic(IconFactory.group(IconPaths.METADATA_REFRESH_ITEM, 0.63));
+        resetButton.getStyleClass().addAll("small", "migration-reset-button");
+        Tooltip resetTip = new Tooltip();
+        resetTip.textProperty().bind(
+                I18n.bind("migration.button.reset", "Reset"));
+        resetButton.setTooltip(resetTip);
+        resetButton.setOnAction(e -> resetMigrationSettings());
+        HBox optionsHeader = new HBox(6, optionsLabel, resetButton);
+        optionsHeader.setAlignment(Pos.CENTER_LEFT);
         VBox optionsContent = new VBox(8, ddlRow, overwriteRow, threadRow);
         optionsContent.setPadding(new Insets(4, 0, 0, 0));
 
         form.add(objectsHeader, 0, 6, 2, 1);
-        form.add(optionsLabel, 2, 6);
+        form.add(optionsHeader, 2, 6, 2, 1);
         form.add(typeRowsBox, 0, 7, 2, 1);
         form.add(optionsContent, 2, 7, 2, 1);
         VBox.setVgrow(typeRowsBox, Priority.ALWAYS);
@@ -1247,6 +1257,18 @@ public class MigrationDialogController {
         }
         refreshMappingEditButton();
         refreshSelectAllState();
+    }
+
+    /** 重置迁移参数，保留源/目标范围、对象列表和对象选择。 */
+    private void resetMigrationSettings() {
+        ddlCheckBox.setSelected(true);
+        dataCheckBox.setSelected(true);
+        truncateCheckBox.setSelected(true);
+        overwriteCheckBox.setSelected(true);
+        readThreadCountField.setText("10");
+        writeThreadCountField.setText("10");
+        mappings = new LinkedHashMap<>();
+        refreshMappingEditButton();
     }
 
     private void refreshSelectAllState() {
