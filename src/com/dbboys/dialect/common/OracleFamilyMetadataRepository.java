@@ -389,6 +389,14 @@ public abstract class OracleFamilyMetadataRepository implements MetadataReposito
               and generated = 'N'
               and not exists (
                   select 1
+                  from all_objects o
+                  where o.owner = all_indexes.owner
+                    and o.object_name = all_indexes.index_name
+                    and o.object_type = 'INDEX'
+                    and o.generated = 'Y'
+              )
+              and not exists (
+                  select 1
                   from all_constraints c
                   where c.owner = all_indexes.owner
                     and c.index_name = all_indexes.index_name
@@ -450,6 +458,14 @@ public abstract class OracleFamilyMetadataRepository implements MetadataReposito
               and i.generated = 'N'
               and not exists (
                   select 1
+                  from all_objects o
+                  where o.owner = i.owner
+                    and o.object_name = i.index_name
+                    and o.object_type = 'INDEX'
+                    and o.generated = 'Y'
+              )
+              and not exists (
+                  select 1
                   from all_constraints c
                   where c.owner = i.owner
                     and c.index_name = i.index_name
@@ -491,6 +507,14 @@ public abstract class OracleFamilyMetadataRepository implements MetadataReposito
               and i.generated = 'N'
               and not exists (
                   select 1
+                  from all_objects o
+                  where o.owner = i.owner
+                    and o.object_name = i.index_name
+                    and o.object_type = 'INDEX'
+                    and o.generated = 'Y'
+              )
+              and not exists (
+                  select 1
                   from all_constraints c
                   where c.owner = i.owner
                     and c.index_name = i.index_name
@@ -523,6 +547,14 @@ public abstract class OracleFamilyMetadataRepository implements MetadataReposito
              and cols.index_name = i.index_name
             where i.owner = ?
               and i.generated = 'N'
+              and not exists (
+                  select 1
+                  from all_objects o
+                  where o.owner = i.owner
+                    and o.object_name = i.index_name
+                    and o.object_type = 'INDEX'
+                    and o.generated = 'Y'
+              )
               and not exists (
                   select 1
                   from all_constraints c
