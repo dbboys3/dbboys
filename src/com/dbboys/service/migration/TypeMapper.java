@@ -878,13 +878,13 @@ public final class TypeMapper {
     }
 
     /**
-     * 处理列默认值：只保留简单字面量（纯数字、单引号字符串、NULL、TRUE/FALSE、
-     * CURRENT_TIMESTAMP/CURRENT_DATE/SYSDATE），其余丢弃并加中文 warning。
+     * 处理列默认值：保留简单字面量、常见当前时间关键字和安全的函数/序列表达式。
+     * 不安全的表达式（含分号、注释或括号/引号不平衡）会丢弃。
      *
      * @return 可直接拼进 DDL 的字面量文本，或 null 表示不输出 DEFAULT 子句
      */
-    private static String mapDefault(String def, String targetDbType, String col,
-            List<String> warnings) {
+    private static String mapDefault(String def, String sourceDbType, String targetDbType,
+            String col, List<String> warnings) {
         if (def == null) {
             return null;
         }
@@ -913,14 +913,86 @@ public final class TypeMapper {
                 return "TRUE".equals(upper) ? "1" : "0";
             case "CURRENT_TIMESTAMP":
             case "CURRENT_DATE":
+            case "SYSTIMESTAMP":
+            case "LOCALTIMESTAMP":
+            case "CURRENT":
+            case "TODAY":
                 return upper;
             case "SYSDATE":
                 // SYSDATE 仅 Oracle 系可用，其他目标改为 CURRENT_TIMESTAMP
                 return isOracleFamily(targetDbType) ? "SYSDATE" : "CURRENT_TIMESTAMP";
             default:
+                if (isSafeDefaultExpression(d)) {
+                    if (!sameDefaultDialectFamily(sourceDbType, targetDbType)) {
+                        warnings.add("列 " + col + " 的默认值表达式 '" + def
+                                + "' 已保留，请确认目标数据库支持");
+                    }
+                    return d;
+                }
                 warnings.add("列 " + col + " 的默认值 '" + def + "' 不是简单字面量，已丢弃");
                 return null;
         }
+    }
+
+    /** 判断是否是可安全拼接到列定义中的函数/序列默认表达式。 */
+    private static boolean isSafeDefaultExpression(String expression) {
+        if (expression == null || expression.isBlank()
+                || expression.contains(";")
+                || expression.contains("--")
+                || expression.contains("/*")
+                || expression.contains("*/")) {
+            return false;
+        }
+        if (expression.matches("(?i)^[A-Z_][A-Z0-9_$#]*(\\.[A-Z_][A-Z0-9_$#]*)*\\.NEXTVAL$")) {
+            return true;
+        }
+        if (expression.matches("(?i)^NEXT\\s+VALUE\\s+FOR\\s+[A-Z_][A-Z0-9_$#.]*$")) {
+            return true;
+        }
+        int depth = 0;
+        boolean singleQuoted = false;
+        boolean doubleQuoted = false;
+        boolean hasParenthesis = false;
+        for (int i = 0; i < expression.length(); i++) {
+            char ch = expression.charAt(i);
+            if (ch == '\'' && !doubleQuoted) {
+                if (singleQuoted && i + 1 < expression.length()
+                        && expression.charAt(i + 1) == '\'') {
+                    i++;
+                } else {
+                    singleQuoted = !singleQuoted;
+                }
+                continue;
+            }
+            if (ch == '"' && !singleQuoted) {
+                if (doubleQuoted && i + 1 < expression.length()
+                        && expression.charAt(i + 1) == '"') {
+                    i++;
+                } else {
+                    doubleQuoted = !doubleQuoted;
+                }
+                continue;
+            }
+            if (singleQuoted || doubleQuoted) {
+                continue;
+            }
+            if (ch == '(') {
+                hasParenthesis = true;
+                depth++;
+            } else if (ch == ')' && --depth < 0) {
+                return false;
+            }
+        }
+        return hasParenthesis && !singleQuoted && !doubleQuoted && depth == 0;
+    }
+
+    private static boolean sameDefaultDialectFamily(String sourceDbType, String targetDbType) {
+        if (is(sourceDbType, targetDbType)) {
+            return true;
+        }
+        return (isOracleFamily(sourceDbType) && isOracleFamily(targetDbType))
+                || (isPostgresFamily(sourceDbType) && isPostgresFamily(targetDbType))
+                || (isInformixFamily(sourceDbType) && isInformixFamily(targetDbType));
     }
 
     /**
@@ -1158,7 +1230,7 @@ public final class TypeMapper {
             }
 
             StringBuilder line = new StringBuilder("  " + outputCol + " " + typeSql);
-            String def = mapDefault(column.getColDef(), targetDbType, col, warnings);
+            String def = mapDefault(column.getColDef(), sourceDbType, targetDbType, col, warnings);
             if (def != null) {
                 line.append(" DEFAULT ").append(def);
             }
