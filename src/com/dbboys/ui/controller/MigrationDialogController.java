@@ -1216,16 +1216,11 @@ public class MigrationDialogController {
             ts.editButton.setOnAction(e -> openPicker(ts));
             ts.selectedLabel = new Label("0/0");
             ts.count = 0;
-            HBox selectionFields = new HBox(10, ts.checkBox, ts.countLabel,
-                    ts.loadingIcon, ts.selectedLabel);
-            selectionFields.setAlignment(Pos.CENTER_LEFT);
-            HBox.setHgrow(selectionFields, Priority.ALWAYS);
-            HBox selectionWithEdit = new HBox(10, selectionFields, ts.editButton);
-            selectionWithEdit.setAlignment(Pos.CENTER_LEFT);
-            selectionWithEdit.setMinWidth(TYPE_SELECTION_WIDTH);
-            selectionWithEdit.setPrefWidth(TYPE_SELECTION_WIDTH);
-            selectionWithEdit.setMaxWidth(TYPE_SELECTION_WIDTH);
-            HBox row = new HBox(10, selectionWithEdit);
+            HBox row = new HBox(8, ts.checkBox, ts.countLabel,
+                    ts.loadingIcon, ts.selectedLabel, ts.editButton);
+            row.setMinWidth(TYPE_SELECTION_WIDTH);
+            row.setPrefWidth(TYPE_SELECTION_WIDTH);
+            row.setMaxWidth(TYPE_SELECTION_WIDTH);
             if (kind == MigrationObjectRef.Kind.TABLE) {
                 tableCheckBox = ts.checkBox;
                 ddlCheckBox.disableProperty().bind(tableCheckBox.selectedProperty().not());
