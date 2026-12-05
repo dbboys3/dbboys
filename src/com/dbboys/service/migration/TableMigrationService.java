@@ -1566,13 +1566,14 @@ public class TableMigrationService {
                 : Map.of();
         boolean applyMapping = mapping != null && !mapping.isEmpty();
         boolean applyGlobal = !globalTypes.isEmpty();
+        boolean charOverflowConfigured = ctx.request.charOverflowType() != null
+                && !"N/A".equalsIgnoreCase(ctx.request.charOverflowType().trim());
+        boolean varcharOverflowConfigured = ctx.request.varcharOverflowType() != null
+                && !"N/A".equalsIgnoreCase(ctx.request.varcharOverflowType().trim());
         boolean applyCharacterLengthChange = isTable
                 && ((ctx.request.characterLengthChange() != null
                 && !"N/A".equalsIgnoreCase(ctx.request.characterLengthChange().trim()))
-                || (ctx.request.characterMaxLength() != null
-                && !"N/A".equalsIgnoreCase(ctx.request.characterMaxLength().trim()))
-                || (ctx.request.varcharMaxLength() != null
-                && !"N/A".equalsIgnoreCase(ctx.request.varcharMaxLength().trim())));
+                || charOverflowConfigured || varcharOverflowConfigured);
         String sourceMappingType = isTable ? sourceMappingType(ctx) : null;
         boolean useNativeTableDdl = object.kind() == MigrationObjectRef.Kind.TABLE
                 && !applyMapping && !applyGlobal && !applyCharacterLengthChange

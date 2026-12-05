@@ -453,6 +453,10 @@ public final class TypeMapper {
     private static CharacterLengthRule characterLengthRule(
             String maxLength, String overflowType, boolean includeLength) {
         int maximum = 0;
+        String overflow = overflowType == null ? "" : overflowType.trim();
+        if (overflow.isEmpty() || "N/A".equalsIgnoreCase(overflow)) {
+            return new CharacterLengthRule(0, "", includeLength);
+        }
         if (maxLength != null && !maxLength.isBlank()
                 && !"N/A".equalsIgnoreCase(maxLength.trim())) {
             try {
@@ -460,10 +464,6 @@ public final class TypeMapper {
             } catch (NumberFormatException ignored) {
                 maximum = 0;
             }
-        }
-        String overflow = overflowType == null ? "" : overflowType.trim();
-        if ("N/A".equalsIgnoreCase(overflow)) {
-            overflow = "";
         }
         return new CharacterLengthRule(maximum, overflow, includeLength);
     }

@@ -2197,6 +2197,20 @@ public class MigrationDialogController {
                     "Maximum character length must be empty or a positive integer"));
             return false;
         }
+        if (!normalizeCharacterOverflowType(charOverflowTypeField.getText()).isEmpty()
+                && normalizeCharacterMaxLength(charMaxLengthField.getText()).isEmpty()) {
+            showError(String.format(I18n.t("migration.error.overflow_requires_max",
+                    "A maximum length is required when an overflow type is configured for %s"),
+                    "CHAR"));
+            return false;
+        }
+        if (!normalizeCharacterOverflowType(varcharOverflowTypeField.getText()).isEmpty()
+                && normalizeCharacterMaxLength(varcharMaxLengthField.getText()).isEmpty()) {
+            showError(String.format(I18n.t("migration.error.overflow_requires_max",
+                    "A maximum length is required when an overflow type is configured for %s"),
+                    "VARCHAR"));
+            return false;
+        }
         if (nameField.getText() == null || nameField.getText().isBlank()) {
             showError(I18n.t("migration.error.no_name", "Please enter a task name"));
             return false;
