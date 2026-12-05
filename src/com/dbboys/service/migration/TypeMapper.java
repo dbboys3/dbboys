@@ -228,6 +228,32 @@ public final class TypeMapper {
         return (name == null || name.isEmpty()) ? "?" : name;
     }
 
+    /** Oracle 系之间保留 NCHAR/NVARCHAR2，避免归一化成普通 VARCHAR 后丢失国家字符集语义。 */
+    private static String preserveOracleNationalType(String sourceDbType, String targetDbType,
+                                                     ColumnsInfo column) {
+        if (column == null || !isOracleFamily(sourceDbType) || !isOracleFamily(targetDbType)) {
+            return null;
+        }
+        String raw = column.getColType();
+        if (raw == null || raw.isBlank()) {
+            return null;
+        }
+        String type = raw.trim().toUpperCase(Locale.ROOT);
+        int paren = type.indexOf('(');
+        if (paren >= 0) {
+            type = type.substring(0, paren).trim();
+        }
+        int length = charLen(column);
+        if ("NCHAR".equals(type)) {
+            return "NCHAR(" + (length > 0 ? length : 1) + ")";
+        }
+        if ("NVARCHAR".equals(type) || "NVARCHAR2".equals(type)
+                || "NCHAR VARYING".equals(type)) {
+            return "NVARCHAR2(" + (length > 0 ? length : 255) + ")";
+        }
+        return null;
+    }
+
     /** 列名归一化：去首尾空白与包围引号（" / `）后转小写，用于主键列与列清单的名字比对。 */
     private static String normalizeColumnName(String name) {
         if (name == null) {
@@ -1124,7 +1150,11 @@ public final class TypeMapper {
                     typeSql = toTargetType(targetDbType, gt, column, warnings);
                 }
             } else {
-                typeSql = toTargetType(targetDbType, gt, column, warnings);
+                String preservedOracleNationalType =
+                        preserveOracleNationalType(sourceDbType, targetDbType, column);
+                typeSql = preservedOracleNationalType != null
+                        ? preservedOracleNationalType
+                        : toTargetType(targetDbType, gt, column, warnings);
             }
 
             StringBuilder line = new StringBuilder("  " + outputCol + " " + typeSql);
