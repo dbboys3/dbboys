@@ -360,7 +360,7 @@ public class MigrationDialogController {
         truncateCheckBox = boundCheckBox("migration.check.truncate", "Clear table", true);
         overwriteCheckBox = boundCheckBox("migration.check.overwrite", "Overwrite existing tables", true);
         editMappingButton = new Button();
-        editMappingButton.setGraphic(IconFactory.group(IconPaths.RESULTSET_EDITABLE, 0.7));
+        editMappingButton.setGraphic(IconFactory.group(IconPaths.RESULTSET_EDITABLE, 0.63));
         editMappingButton.getStyleClass().add("small");
         Tooltip mappingTip = new Tooltip();
         mappingTip.textProperty().bind(I18n.bind("migration.mapping.edit", "Edit"));
@@ -1287,7 +1287,7 @@ public class MigrationDialogController {
             ts.loadingIcon.setVisible(false);
             ts.loadingIcon.setManaged(false);
             ts.editButton = new Button();
-            ts.editButton.setGraphic(IconFactory.group(IconPaths.RESULTSET_EDITABLE, 0.7));
+            ts.editButton.setGraphic(IconFactory.group(IconPaths.RESULTSET_EDITABLE, 0.63));
             ts.editButton.getStyleClass().add("small");
             Tooltip editTip = new Tooltip();
             editTip.textProperty().bind(I18n.bind("migration.editor.type_scope_edit", "Edit"));
