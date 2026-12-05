@@ -1022,6 +1022,9 @@ Text {
 .combo-box.mapping-type-combo .combo-box-popup > .list-view {
   -fx-effect: none;
 }
+.combo-box.migration-length-change-combo .combo-box-popup > .list-view {
+  -fx-effect: none;
+}
 .table-view{
   -fx-background-color: -color-bg-default;
 }

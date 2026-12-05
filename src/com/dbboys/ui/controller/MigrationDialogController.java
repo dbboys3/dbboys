@@ -401,7 +401,8 @@ public class MigrationDialogController {
         characterLengthChangeComboBox = new ComboBox<>(FXCollections.observableArrayList(
                 "N/A", "100", "*2", "*4", "/2", "/4", "+10", "-10"));
         characterLengthChangeComboBox.setEditable(true);
-        characterLengthChangeComboBox.getStyleClass().add("choice-box-with-border");
+        characterLengthChangeComboBox.getStyleClass().addAll(
+                "choice-box-with-border", "migration-length-change-combo");
         characterLengthChangeComboBox.setPrefWidth(SETTING_INPUT_WIDTH);
         characterLengthChangeComboBox.setValue("N/A");
         characterLengthChangeComboBox.getEditor().setTextFormatter(
