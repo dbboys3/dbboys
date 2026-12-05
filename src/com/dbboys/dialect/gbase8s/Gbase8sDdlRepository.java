@@ -13,9 +13,7 @@ import java.text.SimpleDateFormat;
 import java.util.Date;
 import java.util.ArrayList;
 import java.util.HashMap;
-import java.util.HashSet;
 import java.util.List;
-import java.util.Set;
 import java.util.concurrent.CancellationException;
 import java.util.function.LongConsumer;
 import java.util.regex.Matcher;
@@ -49,8 +47,6 @@ import org.apache.poi.ss.formula.functions.T;
 public final class Gbase8sDdlRepository implements DdlRepository {
     private static final int DEFAULT_QUERY_TIMEOUT_SECONDS = 30;
     private static final Logger log = LogManager.getLogger(Gbase8sDdlRepository.class);
-    private static final Pattern NOT_NULL_CHECK_PATTERN =
-            Pattern.compile("(?is)^\\s*(.+?)\\s+IS\\s+NOT\\s+NULL\\s*$");
 
     /**
      * 获取当前的数据库
@@ -1234,7 +1230,6 @@ public final class Gbase8sDdlRepository implements DdlRepository {
         // 迁移建表保留 PK/UNIQUE/CHECK；索引、外键、触发器由独立迁移对象在数据后执行。
         ArrayList<CheckInfo> checks = getCheck(connection,tablename);
         ArrayList<ColumnsInfo> columns = getColInfo(connection,tableInfo);
-        removeRedundantNotNullChecks(checks, columns);
         ArrayList<PrimaryKeyInfo> primaryKeys = getPrimaryKey(connection,columns,tablename,sqlmode);
         ArrayList<Index> indexes = skipIndexesAndConstraints ? new ArrayList<>() : getIndexesInfo(connection,columns,tablename,sqlmode);
         ArrayList<FragmentInfo> tableFragments = getTableFragmentInfo(connection,tablename);
@@ -3512,7 +3507,6 @@ public final class Gbase8sDdlRepository implements DdlRepository {
             // 输出check约束定义。需从checkInfoList中筛选出当前表的check信息，进行输出。
             ArrayList<CheckInfo> currentTableCheckInfoList = checkInfoList.stream()
                 .filter(checkInfo -> checkInfo.getTableId() == tableInfo.getTableId()).collect(Collectors.toCollection(ArrayList::new));
-            removeRedundantNotNullChecks(currentTableCheckInfoList, currentTableColumnsInfoList);
             // 输出主键约束定义。需从primaryKeyInfoList中筛选出当前表的主键信息，进行输出。
             ArrayList<PrimaryKeyInfo> currentTablePrimaryKeyInfoList = primaryKeyInfoList.stream()
                 .filter(primaryKeyInfo -> primaryKeyInfo.getTableId() == tableInfo.getTableId()).collect(Collectors.toCollection(ArrayList::new));
@@ -4350,7 +4344,6 @@ public final class Gbase8sDdlRepository implements DdlRepository {
 
         ArrayList<CheckInfo> checkInfoArrayList = getCheck(connection,tableInfo.getName());
         ArrayList<ColumnsInfo> columnsInfoArrayList = getColInfo(connection,tableInfo);
-        removeRedundantNotNullChecks(checkInfoArrayList, columnsInfoArrayList);
         ArrayList<PrimaryKeyInfo> primaryKeyInfoArrayList = getPrimarykey(connection,columnsInfoArrayList,tableInfo.getName(),sqlmode);
 
         // 按顺序处理各个类型
@@ -4518,66 +4511,6 @@ public final class Gbase8sDdlRepository implements DdlRepository {
         packageString.append("\n/\n");
 
         return packageString.toString();
-    }
-
-    /**
-     * GBase 8s also stores each NOT NULL column as a system CHECK constraint.
-     * The column definition already contains NOT NULL, so omit only the
-     * redundant single-column {@code IS NOT NULL} check. Other CHECK
-     * expressions, including an explicit check on a nullable column, remain.
-     */
-    private static void removeRedundantNotNullChecks(
-            ArrayList<CheckInfo> checks, List<ColumnsInfo> columns) {
-        if (checks == null || checks.isEmpty() || columns == null || columns.isEmpty()) {
-            return;
-        }
-        Set<String> notNullColumns = new HashSet<>();
-        for (ColumnsInfo column : columns) {
-            if (column != null && !column.isIsNullable() && column.getColName() != null) {
-                notNullColumns.add(normalizeCheckColumn(column.getColName()));
-            }
-        }
-        if (notNullColumns.isEmpty()) {
-            return;
-        }
-        checks.removeIf(check -> {
-            if (check == null || check.getCheckText() == null) {
-                return false;
-            }
-            String expression = stripOuterParentheses(check.getCheckText().trim());
-            Matcher matcher = NOT_NULL_CHECK_PATTERN.matcher(expression);
-            return matcher.matches()
-                    && notNullColumns.contains(normalizeCheckColumn(matcher.group(1)));
-        });
-    }
-
-    private static String stripOuterParentheses(String expression) {
-        String value = expression == null ? "" : expression.trim();
-        while (value.length() >= 2 && value.charAt(0) == '('
-                && value.charAt(value.length() - 1) == ')') {
-            value = value.substring(1, value.length() - 1).trim();
-        }
-        return value;
-    }
-
-    private static String normalizeCheckColumn(String column) {
-        String value = column == null ? "" : column.trim();
-        if (value.length() >= 2) {
-            char first = value.charAt(0);
-            char last = value.charAt(value.length() - 1);
-            if ((first == '"' && last == '"')
-                    || (first == '`' && last == '`')
-                    || (first == '[' && last == ']')) {
-                value = value.substring(1, value.length() - 1)
-                        .replace("\"\"", "\"").replace("``", "`").replace("]]", "]")
-                        .trim();
-            }
-        }
-        int dot = value.lastIndexOf('.');
-        if (dot >= 0) {
-            value = value.substring(dot + 1).trim();
-        }
-        return value.toLowerCase(java.util.Locale.ROOT);
     }
 
 }
