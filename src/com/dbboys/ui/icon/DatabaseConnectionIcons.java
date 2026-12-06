@@ -16,6 +16,7 @@ import javafx.scene.shape.SVGPath;
 public final class DatabaseConnectionIcons {
 
     private static final String FALLBACK_COLOR = "#64748B";
+    private static final String CONNECTING_PROPERTY = "dbboys.connection.connecting";
 
     private DatabaseConnectionIcons() {
     }
@@ -24,14 +25,22 @@ public final class DatabaseConnectionIcons {
         if (comboBox == null) {
             return;
         }
-        comboBox.setCellFactory(list -> createConnectCell());
-        comboBox.setButtonCell(createConnectCell());
+        comboBox.setCellFactory(list -> createConnectCell(comboBox, false));
+        comboBox.setButtonCell(createConnectCell(comboBox, true));
     }
 
     public static void installDropdown(ComboBox<Connect> comboBox) {
         if (comboBox != null) {
-            comboBox.setCellFactory(list -> createConnectCell());
+            comboBox.setCellFactory(list -> createConnectCell(comboBox, false));
         }
+    }
+
+    public static void setConnecting(ComboBox<Connect> comboBox, boolean connecting) {
+        if (comboBox == null || isConnecting(comboBox) == connecting) {
+            return;
+        }
+        comboBox.getProperties().put(CONNECTING_PROPERTY, connecting);
+        comboBox.setButtonCell(createConnectCell(comboBox, true));
     }
 
     public static Node createDatabaseTypeGraphic(String databaseType) {
@@ -57,7 +66,8 @@ public final class DatabaseConnectionIcons {
         return new Group(icon);
     }
 
-    private static ListCell<Connect> createConnectCell() {
+    private static ListCell<Connect> createConnectCell(
+            ComboBox<Connect> owner, boolean buttonCell) {
         ListCell<Connect> cell = new ListCell<>() {
             @Override
             protected void updateItem(Connect item, boolean empty) {
@@ -68,12 +78,19 @@ public final class DatabaseConnectionIcons {
                     return;
                 }
                 setText(item.toString());
-                setGraphic(createDatabaseTypeGraphic(item.getDbtype()));
+                setGraphic(buttonCell && isConnecting(owner)
+                        ? IconFactory.loadingImageView(0.7)
+                        : createDatabaseTypeGraphic(item.getDbtype()));
             }
         };
         cell.setContentDisplay(ContentDisplay.LEFT);
         cell.setGraphicTextGap(6);
         return cell;
+    }
+
+    private static boolean isConnecting(ComboBox<Connect> comboBox) {
+        return comboBox != null
+                && Boolean.TRUE.equals(comboBox.getProperties().get(CONNECTING_PROPERTY));
     }
 
     private static Color resolveColor(String value) {

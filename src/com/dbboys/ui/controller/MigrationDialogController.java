@@ -68,6 +68,7 @@ import java.util.Objects;
 import java.util.Set;
 import java.util.concurrent.Future;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.BooleanSupplier;
 
 /**
  * 数据迁移任务编辑器对话框（纯代码范式，参照 {@link SshConnectDialogController}）。
@@ -164,6 +165,18 @@ public class MigrationDialogController {
     private int sourceSchemaGeneration;
     private Future<?> sourceCatalogFuture;
     private Future<?> sourceSchemaFuture;
+    private int targetCatalogGeneration;
+    private int targetSchemaGeneration;
+    private Future<?> targetCatalogFuture;
+    private Future<?> targetSchemaFuture;
+    private boolean sourceConnectionBusy;
+    private boolean sourceShowDb = true;
+    private boolean sourceShowSchema = true;
+    private boolean targetConnectionBusy;
+    private boolean targetShowDb = true;
+    private boolean targetShowSchema = true;
+    private boolean sourceConnectionFailureShown;
+    private boolean targetConnectionFailureShown;
     private Future<?> sourceObjectListFuture;
     private final AtomicReference<Connection> sourceCatalogConnection = new AtomicReference<>();
     private final AtomicReference<Connection> sourceSchemaConnection = new AtomicReference<>();
@@ -186,6 +199,8 @@ public class MigrationDialogController {
     public MigrationTask showAndWait(MigrationTask taskOrNull, List<Connect> connects) {
         cancelSourceCatalogLoad();
         cancelSourceSchemaLoad();
+        cancelTargetCatalogLoad();
+        cancelTargetSchemaLoad();
         cancelSourceObjectListLoad();
         objectLists.clear();
         objectListsLoaded = false;
@@ -226,6 +241,8 @@ public class MigrationDialogController {
         dialogStage.setOnHidden(event -> {
             cancelSourceCatalogLoad();
             cancelSourceSchemaLoad();
+            cancelTargetCatalogLoad();
+            cancelTargetSchemaLoad();
             cancelSourceObjectListLoad();
         });
         dialogStage.showAndWait();
@@ -809,6 +826,42 @@ public class MigrationDialogController {
         closeQuietly(sourceSchemaConnection.getAndSet(null));
     }
 
+    private void cancelTargetCatalogLoad() {
+        targetCatalogGeneration++;
+        Future<?> future = targetCatalogFuture;
+        targetCatalogFuture = null;
+        if (future != null) {
+            future.cancel(true);
+        }
+    }
+
+    private void cancelTargetSchemaLoad() {
+        targetSchemaGeneration++;
+        Future<?> future = targetSchemaFuture;
+        targetSchemaFuture = null;
+        if (future != null) {
+            future.cancel(true);
+        }
+    }
+
+    private void refreshSourceConnectionState() {
+        boolean busy = sourceCatalogFuture != null || sourceSchemaFuture != null;
+        sourceConnectionBusy = busy;
+        DatabaseConnectionIcons.setConnecting(sourceChoiceBox, busy);
+        sourceDbChoiceBox.setDisable(busy || !sourceShowDb || sourceDbChoiceBox.getItems().isEmpty());
+        sourceSchemaChoiceBox.setDisable(
+                busy || !sourceShowSchema || sourceSchemaChoiceBox.getItems().isEmpty());
+    }
+
+    private void refreshTargetConnectionState() {
+        boolean busy = targetCatalogFuture != null || targetSchemaFuture != null;
+        targetConnectionBusy = busy;
+        DatabaseConnectionIcons.setConnecting(targetChoiceBox, busy);
+        targetDbChoiceBox.setDisable(busy || !targetShowDb || targetDbChoiceBox.getItems().isEmpty());
+        targetSchemaChoiceBox.setDisable(
+                busy || !targetShowSchema || targetSchemaChoiceBox.getItems().isEmpty());
+    }
+
     private void cancelSourceObjectListLoad() {
         objectListLoadGeneration++;
         Future<?> future = sourceObjectListFuture;
@@ -831,8 +884,8 @@ public class MigrationDialogController {
     }
 
     private static void setNoDataState(ChoiceBox<String> choiceBox) {
-        choiceBox.getItems().setAll("N/A");
-        choiceBox.getSelectionModel().select(0);
+        choiceBox.getItems().clear();
+        choiceBox.setValue(null);
         choiceBox.setDisable(true);
     }
 
@@ -849,6 +902,8 @@ public class MigrationDialogController {
     private void reloadSourceCatalogs() {
         cancelSourceCatalogLoad();
         cancelSourceSchemaLoad();
+        sourceConnectionFailureShown = false;
+        refreshSourceConnectionState();
         Connect source = sourceChoiceBox.getValue();
         sourceDbChoiceBox.getItems().clear();
         sourceSchemaChoiceBox.getItems().clear();
@@ -883,19 +938,8 @@ public class MigrationDialogController {
         rebuildTypeRows(platform);
 
         String preferred = firstNonBlank(echoSourceCatalog, preferredCatalogName());
-        if (showDb && preferred != null && !preferred.isBlank()) {
-            sourceDbChoiceBox.setDisable(false);
-            sourceDbChoiceBox.getItems().setAll(preferred);
-            selectSourceCatalogValue(sourceDbChoiceBox);
-        } else if (showSchema && preferred != null && !preferred.isBlank()) {
-            sourceSchemaChoiceBox.setDisable(false);
-            sourceSchemaChoiceBox.getItems().setAll(preferred);
-            selectSourceCatalogValue(sourceSchemaChoiceBox);
-        } else if (showDb) {
-            setNoDataState(sourceDbChoiceBox);
-        } else {
-            setNoDataState(sourceSchemaChoiceBox);
-        }
+        setNoDataState(sourceDbChoiceBox);
+        setNoDataState(sourceSchemaChoiceBox);
         final int generation = sourceCatalogGeneration;
         sourceCatalogFuture = AppExecutor.submit(() -> {
             List<String> names = new ArrayList<>();
@@ -914,21 +958,30 @@ public class MigrationDialogController {
                 if (generation == sourceCatalogGeneration) {
                     log.warn("load source catalogs failed", e);
                 }
+                showConnectionFailureAsync(true, e,
+                        () -> generation == sourceCatalogGeneration
+                                && sourceChoiceBox.getValue() == source);
             }
             Platform.runLater(() -> {
                 if (generation != sourceCatalogGeneration
                         || sourceChoiceBox.getValue() != source) {
                     return;
                 }
-                sourceCatalogFuture = null;
-                sourceCatalogConnection.set(null);
                 if (showDb) {
                     setDataState(sourceDbChoiceBox, names, preferred);
                 } else if (showSchema) {
                     setDataState(sourceSchemaChoiceBox, names, preferred);
                 }
             });
+            Platform.runLater(() -> {
+                if (generation == sourceCatalogGeneration) {
+                    sourceCatalogFuture = null;
+                    sourceCatalogConnection.set(null);
+                    refreshSourceConnectionState();
+                }
+            });
         });
+        refreshSourceConnectionState();
     }
 
     private void selectSourceCatalogValue(ChoiceBox<String> choiceBox) {
@@ -938,6 +991,7 @@ public class MigrationDialogController {
     /** DATABASE_SCHEMA：选源库后联动加载该库下的模式。 */
     private void loadSourceSchemas(String dbName) {
         cancelSourceSchemaLoad();
+        refreshSourceConnectionState();
         int generation = sourceSchemaGeneration;
         Connect source = sourceChoiceBox.getValue();
         if (source == null || dbName == null || dbName.isBlank()) {
@@ -945,13 +999,7 @@ public class MigrationDialogController {
             return;
         }
         String preferred = firstNonBlank(echoSourceSchema, null);
-        if (preferred != null && !preferred.isBlank()) {
-            sourceSchemaChoiceBox.setDisable(false);
-            sourceSchemaChoiceBox.getItems().setAll(preferred);
-            sourceSchemaChoiceBox.getSelectionModel().select(0);
-        } else {
-            setNoDataState(sourceSchemaChoiceBox);
-        }
+        setNoDataState(sourceSchemaChoiceBox);
         sourceSchemaFuture = AppExecutor.submit(() -> {
             List<String> names = new ArrayList<>();
             try {
@@ -975,6 +1023,10 @@ public class MigrationDialogController {
                 if (generation == sourceSchemaGeneration) {
                     log.warn("load source schemas failed", e);
                 }
+                showConnectionFailureAsync(true, e,
+                        () -> generation == sourceSchemaGeneration
+                                && sourceChoiceBox.getValue() == source
+                                && dbName.equals(sourceDbChoiceBox.getValue()));
             }
             Platform.runLater(() -> {
                 if (generation != sourceSchemaGeneration
@@ -982,14 +1034,22 @@ public class MigrationDialogController {
                         || !dbName.equals(sourceDbChoiceBox.getValue())) {
                     return;
                 }
-                sourceSchemaFuture = null;
-                sourceSchemaConnection.set(null);
                 setDataState(sourceSchemaChoiceBox, names, preferred);
             });
+            Platform.runLater(() -> {
+                if (generation == sourceSchemaGeneration) {
+                    sourceSchemaFuture = null;
+                    sourceSchemaConnection.set(null);
+                    refreshSourceConnectionState();
+                }
+            });
         });
+        refreshSourceConnectionState();
     }
 
     private void setSourceCatalogRowsVisible(boolean showDb, boolean showSchema) {
+        sourceShowDb = showDb;
+        sourceShowSchema = showSchema;
         sourceDbLabel.setVisible(true);
         sourceDbLabel.setManaged(true);
         sourceDbChoiceBox.setVisible(true);
@@ -1053,6 +1113,11 @@ public class MigrationDialogController {
     // ==================================================================
 
     private void reloadTargetCatalogs() {
+        cancelTargetCatalogLoad();
+        cancelTargetSchemaLoad();
+        targetConnectionFailureShown = false;
+        refreshTargetConnectionState();
+        int generation = targetCatalogGeneration;
         Connect target = targetChoiceBox.getValue();
         targetDbChoiceBox.getItems().clear();
         targetSchemaChoiceBox.getItems().clear();
@@ -1085,90 +1150,117 @@ public class MigrationDialogController {
         String preferredTarget = preferredTargetCatalogName();
         String preferredDb = firstNonBlank(echoTargetDatabase, preferredTarget);
         String preferredSchemaImmediate = firstNonBlank(echoTargetSchema, preferredTarget);
-        if (showDb && preferredDb != null && !preferredDb.isBlank()) {
-            targetDbChoiceBox.setDisable(false);
-            targetDbChoiceBox.getItems().setAll(preferredDb);
-            targetDbChoiceBox.getSelectionModel().select(0);
-        } else if (showSchema && preferredSchemaImmediate != null && !preferredSchemaImmediate.isBlank()) {
-            targetSchemaChoiceBox.setDisable(false);
-            targetSchemaChoiceBox.getItems().setAll(preferredSchemaImmediate);
-            targetSchemaChoiceBox.getSelectionModel().select(0);
-        } else if (showDb) {
-            setNoDataState(targetDbChoiceBox);
-        } else if (showSchema) {
-            setNoDataState(targetSchemaChoiceBox);
-        }
+        setNoDataState(targetDbChoiceBox);
+        setNoDataState(targetSchemaChoiceBox);
         // SCHEMA 模型（Oracle/Dameng）一层是模式：回显用任务保存的目标模式
-        String preferredSchema = firstNonBlank(echoTargetSchema, preferredTarget);
-        AppExecutor.runAsync(() -> {
-            List<String> names = new ArrayList<>();
-            try (Connection conn = BackgroundSqlService.getConnectionService().getConnectionWithSessionInit(new Connect(target))) {
-                MetadataRepository meta = PlatformResolvers.get().metadata(target);
-                for (Database db : meta.getDatabases(conn)) {
-                    if (!platform.isSystemDatabase(db.getName())) {
-                        names.add(db.getName());
+        String preferredSchema = firstNonBlank(preferredSchemaImmediate, preferredTarget);
+        targetCatalogFuture = AppExecutor.submit(() -> {
+            try {
+                List<String> names = new ArrayList<>();
+                try (Connection conn = BackgroundSqlService.getConnectionService().getConnectionWithSessionInit(new Connect(target))) {
+                    if (generation != targetCatalogGeneration) {
+                        return;
                     }
+                    MetadataRepository meta = PlatformResolvers.get().metadata(target);
+                    for (Database db : meta.getDatabases(conn)) {
+                        if (!platform.isSystemDatabase(db.getName())) {
+                            names.add(db.getName());
+                        }
+                    }
+                } catch (Exception e) {
+                    if (generation == targetCatalogGeneration) {
+                        log.warn("load target catalogs failed", e);
+                    }
+                    showConnectionFailureAsync(false, e,
+                            () -> generation == targetCatalogGeneration
+                                    && targetChoiceBox.getValue() == target);
                 }
-            } catch (Exception e) {
-                log.warn("load target catalogs failed", e);
+                Platform.runLater(() -> {
+                    if (generation != targetCatalogGeneration
+                            || targetChoiceBox.getValue() != target) {
+                        return;
+                    }
+                    if (showDb) {
+                        setDataState(targetDbChoiceBox, names, preferredDb);
+                    } else if (showSchema) {
+                        setDataState(targetSchemaChoiceBox, names, preferredSchema);
+                    }
+                });
+            } finally {
+                Platform.runLater(() -> {
+                    if (generation == targetCatalogGeneration) {
+                        targetCatalogFuture = null;
+                        refreshTargetConnectionState();
+                    }
+                });
             }
-            Platform.runLater(() -> {
-                if (targetChoiceBox.getValue() != target) {
-                    return;
-                }
-                if (showDb) {
-                    setDataState(targetDbChoiceBox, names, preferredDb);
-                } else if (showSchema) {
-                    setDataState(targetSchemaChoiceBox, names, preferredSchema);
-                }
-            });
         });
+        refreshTargetConnectionState();
     }
 
     /** DATABASE_SCHEMA：选库后联动加载该库下的模式。 */
     private void loadTargetSchemas(String dbName) {
+        cancelTargetSchemaLoad();
+        refreshTargetConnectionState();
+        int generation = targetSchemaGeneration;
         Connect target = targetChoiceBox.getValue();
         if (target == null || dbName == null || dbName.isBlank()) {
             setNoDataState(targetSchemaChoiceBox);
             return;
         }
         String preferred = firstNonBlank(echoTargetSchema, preferredTargetCatalogName());
-        if (preferred != null && !preferred.isBlank()) {
-            targetSchemaChoiceBox.setDisable(false);
-            targetSchemaChoiceBox.getItems().setAll(preferred);
-            targetSchemaChoiceBox.getSelectionModel().select(0);
-        } else {
-            setNoDataState(targetSchemaChoiceBox);
-        }
-        AppExecutor.runAsync(() -> {
-            List<String> names = new ArrayList<>();
+        setNoDataState(targetSchemaChoiceBox);
+        targetSchemaFuture = AppExecutor.submit(() -> {
             try {
-                Connect sessionConnect = new Connect(target);
-                sessionConnect.setCatalog(dbName);
-                sessionConnect.setSessionCatalog("");
-                try (Connection conn = BackgroundSqlService.getConnectionService().getConnectionWithSessionInit(sessionConnect)) {
-                    DatabasePlatform sessionPlatform =
-                            PlatformResolvers.get().requirePlatform(sessionConnect);
-                    for (Schema schema : PlatformResolvers.get().metadata(sessionConnect).getSchemas(conn)) {
-                        if (!sessionPlatform.isSystemDatabase(schema.getName())) {
-                            names.add(schema.getName());
+                List<String> names = new ArrayList<>();
+                try {
+                    Connect sessionConnect = new Connect(target);
+                    sessionConnect.setCatalog(dbName);
+                    sessionConnect.setSessionCatalog("");
+                    try (Connection conn = BackgroundSqlService.getConnectionService().getConnectionWithSessionInit(sessionConnect)) {
+                        if (generation != targetSchemaGeneration) {
+                            return;
+                        }
+                        DatabasePlatform sessionPlatform =
+                                PlatformResolvers.get().requirePlatform(sessionConnect);
+                        for (Schema schema : PlatformResolvers.get().metadata(sessionConnect).getSchemas(conn)) {
+                            if (!sessionPlatform.isSystemDatabase(schema.getName())) {
+                                names.add(schema.getName());
+                            }
                         }
                     }
+                } catch (Exception e) {
+                    if (generation == targetSchemaGeneration) {
+                        log.warn("load target schemas failed", e);
+                    }
+                    showConnectionFailureAsync(false, e,
+                            () -> generation == targetSchemaGeneration
+                                    && targetChoiceBox.getValue() == target
+                                    && dbName.equals(targetDbChoiceBox.getValue()));
                 }
-            } catch (Exception e) {
-                log.warn("load target schemas failed", e);
+                Platform.runLater(() -> {
+                    if (generation != targetSchemaGeneration
+                            || targetChoiceBox.getValue() != target
+                            || !dbName.equals(targetDbChoiceBox.getValue())) {
+                        return;
+                    }
+                    setDataState(targetSchemaChoiceBox, names, preferred);
+                });
+            } finally {
+                Platform.runLater(() -> {
+                    if (generation == targetSchemaGeneration) {
+                        targetSchemaFuture = null;
+                        refreshTargetConnectionState();
+                    }
+                });
             }
-            Platform.runLater(() -> {
-                if (targetChoiceBox.getValue() != target
-                        || !dbName.equals(targetDbChoiceBox.getValue())) {
-                    return;
-                }
-                setDataState(targetSchemaChoiceBox, names, preferred);
-            });
         });
+        refreshTargetConnectionState();
     }
 
     private void setCatalogRowsVisible(boolean showDb, boolean showSchema) {
+        targetShowDb = showDb;
+        targetShowSchema = showSchema;
         targetDbLabel.setVisible(true);
         targetDbLabel.setManaged(true);
         targetDbChoiceBox.setVisible(true);
@@ -2382,6 +2474,40 @@ public class MigrationDialogController {
 
     private void showError(String message) {
         AlertUtil.CustomAlert(I18n.t("common.error", "Error"), message);
+    }
+
+    private void showConnectionFailureAsync(
+            boolean source, Exception error, BooleanSupplier stillCurrent) {
+        String titleKey = source
+                ? "migration.error.source_connection_title"
+                : "migration.error.target_connection_title";
+        String titleFallback = source
+                ? "Source connection failed"
+                : "Target connection failed";
+        String detail = error == null || error.getMessage() == null || error.getMessage().isBlank()
+                ? String.valueOf(error)
+                : error.getMessage();
+        Runnable showIfCurrent = () -> {
+            if (stillCurrent.getAsBoolean()) {
+                if (source) {
+                    if (sourceConnectionFailureShown) {
+                        return;
+                    }
+                    sourceConnectionFailureShown = true;
+                } else {
+                    if (targetConnectionFailureShown) {
+                        return;
+                    }
+                    targetConnectionFailureShown = true;
+                }
+                AlertUtil.CustomAlert(I18n.t(titleKey, titleFallback), detail);
+            }
+        };
+        if (Platform.isFxApplicationThread()) {
+            showIfCurrent.run();
+        } else {
+            Platform.runLater(showIfCurrent);
+        }
     }
 
     /** 解析线程数输入框：空白/非数字/小于 1 一律回退默认值 10（输入框已用 TextFormatter 限数字）。 */
