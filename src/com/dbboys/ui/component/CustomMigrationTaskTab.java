@@ -9,6 +9,7 @@ import com.dbboys.model.MigrationTask;
 import com.dbboys.service.migration.MigrationTaskRunner;
 import com.dbboys.ui.controller.MigrationDialogController;
 import com.dbboys.ui.dialog.AlertUtil;
+import com.dbboys.ui.icon.DatabaseConnectionIcons;
 import com.dbboys.ui.icon.IconFactory;
 import com.dbboys.ui.icon.IconPaths;
 import com.dbboys.ui.util.MenuItemUtil;
@@ -26,6 +27,7 @@ import javafx.geometry.Pos;
 import javafx.scene.control.Button;
 import javafx.scene.control.ButtonBar;
 import javafx.scene.control.ButtonType;
+import javafx.scene.control.ContentDisplay;
 import javafx.scene.control.Label;
 import javafx.scene.control.TableColumn;
 import javafx.scene.control.TableCell;
@@ -77,7 +79,10 @@ public class CustomMigrationTaskTab extends CustomTab {
     private final StackPane runningIconSlot = new StackPane(runningIcon);
     private final Label routeLabel = new Label();
     /** 标题行类型标签：源/目标数据库类型（+sqlmode，后台探测补齐）。 */
-    private final Label typeLabel = new Label();
+    private final Label sourceTypeLabel = new Label();
+    private final Label targetTypeLabel = new Label();
+    private final Label typeArrowLabel = new Label("→");
+    private final HBox typeBox = new HBox(6, sourceTypeLabel, typeArrowLabel, targetTypeLabel);
     private final FilteredList<MigrationRunItem> filteredItems;
     private final TableView<MigrationRunItem> detailTable;
     private final BooleanProperty startPending = new SimpleBooleanProperty(false);
@@ -298,7 +303,12 @@ public class CustomMigrationTaskTab extends CustomTab {
 
         Region headerSpacer = new Region();
         HBox.setHgrow(headerSpacer, Priority.ALWAYS);
-        HBox headerRow = new HBox(10, startButton, stopButton, routeLabel, typeLabel, headerSpacer, editButton);
+        sourceTypeLabel.setContentDisplay(ContentDisplay.LEFT);
+        sourceTypeLabel.setGraphicTextGap(6);
+        targetTypeLabel.setContentDisplay(ContentDisplay.LEFT);
+        targetTypeLabel.setGraphicTextGap(6);
+        typeBox.setAlignment(Pos.CENTER_LEFT);
+        HBox headerRow = new HBox(10, startButton, stopButton, routeLabel, typeBox, headerSpacer, editButton);
         headerRow.setAlignment(Pos.CENTER_LEFT);
 
         runningIcon.visibleProperty().bind(
@@ -469,21 +479,25 @@ public class CustomMigrationTaskTab extends CustomTab {
     private void refreshTypeLabel() {
         Connect source = findConnect(task.getSourceId());
         Connect target = findConnect(task.getTargetId());
-        typeLabel.setText(buildTypeText(
-                source == null ? "" : typeWithSavedSqlMode(
-                        source.getDbtype(), task.getSourceSqlmode()),
-                target == null ? "" : typeWithSavedSqlMode(
-                        target.getDbtype(), task.getTargetSqlmode())));
-    }
-
-    /** "源类型（sqlmode）  →  目标类型（sqlmode）"；两侧皆空返回空串。 */
-    private static String buildTypeText(String sourceText, String targetText) {
-        String source = sourceText == null ? "" : sourceText;
-        String target = targetText == null ? "" : targetText;
-        if (source.isBlank() && target.isBlank()) {
-            return "";
+        String sourceText = source == null ? "" : typeWithSavedSqlMode(
+                source.getDbtype(), task.getSourceSqlmode());
+        String targetText = target == null ? "" : typeWithSavedSqlMode(
+                target.getDbtype(), task.getTargetSqlmode());
+        boolean visible = !sourceText.isBlank() || !targetText.isBlank();
+        typeBox.setVisible(visible);
+        typeBox.setManaged(visible);
+        sourceTypeLabel.setText(sourceText);
+        sourceTypeLabel.setGraphic(source == null || source.getDbtype() == null
+                ? null
+                : DatabaseConnectionIcons.createDatabaseTypeGraphic(source.getDbtype()));
+        targetTypeLabel.setText(targetText);
+        targetTypeLabel.setGraphic(target == null || target.getDbtype() == null
+                ? null
+                : DatabaseConnectionIcons.createDatabaseTypeGraphic(target.getDbtype()));
+        if (!visible) {
+            sourceTypeLabel.setGraphic(null);
+            targetTypeLabel.setGraphic(null);
         }
-        return source + "  →  " + target;
     }
 
     private static String typeWithSavedSqlMode(String dbtype, String sqlmode) {
