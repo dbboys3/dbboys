@@ -6315,11 +6315,11 @@ o6XsZown0t5sfo/4K+vj7PuXPn6i9evDgGGKFQyOjp6Qm3t7d/RDcBGmUYEP7jgoKCzYsWLfJYa7quU2
 }
 
 .tree-cell-name-connected {
-  -fx-fill: -color-fg-default;
+  -fx-text-fill: -color-success-fg;
 }
 
 .tree-cell-name-disconnected {
-  -fx-text-fill: -color-app-inactive-fg;
+  -fx-text-fill: -color-fg-default;
 }
 
 .window-title-bar-left {
