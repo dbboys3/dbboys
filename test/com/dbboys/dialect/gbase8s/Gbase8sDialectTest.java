@@ -1,0 +1,152 @@
+package com.dbboys.dialect.gbase8s;
+
+import com.dbboys.core.ChangeDatabaseFailureKind;
+import com.dbboys.core.ConnectionSupport;
+import com.dbboys.model.Connect;
+import com.dbboys.test.Assert;
+import com.dbboys.test.Test;
+
+import java.lang.reflect.Proxy;
+import java.sql.Connection;
+import java.sql.SQLException;
+import java.util.ArrayList;
+import java.util.List;
+
+/**
+ * GBase 8S dialect connection behavior: gbasedbt-sqli URL building (direct and
+ * sqlhosts named-server), session catalog resolution, sqlmode session init,
+ * and error-code based failure classification.
+ */
+public class Gbase8sDialectTest {
+
+    private Gbase8sDialect dialect;
+
+    public void setUp() {
+        dialect = new Gbase8sDialect();
+    }
+
+    private static Connect connect(String ip, String port, String catalog) {
+        Connect connect = new Connect();
+        connect.setDbtype("GBASE 8S");
+        connect.setIp(ip);
+        connect.setPort(port);
+        connect.setCatalog(catalog);
+        connect.setDriver("gbasedbtjdbc_3.6.3_3X4_1_406d4c.jar");
+        connect.setProps("[]");
+        return connect;
+    }
+
+    @Test
+    public void connectionParamsBuildDirectUrl() throws Exception {
+        ConnectionSupport.ConnectionParams params = dialect.getConnectionParams(
+                connect("dbhost", "9089", "stores"));
+        Assert.assertEquals("jdbc:gbasedbt-sqli://dbhost:9089/stores", params.getUrl(), "direct url");
+        Assert.assertEquals("com.gbasedbt.jdbc.Driver", params.getDriverClassName(), "driver class");
+        Assert.assertEquals("file:extlib/GBASE 8S/gbasedbtjdbc_3.6.3_3X4_1_406d4c.jar",
+                params.getJarFilePath(), "driver jar path");
+    }
+
+    @Test
+    public void connectionParamsBuildSqlhostsUrlForNamedServer() throws Exception {
+        Connect connect = connect("dbhost", "9088", "stores");
+        connect.setProps("[{\"propName\":\"GBASEDBTSERVER\",\"propValue\":\"ol_gbase\"}]");
+        ConnectionSupport.ConnectionParams params = dialect.getConnectionParams(connect);
+        Assert.assertEquals(
+                "jdbc:gbasedbt-sqli:/stores:SQLH_TYPE=FILE;SQLH_FILE=extlib/GBASE 8S/sqlhosts;",
+                params.getUrl(), "named server uses sqlhosts file");
+    }
+
+    @Test
+    public void sessionCatalogResolutionAndSync() throws Exception {
+        Connect connect = connect("h", "9088", "stores");
+        dialect.getConnectionParams(connect);
+        Assert.assertEquals("stores", connect.getSessionCatalog(), "catalog becomes session catalog");
+
+        Connect blank = connect("h", "9088", "  ");
+        dialect.getConnectionParams(blank);
+        Assert.assertEquals("sysmaster", blank.getSessionCatalog(),
+                "blank catalog falls back to sysmaster");
+
+        Connect explicit = connect("h", "9088", "stores");
+        explicit.setSessionCatalog("otherdb");
+        dialect.getConnectionParams(explicit);
+        Assert.assertEquals("otherdb", explicit.getSessionCatalog(), "explicit session catalog wins");
+    }
+
+    @Test
+    public void sessionInitSetsGbaseSqlmode() throws Exception {
+        List<String> executed = new ArrayList<>();
+        Connection conn = (Connection) Proxy.newProxyInstance(getClass().getClassLoader(),
+                new Class<?>[]{Connection.class}, (proxy, method, args) -> {
+                    if ("createStatement".equals(method.getName())) {
+                        return Proxy.newProxyInstance(getClass().getClassLoader(),
+                                new Class<?>[]{java.sql.Statement.class}, (p2, m2, a2) -> {
+                                    if ("execute".equals(m2.getName())) {
+                                        executed.add((String) a2[0]);
+                                        return Boolean.TRUE;
+                                    }
+                                    return null;
+                                });
+                    }
+                    return null;
+                });
+        dialect.sessionInit(conn, connect("h", "9088", "stores"));
+        Assert.assertEquals(List.of("set environment sqlmode 'gbase'"), executed,
+                "session init switches to gbase sqlmode");
+    }
+
+    @Test
+    public void connectionDefaults() {
+        Assert.assertEquals("9088", dialect.defaultPort(), "default port");
+        Assert.assertEquals("sysmaster", dialect.defaultDatabase(), "default database");
+        Assert.assertEquals("gbasedbt", dialect.defaultUsername(), "default username");
+        Assert.assertEquals("select first 1 tabid from systables", dialect.testConnectionSql(),
+                "test sql");
+        Assert.assertTrue(dialect.supportsSessionInit(), "session init supported");
+        Assert.assertEquals("sysmaster", dialect.reconnectFallbackDatabaseName(),
+                "reconnect fallback is sysmaster");
+    }
+
+    @Test
+    public void changeDatabaseFailureClassification() {
+        Assert.assertEquals(ChangeDatabaseFailureKind.DISCONNECTED,
+                dialect.classifyChangeDatabaseFailure(new SQLException("system error", null, -79716)),
+                "-79716 disconnected");
+        Assert.assertEquals(ChangeDatabaseFailureKind.DISCONNECTED,
+                dialect.classifyChangeDatabaseFailure(new SQLException("listen", null, -79730)),
+                "-79730 disconnected");
+        Assert.assertEquals(ChangeDatabaseFailureKind.RETRY_WITH_NEW_CONNECTION,
+                dialect.classifyChangeDatabaseFailure(new SQLException("db locale", null, -23197)),
+                "-23197 retries with a new connection");
+        Assert.assertEquals(ChangeDatabaseFailureKind.RETRY_WITH_NEW_CONNECTION,
+                dialect.classifyChangeDatabaseFailure(new SQLException("no db", null, -349)),
+                "-349 retries with a new connection");
+        Assert.assertEquals(ChangeDatabaseFailureKind.OTHER,
+                dialect.classifyChangeDatabaseFailure(new SQLException("syntax", null, -201)),
+                "syntax error is OTHER");
+    }
+
+    @Test
+    public void dragSelectUsesRowid() {
+        Assert.assertEquals("select rowid,* from t;", dialect.metadataTreeDragTableSelectSql("t"),
+                "plain table keeps owner-less rowid select");
+        Assert.assertEquals("select rowid,* from t;", dialect.metadataTreeDragTableSelectSql("user.t"),
+                "owner prefix stripped for drag sql");
+    }
+
+    @Test
+    public void dropPackageAndTypeSwitchToOracleSqlmodeFirst() {
+        Assert.assertEquals(
+                List.of("set environment sqlmode 'oracle'", "drop package pkg_demo"),
+                dialect.dropObjectStatements("package", "pkg_demo"),
+                "package drop must enter Oracle compatibility mode first");
+        Assert.assertEquals(
+                List.of("set environment sqlmode 'oracle'", "drop type type_demo"),
+                dialect.dropObjectStatements("type", "type_demo"),
+                "type drop must enter Oracle compatibility mode first");
+        Assert.assertEquals(
+                List.of("drop table t"),
+                dialect.dropObjectStatements("table", "t"),
+                "ordinary objects keep a single drop statement");
+    }
+}

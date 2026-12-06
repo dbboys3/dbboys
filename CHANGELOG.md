@@ -1,6 +1,7 @@
 ### 20261206  
 修复各数据库元数据操作SQL按平台使用双引号、反引号或方括号引用  
 修复dameng元数据列表无法删除模式  
+修复dameng模式导入导出异常问题  
 修复跨库迁移和表粘贴丢失表级UNIQUE、CHECK约束  
 修复Oracle自动命名的用户CHECK约束被GENERATED过滤而丢失  
 修复Oracle迁移到MySQL或MySQL模式时CHECK表达式保留双引号标识符  
