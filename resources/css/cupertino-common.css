@@ -1026,6 +1026,10 @@ Text {
 .combo-box.mapping-type-combo .combo-box-popup > .list-view {
   -fx-effect: none;
 }
+.combo-box.custom-connectname-choicebox .combo-box-popup > .list-view,
+.combo-box.choice-box-with-border .combo-box-popup > .list-view {
+  -fx-effect: none;
+}
 .combo-box.migration-length-change-combo .combo-box-popup > .list-view {
   -fx-effect: none;
 }
