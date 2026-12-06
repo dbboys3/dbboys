@@ -5,6 +5,7 @@ import com.dbboys.ui.icon.IconPaths;
 import javafx.scene.Group;
 import javafx.scene.control.Tooltip;
 import javafx.scene.control.TreeCell;
+import javafx.scene.shape.SVGPath;
 
 import java.io.File;
 
@@ -22,7 +23,11 @@ public class CustomScriptTreeCell extends TreeCell<File> {
             return;
         }
         setText(file.getName());
-        Group icon = IconFactory.group(IconPaths.METADATA_DDL_MENU, 0.6, 0.6);
+        SVGPath iconPath = IconFactory.create(
+                IconPaths.METADATA_DDL_MENU, 0.6, 0.6);
+        iconPath.getStyleClass().remove("icon-button-default");
+        iconPath.getStyleClass().add("icon-primary");
+        Group icon = new Group(iconPath);
         icon.setTranslateY(2);
         setGraphic(icon);
         setTooltip(new Tooltip(file.getAbsolutePath()));
