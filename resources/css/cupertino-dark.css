@@ -50,33 +50,33 @@
   -color-danger-8: #8c2620;
   -color-danger-9: #661c17;
   /*-color-fg-default: rgb(255, 255, 255);*/
-  -color-fg-default: rgb(220, 220, 220);
+  -color-fg-default: #e6e8eb;
 
-  -color-fg-muted: #aeaeb2;
-  -color-fg-subtle: rgb(141, 141, 147);
-  -color-bg-default: rgb(28, 28, 30);
-  -color-bg-overlay: rgb(28, 28, 30);
-  -color-bg-subtle: rgb(44, 44, 46);
-  -color-bg-inset: #0b0b0c;
-  -color-bg-content:#1f1f21;
+  -color-fg-muted: #a7adb7;
+  -color-fg-subtle: #7e8792;
+  -color-bg-default: #1e2024;
+  -color-bg-overlay: #292d33;
+  -color-bg-subtle: #23262b;
+  -color-bg-inset: #1a1c20;
+  -color-bg-content:#1e2024;
   /*-color-bg-content:#1d1d1d;*/
 
   /*-color-border-default: rgb(72, 72, 74);*/
-  -color-border-default: rgb(40, 40, 42);
-  -color-border-muted: rgb(58, 58, 60);
-  -color-border-subtle: rgb(49, 49, 52);
+  -color-border-default: #343a42;
+  -color-border-muted: #292e35;
+  -color-border-subtle: #252a31;
   -color-control-border: -color-base-5; /*复选框/单选框边框*/
   -color-control-border-hover: -color-base-4; /*复选框/单选框悬停边框*/
-  -color-dialog-button-hover-bg: -color-base-7; /*弹窗按钮悬停背景*/
+  -color-dialog-button-hover-bg: #2a2f36; /*弹窗按钮悬停背景*/
   -color-table-border: -color-border-subtle;
   -color-shadow-default: rgb(0, 0, 0);
   -color-table-header-hover-bg: #2c3036;
-  -color-bg-app: rgb(28, 28, 30);
-  -color-bg-sidebar: rgb(28, 28, 30);
-  -color-neutral-emphasis-plus: rgb(142, 142, 147);
-  -color-neutral-emphasis: rgb(142, 142, 147);
-  -color-neutral-muted: rgba(99, 99, 102, 0.4);
-  -color-neutral-subtle: rgba(99, 99, 102, 0.1);
+  -color-bg-app: #151619;
+  -color-bg-sidebar: #191b1f;
+  -color-neutral-emphasis-plus: #a7adb7;
+  -color-neutral-emphasis: #7e8792;
+  -color-neutral-muted: rgba(126, 135, 146, 0.4);
+  -color-neutral-subtle: rgba(126, 135, 146, 0.1);
   -color-accent-fg: #2f96ff;
   -color-accent-emphasis: rgb(10, 132, 255);
   -color-accent-muted: rgba(10, 132, 255, 0.4);
@@ -94,8 +94,8 @@
   -color-danger-muted: rgba(255, 69, 58, 0.4);
   -color-danger-subtle: rgba(255, 69, 58, 0.15);
   -color-button-default: -color-fg-default;
-  -color-button-bg-hover: -color-base-7;
-  -color-hover-bg: -color-base-7;
+  -color-button-bg-hover: #2a2f36;
+  -color-hover-bg: #2a2f36;
   -color-window-button-fg: white;
   -color-window-button-hover-fg: -color-fg-default;
   -color-window-button-hover-bg: #314150;
@@ -104,10 +104,10 @@
   -color-window-close-hover-fg: white;
   -color-window-close-pressed-bg: #8c2620;
   -color-window-close-pressed-fg: white;
-  -color-app-subtle-fg: #aaa;
-  -color-app-inactive-fg: #666;
-  -color-table-null-fg: #ddd;
-  -color-side-tab-border: #333333;
+  -color-app-subtle-fg: #a7adb7;
+  -color-app-inactive-fg: #7e8792;
+  -color-table-null-fg: #8f98a3;
+  -color-side-tab-border: #292e35;
   -color-code-text: #d4d4d4;
   -color-code-keyword: #569cd6;
   -color-code-function: #dcdcaa;
@@ -120,7 +120,7 @@
   -color-code-bracket-highlight-bg: #3d3a22;
   -color-code-current-line-bg: #2a2d2e;
   -color-code-selection-bg: #264f78;
-  -color-selection-bg: -color-base-7;
+  -color-selection-bg: #243a56;
   -color-selection-fg: -color-fg-default;
   -color-accent-pill-active-shadow: rgba(0,0,0,0.25);
   -color-resultset-pending-success-bg: rgba(72, 232, 98, 0.34);

@@ -2736,7 +2736,7 @@ Text {
 }
 
 .split-pane {
-  -color-split-divider: -color-border-subtle;
+  -color-split-divider: -color-border-default;
   -color-split-divider-pressed: -color-accent-emphasis;
   -color-split-grabber: -color-fg-muted;
   -color-split-grabber-pressed: -color-accent-emphasis;
@@ -2747,7 +2747,7 @@ Text {
 .split-pane > .split-pane-divider {
   -fx-background-color: -color-split-divider;
   -fx-padding: 0 1px 0 1px;
-  -fx-opacity: 0.5;
+  -fx-opacity: 0.55;
 }
 .split-pane > .split-pane-divider > .horizontal-grabber {
   -fx-background-color: -color-split-grabber;
@@ -2757,11 +2757,15 @@ Text {
   -fx-background-color: -color-split-grabber;
   -fx-padding: 1px 5px 1px 5px;
 }
-.split-pane > .split-pane-divider:pressed {
+.split-pane > .split-pane-divider:pressed,
+.split-pane > .split-pane-divider:pressed:hover {
   -fx-background-color: -color-split-divider-pressed;
+  -fx-opacity: 1;
 }
 .split-pane > .split-pane-divider:pressed > .horizontal-grabber,
-.split-pane > .split-pane-divider:pressed > .vertical-grabber {
+.split-pane > .split-pane-divider:pressed > .vertical-grabber,
+.split-pane > .split-pane-divider:pressed:hover > .horizontal-grabber,
+.split-pane > .split-pane-divider:pressed:hover > .vertical-grabber {
   -fx-background-color: -color-split-grabber-pressed;
 }
 .split-pane > .split-pane-divider:hover {
