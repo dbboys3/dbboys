@@ -21,6 +21,22 @@ test/run-tests.sh
 脚本会先编译 SQL 解析器相关源码与测试代码到 `test/build/classes`，然后运行
 `com.dbboys.test.TestRunner`。测试失败时进程退出码为 1。
 
+## Live 测试配置
+
+实机测试从 `test/live-test/live-test.properties` 读取逻辑连接名称、安装包和
+命令行工具路径。该文件只包含可提交的名称与测试参数。
+
+数据库连接通过 `db.<逻辑名>.connection=<dbboys.dat连接名>` 引用，
+SSH 连接通过 `ssh.<逻辑名>.connection=<dbboys.dat SSH连接名>` 引用。地址、账号、
+密码、驱动和 JDBC 属性全部从 `data/dbboys.dat` 的 `t_connect`、`t_ssh` 记录读取。
+数据库连接的 `c_props` 会由生产连接服务作为 JDBC 属性传给驱动。
+
+配置中的每个 `db.*.connection` 和 `ssh.*.connection` 都使用按数据库类型、
+实例角色或主机命名的唯一键，同一连接只出现一次。
+
+也可以通过环境变量 `DBBOYS_LIVE_TEST_CONFIG` 或 JVM 参数
+`-Ddbboys.live.config=路径` 指定其他配置文件。
+
 ## 覆盖范围
 
 - `SqlParserUtil`：语句切分、可执行语句判断、大小写保护转换、SELECT 解析工具、

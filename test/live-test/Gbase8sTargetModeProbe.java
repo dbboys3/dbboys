@@ -1,5 +1,4 @@
 import com.dbboys.app.AppContext;
-import com.dbboys.infra.db.LocalDbRepository;
 import com.dbboys.model.Connect;
 import com.dbboys.service.migration.MigrationConnectInfo;
 
@@ -10,23 +9,19 @@ import com.dbboys.service.migration.MigrationConnectInfo;
 public class Gbase8sTargetModeProbe {
 
     public static void main(String[] args) throws Exception {
-        Connect target = null;
-        for (Connect c : LocalDbRepository.getConnectLeafs()) {
-            if (c.getName() != null && c.getName().equals("[192.168.17.111_9088]")) {
-                target = c;
-                break;
-            }
-        }
-        if (target == null) {
-            System.out.println("connection [192.168.17.111_9088] not found");
-            return;
-        }
+        Connect target = LiveTestConfig.savedConnection("gbase8s");
         AppContext.init();
 
-        for (String db : new String[]{"testdb", "gbasedb"}) {
-            String live = MigrationConnectInfo.probeLiveSqlMode(target, db, null);
-            String display = MigrationConnectInfo.dbTypeWithLiveSqlMode(target, db, null);
-            String mapping = MigrationConnectInfo.resolveTargetMappingType(target, db, null);
+        String[] databases = LiveTestConfig.required("gbase8s.modeProbe.databases").split(",");
+        for (String db : databases) {
+            db = db.trim();
+            Connect databaseTarget = new Connect(target);
+            databaseTarget.setCatalog(db);
+            databaseTarget.setSessionCatalog(db);
+            String live = MigrationConnectInfo.probeLiveSqlMode(databaseTarget);
+            String display = MigrationConnectInfo.dbTypeWithLiveSqlMode(databaseTarget, db, null);
+            String mapping = MigrationConnectInfo.resolveTargetMappingType(
+                    databaseTarget, db, null);
             System.out.println("[" + db + "] probeLiveSqlMode=" + live
                     + " | display=" + display
                     + " | targetMappingType=" + mapping);

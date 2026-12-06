@@ -1,7 +1,6 @@
 import com.dbboys.app.AppContext;
 import com.dbboys.core.ConnectionServiceImpl;
 import com.dbboys.core.PlatformResolvers;
-import com.dbboys.infra.db.LocalDbRepository;
 import com.dbboys.model.Connect;
 
 import java.sql.Connection;
@@ -11,17 +10,7 @@ import java.sql.Statement;
 public class OracleTriggerSlashProbe {
 
     public static void main(String[] args) throws Exception {
-        Connect oracle = null;
-        for (Connect c : LocalDbRepository.getConnectLeafs()) {
-            if ("[192.168.17.150_1521]_19c".equals(c.getName())) {
-                oracle = c;
-                break;
-            }
-        }
-        if (oracle == null) {
-            System.out.println("connect [192.168.17.150_1521]_19c not found");
-            return;
-        }
+        Connect oracle = LiveTestConfig.savedConnection("oracle");
         AppContext.init();
         ConnectionServiceImpl cs = new ConnectionServiceImpl();
 

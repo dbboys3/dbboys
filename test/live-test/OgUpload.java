@@ -8,13 +8,15 @@ import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.util.EnumSet;
 
-/** 上传本地文件到 192.168.17.120:/tmp（openGauss 实机安装前置准备）。 */
+/** 上传本地文件到配置的 openGauss 主机（实机安装前置准备）。 */
 public class OgUpload {
     public static void main(String[] args) throws Exception {
         String remoteDir = args.length > 0 && args[0].startsWith("--dir=")
                 ? args[0].substring("--dir=".length()) : "/tmp";
+        var ssh = LiveTestConfig.savedSsh("opengauss");
         RemoteSessionClient client = new RemoteSessionClient();
-        client.connect("root", "192.168.17.120", 22, "rootroot", 15000);
+        client.connect(ssh.getUsername(), ssh.getHost(), LiveTestConfig.sshPort(ssh),
+                ssh.getPassword(), LiveTestConfig.SSH_TIMEOUT_MS);
         try (SftpClient sftp = client.openSftpClient()) {
             for (String arg : args) {
                 if (arg.startsWith("--dir=")) {

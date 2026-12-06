@@ -2,7 +2,6 @@ import com.dbboys.app.AppContext;
 import com.dbboys.core.ConnectionServiceImpl;
 import com.dbboys.core.DatabasePlatform;
 import com.dbboys.core.PlatformResolvers;
-import com.dbboys.infra.db.LocalDbRepository;
 import com.dbboys.model.Connect;
 import com.dbboys.service.ddl.TableDdlConverter;
 import com.dbboys.service.migration.MigrationConnectInfo;
@@ -12,7 +11,6 @@ import com.dbboys.model.MigrationObjectRef;
 import java.sql.Connection;
 import java.sql.ResultSet;
 import java.sql.Statement;
-import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
@@ -28,20 +26,10 @@ public class PasteMigrationLiveTest {
     private static ConnectionServiceImpl CS;
 
     public static void main(String[] args) throws Exception {
-        Map<String, Connect> connects = new LinkedHashMap<>();
-        for (Connect c : LocalDbRepository.getConnectLeafs()) {
-            if (c.getName() != null) {
-                connects.put(c.getName(), c);
-            }
-        }
-        Connect oracle = connects.get("[192.168.17.150_1521]_19c");
-        Connect gbase = connects.get("[192.168.17.111_9088]_gbase");
-        Connect gOracle = connects.get("[192.168.17.111_9088]_oracle");
-        Connect mysq = connects.get("[192.168.17.111_9088]_mysql");
-        if (oracle == null || gbase == null || gOracle == null || mysq == null) {
-            System.out.println("missing connects, found: " + connects.keySet());
-            return;
-        }
+        Connect oracle = LiveTestConfig.savedConnection("oracle");
+        Connect gbase = LiveTestConfig.savedConnection("gbase8s");
+        Connect gOracle = LiveTestConfig.savedConnection("gbase8s.oracle");
+        Connect mysq = LiveTestConfig.savedConnection("gbase8s.mysql");
         AppContext.init();
         CS = new ConnectionServiceImpl();
 

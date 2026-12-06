@@ -1,12 +1,15 @@
+import com.dbboys.app.AppContext;
+import com.dbboys.core.ConnectionServiceImpl;
+import com.dbboys.model.Connect;
+
 import java.sql.*;
 
-/** openGauss 192.168.17.120:5432 远程 JDBC 连通测试（opengauss-jdbc，jdbc:opengauss://）。 */
+/** openGauss 远程 JDBC 连通测试（连接信息见 live-test.properties）。 */
 public class OpenGaussJdbcTest {
     public static void main(String[] args) throws Exception {
-        String url = "jdbc:opengauss://192.168.17.120:5432/postgres";
-        String user = args.length > 0 ? args[0] : "dbadmin";
-        String password = args.length > 1 ? args[1] : "";
-        try (Connection conn = DriverManager.getConnection(url, user, password)) {
+        AppContext.init();
+        Connect database = LiveTestConfig.savedConnection("opengauss");
+        try (Connection conn = new ConnectionServiceImpl().createConnection(new Connect(database))) {
             try (Statement st = conn.createStatement();
                  ResultSet rs = st.executeQuery("select version(), current_database(), current_user")) {
                 while (rs.next()) {

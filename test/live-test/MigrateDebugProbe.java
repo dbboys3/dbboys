@@ -1,7 +1,6 @@
 import com.dbboys.app.AppContext;
 import com.dbboys.core.ConnectionServiceImpl;
 import com.dbboys.dialect.gbase8s.Gbase8sMetadataRepository;
-import com.dbboys.infra.db.LocalDbRepository;
 import com.dbboys.model.Connect;
 
 import java.sql.Connection;
@@ -16,12 +15,9 @@ import java.sql.Statement;
 public class MigrateDebugProbe {
 
     public static void main(String[] args) throws Exception {
-        Connect mysq = null, gOracle = null, gbase = null;
-        for (Connect c : LocalDbRepository.getConnectLeafs()) {
-            if ("[192.168.17.111_9088]_mysql".equals(c.getName())) mysq = c;
-            if ("[192.168.17.111_9088]_oracle".equals(c.getName())) gOracle = c;
-            if ("[192.168.17.111_9088]_gbase".equals(c.getName())) gbase = c;
-        }
+        Connect mysq = LiveTestConfig.savedConnection("gbase8s.mysql");
+        Connect gOracle = LiveTestConfig.savedConnection("gbase8s.oracle");
+        Connect gbase = LiveTestConfig.savedConnection("gbase8s");
         AppContext.init();
         ConnectionServiceImpl cs = new ConnectionServiceImpl();
 

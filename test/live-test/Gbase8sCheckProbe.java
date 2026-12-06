@@ -1,6 +1,5 @@
 import com.dbboys.app.AppContext;
 import com.dbboys.dialect.gbase8s.Gbase8sDialect;
-import com.dbboys.infra.db.LocalDbRepository;
 import com.dbboys.model.Connect;
 import com.dbboys.model.HealthCheck;
 
@@ -13,17 +12,7 @@ import java.util.List;
 public class Gbase8sCheckProbe {
 
     public static void main(String[] args) throws Exception {
-        Connect target = null;
-        for (Connect c : LocalDbRepository.getConnectLeafs()) {
-            if (c.getName() != null && c.getName().equals("[192.168.17.111_9088]")) {
-                target = c;
-                break;
-            }
-        }
-        if (target == null) {
-            System.out.println("connection [192.168.17.111_9088] not found");
-            return;
-        }
+        Connect target = LiveTestConfig.savedConnection("gbase8s");
         System.out.println("[use] " + target.getName() + " " + target.getDbtype());
 
         AppContext.init();

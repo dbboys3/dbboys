@@ -1,6 +1,5 @@
 import com.dbboys.app.AppContext;
 import com.dbboys.core.ConnectionServiceImpl;
-import com.dbboys.infra.db.LocalDbRepository;
 import com.dbboys.model.Connect;
 
 import java.sql.Connection;
@@ -14,22 +13,13 @@ import java.sql.ResultSet;
 public class Gbase8sModeProbeVerify {
 
     public static void main(String[] args) throws Exception {
-        Connect target = null;
-        for (Connect c : LocalDbRepository.getConnectLeafs()) {
-            if (c.getName() != null && c.getName().equals("[192.168.17.111_9088]")) {
-                target = c;
-                break;
-            }
-        }
-        if (target == null) {
-            System.out.println("connection [192.168.17.111_9088] not found");
-            return;
-        }
+        Connect target = LiveTestConfig.savedConnection("gbase8s");
         AppContext.init();
 
         Connect session = new Connect(target);
-        session.setCatalog("testdb");
-        session.setSessionCatalog("testdb");
+        String database = LiveTestConfig.required("gbase8s.database");
+        session.setCatalog(database);
+        session.setSessionCatalog(database);
 
         String[] modes = {"gbase", "oracle", "mysql"};
         try (Connection conn = new ConnectionServiceImpl().createConnection(session)) {

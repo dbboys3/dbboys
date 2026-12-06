@@ -8,22 +8,22 @@ import java.util.List;
 import java.util.Set;
 
 /**
- * 对 192.168.17.121 实机执行 GBase 8c 远程安装工作流（调用生产代码
+ * 对配置的 GBase 8c 实机执行远程安装工作流（调用生产代码
  * Gbase8cRemoteWorkflow，非复制实现）。用法：
  *   java Gbase8cLiveInstall [toStep] [fromStep]
  */
 public class Gbase8cLiveInstall {
 
-    private static final String HOST = "192.168.17.121";
-    private static final String PACKAGE = "/root/GBase8cV6_S1.3.0B19_Unified_centos7.8_x86_64.tar.gz";
-
     public static void main(String[] args) throws Exception {
         int toStep = args.length > 0 ? Integer.parseInt(args[0]) : 7;
         int fromStep = args.length > 1 ? Integer.parseInt(args[1]) : 1;
+        var ssh = LiveTestConfig.savedSsh("gbase8c");
+        String packagePath = LiveTestConfig.required("gbase8c.install.package");
 
         RemoteSessionClient client = new RemoteSessionClient();
-        client.connect("root", HOST, 22, "rootroot", 15000);
-        System.out.println("SSH connected to " + HOST);
+        client.connect(ssh.getUsername(), ssh.getHost(), LiveTestConfig.sshPort(ssh),
+                ssh.getPassword(), LiveTestConfig.SSH_TIMEOUT_MS);
+        System.out.println("SSH connected to " + ssh.getHost());
 
         Gbase8cRemoteProvider provider = new Gbase8cRemoteProvider();
         List<RemoteInstallField> fields = provider.buildDefaultInstallFields(null);
@@ -31,7 +31,8 @@ public class Gbase8cLiveInstall {
             System.out.println("  field " + f.getId() + " = " + f.getValue());
         }
         RemoteInstallExecutionContext ctx = new RemoteInstallExecutionContext(
-                client, fields, PACKAGE, HOST, "", "", "", "", "", "", "", Set.<Integer>of());
+                client, fields, packagePath, ssh.getHost(), "", "", "", "", "", "", "",
+                Set.<Integer>of());
 
         for (int step = fromStep; step <= toStep; step++) {
             System.out.println("=== STEP " + step + " START ===");

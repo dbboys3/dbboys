@@ -8,22 +8,22 @@ import java.util.List;
 import java.util.Set;
 
 /**
- * 对 192.168.17.120 实机执行 openGauss 远程安装工作流（调用生产代码
+ * 对配置的 openGauss 实机执行远程安装工作流（调用生产代码
  * OpenGaussRemoteWorkflow，非复制实现）。用法：
  *   java OpenGaussLiveInstall [toStep] [fromStep]
  */
 public class OpenGaussLiveInstall {
 
-    private static final String HOST = "192.168.17.120";
-    private static final String PACKAGE = "/root/openGauss-All-7.0.0-CentOS7-x86_64.tar.gz";
-
     public static void main(String[] args) throws Exception {
         int toStep = args.length > 0 ? Integer.parseInt(args[0]) : 7;
         int fromStep = args.length > 1 ? Integer.parseInt(args[1]) : 1;
+        var ssh = LiveTestConfig.savedSsh("opengauss");
+        String packagePath = LiveTestConfig.required("opengauss.install.package");
 
         RemoteSessionClient client = new RemoteSessionClient();
-        client.connect("root", HOST, 22, "rootroot", 15000);
-        System.out.println("SSH connected to " + HOST);
+        client.connect(ssh.getUsername(), ssh.getHost(), LiveTestConfig.sshPort(ssh),
+                ssh.getPassword(), LiveTestConfig.SSH_TIMEOUT_MS);
+        System.out.println("SSH connected to " + ssh.getHost());
 
         OpenGaussRemoteProvider provider = new OpenGaussRemoteProvider();
         List<RemoteInstallField> fields = provider.buildDefaultInstallFields(null);
@@ -31,7 +31,8 @@ public class OpenGaussLiveInstall {
             System.out.println("  field " + f.getId() + " = " + f.getValue());
         }
         RemoteInstallExecutionContext ctx = new RemoteInstallExecutionContext(
-                client, fields, PACKAGE, HOST, "", "", "", "", "", "", "", Set.<Integer>of());
+                client, fields, packagePath, ssh.getHost(), "", "", "", "", "", "", "",
+                Set.<Integer>of());
 
         for (int step = fromStep; step <= toStep; step++) {
             System.out.println("=== STEP " + step + " START ===");

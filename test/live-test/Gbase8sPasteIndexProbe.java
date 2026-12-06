@@ -2,7 +2,6 @@ import com.dbboys.app.AppContext;
 import com.dbboys.core.ConnectionServiceImpl;
 import com.dbboys.dialect.gbase8s.Gbase8sMetadataRepository;
 import com.dbboys.dialect.gbase8s.Gbase8sSqlexeRepository;
-import com.dbboys.infra.db.LocalDbRepository;
 import com.dbboys.model.Connect;
 
 import java.sql.Connection;
@@ -16,24 +15,15 @@ import java.sql.Connection;
 public class Gbase8sPasteIndexProbe {
 
     public static void main(String[] args) throws Exception {
-        Connect target = null;
-        for (Connect c : LocalDbRepository.getConnectLeafs()) {
-            if (c.getName() != null && c.getName().equals("[192.168.17.111_9088]")) {
-                target = c;
-                break;
-            }
-        }
-        if (target == null) {
-            System.out.println("connection [192.168.17.111_9088] not found");
-            return;
-        }
+        Connect target = LiveTestConfig.savedConnection("gbase8s");
         System.out.println("[use] " + target.getName() + " " + target.getDbtype());
 
         AppContext.init();
 
         Connect session = new Connect(target);
-        session.setCatalog("testdb");
-        session.setSessionCatalog("testdb");
+        String database = LiveTestConfig.required("gbase8s.database");
+        session.setCatalog(database);
+        session.setSessionCatalog(database);
 
         try (Connection conn = new ConnectionServiceImpl().getConnectionWithSessionInit(session)) {
             System.out.println("[mode after sessionInit] " + probeMode(conn));
@@ -43,7 +33,7 @@ public class Gbase8sPasteIndexProbe {
             System.out.println("[mode after getSqlModes] " + probeMode(conn));
 
             try {
-                var indexes = new Gbase8sMetadataRepository().getIndexes(conn, "testdb");
+                var indexes = new Gbase8sMetadataRepository().getIndexes(conn, database);
                 System.out.println("[getIndexes] OK rows=" + indexes.size());
             } catch (Exception e) {
                 System.out.println("[getIndexes] FAIL " + e.getClass().getSimpleName()
