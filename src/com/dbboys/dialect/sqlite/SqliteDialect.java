@@ -66,7 +66,7 @@ public final class SqliteDialect implements DatabasePlatform, ConnectionSupport 
 
     @Override
     public IconInfo iconInfo() {
-        return new IconInfo(IconPaths.SQLITE_LOGO, 0.023, 0.023, "#003B57");
+        return new IconInfo(IconPaths.SQLITE_LOGO, 0.023, 0.023, "#0878C4");
     }
 
     @Override
