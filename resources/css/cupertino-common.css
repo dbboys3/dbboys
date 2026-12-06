@@ -767,12 +767,12 @@ Text {
   -fx-fill: -color-fg-default;
 }
 .combo-box-popup > .list-view > .virtual-flow > .clipped-container > .sheet > .list-cell:filled:selected {
-  -fx-background-color: -color-accent-emphasis;
-  -fx-text-fill: -color-fg-emphasis;
+  -fx-background-color: -color-hover-bg;
+  -fx-text-fill: -color-fg-default;
 }
 .combo-box-popup > .list-view > .virtual-flow > .clipped-container > .sheet > .list-cell:filled:selected .font-icon, .combo-box-popup > .list-view > .virtual-flow > .clipped-container > .sheet > .list-cell:filled:selected .ikonli-font-icon {
-  -fx-icon-color: -color-fg-emphasis;
-  -fx-fill: -color-fg-emphasis;
+  -fx-icon-color: -color-fg-default;
+  -fx-fill: -color-fg-default;
 }
 .combo-box-popup > .list-view > .placeholder > .label {
   -fx-text-fill: -color-fg-muted;
@@ -1067,8 +1067,8 @@ Text {
   -color-cell-fg: -color-fg-default;
   -color-cell-bg-selected: -color-selection-bg;
   -color-cell-fg-selected: -color-selection-fg;
-  -color-cell-bg-selected-focused: -color-selection-bg;
-  -color-cell-fg-selected-focused: -color-selection-fg;
+  -color-cell-bg-selected-focused: -color-hover-bg;
+  -color-cell-fg-selected-focused: -color-fg-default;
   -color-cell-bg-odd: -color-bg-subtle;
  -color-cell-border: -color-table-border;
  -color-disclosure: -color-fg-muted;
@@ -1114,9 +1114,9 @@ Text {
   -color-cell-bg: -color-bg-content;
   -color-cell-bg-odd: -color-bg-default;
   -color-cell-bg-selected: -color-selection-bg;
-  -color-cell-bg-selected-focused: -color-selection-bg;
+  -color-cell-bg-selected-focused: -color-hover-bg;
   -color-cell-fg-selected: -color-selection-fg;
-  -color-cell-fg-selected-focused: -color-selection-fg;
+  -color-cell-fg-selected-focused: -color-fg-default;
 }
 
 .list-view.search-result-list > .virtual-flow > .clipped-container > .sheet > .list-cell {
@@ -1390,10 +1390,10 @@ Text {
 .tree-view {
   -color-cell-bg: -color-bg-default;
   -color-cell-fg: -color-fg-default;
-  -color-cell-bg-selected: -color-selection-bg;
-  -color-cell-fg-selected: -color-selection-fg;
-  -color-cell-bg-selected-focused: -color-selection-bg;
-  -color-cell-fg-selected-focused: -color-selection-fg;
+  -color-cell-bg-selected: -color-hover-bg;
+  -color-cell-fg-selected: -color-fg-default;
+  -color-cell-bg-selected-focused: -color-hover-bg;
+  -color-cell-fg-selected-focused: -color-fg-default;
   -color-cell-bg-odd: -color-bg-subtle;
   -color-cell-border: -color-table-border;
   -color-disclosure: -color-fg-muted;
@@ -6748,7 +6748,7 @@ o6XsZown0t5sfo/4K+vj7PuXPn6i9evDgGGKFQyOjp6Qm3t7d/RDcBGmUYEP7jgoKCzYsWLfJYa7quU2
 
 .completion-popup .completion-list .list-cell:filled:selected,
 .completion-popup .completion-list .list-cell:filled:selected:focused {
-  -fx-background-color: -color-accent-subtle;
+  -fx-background-color: -color-hover-bg;
 }
 
 .completion-popup .completion-icon {
