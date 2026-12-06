@@ -131,7 +131,7 @@
   -color-code-bracket-highlight: -color-warning-7;
   -color-code-bracket-highlight-bg: -color-warning-subtle;
   -color-code-current-line-bg: -color-accent-subtle;
-  -color-code-selection-bg: -color-accent-muted;
+  -color-code-selection-bg: #d9dee6;
   -color-selection-bg: #eaf2ff;
   -color-selection-fg: -color-fg-default;
   -color-accent-pill-active-shadow: rgba(0,0,0,0.18);
