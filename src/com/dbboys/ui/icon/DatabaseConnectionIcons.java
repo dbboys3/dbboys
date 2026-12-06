@@ -1,0 +1,89 @@
+package com.dbboys.ui.icon;
+
+import com.dbboys.core.DatabasePlatform;
+import com.dbboys.core.DatabasePlatformResolver;
+import com.dbboys.model.Connect;
+import javafx.scene.Group;
+import javafx.scene.Node;
+import javafx.scene.control.ComboBox;
+import javafx.scene.control.ContentDisplay;
+import javafx.scene.control.ListCell;
+import javafx.scene.image.ImageView;
+import javafx.scene.paint.Color;
+import javafx.scene.shape.SVGPath;
+
+/** Shared database type icon rendering for connection lists. */
+public final class DatabaseConnectionIcons {
+
+    private static final String FALLBACK_COLOR = "#64748B";
+
+    private DatabaseConnectionIcons() {
+    }
+
+    public static void install(ComboBox<Connect> comboBox) {
+        if (comboBox == null) {
+            return;
+        }
+        comboBox.setCellFactory(list -> createConnectCell());
+        comboBox.setButtonCell(createConnectCell());
+    }
+
+    public static void installDropdown(ComboBox<Connect> comboBox) {
+        if (comboBox != null) {
+            comboBox.setCellFactory(list -> createConnectCell());
+        }
+    }
+
+    public static Node createDatabaseTypeGraphic(String databaseType) {
+        DatabasePlatform platform = DatabasePlatformResolver.getInstance().getPlatform(databaseType);
+        DatabasePlatform.IconInfo info = platform == null ? null : platform.iconInfo();
+        if (info != null && info.raster()) {
+            ImageView image = IconFactory.imageView(
+                    info.path(),
+                    IconFactory.DATABASE_ICON_SLOT_SIZE,
+                    IconFactory.DATABASE_ICON_SLOT_SIZE,
+                    true);
+            image.setSmooth(true);
+            return image;
+        }
+        SVGPath icon;
+        if (info == null) {
+            icon = IconFactory.create(IconPaths.CONNECTION_LINK, 0.55, 0.55,
+                    Color.web(FALLBACK_COLOR));
+        } else {
+            icon = IconFactory.create(info.path(), info.scaleX(), info.scaleY(),
+                    resolveColor(info.color()));
+        }
+        return new Group(icon);
+    }
+
+    private static ListCell<Connect> createConnectCell() {
+        ListCell<Connect> cell = new ListCell<>() {
+            @Override
+            protected void updateItem(Connect item, boolean empty) {
+                super.updateItem(item, empty);
+                if (empty || item == null) {
+                    setText(null);
+                    setGraphic(null);
+                    return;
+                }
+                setText(item.toString());
+                setGraphic(createDatabaseTypeGraphic(item.getDbtype()));
+            }
+        };
+        cell.setContentDisplay(ContentDisplay.LEFT);
+        cell.setGraphicTextGap(6);
+        return cell;
+    }
+
+    private static Color resolveColor(String value) {
+        if (value == null || value.isBlank()) {
+            return Color.web(FALLBACK_COLOR);
+        }
+        try {
+            return Color.web(value);
+        } catch (IllegalArgumentException e) {
+            return Color.web(FALLBACK_COLOR);
+        }
+    }
+}

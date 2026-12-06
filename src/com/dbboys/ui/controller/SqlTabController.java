@@ -72,7 +72,7 @@ public class SqlTabController {
     @FXML
     public Button sqlRunButton;
     @FXML
-    public ChoiceBox<Connect> sqlConnectChoiceBox;
+    public ComboBox<Connect> sqlConnectChoiceBox;
     @FXML
     public ChoiceBox<CatalogNode> sqlDbChoiceBox;
     @FXML
@@ -206,6 +206,7 @@ public class SqlTabController {
     Label sqlConnectChoiceBoxDbIcon;
     Label sqlConnectChoiceBoxLoadingIcon;
     SVGPath sqlConnectIconPath;
+    ImageView sqlConnectIconImage;
     SVGPath sqlDbIconPath;
     SVGPath sqlUserIconPath;
     Timeline sqlPanelKeepAliveTimeline;

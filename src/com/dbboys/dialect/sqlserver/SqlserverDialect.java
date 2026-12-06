@@ -125,7 +125,7 @@ public final class SqlserverDialect implements DatabasePlatform, ConnectionSuppo
 
     @Override
     public IconInfo iconInfo() {
-        return new IconInfo(com.dbboys.ui.icon.IconPaths.SQLSERVER_LOGO, 0.6, 0.6);
+        return new IconInfo(com.dbboys.ui.icon.IconPaths.SQLSERVER_LOGO, 0.6, 0.6, "#CC292B");
     }
 
     @Override

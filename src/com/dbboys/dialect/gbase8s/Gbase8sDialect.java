@@ -112,7 +112,7 @@ public final class Gbase8sDialect implements DatabasePlatform, ConnectionSupport
     @Override
     public IconInfo iconInfo() {
         return new IconInfo(IconPaths.GBASE_8S_LOGO,
-                IconPaths.GBASE_8_LOGO_SCALE, IconPaths.GBASE_8_LOGO_SCALE);
+                IconPaths.GBASE_8_LOGO_SCALE, IconPaths.GBASE_8_LOGO_SCALE, "#E60012");
     }
 
     @Override

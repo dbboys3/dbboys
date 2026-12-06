@@ -432,7 +432,7 @@ public class CustomGenericStyledArea extends GenericStyledArea {
     }
 
     protected Node createImageNode(String imgUrl) {
-        ImageView imgView = new ImageView(new Image("file:images/failed.png"));
+        ImageView imgView = new ImageView(new Image(IconPaths.FAILED_IMAGE));
         imgView.setPreserveRatio(true);
         imgView.setFitWidth(500);
         StackPane pane = new StackPane(imgView);

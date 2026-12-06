@@ -1,5 +1,6 @@
 package com.dbboys.ui.controller;
 import com.dbboys.model.TreeData;
+import com.dbboys.ui.icon.DatabaseConnectionIcons;
 
 import com.dbboys.infra.i18n.I18n;
 import com.dbboys.model.*;
@@ -124,8 +125,23 @@ public class SqlTabI18nHelper {
     }
 
     private void setupConnectChoiceBoxI18n() {
-        setupChoiceBoxConverter(ctrl.sqlConnectChoiceBox);
+        setupComboBoxConverter(ctrl.sqlConnectChoiceBox);
+        DatabaseConnectionIcons.installDropdown(ctrl.sqlConnectChoiceBox);
         refreshConnectChoiceBoxItems();
+    }
+
+    <T extends TreeData> void setupComboBoxConverter(ComboBox<T> comboBox) {
+        comboBox.setConverter(new javafx.util.StringConverter<>() {
+            @Override
+            public String toString(T object) {
+                return object == null ? "" : object.toString();
+            }
+
+            @Override
+            public T fromString(String string) {
+                return null;
+            }
+        });
     }
 
     <T extends TreeData> void setupChoiceBoxConverter(ChoiceBox<T> choiceBox) {

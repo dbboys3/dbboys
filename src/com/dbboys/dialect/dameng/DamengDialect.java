@@ -104,7 +104,7 @@ public final class DamengDialect implements DatabasePlatform, ConnectionSupport,
 
     @Override
     public IconInfo iconInfo() {
-        return new IconInfo(IconPaths.DAMENG_LOGO, 0.022, 0.022);
+        return new IconInfo(IconPaths.DAMENG_LOGO_IMAGE, 1.0, 1.0, "#0000CC", true);
     }
 
     @Override

@@ -73,7 +73,7 @@ public final class KingbaseDialect extends PostgreSqlFamilyDialect {
 
     @Override
     public IconInfo iconInfo() {
-        return new IconInfo(IconPaths.KINGBASE_LOGO, 0.55, 0.55);
+        return new IconInfo(IconPaths.KINGBASE_LOGO, 0.55, 0.55, "#C9151E");
     }
 
     // ==================================================================

@@ -103,7 +103,7 @@ public final class InformixDialect implements DatabasePlatform, ConnectionSuppor
 
     @Override
     public IconInfo iconInfo() {
-        return new IconInfo(IconPaths.INFORMIX_LOGO, 0.15, 0.12);
+        return new IconInfo(IconPaths.INFORMIX_LOGO, 0.15, 0.12, "#0F62FE");
     }
 
     @Override

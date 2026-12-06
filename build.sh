@@ -69,7 +69,7 @@ jpackage --type app-image \
   --main-jar dbboys.jar \
   --main-class com.dbboys.app.Main \
   --runtime-image "$JRE_MIN" \
-  --icon "$PROJECT_DIR/images/logo.png" \
+  --icon "$PROJECT_DIR/resources/images/logo.png" \
   --java-options "-Xmx1024m" \
   --java-options "-Dlog4j2.configurationFile=etc/log4j2.xml"
 echo "  Packaging finished."
@@ -78,7 +78,6 @@ echo "  Packaging finished."
 echo "[6/7] Assembling distribution..."
 cp -r "$PROJECT_DIR/docs"   "$DIST_DIR/dbboys/docs/"
 cp -r "$PROJECT_DIR/extlib" "$DIST_DIR/dbboys/extlib/"
-cp -r "$PROJECT_DIR/images" "$DIST_DIR/dbboys/images/"
 cp -r "$PROJECT_DIR/etc"    "$DIST_DIR/dbboys/etc/"
 
 cat > "$DIST_DIR/dbboys/start.sh" << 'STARTEOF'

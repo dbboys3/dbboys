@@ -59,11 +59,12 @@ public class CustomTreeCell extends TreeCell<TreeData> {
     private final Label nameLabel = new Label();
     private final ImageView loadingIcon = IconFactory.loadingImageView(1);
     private final ImageView runningIcon = IconFactory.loadingImageView(1);
+    private final ImageView nodeIconImage = new ImageView();
     private final SVGPath nodeIcon = new SVGPath();
     private final SVGPath lockIcon = new SVGPath();
     private final SVGPath warnIcon = new SVGPath();
     private final SVGPath defaultDbIcon = new SVGPath();
-    private final Group nodeIconGroup = new Group(nodeIcon);
+    private final Group nodeIconGroup = new Group(nodeIcon, nodeIconImage);
     private final Group defaultDbIconGroup = new Group(defaultDbIcon);
     private final Group warnIconGroup = new Group(warnIcon);
     private final Group lockIconGroup = new Group(lockIcon);
@@ -79,6 +80,11 @@ public class CustomTreeCell extends TreeCell<TreeData> {
         loadingIcon.setFitHeight(iconSize);
         runningIcon.setFitWidth(iconSize);
         runningIcon.setFitHeight(iconSize);
+        nodeIconImage.setFitWidth(ICON_SLOT_SIZE);
+        nodeIconImage.setFitHeight(ICON_SLOT_SIZE);
+        nodeIconImage.setPreserveRatio(true);
+        nodeIconImage.setSmooth(true);
+        nodeIconImage.setVisible(false);
         applyPrimaryIconStyle(nodeIcon);
         lockIcon.setScaleX(0.45);
         lockIcon.setScaleY(0.45);
@@ -620,8 +626,18 @@ public class CustomTreeCell extends TreeCell<TreeData> {
     private void applyDatabaseTypeIcon(String dbType) {
         applyConnectIconSlot(true);
         DatabasePlatform.IconInfo info = resolveIconInfo(dbType);
+        if (info != null && info.raster()) {
+            nodeIcon.setVisible(false);
+            nodeIconImage.setImage(new Image(info.path()));
+            nodeIconImage.setVisible(true);
+            IconFactory.clearDatabaseIconStyle(nodeIcon);
+            return;
+        }
+        nodeIcon.setVisible(true);
+        nodeIconImage.setVisible(false);
+        nodeIconImage.setImage(null);
         if (info != null) {
-            nodeIcon.setContent(info.svgPath());
+            nodeIcon.setContent(info.path());
             nodeIcon.setScaleX(info.scaleX());
             nodeIcon.setScaleY(info.scaleY());
         } else {
@@ -629,6 +645,8 @@ public class CustomTreeCell extends TreeCell<TreeData> {
             nodeIcon.setScaleX(0.55);
             nodeIcon.setScaleY(0.55);
         }
+        IconFactory.applyDatabaseIconStyle(
+                nodeIcon, info != null ? info.color() : "#64748B");
         applyPrimaryIconStyle(nodeIcon);
     }
 
@@ -667,7 +685,11 @@ public class CustomTreeCell extends TreeCell<TreeData> {
         getStyleClass().removeAll(CONNECTED_TEXT_STYLE, DISCONNECTED_TEXT_STYLE);
         nameLabel.getStyleClass().removeAll(CONNECTED_TEXT_STYLE, DISCONNECTED_TEXT_STYLE);
         descripLabel.textProperty().unbind();
+        nodeIcon.setVisible(true);
+        nodeIconImage.setImage(null);
+        nodeIconImage.setVisible(false);
         applyPrimaryIconStyle(nodeIcon);
+        IconFactory.clearDatabaseIconStyle(nodeIcon);
         applyWarnIconStyle(lockIcon);
         warnIcon.visibleProperty().unbind();
         warnIcon.setVisible(false);
@@ -1146,7 +1168,6 @@ public class CustomTreeCell extends TreeCell<TreeData> {
         if (!nameLabel.getStyleClass().contains(DISCONNECTED_TEXT_STYLE)) {
             nameLabel.getStyleClass().add(DISCONNECTED_TEXT_STYLE);
         }
-        applyInactiveIconStyle(nodeIcon);
         applyInactiveIconStyle(lockIcon);
     }
 

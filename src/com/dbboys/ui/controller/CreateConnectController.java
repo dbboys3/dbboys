@@ -15,6 +15,7 @@ import com.dbboys.core.DatabasePlatformResolver;
 import com.dbboys.core.NamedServerConnectionCapability;
 import com.dbboys.dialect.genericjdbc.GeneralJdbcDialect;
 import com.dbboys.infra.i18n.I18n;
+import com.dbboys.ui.icon.DatabaseConnectionIcons;
 import com.dbboys.ui.icon.IconFactory;
 import com.dbboys.ui.icon.IconPaths;
 import com.dbboys.infra.util.*;
@@ -34,6 +35,8 @@ import javafx.concurrent.Task;
 import javafx.event.ActionEvent;
 import javafx.fxml.FXML;
 import javafx.geometry.Pos;
+import javafx.scene.Group;
+import javafx.scene.Node;
 import javafx.scene.control.*;
 import javafx.scene.image.Image;
 import javafx.scene.image.ImageView;
@@ -42,6 +45,7 @@ import javafx.scene.layout.Priority;
 import javafx.scene.layout.Region;
 import javafx.scene.layout.VBox;
 import javafx.scene.paint.Color;
+import javafx.scene.shape.SVGPath;
 import javafx.stage.FileChooser;
 import javafx.stage.Stage;
 import javafx.stage.Window;
@@ -74,7 +78,7 @@ public class CreateConnectController {
     @FXML
     public ChoiceBox<ConnectFolder> connectFolderChoiceBox;
     @FXML
-    private ChoiceBox<String> dbTypeChoiceBox;
+    private ComboBox<String> dbTypeChoiceBox;
     @FXML
     private ChoiceBox<String> driverChoiceBox;
     @FXML
@@ -227,6 +231,7 @@ public class CreateConnectController {
         });
         ObservableList<String> dbtypelist = FXCollections.observableArrayList(loadAvailableDbTypes());
         dbTypeChoiceBox.setItems(dbtypelist);
+        setupDbTypeChoiceIcons();
         sshAuthTypeChoiceBox.getItems().addAll(
                 I18n.t("ssh.label.auth_password", "Password"),
                 I18n.t("ssh.label.auth_key", "Key"));
@@ -750,6 +755,29 @@ public class CreateConnectController {
         return dbtypes;
     }
 
+    private void setupDbTypeChoiceIcons() {
+        dbTypeChoiceBox.setCellFactory(list -> createDbTypeListCell());
+        dbTypeChoiceBox.setButtonCell(createDbTypeListCell());
+    }
+
+    private ListCell<String> createDbTypeListCell() {
+        ListCell<String> cell = new ListCell<>() {
+            @Override
+            protected void updateItem(String item, boolean empty) {
+                super.updateItem(item, empty);
+                setText(empty || item == null ? null : item);
+                setGraphic(empty || item == null ? null : createDbTypeGraphic(item));
+            }
+        };
+        cell.setContentDisplay(ContentDisplay.LEFT);
+        cell.setGraphicTextGap(6);
+        return cell;
+    }
+
+    private Node createDbTypeGraphic(String dbType) {
+        return DatabaseConnectionIcons.createDatabaseTypeGraphic(dbType);
+    }
+
     private void refreshDriverChoices(Connect connect, String dbType) {
         List<String> driverList = loadDriversForDbType(dbType);
         com.dbboys.core.DatabasePlatform dialect = resolvePlatformResolver().getPlatform(dbType);
@@ -902,6 +930,23 @@ public class CreateConnectController {
         for (int i = 0; i < items.size(); i++) {
             if (value.equalsIgnoreCase(items.get(i))) {
                 choiceBox.getSelectionModel().select(i);
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private boolean selectChoiceValue(ComboBox<String> comboBox, String value) {
+        if (comboBox == null || value == null || value.isBlank()) {
+            return false;
+        }
+        ObservableList<String> items = comboBox.getItems();
+        if (items == null) {
+            return false;
+        }
+        for (int i = 0; i < items.size(); i++) {
+            if (value.equalsIgnoreCase(items.get(i))) {
+                comboBox.getSelectionModel().select(i);
                 return true;
             }
         }

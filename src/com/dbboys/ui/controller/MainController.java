@@ -20,6 +20,7 @@ import com.dbboys.infra.config.ConfigManager;
 import com.dbboys.ui.notification.NotificationUtil;
 import com.dbboys.ui.dialog.PopupWindowUtil;
 import com.dbboys.ui.dialog.AlertUtil;
+import com.dbboys.ui.icon.DatabaseConnectionIcons;
 import com.dbboys.remote.wizard.RemoteEnvCheckWizard;
 import com.dbboys.app.RemoteDatabaseProviders;
 import com.dbboys.ui.controller.tree.TreeViewUtil;
@@ -342,37 +343,33 @@ public class MainController {
         newSqlFileMenuItem.setGraphic(IconFactory.group(IconPaths.MAIN_MENU_NEW_SQL, 0.55));
         menuFileOpenSql.setGraphic(IconFactory.group(IconPaths.MAIN_MENU_OPEN_SQL, 0.62));
         menuConfigCheckEnv.setGraphic(IconFactory.group(IconPaths.MAIN_MENU_CHECK_ENV, 0.5));
-        //menuConfigInformix.setGraphic(IconFactory.group(IconPaths.INFORMIX_LOGO, 0.15,0.12,Color.valueOf("#ff3300")));
-        menuConfigInformix.setGraphic(IconFactory.group(IconPaths.INFORMIX_LOGO, 0.15,0.12));
+        menuConfigInformix.setGraphic(DatabaseConnectionIcons.createDatabaseTypeGraphic("INFORMIX"));
 
         menuConfigInstallInformix.setGraphic(null);
         menuConfigUninstallInformix.setGraphic(null);
-        menuConfigMysql.setGraphic(IconFactory.group(IconPaths.MYSQL_LOGO, 0.58));
+        menuConfigMysql.setGraphic(DatabaseConnectionIcons.createDatabaseTypeGraphic("MYSQL"));
         menuConfigInstallMysql.setGraphic(null);
         menuConfigUninstallMysql.setGraphic(null);
-        menuConfigGbase.setGraphic(IconFactory.group(
-                IconPaths.GBASE_8S_LOGO, IconPaths.GBASE_8_LOGO_SCALE));
+        menuConfigGbase.setGraphic(DatabaseConnectionIcons.createDatabaseTypeGraphic("GBASE 8S"));
         menuConfigInstallGbase.setGraphic(null);
         menuConfigUninstallGbase.setGraphic(null);
         menuConfigGbaseOnlog.setGraphic(null);
-        menuConfigOracle.setGraphic(IconFactory.group(IconPaths.ORACLE_LOGO, 0.5));
+        menuConfigOracle.setGraphic(DatabaseConnectionIcons.createDatabaseTypeGraphic("ORACLE"));
         menuConfigInstallOracle.setGraphic(null);
         menuConfigUninstallOracle.setGraphic(null);
-        menuConfigDameng.setGraphic(IconFactory.group(IconPaths.DAMENG_LOGO, 0.02));
+        menuConfigDameng.setGraphic(DatabaseConnectionIcons.createDatabaseTypeGraphic("DAMENG"));
         menuConfigInstallDameng.setGraphic(null);
         menuConfigUninstallDameng.setGraphic(null);
-        menuConfigPostgresql.setGraphic(IconFactory.group(IconPaths.POSTGRESQL_LOGO, 0.55));
+        menuConfigPostgresql.setGraphic(DatabaseConnectionIcons.createDatabaseTypeGraphic("POSTGRESQL"));
         menuConfigInstallPostgresql.setGraphic(null);
         menuConfigUninstallPostgresql.setGraphic(null);
-        menuConfigKingbase.setGraphic(IconFactory.group(IconPaths.KINGBASE_LOGO, 0.55));
+        menuConfigKingbase.setGraphic(DatabaseConnectionIcons.createDatabaseTypeGraphic("KINGBASE"));
         menuConfigInstallKingbase.setGraphic(null);
         menuConfigUninstallKingbase.setGraphic(null);
-        menuConfigGbase8c.setGraphic(IconFactory.group(
-                IconPaths.GBASE_8C_LOGO, IconPaths.GBASE_8_LOGO_SCALE));
+        menuConfigGbase8c.setGraphic(DatabaseConnectionIcons.createDatabaseTypeGraphic("GBASE 8C"));
         menuConfigInstallGbase8c.setGraphic(null);
         menuConfigUninstallGbase8c.setGraphic(null);
-        menuConfigOpengauss.setGraphic(IconFactory.group(
-                IconPaths.OPENGAUSS_LOGO, IconPaths.OPENGAUSS_LOGO_SCALE));
+        menuConfigOpengauss.setGraphic(DatabaseConnectionIcons.createDatabaseTypeGraphic("OPENGAUSS"));
         menuConfigInstallOpengauss.setGraphic(null);
         menuConfigUninstallOpengauss.setGraphic(null);
         menuSettingsLanguage.setGraphic(IconFactory.group(IconPaths.MAIN_MENU_LANGUAGE, 0.68));

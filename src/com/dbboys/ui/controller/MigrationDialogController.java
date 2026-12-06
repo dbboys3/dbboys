@@ -7,6 +7,7 @@ import com.dbboys.core.MetadataRepository;
 import com.dbboys.core.PlatformResolvers;
 import com.dbboys.infra.db.LocalDbRepository;
 import com.dbboys.infra.i18n.I18n;
+import com.dbboys.ui.icon.DatabaseConnectionIcons;
 import com.dbboys.model.Connect;
 import com.dbboys.model.Database;
 import com.dbboys.model.MigrationObjectRef;
@@ -96,8 +97,8 @@ public class MigrationDialogController {
 
     private Stage dialogStage;
     private TextField nameField;
-    private ChoiceBox<Connect> sourceChoiceBox;
-    private ChoiceBox<Connect> targetChoiceBox;
+    private ComboBox<Connect> sourceChoiceBox;
+    private ComboBox<Connect> targetChoiceBox;
     private ChoiceBox<String> sourceDbChoiceBox;
     private ChoiceBox<String> sourceSchemaChoiceBox;
     private ChoiceBox<String> targetDbChoiceBox;
@@ -631,7 +632,7 @@ public class MigrationDialogController {
         }
     }
 
-    private static void selectConnectById(ChoiceBox<Connect> choiceBox, int connectId) {
+    private static void selectConnectById(ComboBox<Connect> choiceBox, int connectId) {
         for (Connect connect : choiceBox.getItems()) {
             if (connect != null && connect.getId() == connectId) {
                 choiceBox.getSelectionModel().select(connect);
@@ -640,14 +641,16 @@ public class MigrationDialogController {
         }
     }
 
-    private static ChoiceBox<Connect> connectChoiceBox() {
-        ChoiceBox<Connect> choiceBox = new ChoiceBox<>();
+    private static ComboBox<Connect> connectChoiceBox() {
+        ComboBox<Connect> choiceBox = new ComboBox<>();
         choiceBox.setPrefWidth(255);
         choiceBox.setFocusTraversable(false);
         choiceBox.setStyle("-fx-pref-width: 255px;");   
 
         // 与 SQL 编辑面板连接选择器一致（SqlTab.fxml）
-        choiceBox.getStyleClass().add("custom-connectname-choicebox");
+        choiceBox.getStyleClass().addAll(
+                "custom-connectname-choicebox", "choice-box-with-border");
+        DatabaseConnectionIcons.install(choiceBox);
         choiceBox.setConverter(new StringConverter<>() {
             @Override
             public String toString(Connect object) {

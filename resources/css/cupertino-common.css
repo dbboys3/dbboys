@@ -55,6 +55,7 @@
   -color-context-focused-label-fg: -color-fg-emphasis;
   -color-context-checked-label-fg: -color-fg-emphasis;
   -color-tree-disclosure-hover-bg: -color-base-5;
+  -color-tree-cell-icon: -color-button-default;
   -color-button-bg-hover: -color-hover-bg;
   -color-custom-button-hover-bg: -color-button-bg-hover;
   -color-menu-bar-hover-bg: -color-base-7;
@@ -1434,16 +1435,16 @@ Text {
   -fx-scale-shape: false;
   -fx-effect: none;
   -fx-padding: 0.233333em;
-  -fx-scale-x: 0.63;
-  -fx-scale-y: 0.63;
+  -fx-scale-x: 0.567;
+  -fx-scale-y: 0.567;
 }
 .tree-view.alt-icon .tree-cell:expanded > .tree-disclosure-node > .arrow {
   -fx-shape: "M5 8 L19 8 L12 19 Z";
   -fx-scale-shape: false;
   -fx-effect: none;
   -fx-padding: 0.233333em;
-  -fx-scale-x: 0.63;
-  -fx-scale-y: 0.63;
+  -fx-scale-x: 0.567;
+  -fx-scale-y: 0.567;
 }
 
 .tree-cell {
@@ -1470,11 +1471,11 @@ Text {
   -fx-shape: "M8 5 L18 12 L8 19 Z";
   -fx-rotate: 0;
   -fx-scale-shape: false;
-  -fx-background-color: -color-fg-muted;
+  -fx-background-color: -color-tree-cell-icon;
   -fx-effect: none;
   -fx-padding: 0.233333em;
-  -fx-scale-x: 0.63;
-  -fx-scale-y: 0.63;
+  -fx-scale-x: 0.567;
+  -fx-scale-y: 0.567;
 }
 
 .tree-cell:expanded > .tree-disclosure-node > .arrow,
@@ -1484,16 +1485,16 @@ Text {
   -fx-scale-shape: false;
   -fx-effect: none;
   -fx-padding: 0.233333em;
-  -fx-scale-x: 0.63;
-  -fx-scale-y: 0.63;
+  -fx-scale-x: 0.567;
+  -fx-scale-y: 0.567;
 }
 
 .tree-cell:branch-node > .tree-disclosure-node > .arrow {
-  -fx-background-color: -color-accent-emphasis;
+  -fx-background-color: -color-tree-cell-icon;
 }
 
 .tree-cell:leaf-node > .tree-disclosure-node > .arrow {
-  -fx-background-color: -color-fg-muted;
+  -fx-background-color: -color-tree-cell-icon;
 }
 
 .tree-cell > .tree-disclosure-node:hover {
@@ -1643,12 +1644,12 @@ Text {
 .tree-table-view.alt-icon .tree-table-row-cell > .tree-disclosure-node > .arrow {
   -fx-shape: "M8 5 L18 12 L8 19 Z";
   -fx-scale-shape: false;
-  -fx-padding: 0.3em;
+  -fx-padding: 0.27em;
 }
 .tree-table-view.alt-icon .tree-table-row-cell:expanded > .tree-disclosure-node > .arrow {
   -fx-shape: "M5 8 L19 8 L12 19 Z";
   -fx-scale-shape: false;
-  -fx-padding: 0.3em;
+  -fx-padding: 0.27em;
 }
 
 .combo-box-base.date-picker > .arrow-button {
@@ -6257,6 +6258,18 @@ o6XsZown0t5sfo/4K+vj7PuXPn6i9evDgGGKFQyOjp6Qm3t7d/RDcBGmUYEP7jgoKCzYsWLfJYa7quU2
 
 .treeview-tab-icon {
   -fx-fill: -color-fg-subtle;
+}
+
+.tree-view .icon-primary,
+.tree-table-view .icon-primary {
+  -fx-fill: -color-tree-cell-icon;
+}
+
+.tree-view .icon-primary.db-connection-icon,
+.tree-table-view .icon-primary.db-connection-icon,
+.sql-header-icon.sql-header-icon-connected.db-connection-icon,
+.sql-header-icon.sql-header-icon-disconnected.db-connection-icon {
+  -fx-fill: -db-icon-color;
 }
 
 .icon-primary {

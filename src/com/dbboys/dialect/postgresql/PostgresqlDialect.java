@@ -65,7 +65,7 @@ public final class PostgresqlDialect extends PostgreSqlFamilyDialect {
 
     @Override
     public IconInfo iconInfo() {
-        return new IconInfo(IconPaths.POSTGRESQL_LOGO, 0.55, 0.55);
+        return new IconInfo(IconPaths.POSTGRESQL_LOGO, 0.55, 0.55, "#336791");
     }
 
     // ==================================================================

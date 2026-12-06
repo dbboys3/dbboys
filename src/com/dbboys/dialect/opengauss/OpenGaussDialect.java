@@ -70,7 +70,7 @@ public final class OpenGaussDialect extends PostgreSqlFamilyDialect {
     @Override
     public IconInfo iconInfo() {
         return new IconInfo(IconPaths.OPENGAUSS_LOGO,
-                IconPaths.OPENGAUSS_LOGO_SCALE, IconPaths.OPENGAUSS_LOGO_SCALE);
+                IconPaths.OPENGAUSS_LOGO_SCALE, IconPaths.OPENGAUSS_LOGO_SCALE, "#7D32EA");
     }
 
     @Override

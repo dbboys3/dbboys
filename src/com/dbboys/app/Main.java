@@ -5,6 +5,7 @@ import com.dbboys.infra.config.ConfigManager;
 import com.dbboys.ui.dialog.CustomWindowFrameUtil;
 import com.dbboys.ui.controller.MainController;
 import com.dbboys.ui.component.CustomSqlEditCodeArea;
+import com.dbboys.ui.icon.IconPaths;
 import com.dbboys.ui.util.TabpaneUtil;
 import com.dbboys.infra.config.UpgradeUtil;
 import com.dbboys.infra.db.LocalDbRepository;
@@ -84,7 +85,7 @@ public class Main extends Application {
 
             // 创建加载窗口
             Stage loadingStage = new Stage(StageStyle.TRANSPARENT);
-            ImageView bootLogo = new ImageView(new Image("file:images/logo.png"));
+            ImageView bootLogo = new ImageView(new Image(IconPaths.MAIN_LOGO));
             bootLogo.setFitWidth(42);
             bootLogo.setFitHeight(42);
             bootLogo.setPreserveRatio(true);
@@ -190,7 +191,7 @@ public class Main extends Application {
                 AppState.setScene(scene);
 
                 primaryStage.setTitle("");
-                Image image = new Image("file:images/logo.png");
+                Image image = new Image(IconPaths.MAIN_LOGO);
                 primaryStage.getIcons().add(image);
                 primaryStage.initStyle(StageStyle.UNDECORATED);
 

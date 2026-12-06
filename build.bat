@@ -36,13 +36,12 @@ jlink  --module-path "%JAVAFX_JMODS%;lib\lib_modular"  --add-modules javafx.fxml
 echo Minimized JRE created.
 
 :: Package exe
-jpackage --type app-image --name dbboys --dest "%DIST%" --input lib\lib_nonmodular --main-jar dbboys.jar --main-class com.dbboys.app.Main --runtime-image "%JREMIN%" --icon images\dbboys.ico --java-options "-Xmx1024m" --java-options "-Dlog4j2.configurationFile=etc/log4j2.xml"
+jpackage --type app-image --name dbboys --dest "%DIST%" --input lib\lib_nonmodular --main-jar dbboys.jar --main-class com.dbboys.app.Main --runtime-image "%JREMIN%" --icon resources\images\dbboys.ico --java-options "-Xmx1024m" --java-options "-Dlog4j2.configurationFile=etc/log4j2.xml"
 echo Packaging finished.
 
 :: Copy other directories into the app image
 xcopy /e /h /y /q "docs\*" "%DIST%\dbboys\docs\"
 xcopy /e /h /y /q "extlib\*" "%DIST%\dbboys\extlib\"
-xcopy /e /h /y /q "images\*" "%DIST%\dbboys\images\"
 xcopy /e /h /y /q "etc\*" "%DIST%\dbboys\etc\"
 echo Folders copied.
 

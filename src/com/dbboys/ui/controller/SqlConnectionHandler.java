@@ -8,6 +8,7 @@ import com.dbboys.core.ConnectionService;
 import com.dbboys.core.DatabasePlatform;
 import com.dbboys.core.DatabasePlatformResolver;
 import com.dbboys.service.SqlexeService;
+import com.dbboys.ui.icon.IconFactory;
 import com.dbboys.ui.icon.IconPaths;
 import com.dbboys.app.AppErrorHandler;
 import com.dbboys.ui.dialog.AlertUtil;
@@ -26,6 +27,7 @@ import javafx.collections.ObservableList;
 import javafx.scene.control.SelectionMode;
 import javafx.scene.control.TableView;
 import javafx.scene.control.TreeItem;
+import javafx.scene.image.Image;
 
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
@@ -194,8 +196,17 @@ public class SqlConnectionHandler {
 
     private void applyConnectIcon(String dbType) {
         DatabasePlatform.IconInfo info = resolveIconInfo(dbType);
+        if (info != null && info.raster()) {
+            ctrl.sqlConnectIconImage.setImage(new Image(info.path()));
+            ctrl.sqlConnectIconImage.setVisible(true);
+            ctrl.sqlConnectIconPath.setVisible(false);
+            return;
+        }
+        ctrl.sqlConnectIconImage.setImage(null);
+        ctrl.sqlConnectIconImage.setVisible(false);
+        ctrl.sqlConnectIconPath.setVisible(true);
         if (info != null) {
-            ctrl.sqlConnectIconPath.setContent(info.svgPath());
+            ctrl.sqlConnectIconPath.setContent(info.path());
             ctrl.sqlConnectIconPath.setScaleX(info.scaleX());
             ctrl.sqlConnectIconPath.setScaleY(info.scaleY());
         } else {
@@ -203,6 +214,8 @@ public class SqlConnectionHandler {
             ctrl.sqlConnectIconPath.setScaleX(0.6);
             ctrl.sqlConnectIconPath.setScaleY(0.6);
         }
+        IconFactory.applyDatabaseIconStyle(
+                ctrl.sqlConnectIconPath, info != null ? info.color() : "#64748B");
         // Graphic is a fixed-size StackPane from SqlTabUiHelper.setupConnectIcons(); only mutate sqlConnectIconPath.
     }
 

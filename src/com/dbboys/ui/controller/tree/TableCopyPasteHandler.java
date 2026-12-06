@@ -33,6 +33,7 @@ import com.dbboys.service.migration.ViewSynonymDdlConverter;
 import com.dbboys.ui.component.CustomInlineCssTextArea;
 import com.dbboys.ui.component.CustomUserTextField;
 import com.dbboys.ui.dialog.AlertUtil;
+import com.dbboys.ui.icon.DatabaseConnectionIcons;
 import com.dbboys.ui.icon.IconFactory;
 import com.dbboys.ui.icon.IconPaths;
 import com.dbboys.ui.notification.NotificationUtil;
@@ -254,6 +255,8 @@ public final class TableCopyPasteHandler {
         Label sourceLabel = new Label(sourceLocationText());
         // 目标位置：连接名 / 库[.模式]
         Label targetLabel = new Label(targetLocationText(dst, targetDatabase, targetSchema));
+        HBox sourceRow = connectionInfoRow(src, sourceLabel);
+        HBox targetRow = connectionInfoRow(dst, targetLabel);
 
         CheckBox migrateDataCheck = new CheckBox(I18n.t("tablecopy.dialog.migrate_data", "迁移数据"));
         // 仅源为表时可迁移数据；其他对象禁用迁移数据及 WHERE 条件
@@ -285,7 +288,7 @@ public final class TableCopyPasteHandler {
         postDataArea.setEditable(true);
         postDataArea.setPrefHeight(150);
         postDataArea.setStyle("-fx-border-color: -color-border-default;");
-        VBox content = new VBox(8, sourceLabel, targetLabel, optionsRow,
+        VBox content = new VBox(8, sourceRow, targetRow, optionsRow,
                 isTable ? deferredNote : new Label(), noteLabel, sqlArea);
         if (isTable) {
             content.getChildren().addAll(postDataLabel, postDataArea);
@@ -587,7 +590,9 @@ public final class TableCopyPasteHandler {
         Label sourceLabel = new Label(sourceLocationText());
         // 目标位置：连接名 / 库[.模式]
         Label targetLabel = new Label(targetLocationText(dst, targetDatabase, targetSchema));
-        VBox content = new VBox(8, sourceLabel, targetLabel, optionsRow);
+        HBox sourceRow = connectionInfoRow(src, sourceLabel);
+        HBox targetRow = connectionInfoRow(dst, targetLabel);
+        VBox content = new VBox(8, sourceRow, targetRow, optionsRow);
 
         ButtonType okType = new ButtonType(I18n.t("createconnect.button.confirm", "确认"), ButtonBar.ButtonData.OK_DONE);
         ButtonType cancelType = new ButtonType(I18n.t("createconnect.button.cancel", "取消"), ButtonBar.ButtonData.CANCEL_CLOSE);
@@ -1169,6 +1174,14 @@ public final class TableCopyPasteHandler {
         String connName = sourceConnect == null || sourceConnect.getName() == null ? "" : sourceConnect.getName();
         return I18n.t("tablecopy.dialog.source", "源对象：%s")
                 .formatted(connName + " / " + path + "（" + kindDisplayName(sourceKind) + "）");
+    }
+
+    private static HBox connectionInfoRow(Connect connect, Label label) {
+        HBox row = new HBox(6, label,
+                DatabaseConnectionIcons.createDatabaseTypeGraphic(
+                        connect == null ? null : connect.getDbtype()));
+        row.setAlignment(Pos.CENTER_LEFT);
+        return row;
     }
 
     /** 目标位置展示：连接名 / 库[.模式]。 */

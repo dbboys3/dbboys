@@ -204,7 +204,13 @@ public class SqlTabUiHelper {
 
         ctrl.sqlConnectIconPath = IconFactory.create(IconPaths.CONNECTION_LINK, 0.6, 0.6);
         applySqlHeaderIconState(ctrl.sqlConnectIconPath, false);
-        Group connectGraphic = new Group(ctrl.sqlConnectIconPath);
+        ctrl.sqlConnectIconImage = new ImageView();
+        ctrl.sqlConnectIconImage.setFitWidth(SQL_HEADER_ICON_SLOT);
+        ctrl.sqlConnectIconImage.setFitHeight(SQL_HEADER_ICON_SLOT);
+        ctrl.sqlConnectIconImage.setPreserveRatio(true);
+        ctrl.sqlConnectIconImage.setSmooth(true);
+        ctrl.sqlConnectIconImage.setVisible(false);
+        Group connectGraphic = new Group(ctrl.sqlConnectIconPath, ctrl.sqlConnectIconImage);
         StackPane connectSlot = new StackPane(connectGraphic);
         connectSlot.setMinSize(SQL_HEADER_ICON_SLOT, SQL_HEADER_ICON_SLOT);
         connectSlot.setPrefSize(SQL_HEADER_ICON_SLOT, SQL_HEADER_ICON_SLOT);
@@ -230,4 +236,5 @@ public class SqlTabUiHelper {
         icon.getStyleClass().removeAll(SQL_HEADER_ICON_CONNECTED_STYLE, SQL_HEADER_ICON_DISCONNECTED_STYLE);
         icon.getStyleClass().add(connected ? SQL_HEADER_ICON_CONNECTED_STYLE : SQL_HEADER_ICON_DISCONNECTED_STYLE);
     }
+
 }

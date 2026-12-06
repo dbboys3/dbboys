@@ -32,8 +32,8 @@
         </Button>
         <Region prefWidth="50"></Region>
         <StackPane fx:id="sqlConnectChoiceBoxIconStackPane"/>
-            <ChoiceBox fx:id="sqlConnectChoiceBox" styleClass="custom-connectname-choicebox" focusTraversable="false">
-            </ChoiceBox>
+            <ComboBox fx:id="sqlConnectChoiceBox" styleClass="custom-connectname-choicebox" focusTraversable="false">
+            </ComboBox>
         <StackPane fx:id="sqlDbIconPane"/>
             <ChoiceBox fx:id="sqlDbChoiceBox"  styleClass="custom-dbname-choicebox" focusTraversable="false">
             </ChoiceBox>

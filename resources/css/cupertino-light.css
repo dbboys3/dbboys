@@ -120,6 +120,7 @@
   -color-context-focused-label-fg: -color-fg-default;
   -color-context-checked-label-fg: -color-fg-default;
   -color-tree-disclosure-hover-bg: -color-accent-1;
+  -color-tree-cell-icon: #64748b;
   -color-code-text: -color-fg-default;
   -color-code-keyword: #2757a3;
   -color-code-function: #7a3e9d;

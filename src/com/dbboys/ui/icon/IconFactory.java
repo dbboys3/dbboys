@@ -9,6 +9,8 @@ import javafx.scene.shape.SVGPath;
 
 public final class IconFactory {
     public static final double DATABASE_ICON_SLOT_SIZE = 16.0;
+    private static final String DATABASE_ICON_STYLE = "db-connection-icon";
+    private static final String DEFAULT_DATABASE_ICON_COLOR = "#64748B";
     private static final String DEFAULT_ICON_STYLE = "icon-button-default";
     private static final String DANGER_ICON_STYLE = "icon-danger";
     private static final Color LEGACY_DARK_ICON_COLOR = Color.BLACK;
@@ -139,6 +141,27 @@ public final class IconFactory {
 
     public static ImageView loadingImageView(double scale) {
         return loadingImageView(scale, scale);
+    }
+
+    public static void applyDatabaseIconStyle(SVGPath icon, String color) {
+        if (icon == null) {
+            return;
+        }
+        clearDatabaseIconStyle(icon);
+        if (!icon.getStyleClass().contains(DATABASE_ICON_STYLE)) {
+            icon.getStyleClass().add(DATABASE_ICON_STYLE);
+        }
+        String officialColor = color == null || color.isBlank()
+                ? DEFAULT_DATABASE_ICON_COLOR
+                : color.trim();
+        icon.setStyle("-db-icon-color: " + officialColor + ";");
+    }
+
+    public static void clearDatabaseIconStyle(SVGPath icon) {
+        if (icon != null) {
+            icon.getStyleClass().remove(DATABASE_ICON_STYLE);
+            icon.setStyle(null);
+        }
     }
 
     public static ImageView imageView(String path, double fitWidth, double fitHeight, boolean preserveRatio) {

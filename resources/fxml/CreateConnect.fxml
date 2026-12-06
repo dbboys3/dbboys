@@ -33,8 +33,8 @@
                         <HBox prefHeight="30" alignment="CENTER_LEFT">
                             <Label fx:id="dbTypeLabel" text="%createconnect.label.db_type" prefWidth="80">
                             </Label>
-                            <ChoiceBox fx:id="dbTypeChoiceBox" focusTraversable="false" styleClass="choice-box-with-border">
-                            </ChoiceBox>
+                            <ComboBox fx:id="dbTypeChoiceBox" focusTraversable="false" styleClass="choice-box-with-border">
+                            </ComboBox>
                         </HBox>
                         <HBox prefHeight="30" alignment="CENTER_LEFT">
                             <Label fx:id="driverLabel" text="%createconnect.label.driver" prefWidth="80">

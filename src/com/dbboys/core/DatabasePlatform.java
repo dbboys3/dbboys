@@ -137,7 +137,15 @@ public interface DatabasePlatform {
         return "数据库";
     }
 
-    record IconInfo(String svgPath, double scaleX, double scaleY) {}
+    record IconInfo(String path, double scaleX, double scaleY, String color, boolean raster) {
+        public IconInfo(String path, double scaleX, double scaleY) {
+            this(path, scaleX, scaleY, "#64748B", false);
+        }
+
+        public IconInfo(String path, double scaleX, double scaleY, String color) {
+            this(path, scaleX, scaleY, color, false);
+        }
+    }
 
     default IconInfo iconInfo() {
         return null;

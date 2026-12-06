@@ -5,6 +5,7 @@ import com.dbboys.app.Main;
 import com.dbboys.ui.component.*;
 import com.dbboys.infra.i18n.I18n;
 import com.dbboys.ui.util.KeywordsHighlightUtil;
+import com.dbboys.ui.icon.DatabaseConnectionIcons;
 import com.dbboys.ui.icon.IconFactory;
 import com.dbboys.ui.icon.IconPaths;
 import com.dbboys.ui.notification.NotificationUtil;
@@ -425,6 +426,16 @@ public class PopupWindowUtil {
         TableColumn<CompatibilityRow, String> compatibilityTypeColumn = new TableColumn<>();
         compatibilityTypeColumn.textProperty().bind(I18n.bind("main.compatibility.type", "数据库类型"));
         compatibilityTypeColumn.setCellValueFactory(data -> new ReadOnlyStringWrapper(data.getValue().dbType()));
+        compatibilityTypeColumn.setCellFactory(column -> new TableCell<>() {
+            @Override
+            protected void updateItem(String item, boolean empty) {
+                super.updateItem(item, empty);
+                setText(empty || item == null ? null : item);
+                setGraphic(empty || item == null
+                        ? null
+                        : DatabaseConnectionIcons.createDatabaseTypeGraphic(item));
+            }
+        });
         compatibilityTypeColumn.setMinWidth(130);
         compatibilityTypeColumn.setReorderable(false);
         compatibilityTypeColumn.setSortable(false);

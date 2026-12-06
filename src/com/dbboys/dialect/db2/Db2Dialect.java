@@ -40,7 +40,8 @@ public final class Db2Dialect implements DatabasePlatform, ConnectionSupport {
 
     @Override
     public IconInfo iconInfo() {
-        return new IconInfo(IconPaths.DB2_LOGO, IconPaths.DB2_LOGO_SCALE, IconPaths.DB2_LOGO_SCALE);
+        return new IconInfo(IconPaths.DB2_LOGO, IconPaths.DB2_LOGO_SCALE,
+                IconPaths.DB2_LOGO_SCALE, "#0F62FE");
     }
 
     @Override
