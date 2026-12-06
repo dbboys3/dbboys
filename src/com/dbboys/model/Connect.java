@@ -43,7 +43,8 @@ public class Connect extends TreeData{
     private StringProperty  sessionCatalog=new SimpleStringProperty();
     private StringProperty  username=new SimpleStringProperty();
     private StringProperty  password=new SimpleStringProperty();
-    private Connection conn;
+    private volatile Connection conn;
+    private final ReadOnlyBooleanWrapper connectionActive = new ReadOnlyBooleanWrapper(false);
     private StringProperty  driver=new SimpleStringProperty();
     private StringProperty  props=new SimpleStringProperty();
     private StringProperty  info=new SimpleStringProperty();
@@ -120,6 +121,9 @@ public class Connect extends TreeData{
 
     public Connection getConn() {
         return conn;
+    }
+    public ReadOnlyBooleanProperty connectionActiveProperty() {
+        return connectionActive.getReadOnlyProperty();
     }
     public void setConn(Connection conn) {
         setConnInternal(conn, false, true);
@@ -476,11 +480,15 @@ public class Connect extends TreeData{
                 boolean alive = tester.test(conn);
                 if (!alive) {
                     log.warn("Connection keepalive test failed: {}", getName());
+                    connectionActive.set(false);
+                    return;
                 } else {
+                    connectionActive.set(true);
                     log.info("Connection keepalive test succeeded: {}", getName());
                 }
             } catch (Exception e) {
                 log.warn("Connection keepalive task failed: {}", getName(), e);
+                connectionActive.set(false);
             } finally {
                 cancelKeepAlive();
                 if (conn != null) {
@@ -501,6 +509,7 @@ public class Connect extends TreeData{
     private void setConnInternal(Connection conn, boolean enableKeepAlive, boolean updatePreference) {
         cancelKeepAlive();
         this.conn = conn;
+        connectionActive.set(conn != null);
         if (updatePreference) {
             keepAliveEnabled = enableKeepAlive;
         }

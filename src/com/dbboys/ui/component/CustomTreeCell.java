@@ -16,8 +16,10 @@ import com.dbboys.ui.controller.tree.TreeNavigator;
 import com.dbboys.ui.controller.tree.TreeObjectCrudHandler;
 import com.dbboys.ui.controller.tree.TreeViewUtil;
 import com.dbboys.model.*;
+import javafx.application.Platform;
 import javafx.beans.binding.Bindings;
 import javafx.beans.value.ObservableValue;
+import javafx.beans.value.ChangeListener;
 import javafx.geometry.Pos;
 import javafx.scene.Group;
 import javafx.scene.SnapshotParameters;
@@ -34,6 +36,7 @@ import javafx.scene.layout.Priority;
 import javafx.scene.layout.Region;
 import javafx.scene.layout.StackPane;
 import javafx.scene.paint.Color;
+import javafx.scene.shape.Circle;
 import javafx.scene.shape.SVGPath;
 import javafx.util.Duration;
 
@@ -48,6 +51,7 @@ public class CustomTreeCell extends TreeCell<TreeData> {
     private static final String DRAG_PAYLOAD = "DATABASEOBJECTDRAG";
     private static final String CONNECTED_TEXT_STYLE = "tree-cell-name-connected";
     private static final String DISCONNECTED_TEXT_STYLE = "tree-cell-name-disconnected";
+    private static final String CONNECTED_TREE_STYLE = "tree-cell-connection-connected";
     private static final String PRIMARY_ICON_STYLE = "icon-primary";
     private static final String WARN_ICON_STYLE = "icon-warn";
     private static final String INACTIVE_ICON_STYLE = "icon-inactive";
@@ -64,6 +68,7 @@ public class CustomTreeCell extends TreeCell<TreeData> {
     private final SVGPath lockIcon = new SVGPath();
     private final SVGPath warnIcon = new SVGPath();
     private final SVGPath defaultDbIcon = new SVGPath();
+    private final Circle connectionStatusDot = new Circle(3);
     private final Group nodeIconGroup = new Group(nodeIcon, nodeIconImage);
     private final Group defaultDbIconGroup = new Group(defaultDbIcon);
     private final Group warnIconGroup = new Group(warnIcon);
@@ -74,6 +79,8 @@ public class CustomTreeCell extends TreeCell<TreeData> {
     private final Region spacer = new Region();
     private final Label descripLabel = new Label();
     private final Tooltip tooltip = new Tooltip();
+    private Connect observedConnect;
+    private ChangeListener<Boolean> connectionStateListener;
  
     public CustomTreeCell() {
         loadingIcon.setFitWidth(iconSize);
@@ -85,6 +92,9 @@ public class CustomTreeCell extends TreeCell<TreeData> {
         nodeIconImage.setPreserveRatio(true);
         nodeIconImage.setSmooth(true);
         nodeIconImage.setVisible(false);
+        connectionStatusDot.getStyleClass().add("tree-connection-status-dot");
+        connectionStatusDot.setVisible(false);
+        connectionStatusDot.setManaged(false);
         applyPrimaryIconStyle(nodeIcon);
         lockIcon.setScaleX(0.45);
         lockIcon.setScaleY(0.45);
@@ -444,7 +454,9 @@ public class CustomTreeCell extends TreeCell<TreeData> {
         applyConnectedVisualStyle();
         String status = I18n.t("treecell.status.connected", "Connected");
         try {
-            if (connect.getConn() == null || connect.getConn().isClosed()) {
+            if (!connect.connectionActiveProperty().get()
+                    || connect.getConn() == null
+                    || connect.getConn().isClosed()) {
                 applyDisconnectedVisualStyle();
                 status = I18n.t("treecell.status.disconnected", "Disconnected");
             } else {
@@ -456,11 +468,15 @@ public class CustomTreeCell extends TreeCell<TreeData> {
         bindNameLabel(item);
         graphicHbox.getChildren().clear();
         if (connect.getReadonly()) {
-            graphicHbox.getChildren().addAll(nodeIconStackpane, nameLabel, spacer, lockIconGroup);
+            graphicHbox.getChildren().addAll(
+                    nodeIconStackpane, nameLabel, connectionStatusDot,
+                    spacer, lockIconGroup);
         } else {
-            graphicHbox.getChildren().addAll(nodeIconStackpane, nameLabel);
+            graphicHbox.getChildren().addAll(
+                    nodeIconStackpane, nameLabel, connectionStatusDot);
         }
         setGraphic(graphicHbox);
+        observeConnectionState(connect);
         String connectDbType = connect.getDbtype();
         if (connectDbType != null) {
             javafx.beans.binding.StringBinding sqlmodeSuffix = Bindings.createStringBinding(
@@ -677,12 +693,14 @@ public class CustomTreeCell extends TreeCell<TreeData> {
     }
 
     private void resetCellVisualState() {
+        detachConnectionStateObserver();
         setOnMouseClicked(null);
         setTooltip(null); //娓呯悊鍏冪礌鎻愮ず锛岄伩鍏嶅嚭鐜伴敊璇殑鎻愮ず
         setGraphic(null);
         textProperty().unbind();
         setText(null);
         getStyleClass().removeAll(CONNECTED_TEXT_STYLE, DISCONNECTED_TEXT_STYLE);
+        getStyleClass().remove(CONNECTED_TREE_STYLE);
         nameLabel.getStyleClass().removeAll(CONNECTED_TEXT_STYLE, DISCONNECTED_TEXT_STYLE);
         descripLabel.textProperty().unbind();
         nodeIcon.setVisible(true);
@@ -695,6 +713,8 @@ public class CustomTreeCell extends TreeCell<TreeData> {
         warnIcon.setVisible(false);
         nodeIconGroup.visibleProperty().unbind();
         nodeIconGroup.setVisible(true);
+        connectionStatusDot.setVisible(false);
+        connectionStatusDot.setManaged(false);
         applyConnectIconSlot(false);
         nodeIconStackpane.getChildren().remove(runningIcon);
         graphicHbox.getChildren().clear();
@@ -1156,19 +1176,47 @@ public class CustomTreeCell extends TreeCell<TreeData> {
 
     private void applyConnectedVisualStyle() {
         nameLabel.getStyleClass().remove(DISCONNECTED_TEXT_STYLE);
+        if (!getStyleClass().contains(CONNECTED_TREE_STYLE)) {
+            getStyleClass().add(CONNECTED_TREE_STYLE);
+        }
         if (!nameLabel.getStyleClass().contains(CONNECTED_TEXT_STYLE)) {
             nameLabel.getStyleClass().add(CONNECTED_TEXT_STYLE);
         }
+        connectionStatusDot.setVisible(true);
+        connectionStatusDot.setManaged(true);
         applyPrimaryIconStyle(nodeIcon);
         applyWarnIconStyle(lockIcon);
     }
 
     private void applyDisconnectedVisualStyle() {
         nameLabel.getStyleClass().remove(CONNECTED_TEXT_STYLE);
+        getStyleClass().remove(CONNECTED_TREE_STYLE);
         if (!nameLabel.getStyleClass().contains(DISCONNECTED_TEXT_STYLE)) {
             nameLabel.getStyleClass().add(DISCONNECTED_TEXT_STYLE);
         }
+        connectionStatusDot.setVisible(false);
+        connectionStatusDot.setManaged(false);
         applyInactiveIconStyle(lockIcon);
+    }
+
+    private void observeConnectionState(Connect connect) {
+        detachConnectionStateObserver();
+        observedConnect = connect;
+        connectionStateListener = (observable, oldValue, newValue) ->
+                Platform.runLater(() -> {
+                    if (getItem() == connect && getTreeView() != null) {
+                        getTreeView().refresh();
+                    }
+                });
+        connect.connectionActiveProperty().addListener(connectionStateListener);
+    }
+
+    private void detachConnectionStateObserver() {
+        if (observedConnect != null && connectionStateListener != null) {
+            observedConnect.connectionActiveProperty().removeListener(connectionStateListener);
+        }
+        observedConnect = null;
+        connectionStateListener = null;
     }
 
     /** 加载/连接中文字与未连接的数据库连接名称同色系（复用 cell 级 -fx-text-fill）。 */

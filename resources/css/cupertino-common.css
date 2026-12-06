@@ -1501,6 +1501,10 @@ Text {
   -fx-background-color: -color-tree-cell-icon;
 }
 
+.tree-cell.tree-cell-connection-connected > .tree-disclosure-node > .arrow {
+  -fx-background-color: -color-success-fg;
+}
+
 .tree-cell > .tree-disclosure-node:hover {
   -fx-background-color: -color-tree-disclosure-hover-bg;
   -fx-background-radius: 1px;
@@ -6320,7 +6324,13 @@ o6XsZown0t5sfo/4K+vj7PuXPn6i9evDgGGKFQyOjp6Qm3t7d/RDcBGmUYEP7jgoKCzYsWLfJYa7quU2
 }
 
 .tree-cell-name-connected {
-  -fx-text-fill: -color-success-fg;
+  -fx-text-fill: -color-fg-default;
+}
+
+.tree-connection-status-dot {
+  -fx-fill: -color-success-fg;
+  -fx-translate-x: 4px;
+  -fx-translate-y: 0.5px;
 }
 
 .tree-cell-name-disconnected {
