@@ -70,6 +70,8 @@
   -color-dialog-button-hover-bg: -color-base-7; /*弹窗按钮悬停背景*/
   -color-table-border: -color-border-subtle;
   -color-shadow-default: rgb(0, 0, 0);
+  -color-bg-app: rgb(28, 28, 30);
+  -color-bg-sidebar: rgb(28, 28, 30);
   -color-neutral-emphasis-plus: rgb(142, 142, 147);
   -color-neutral-emphasis: rgb(142, 142, 147);
   -color-neutral-muted: rgba(99, 99, 102, 0.4);
