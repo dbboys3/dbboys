@@ -36,6 +36,7 @@ import java.sql.Connection;
 import java.sql.SQLException;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.Future;
 
 public class SqlConnectionHandler {
     private static final Logger log = LogManager.getLogger(SqlConnectionHandler.class);
@@ -43,6 +44,8 @@ public class SqlConnectionHandler {
     private final SqlTabController ctrl;
     private final ConnectionService connectionService;
     private final SqlexeService sqlexeService;
+    private volatile long connectionAttemptVersion;
+    private volatile Future<?> connectionAttempt;
 
     public SqlConnectionHandler(SqlTabController ctrl, ConnectionService connectionService, SqlexeService sqlexeService) {
         this.ctrl = ctrl;
@@ -65,6 +68,7 @@ public class SqlConnectionHandler {
     }
 
     private void handleDefaultConnectSelected() {
+        supersedeConnectionAttempt();
         ctrl.sqlConnect.setConn(null);
         applyConnectIcon(null);
         applySqlHeaderIconState(false);
@@ -84,49 +88,79 @@ public class SqlConnectionHandler {
     }
 
     private void handleConnectChanged(Connect oldVal, Connect newVal) {
+        long requestId = supersedeConnectionAttempt();
         ctrl.sqlConnectChoiceBoxDbIcon.setVisible(false);
         ctrl.sqlConnectChoiceBoxLoadingIcon.setVisible(true);
         ctrl.sqlSqlModeChoiceBox.setVisible(false);
-        AppExecutor.runAsync(() -> {
-            Connection conn = null;
+        connectionAttempt = AppExecutor.submit(() -> {
             try {
-                conn = connectionService.createConnection(newVal);
-                connectionService.changeCommitMode(conn, ctrl.sqlCommitModeChoiceBox.getSelectionModel().getSelectedIndex());
-            } catch (Exception e) {
-                closeQuietly(conn);
-                conn = null;
-                handleConnectSelectionFailure(e);
-            }
-            if (conn != null) {
-                if (ctrl.sqlConnect.getConn() != null)
-                    try {
-                        ctrl.closeResultSet();
-                        ctrl.sqlConnect.getConn().close();
-                    } catch (SQLException e) {
-                        log.error("Error closing connection: {}", e.getMessage());
-                        AppErrorHandler.handle(e);
-                    }
-                ctrl.sqlConnect = newVal;
-                ctrl.sqlConnect.setConn(conn);
-                ctrl.currentResultSetTabController.sqlConnect = ctrl.sqlConnect;
-                /* 这里会导致拖动非默认字符集数据库到右边后，sqlconnect字符集被重置为默认，这段代码看起来不需要
+                Connection conn = null;
                 try {
-                    connectionService.refreshRuntimeConnectInfo(ctrl.sqlConnect);
+                    conn = connectionService.createConnection(newVal);
+                    connectionService.changeCommitMode(conn, ctrl.sqlCommitModeChoiceBox.getSelectionModel().getSelectedIndex());
                 } catch (Exception e) {
-                    log.debug("Refresh runtime connect info failed", e);
+                    closeQuietly(conn);
+                    conn = null;
+                    if (isCurrentConnectionAttempt(requestId)) {
+                        handleConnectSelectionFailure(e);
+                    }
                 }
-                */
+                if (conn != null) {
+                    if (!isCurrentConnectionAttempt(requestId)) {
+                        closeQuietly(conn);
+                        return;
+                    }
+                    if (ctrl.sqlConnect.getConn() != null)
+                        try {
+                            ctrl.closeResultSet();
+                            ctrl.sqlConnect.getConn().close();
+                        } catch (SQLException e) {
+                            log.error("Error closing connection: {}", e.getMessage());
+                            AppErrorHandler.handle(e);
+                        }
+                    ctrl.sqlConnect = newVal;
+                    ctrl.sqlConnect.setConn(conn);
+                    ctrl.currentResultSetTabController.sqlConnect = ctrl.sqlConnect;
+                    /* 这里会导致拖动非默认字符集数据库到右边后，sqlconnect字符集被重置为默认，这段代码看起来不需要
+                    try {
+                        connectionService.refreshRuntimeConnectInfo(ctrl.sqlConnect);
+                    } catch (Exception e) {
+                        log.debug("Refresh runtime connect info failed", e);
+                    }
+                    */
 
-                refreshMetaTreeForConnect();
-                updateConnectIcon();
-                loadDatabasesForConnect();
-            } else {
-                if (oldVal == ctrl.defaultConnect)
-                    Platform.runLater(() -> ctrl.sqlConnectChoiceBox.setValue(ctrl.defaultConnect));
-                else
-                    Platform.runLater(() -> ctrl.sqlConnectChoiceBox.setValue(ctrl.sqlConnect));
+                    refreshMetaTreeForConnect();
+                    updateConnectIcon(requestId);
+                    loadDatabasesForConnect(requestId);
+                } else {
+                    if (!isCurrentConnectionAttempt(requestId)) {
+                        return;
+                    }
+                    if (oldVal == ctrl.defaultConnect)
+                        Platform.runLater(() -> ctrl.sqlConnectChoiceBox.setValue(ctrl.defaultConnect));
+                    else
+                        Platform.runLater(() -> ctrl.sqlConnectChoiceBox.setValue(ctrl.sqlConnect));
+                }
+            } finally {
+                if (requestId == connectionAttemptVersion) {
+                    connectionAttempt = null;
+                }
             }
         });
+    }
+
+    private long supersedeConnectionAttempt() {
+        long requestId = ++connectionAttemptVersion;
+        Future<?> previousAttempt = connectionAttempt;
+        connectionAttempt = null;
+        if (previousAttempt != null) {
+            previousAttempt.cancel(true);
+        }
+        return requestId;
+    }
+
+    private boolean isCurrentConnectionAttempt(long requestId) {
+        return requestId == connectionAttemptVersion && !Thread.currentThread().isInterrupted();
     }
 
     private void handleConnectSelectionFailure(Exception e) {
@@ -177,8 +211,11 @@ public class SqlConnectionHandler {
         }
     }
 
-    private void updateConnectIcon() {
+    private void updateConnectIcon(long requestId) {
         Platform.runLater(() -> {
+            if (!isCurrentConnectionAttempt(requestId)) {
+                return;
+            }
             applyConnectIcon(ctrl.sqlConnect == null ? null : ctrl.sqlConnect.getDbtype());
             applySqlHeaderIconState(ctrl.sqlConnect != null && ctrl.sqlConnect.getConn() != null);
 
@@ -225,7 +262,7 @@ public class SqlConnectionHandler {
         SqlTabUiHelper.applySqlHeaderIconState(ctrl.sqlUserIconPath, connected);
     }
 
-    private void loadDatabasesForConnect() {
+    private void loadDatabasesForConnect(long requestId) {
         try {
             // Three-level catalog model: fill the combo box with schema nodes
             // (each carrying parentDb) so switching picks the correct database+schema.
@@ -240,9 +277,15 @@ public class SqlConnectionHandler {
             } else {
                 dbNames = new ArrayList<>(sqlexeService.getDatabases(ctrl.sqlConnect));
             }
+            if (!isCurrentConnectionAttempt(requestId)) {
+                return;
+            }
             ctrl.databaseChoiceBoxList = FXCollections.observableArrayList(dbNames);
             String schemaToSelect = initialSchemaName;
             Platform.runLater(() -> {
+                if (!isCurrentConnectionAttempt(requestId)) {
+                    return;
+                }
                 ctrl.sqlDbChoiceBox.setValue(ctrl.defaultDatabase);
                 ctrl.sqlDbChoiceBox.setItems(ctrl.databaseChoiceBoxList);
                 if (schemaToSelect != null) {
@@ -255,6 +298,9 @@ public class SqlConnectionHandler {
                 ctrl.sqlConnectChoiceBoxLoadingIcon.setVisible(false);
             });
         } catch (SQLException e) {
+            if (!isCurrentConnectionAttempt(requestId)) {
+                return;
+            }
             log.error("Load SQL editor databases failed.", e);
             if (SqlErrorUtil.isDisconnectError(ctrl.sqlConnect, e)) {
                 ctrl.connectionDisconnected();
@@ -570,7 +616,9 @@ public class SqlConnectionHandler {
                 ctrl::isGeneralJdbcToolbarSelection,
                 ctrl.sqlConnectChoiceBox.valueProperty());
         BooleanBinding dbUserDisabled = Bindings.or(ctrl.sqlConnectChoiceBox.disableProperty(), generalJdbcToolbar);
-        ctrl.sqlDbChoiceBox.disableProperty().bind(dbUserDisabled);
+        BooleanBinding dbSelectionDisabled = dbUserDisabled.or(
+                ctrl.sqlConnectChoiceBoxLoadingIcon.visibleProperty());
+        ctrl.sqlDbChoiceBox.disableProperty().bind(dbSelectionDisabled);
         ctrl.sqlSqlModeChoiceBox.disableProperty().bind(ctrl.sqlConnectChoiceBox.disableProperty());
         ctrl.sqlCommitModeChoiceBox.disableProperty().bind(ctrl.sqlConnectChoiceBox.disableProperty());
         ctrl.sqlUserTextField.disableProperty().bind(dbUserDisabled);
