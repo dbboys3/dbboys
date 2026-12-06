@@ -122,11 +122,11 @@
   -color-tree-disclosure-hover-bg: -color-accent-1;
   -color-tree-cell-icon: #64748b;
   -color-code-text: -color-fg-default;
-  -color-code-keyword: #2757a3;
-  -color-code-function: #7a3e9d;
-  -color-code-number: #2e6b46;
-  -color-code-string: #a0442d;
-  -color-code-comment: #6b7280;
+  -color-code-keyword: #005a9e;
+  -color-code-function: #9f453c;
+  -color-code-number: #4f7f3b;
+  -color-code-string: #9b4f36;
+  -color-code-comment: #6a8458;
   -color-code-punctuation: -color-fg-default;
   -color-code-error: -color-danger-fg;
   -color-code-bracket-highlight: -color-warning-7;
