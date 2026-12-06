@@ -4,6 +4,7 @@ import com.dbboys.core.InstanceAdminRepository;
 import com.dbboys.app.AppContext;
 import com.dbboys.core.DatabasePlatformResolver;
 import com.dbboys.infra.i18n.I18n;
+import com.dbboys.ui.icon.DatabaseConnectionIcons;
 import com.dbboys.ui.icon.IconFactory;
 import com.dbboys.ui.icon.IconPaths;
 import com.dbboys.ui.util.MenuItemUtil;
@@ -11,6 +12,7 @@ import com.dbboys.ui.util.TabpaneUtil;
 import com.dbboys.model.Connect;
 import com.dbboys.model.SpaceUsage;
 import javafx.scene.control.ContextMenu;
+import javafx.scene.control.ContentDisplay;
 import javafx.scene.control.MenuItem;
 import javafx.scene.control.TableColumn;
 import javafx.scene.control.TableRow;
@@ -48,6 +50,20 @@ public class CustomInstanceInfoTableView extends CustomTableView {
                 IconPaths.TREECELL_DATABASE,
                 0.3
         );
+        dbTypeColumn.setCellFactory(column -> new CustomTableCell<>() {
+            {
+                setContentDisplay(ContentDisplay.LEFT);
+                setGraphicTextGap(6);
+            }
+
+            @Override
+            protected void updateItem(String item, boolean empty) {
+                super.updateItem(item, empty);
+                setGraphic(empty || item == null
+                        ? null
+                        : DatabaseConnectionIcons.createDatabaseTypeGraphic(item));
+            }
+        });
         TableColumn<Connect, String> dbVersionColumn = createColumn(
                 "instance.table.column.db_version",
                 "数据库版本",

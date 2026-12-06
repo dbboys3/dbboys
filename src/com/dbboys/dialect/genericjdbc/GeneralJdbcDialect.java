@@ -52,7 +52,7 @@ public final class GeneralJdbcDialect implements DatabasePlatform, ConnectionSup
 
     @Override
     public IconInfo iconInfo() {
-        return new IconInfo(IconPaths.DATABASE_CONNECT, 0.5184, 0.48, "#64748B");
+        return new IconInfo(IconPaths.DATABASE_CONNECT, 0.5184, 0.48, "#005EC4");
     }
 
     @Override
