@@ -7,7 +7,7 @@ import com.dbboys.model.Connect;
 import java.sql.Connection;
 
 /**
- * 复现粘贴索引报错：源连接 [192.168.17.111_9088]，库 testdb（mysql 模式）。
+ * 复现粘贴索引报错：使用 gbase8s 连接和 gbase8s.database 指定的数据库。
  * 模拟 TableCopyPasteHandler.buildIndexDdl 的流程：
  * getConnectionWithSessionInit -> resolveSourceEffectiveType(内部 getSqlModes) -> getIndexes，
  * 并在每一步探测会话当前 sqlmode，定位模式在哪一环被留在 mysql。

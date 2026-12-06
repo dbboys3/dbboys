@@ -7,7 +7,8 @@ import java.sql.ResultSet;
 
 /**
  * 验证 sqlmode 探测查询在三种模式下的真实表现：
- * 对 testdb 依次显式切 gbase/oracle/mysql，分别执行 GROUP BY 序号探测和 DISTINCTROW 探测，
+ * 对 gbase8s.database 指定的数据库依次显式切 gbase/oracle/mysql，
+ * 分别执行 GROUP BY 序号探测和 DISTINCTROW 探测，
  * 检查 detectSessionMode 用的特征规则是否与实际一致。
  */
 public class Gbase8sModeProbeVerify {

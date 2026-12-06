@@ -37,6 +37,27 @@ SSH 连接通过 `ssh.<逻辑名>.connection=<dbboys.dat SSH连接名>` 引用�
 也可以通过环境变量 `DBBOYS_LIVE_TEST_CONFIG` 或 JVM 参数
 `-Ddbboys.live.config=路径` 指定其他配置文件。
 
+### GBase 8s SQLMODE 实机矩阵
+
+`Gbase8sSqlModeLiveTest` 使用 `db.gbase8s.connection`、
+`db.gbase8s.oracle.connection` 和 `db.gbase8s.mysql.connection`，分别验证：
+
+- 实际 SQLMODE 与切换结果。
+- 生产 `SqlParserSelector` 是否选择对应解析器。
+- GBase、Oracle、MySQL 模式下例程脚本的切分与语句分类。
+- 模式专属 SELECT 语法的解析和真实执行。
+- CREATE、INSERT、聚合、UPDATE、DELETE、事务回滚及清理。
+
+运行：
+
+```powershell
+$cp = @("test\build\live-test\classes", "lib\lib_modular\*", "lib\lib_nonmodular\*") +
+      (Get-ChildItem extlib -Recurse -Filter *.jar | ForEach-Object FullName)
+java -ea -cp ($cp -join ";") Gbase8sSqlModeLiveTest
+```
+
+测试使用独立 `DB_LT_MODE_*` 临时表，执行结束后自动删除。
+
 ## 覆盖范围
 
 - `SqlParserUtil`：语句切分、可执行语句判断、大小写保护转换、SELECT 解析工具、
