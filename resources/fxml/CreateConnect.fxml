@@ -27,13 +27,13 @@
                         <HBox prefHeight="30" alignment="CENTER_LEFT">
                             <Label fx:id="connectFolderLabel" text="%createconnect.label.folder" prefWidth="80">
                             </Label>
-                            <ChoiceBox fx:id="connectFolderChoiceBox" focusTraversable="false" styleClass="choice-box-with-border">
+                            <ChoiceBox fx:id="connectFolderChoiceBox" focusTraversable="false" styleClass="choice-box-with-border" prefWidth="200">
                             </ChoiceBox>
                         </HBox>
                         <HBox prefHeight="30" alignment="CENTER_LEFT">
                             <Label fx:id="dbTypeLabel" text="%createconnect.label.db_type" prefWidth="80">
                             </Label>
-                            <ComboBox fx:id="dbTypeChoiceBox" focusTraversable="false" styleClass="choice-box-with-border">
+                            <ComboBox fx:id="dbTypeChoiceBox" focusTraversable="false" styleClass="choice-box-with-border" prefWidth="200">
                             </ComboBox>
                         </HBox>
                         <HBox prefHeight="30" alignment="CENTER_LEFT">
