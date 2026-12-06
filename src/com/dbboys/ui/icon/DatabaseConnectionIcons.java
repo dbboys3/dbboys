@@ -9,6 +9,7 @@ import javafx.scene.control.ComboBox;
 import javafx.scene.control.ContentDisplay;
 import javafx.scene.control.ListCell;
 import javafx.scene.image.ImageView;
+import javafx.scene.layout.StackPane;
 import javafx.scene.paint.Color;
 import javafx.scene.shape.SVGPath;
 
@@ -53,7 +54,7 @@ public final class DatabaseConnectionIcons {
                     IconFactory.DATABASE_ICON_SLOT_SIZE,
                     true);
             image.setSmooth(true);
-            return image;
+            return createDatabaseIconSlot(image);
         }
         SVGPath icon;
         if (info == null) {
@@ -63,7 +64,22 @@ public final class DatabaseConnectionIcons {
             icon = IconFactory.create(info.path(), info.scaleX(), info.scaleY(),
                     resolveColor(info.color()));
         }
-        return new Group(icon);
+        return createDatabaseIconSlot(new Group(icon));
+    }
+
+    private static StackPane createDatabaseIconSlot(Node icon) {
+        StackPane slot = new StackPane(icon);
+        slot.setAlignment(javafx.geometry.Pos.CENTER);
+        slot.setMinSize(
+                IconFactory.DATABASE_ICON_SLOT_SIZE,
+                IconFactory.DATABASE_ICON_SLOT_SIZE);
+        slot.setPrefSize(
+                IconFactory.DATABASE_ICON_SLOT_SIZE,
+                IconFactory.DATABASE_ICON_SLOT_SIZE);
+        slot.setMaxSize(
+                IconFactory.DATABASE_ICON_SLOT_SIZE,
+                IconFactory.DATABASE_ICON_SLOT_SIZE);
+        return slot;
     }
 
     private static ListCell<Connect> createConnectCell(
