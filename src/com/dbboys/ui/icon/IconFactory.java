@@ -8,6 +8,7 @@ import javafx.scene.paint.Color;
 import javafx.scene.shape.SVGPath;
 
 public final class IconFactory {
+    public static final double DATABASE_ICON_SLOT_SIZE = 16.0;
     private static final String DEFAULT_ICON_STYLE = "icon-button-default";
     private static final String DANGER_ICON_STYLE = "icon-danger";
     private static final Color LEGACY_DARK_ICON_COLOR = Color.BLACK;

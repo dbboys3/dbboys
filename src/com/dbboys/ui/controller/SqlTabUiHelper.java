@@ -28,7 +28,7 @@ import java.io.IOException;
 public class SqlTabUiHelper {
     private static final Logger log = LogManager.getLogger(SqlTabUiHelper.class);
     /** Same slot as {@link com.dbboys.ui.component.CustomTreeCell} connect icons — stable toolbar alignment. */
-    private static final double SQL_HEADER_ICON_SLOT = 16.0;
+    private static final double SQL_HEADER_ICON_SLOT = IconFactory.DATABASE_ICON_SLOT_SIZE;
     private static final String SQL_HEADER_ICON_STYLE = "sql-header-icon";
     private static final String ICON_BUTTON_DEFAULT_STYLE = "icon-button-default";
     private static final String ICON_WARN_STYLE = "icon-warn";

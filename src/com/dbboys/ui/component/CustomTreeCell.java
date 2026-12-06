@@ -52,7 +52,7 @@ public class CustomTreeCell extends TreeCell<TreeData> {
     private static final String WARN_ICON_STYLE = "icon-warn";
     private static final String INACTIVE_ICON_STYLE = "icon-inactive";
     private static final Pattern COUNT_INFO_PATTERN = Pattern.compile("^\\s*(\\d+)\\s*[个個](?:\\s*/\\s*(.+))?\\s*$");
-    private static final double ICON_SLOT_SIZE = 16.0;
+    private static final double ICON_SLOT_SIZE = IconFactory.DATABASE_ICON_SLOT_SIZE;
     private final TreeCellHoverSupport hoverSupport = new TreeCellHoverSupport(this);
 
     private final int iconSize = 11;
@@ -618,6 +618,7 @@ public class CustomTreeCell extends TreeCell<TreeData> {
     }
 
     private void applyDatabaseTypeIcon(String dbType) {
+        applyConnectIconSlot(true);
         DatabasePlatform.IconInfo info = resolveIconInfo(dbType);
         if (info != null) {
             nodeIcon.setContent(info.svgPath());
