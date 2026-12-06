@@ -49,6 +49,7 @@
   -color-badge-rowid-border: -color-badge-rowid;
   -color-dialog-title-fg: -color-fg-default;
   -color-table-header-fg: -color-fg-default;
+  -color-table-header-hover-bg: -color-hover-bg;
   -color-sql-header-icon-connected: rgb(220, 220, 220);
   -color-sql-header-icon-disconnected: rgb(220, 220, 220);
   -color-context-focused-label-fg: -color-fg-emphasis;
@@ -1223,6 +1224,10 @@ Text {
   -fx-background-insets: 0, 0 0 0.5 0;
 }
 
+.table-view > .column-header-background .column-header:hover {
+  -fx-background-color: -color-cell-border, -color-table-header-hover-bg;
+}
+
 .table-view > .column-header-background .column-header .label {
   -fx-text-fill: -color-header-fg;
   -fx-alignment: CENTER-LEFT;
@@ -1295,10 +1300,10 @@ Text {
   -fx-cell-size: 22px;
 }
 .table-view .table-row-cell:filled:odd {
-  -fx-background-color: -color-cell-bg;
+  -fx-background-color: -color-cell-bg-odd;
 }
 .table-view .table-row-cell:filled:even {
-  -fx-background-color: -color-cell-bg-odd;
+  -fx-background-color: -color-cell-bg;
 }
 .table-view .table-row-cell:empty {
   -fx-background-color: transparent;
@@ -1531,6 +1536,10 @@ Text {
 .tree-table-view > .column-header-background {
   -fx-background-color: -color-cell-border, -color-header-bg;
   -fx-background-insets: 0, 0 0 0.5 0;
+}
+
+.tree-table-view > .column-header-background .column-header:hover {
+  -fx-background-color: -color-cell-border, -color-table-header-hover-bg;
 }
 
 .tree-table-view > .column-header-background .column-header .label {

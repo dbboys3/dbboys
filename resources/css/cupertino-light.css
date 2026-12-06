@@ -114,6 +114,7 @@
   -color-dialog-title-fg: -color-fg-default;
   -color-popup-border: -color-border-muted;
   -color-table-header-fg: #475467;
+  -color-table-header-hover-bg: #f1f4f8;
   -color-sql-header-icon-connected: #1f6feb;
   -color-sql-header-icon-disconnected: #8a94a3;
   -color-context-focused-label-fg: -color-fg-default;
