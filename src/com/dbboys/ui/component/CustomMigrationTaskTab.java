@@ -971,8 +971,9 @@ public class CustomMigrationTaskTab extends CustomTab {
         content.setPadding(new Insets(8, 12, 8, 12));
         content.getStyleClass().add("bg-content");
         if (statistics.isEmpty()) {
-            content.getChildren().add(new Label(
-                    I18n.t("migration.detail.stats.empty", "暂无可统计数据")));
+            content.getChildren().addAll(
+                    new Label(I18n.t("migration.detail.stats.empty", "暂无可统计数据")),
+                    buildStatisticsTypeMapping(task));
         } else {
             long successTotal = statistics.values().stream()
                     .mapToLong(counts -> counts[0]).sum();
@@ -1014,7 +1015,10 @@ public class CustomMigrationTaskTab extends CustomTab {
                             "migration-stats-duration-text"));
             summary.setAlignment(Pos.CENTER_LEFT);
 
-            content.getChildren().addAll(summary, buildStatisticsTable(statistics));
+            content.getChildren().addAll(
+                    summary,
+                    buildStatisticsTable(statistics),
+                    buildStatisticsTypeMapping(task));
         }
 
         StackPane contentRoot = new StackPane(content);
@@ -1043,6 +1047,32 @@ public class CustomMigrationTaskTab extends CustomTab {
                 String.format(I18n.t("migration.detail.stats.title", "迁移统计 - %s"),
                         task.getName()),
                 contentRoot, 900, Region.USE_COMPUTED_SIZE, closeButton).showAndWait();
+    }
+
+    private static HBox buildStatisticsTypeMapping(MigrationTask task) {
+        Connect source = findConnect(task.getSourceId());
+        Connect target = findConnect(task.getTargetId());
+        Label sourceType = statisticsTypeLabel(
+                source, task.getSourceSqlmode());
+        Label targetType = statisticsTypeLabel(
+                target, task.getTargetSqlmode());
+        Label arrow = new Label("→");
+        HBox row = new HBox(8, sourceType, arrow, targetType);
+        row.setAlignment(Pos.CENTER_LEFT);
+        return row;
+    }
+
+    private static Label statisticsTypeLabel(Connect connect, String sqlmode) {
+        Label label = new Label(connect == null
+                ? "?"
+                : typeWithSavedSqlMode(connect.getDbtype(), sqlmode));
+        label.setContentDisplay(ContentDisplay.LEFT);
+        label.setGraphicTextGap(6);
+        if (connect != null && connect.getDbtype() != null) {
+            label.setGraphic(DatabaseConnectionIcons.createDatabaseTypeGraphic(
+                    connect.getDbtype()));
+        }
+        return label;
     }
 
     private static Label styledStatisticLabel(String text, String styleClass) {
