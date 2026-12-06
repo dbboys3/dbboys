@@ -5846,16 +5846,16 @@ o6XsZown0t5sfo/4K+vj7PuXPn6i9evDgGGKFQyOjp6Qm3t7d/RDcBGmUYEP7jgoKCzYsWLfJYa7quU2
 .boot-card {
   -fx-background-color: -color-bg-default;
   -fx-background-insets: 0;
-  -fx-background-radius: 10;
+  -fx-background-radius: 3px;
   -fx-border-color: -color-border-default;
-  -fx-border-radius: 10;
+  -fx-border-radius: 3px;
   -fx-padding: 18 22 18 22;
 }
 
 .boot-root {
   -fx-background-color: transparent;
   -fx-background-insets: 0;
-  -fx-background-radius: 10;
+  -fx-background-radius: 3px;
   -fx-padding: 12;
 }
 
