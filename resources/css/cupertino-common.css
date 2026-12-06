@@ -2887,7 +2887,7 @@ Text {
 .tab-pane > .tab-header-area > .control-buttons-tab > .container > .tab-down-button {
   -fx-background-color: transparent;
   -fx-background-insets: 0;
-  -fx-background-radius: 6px;
+  -fx-background-radius: 3px;
   -fx-padding: 0.1575em 0.21em 0.1575em 0.21em;
 }
 .tab-pane > .tab-header-area > .control-buttons-tab > .container > .tab-down-button:hover {
