@@ -2,6 +2,7 @@ package com.dbboys.ui.component;
 
 import com.dbboys.infra.i18n.I18n;
 import com.dbboys.ui.icon.IconFactory;
+import com.dbboys.ui.icon.IconPaths;
 import com.dbboys.ui.dialog.AlertUtil;
 import com.dbboys.search.MarkdownUtil;
 import com.dbboys.ui.util.TabpaneUtil;
@@ -402,6 +403,21 @@ public class CustomMarkdownTreeCell extends TreeCell<Markdown> {
             nodeIcon.setContent("M20.0469 6.7656 Q20.1406 6.8594 20.1875 7 Q20.25 7.1406 20.25 7.2812 L20.25 21.75 Q20.25 22.0469 20.0312 22.2812 Q19.8125 22.5 19.5 22.5 L4.5 22.5 Q4.2031 22.5 3.9688 22.2812 Q3.75 22.0469 3.75 21.75 L3.75 2.25 Q3.75 1.9375 3.9688 1.7188 Q4.2031 1.5 4.5 1.5 L14.4688 1.5 Q14.6094 1.5 14.75 1.5625 Q14.8906 1.6094 14.9844 1.7031 L20.0469 6.7656 L20.0469 6.7656 ZM18.5156 7.6406 L14.1094 3.2344 L14.1094 7.6406 L18.5156 7.6406 ZM9.4219 12.8594 Q9.4219 12.9531 9.4844 13.0156 Q9.5625 13.0781 9.6562 13.0781 L10.4062 13.0781 Q10.5 13.0781 10.5625 13.0156 Q10.6406 12.9531 10.6406 12.8594 Q10.6406 12.375 11.0312 12.0312 Q11.4375 11.6719 12 11.6719 Q12.5625 11.6719 12.9531 12.0312 Q13.3594 12.375 13.3594 12.8594 Q13.3594 13.3125 13.0312 13.6562 Q12.7031 13.9844 12.2188 14.0625 Q11.8594 14.1094 11.625 14.375 Q11.3906 14.6406 11.3906 15 L11.3906 15.75 Q11.3906 15.8438 11.4531 15.9219 Q11.5312 15.9844 11.625 15.9844 L12.375 15.9844 Q12.4688 15.9844 12.5312 15.9219 Q12.6094 15.8438 12.6094 15.75 L12.6094 15.4688 Q12.6094 15.3438 12.6719 15.2656 Q12.7344 15.1875 12.8438 15.1562 Q13.625 14.9062 14.1094 14.2656 Q14.6094 13.6094 14.5781 12.8438 Q14.5625 11.8594 13.8125 11.1719 Q13.0781 10.4688 12.0469 10.4531 Q10.9531 10.4219 10.1875 11.1406 Q9.4219 11.8594 9.4219 12.8594 ZM12 18.1875 Q12.3125 18.1875 12.5312 17.9688 Q12.75 17.7344 12.75 17.4375 Q12.75 17.125 12.5312 16.9062 Q12.3125 16.6875 12 16.6875 L12 16.6875 Q11.7031 16.6875 11.4688 16.9062 Q11.25 17.125 11.25 17.4375 Q11.25 17.7344 11.4688 17.9688 Q11.7031 18.1875 12 18.1875 L12 18.1875 Z");
 
         }
+
+        if (f.isDirectory()) {
+            boolean expanded = getTreeItem() != null && getTreeItem().isExpanded();
+            nodeIcon.setContent(expanded
+                    ? IconPaths.TREECELL_CONNECT_FOLDER_OPEN
+                    : IconPaths.CREATE_CONNECT_FOLDER);
+            nodeIcon.setScaleX(expanded ? 0.62 : 0.52);
+            nodeIcon.setScaleY(expanded ? 0.62 : 0.52);
+        }
+
+        nodeIcon.getStyleClass().remove("icon-button-default");
+        if (!nodeIcon.getStyleClass().contains("icon-primary")) {
+            nodeIcon.getStyleClass().add("icon-primary");
+        }
+        nodeIcon.setStyle("-fx-fill: -color-tree-cell-icon;");
 
         return new Group(nodeIcon);
     }
