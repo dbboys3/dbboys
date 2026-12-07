@@ -32,7 +32,26 @@ live-test 按数据库分目录存放，公共连接配置放在 `common/`：
 test/live-test/
   live-test.properties
   common/LiveTestConfig.java
-  mysql/MysqlFullTypeLiveTest.java
+  mysql/MysqlFullTypeFixture.java
+  mysql/MysqlFullTypeCreateLiveTest.java
+  mysql/config/parent.ddl.sql
+  mysql/config/full_type.ddl.sql
+  migration/MysqlToGbase8sMigrationLiveTest.java
+  migration/mysql_to_gbase8s_mysql.properties
+```
+
+MySQL DDL 已拆分为 `config/` 下的 SQL 配置文件。`MysqlFullTypeCreateLiveTest`
+只验证 `db.mysql.connection` 上的建表、DDL 导出和回放；
+`migration/` 下一个迁移测试对应一个 properties 配置。配置文件声明源端 SQL
+位置、源端连接和目标端连接；当前 MySQL 到 GBase 8s MySQL 模式的迁移测试会在
+目标端验证默认值、生成列、CHECK 和外键。
+
+```powershell
+$cp = @("test\build\live-test\classes", "resources", "lib\lib_modular\*",
+        "lib\lib_nonmodular\*") +
+      (Get-ChildItem extlib -Recurse -Filter *.jar | ForEach-Object FullName)
+java -ea -cp ($cp -join ";") MysqlFullTypeCreateLiveTest
+java -ea -cp ($cp -join ";") MysqlToGbase8sMigrationLiveTest
 ```
 
 数据库连接通过 `db.<逻辑名>.connection=<dbboys.dat连接名>` 引用，

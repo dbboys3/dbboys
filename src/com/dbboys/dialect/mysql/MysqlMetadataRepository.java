@@ -246,7 +246,8 @@ public final class MysqlMetadataRepository implements MetadataRepository {
         ArrayList<ColumnsInfo> columns = new ArrayList<>();
         String sql = """
                 select ordinal_position, column_name, data_type, column_type, character_maximum_length,
-                       numeric_precision, numeric_scale, is_nullable, column_default, column_comment, extra
+                       numeric_precision, numeric_scale, is_nullable, column_default, column_comment,
+                       extra, generation_expression
                 from information_schema.columns
                 where table_schema = ? and table_name = ?
                 order by ordinal_position
@@ -274,6 +275,14 @@ public final class MysqlMetadataRepository implements MetadataRepository {
                     column.setIsPK(pks.contains(name.toLowerCase(Locale.ROOT)));
                     column.setColDef(rs.getString("column_default"));
                     column.setColComm(blankToEmpty(rs.getString("column_comment")));
+                    column.setGenerationExpression(
+                            blankToEmpty(rs.getString("generation_expression")));
+                    String extra = blankToEmpty(rs.getString("extra")).toUpperCase(Locale.ROOT);
+                    if (extra.contains("STORED GENERATED")) {
+                        column.setGenerationStorage("STORED");
+                    } else if (extra.contains("VIRTUAL GENERATED")) {
+                        column.setGenerationStorage("VIRTUAL");
+                    }
                     boolean autoIncrement = blankToEmpty(rs.getString("extra")).toLowerCase(Locale.ROOT).contains("auto_increment")
                             || blankToEmpty(rs.getString("column_type")).toLowerCase(Locale.ROOT).contains("auto_increment")
                             || isAutoIncrementColumn(conn, qn.database(), qn.object(), name);
@@ -584,6 +593,7 @@ public final class MysqlMetadataRepository implements MetadataRepository {
                 while (rs.next()) {
                     String clause = rs.getString(2);
                     if (clause != null && !clause.isBlank()) {
+                        clause = normalizeCheckClause(clause);
                         String definition = clause.trim().startsWith("(")
                                 ? "CHECK " + clause.trim() : "CHECK (" + clause.trim() + ")";
                         result.add(new TableConstraint(rs.getString(1), List.of(), definition));
@@ -594,6 +604,17 @@ public final class MysqlMetadataRepository implements MetadataRepository {
             // MySQL 5.7 没有 information_schema.check_constraints，唯一约束仍可迁移。
         }
         return result;
+    }
+
+    /**
+     * MySQL 8 returns charset introducers and escaped quotes in
+     * information_schema.check_constraints.check_clause. They are not valid in
+     * GBase 8s MySQL-mode DDL, so normalize them to portable SQL literals.
+     */
+    private static String normalizeCheckClause(String clause) {
+        String normalized = clause.replace("\\'", "'");
+        return normalized.replaceAll(
+                "(?i)_(?:utf8mb4|utf8mb3|utf8|binary)(?=\\s*')", "");
     }
 
     private Table readTable(String db, ResultSet rs) throws SQLException {
@@ -784,7 +805,11 @@ public final class MysqlMetadataRepository implements MetadataRepository {
         int open = normalized.indexOf('(');
         String basePart = open >= 0 ? normalized.substring(0, open).trim() : normalized;
         String baseWord = basePart.isEmpty() ? "" : basePart.split("\\s+")[0];
-        column.setColType(baseWord.toUpperCase(Locale.ROOT));
+        String colType = baseWord.toUpperCase(Locale.ROOT);
+        if (normalized.toUpperCase(Locale.ROOT).matches("(?s).*\\bUNSIGNED\\b.*")) {
+            colType += " UNSIGNED";
+        }
+        column.setColType(colType);
         column.setColLength(0);
         column.setTypeP(0);
         column.setTypeS(0);

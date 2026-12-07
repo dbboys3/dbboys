@@ -2152,6 +2152,11 @@ public class TableMigrationService {
             }
             columns = kept;
         }
+        columns.removeIf(column -> column.getGenerationExpression() != null
+                && !column.getGenerationExpression().isBlank());
+        if (columns.isEmpty()) {
+            throw new IllegalArgumentException("all columns are generated");
+        }
         int columnCount = columns.size();
         TypeMapper.GenericType[] types = new TypeMapper.GenericType[columnCount];
         // 字段类型转换以源端 sqlmode 有效类型为准
