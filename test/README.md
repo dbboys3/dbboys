@@ -26,6 +26,15 @@ test/run-tests.sh
 实机测试从 `test/live-test/live-test.properties` 读取逻辑连接名称、安装包和
 命令行工具路径。该文件只包含可提交的名称与测试参数。
 
+live-test 按数据库分目录存放，公共连接配置放在 `common/`：
+
+```text
+test/live-test/
+  live-test.properties
+  common/LiveTestConfig.java
+  mysql/MysqlFullTypeLiveTest.java
+```
+
 数据库连接通过 `db.<逻辑名>.connection=<dbboys.dat连接名>` 引用，
 SSH 连接通过 `ssh.<逻辑名>.connection=<dbboys.dat SSH连接名>` 引用。地址、账号、
 密码、驱动和 JDBC 属性全部从 `data/dbboys.dat` 的 `t_connect`、`t_ssh` 记录读取。

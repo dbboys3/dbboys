@@ -10,7 +10,7 @@ import java.nio.file.Path;
 import java.util.Properties;
 
 /**
- * Loads live-test connection names and installation settings from
+ * Shared loader for live-test connection names and installation settings from
  * {@code test/live-test/live-test.properties}.
  *
  * <p>Database and SSH credentials are loaded from {@code data/dbboys.dat}.
