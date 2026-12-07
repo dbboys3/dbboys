@@ -32,6 +32,18 @@ live-test 按数据库分目录存放，公共连接配置放在 `common/`：
 test/live-test/
   live-test.properties
   common/LiveTestConfig.java
+  common/mysql_all_objects.sql
+  common/oracle_all_objects.sql
+  common/gbase8s_all_objects.sql
+  common/informix_all_objects.sql
+  common/postgresql_all_objects.sql
+  common/kingbase_all_objects.sql
+  common/opengauss_all_objects.sql
+  common/gbase8c_all_objects.sql
+  common/db2_all_objects.sql
+  common/sqlserver_all_objects.sql
+  common/dameng_all_objects.sql
+  common/sqlite_all_objects.sql
   mysql/MysqlFullTypeFixture.java
   mysql/MysqlFullTypeCreateLiveTest.java
   mysql/config/parent.ddl.sql
@@ -45,6 +57,19 @@ test/live-test/
   migration/OracleToGbase8sOracleMigrationLiveTest.java
   migration/oracle_to_gbase8s_oracle.properties
 ```
+
+`common/` 下每种数据库一个 `*_all_objects.sql`，覆盖该方言支持的全部对象
+类型并尽量覆盖各种用法：全类型列（数值/字符/日期时间/LOB/JSON 等）、
+常量/表达式/当前时间默认值、自增/IDENTITY/SERIAL 列、STORED/VIRTUAL 生成列、
+命名与无名 PK/UNIQUE/CHECK/FK（含级联规则）、表/列注释、独立索引（普通+唯一）、
+序列完整选项、同义词、带过滤视图、触发器（行级、NEW/inserted 引用、
+INSERT ON/AFTER INSERT 等形式）、函数与存储过程（IN/OUT/INOUT 参数）、
+包（Oracle/达梦/KingbaseES）、对象类型（Oracle、SQL Server 别名类型与表类型、
+PostgreSQL 枚举/域/复合类型）、调度作业与 AQ 队列（Oracle，需额外权限）、
+GBase 8S 的三种 SQLMODE 对象切换。终止约定：普通语句行尾 ';'；
+Oracle/达梦 PL/SQL 单元以单独一行 '/' 结束；Informix 族 SPL 例程以
+END FUNCTION;/END PROCEDURE; 结束；PostgreSQL 系 plpgsql 体用美元引用
+$$...$$；SQL Server 批内不使用 GO；MySQL 例程均为单语句体无需 DELIMITER。
 
 MySQL DDL 已拆分为 `config/` 下的 SQL 配置文件。`MysqlFullTypeCreateLiveTest`
 只验证 `db.mysql.connection` 上的建表、DDL 导出和回放；
