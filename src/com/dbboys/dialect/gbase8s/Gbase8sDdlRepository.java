@@ -454,19 +454,14 @@ public final class Gbase8sDdlRepository implements DdlRepository {
             case 9:
                 coltypeName = "NULL";               break;
             case 10:
-                coltypeName = "DATETIME" + getDTColTypeName(collength);
-                if ("MySQL".equals(sqlmode) && "DATETIME YEAR TO SECOND".equals(coltypeName)){
-                    coltypeName = "DATETIME";
-                }
+                coltypeName = "MySQL".equals(sqlmode)
+                        ? getMySQLDateTimeType(collength)
+                        : "DATETIME" + getDTColTypeName(collength);
                 break;
             case 11:
                 coltypeName = "BYTE";               break;
             case 12:
-                if ("MySQL".equals(sqlmode)){
-                    coltypeName = "LONGTEXT";
-                } else {
                     coltypeName = "TEXT";
-                }
                 break;
             case 13:    
                 coltypeName = "VARCHAR";            break;
@@ -494,7 +489,8 @@ public final class Gbase8sDdlRepository implements DdlRepository {
                 coltypeName = "ROWREF";             break;
             case 40:
             case 41:
-                coltypeName = extypename.toUpperCase(); break;
+                coltypeName = getExtendedTypeName(sqlmode, extypename);
+                break;
             case 42:
                 coltypeName = "REFSERIAL8";         break;
             case 52:
@@ -522,6 +518,35 @@ public final class Gbase8sDdlRepository implements DdlRepository {
                 break;
         }
         return coltypeName;
+    }
+
+    private static String getMySQLDateTimeType(int collength) {
+        int first = (collength % 256) / 16;
+        int last = collength % 16;
+        if (first == 0 && last == 0) {
+            return "YEAR";
+        }
+        int fraction = last >= 11 ? last - 10 : 0;
+        String precision = fraction > 0 ? "(" + fraction + ")" : "";
+        if (first >= 6) {
+            return "TIME" + precision;
+        }
+        return "DATETIME" + precision;
+    }
+
+    private static String getExtendedTypeName(String sqlmode, String extype) {
+        if (extype == null) {
+            return null;
+        }
+        if (!"MySQL".equals(sqlmode)) {
+            return extype.toUpperCase();
+        }
+        return switch (extype.trim().toLowerCase()) {
+            case "binary" -> "BINARY";
+            case "varbinary" -> "VARBINARY";
+            case "blob" -> "BLOB";
+            default -> extype.toUpperCase();
+        };
     }
     
     /**
@@ -664,14 +689,15 @@ public final class Gbase8sDdlRepository implements DdlRepository {
                   ,sc.coltype,sc.collength
                   ,CASE WHEN bitand(sc.coltype,256) = 256 THEN 0 ELSE 1 END as isnullable
                   ,sc.colattr colattr
-                  ,df.type as coldeftype
-                  ,CASE df.type
-                         WHEN 'L' THEN get_default_value(sc.coltype, sc.extended_id, sc.collength, df.default::lvarchar(256))::VARCHAR(254)
-                         WHEN 'C' THEN 'current year to second'::VARCHAR(254)
-                         WHEN 'S' THEN 'dbservername'::VARCHAR(254)
-                         WHEN 'U' THEN 'user'::VARCHAR(254)
-                         WHEN 'T' THEN 'today'::VARCHAR(254)
-                         WHEN 'E' THEN de.default::VARCHAR(254) || ' '
+                  ,CASE WHEN bitand(sc.colattr,768) = 768 THEN 'G' ELSE df.type END as coldeftype
+                  ,CASE
+                         WHEN bitand(sc.colattr,768) = 768 THEN de.default::VARCHAR(254)
+                         WHEN df.type = 'L' THEN get_default_value(sc.coltype, sc.extended_id, sc.collength, df.default::lvarchar(256))::VARCHAR(254)
+                         WHEN df.type = 'C' THEN 'current year to second'::VARCHAR(254)
+                         WHEN df.type = 'S' THEN 'dbservername'::VARCHAR(254)
+                         WHEN df.type = 'U' THEN 'user'::VARCHAR(254)
+                         WHEN df.type = 'T' THEN 'today'::VARCHAR(254)
+                         WHEN df.type = 'E' THEN de.default::VARCHAR(254) || ' '
                          ELSE          NULL::VARCHAR(254)
                    END as coldef
                   ,CASE WHEN mod(sc.coltype,256) in (6,18,53) THEN 1 ELSE 0 END as ISAUTOINCREMENT
@@ -702,6 +728,8 @@ public final class Gbase8sDdlRepository implements DdlRepository {
             columnsInfo.setColDefType(resultSet.getString("coldeftype"));
             columnsInfo.setColDef(trim(resultSet.getString("coldef")));
             columnsInfo.setIsAutoincrement((resultSet.getInt("isautoincrement") == 1));
+            columnsInfo.setOnUpdateCurrentTimestamp(
+                    (resultSet.getInt("colattr") & 65536) == 65536);
             columnsInfo.setColCollate(getMySQLCollate(resultSet.getInt("colattr")));
             return columnsInfo;
         });
@@ -718,8 +746,10 @@ public final class Gbase8sDdlRepository implements DdlRepository {
                 columnsInfo.setIsNullable(last.isIsNullable());
                 columnsInfo.setIsPK(last.isIsPK());
                 columnsInfo.setColDefType(last.getColDefType());
-                columnsInfo.setColDef(last.getColDef() + trim(columnsInfo.getColDef()));
+                columnsInfo.setColDef(last.getRawColDef() + trim(columnsInfo.getRawColDef()));
                 columnsInfo.setIsAutoincrement(last.isIsAutoincrement());
+                columnsInfo.setOnUpdateCurrentTimestamp(
+                        last.isOnUpdateCurrentTimestamp());
                 columnsInfo.setColCollate(last.getColCollate());
                 arrayList.set(size - 1, columnsInfo); 
             } else {
@@ -865,6 +895,10 @@ public final class Gbase8sDdlRepository implements DdlRepository {
             case "BIT":
                 coltypename = coltypename + "(" + collength/256 + ")";
                 break;
+            case "BINARY":
+            case "VARBINARY":
+                coltypename = coltypename + "(" + Math.max(0, collength - 4) + ")";
+                break;
             default:
                 break;
         }
@@ -994,33 +1028,61 @@ public final class Gbase8sDdlRepository implements DdlRepository {
      * @param coldef
      * @return
      */
-    private static String getDefaults(String coltype,String coldeftype, String coldef){
+    private static String getDefaults(String coltype, String coldeftype, String coldef,
+                                      String sqlmode) {
         String strdef = null;
-        if ("E".equals(coldeftype)){
-            // include function, add '(' and ')'
-            if (Pattern.matches(".+\\(.*\\)", coldef)){
-                strdef = "(" + coldef + ")";
+        if ("C".equals(coldeftype)) {
+            strdef = switch (sqlmode) {
+                case "MySQL", "Oracle" -> "DATE".equals(coltype)
+                        ? "CURRENT_DATE"
+                        : "CURRENT_TIMESTAMP";
+                default -> "CURRENT YEAR TO SECOND";
+            };
+        } else if ("T".equals(coldeftype)) {
+            strdef = switch (sqlmode) {
+                case "MySQL", "Oracle" -> "CURRENT_DATE";
+                default -> "TODAY";
+            };
+        } else if ("E".equals(coldeftype)){
+            String expr = coldef == null ? null
+                    : coldef.replace("\u0000", "").trim();
+            String lower = expr == null ? "" : expr.toLowerCase();
+            if (lower.startsWith("current_timestamp")) {
+                strdef = "MySQL".equals(sqlmode) || "Oracle".equals(sqlmode)
+                        ? expr.toUpperCase()
+                        : "CURRENT YEAR TO SECOND";
+            } else if (lower.startsWith("current year")) {
+                strdef = "MySQL".equals(sqlmode) || "Oracle".equals(sqlmode)
+                        ? "CURRENT_TIMESTAMP"
+                        : expr.toUpperCase();
+            } else if (Pattern.matches(".+\\(.*\\)", expr == null ? "" : expr)){
+                strdef = "(" + expr + ")";
             } else {
-                strdef = coldef;
+                strdef = expr;
             }
         } else if ("L".equals(coldeftype)) {
             // INT..., DEC...,BIG...,SMALL
             switch (coltype) {
                 case "SMALLINT":
                 case "INTEGER":
+                case "INT":
                 case "SERIAL": 
                 case "SERIAL8":
                 case "INT8":
                 case "BIGSERIAL":
                 case "BIGINT":
+                case "NUMBER":
                 case "FLOAT":
                 case "SMALLFLOAT":
+                case "DOUBLE":
                 case "MONEY":
                 case "DECIMAL":
                 case "BIT":
                 case "TINYINT":
                 case "MEDIUMINT":
                 case "BIGINT UNSIGNED":
+                case "BOOLEAN":
+                case "YEAR":
                     strdef = coldef;
                     break;           
                 default:
@@ -1315,22 +1377,32 @@ public final class Gbase8sDdlRepository implements DdlRepository {
                     column.getColLength()
             ));
             // mysql模式增加collate
-            if ("MySQL".equalsIgnoreCase(sqlmode)){
+            if ("MySQL".equalsIgnoreCase(sqlmode)
+                    && !"G".equals(column.getColDefType())){
                 if (! "".equals(column.getColCollate())){
                     ddl.append(" collate ").append(column.getColCollate());
                 }
             }
             // 修改为先 default, 再not null
-            if (column.getColDefType() != null) {
+            if ("G".equals(column.getColDefType())) {
+                ddl.append(" GENERATED ALWAYS AS (")
+                        .append(column.getRawColDef() == null ? "NULL" : column.getRawColDef().trim())
+                        .append(")");
+            } else if (column.getColDefType() != null) {
                 ddl.append(" DEFAULT ").append(getDefaults(
                         column.getColType(),
                         column.getColDefType(),
-                        column.getColDef()
+                        column.getRawColDef(),
+                        sqlmode
                 ));
             }
             // 非空约束
             if (!column.isIsNullable()) {
                 ddl.append(" NOT NULL");
+            }
+            if ("MySQL".equalsIgnoreCase(sqlmode)
+                    && column.isOnUpdateCurrentTimestamp()) {
+                ddl.append(" ON UPDATE CURRENT_TIMESTAMP");
             }
             // mysql模式下，comment在字段后面
             if ("MySQL".equals(sqlmode)){
@@ -1405,6 +1477,8 @@ public final class Gbase8sDdlRepository implements DdlRepository {
                     ddl.append(" PRIMARY KEY ");
                 } else if ("K".equals(primaryKey.getConstrType())){
                     ddl.append(" KEY ");
+                } else if ("U".equals(primaryKey.getConstrType())) {
+                    ddl.append(" UNIQUE KEY ");
                 } else if ("Q".equals(primaryKey.getConstrType())) {
                     ddl.append(" UNIQUE KEY ");
                 }
@@ -2879,17 +2953,12 @@ public final class Gbase8sDdlRepository implements DdlRepository {
     }
 
     /**
-     * SQLMODE=MySQL时，返回collate，现暂时只知道binary_ci，后续追加
-     * liaosnet 2026-08-07
-     * @param colattr
-     * @return
+     * GBase 8s does not expose a reliable MySQL collation name through
+     * {@code syscolumns.colattr}. Bit 4096 is not a collation identifier, so
+     * no column-level COLLATE clause is emitted.
      */
     private static String getMySQLCollate(int colattr){
-        String tmp_collate = "";
-        if ((colattr & 4096) == 4096){
-            tmp_collate = "binary_ci";
-        }
-        return tmp_collate;
+        return "";
     }
 
     /**
@@ -2927,14 +2996,15 @@ public final class Gbase8sDdlRepository implements DdlRepository {
                   ,sc.coltype,sc.collength
                   ,CASE WHEN bitand(sc.coltype,256) = 256 THEN 0 ELSE 1 END as isnullable
                   ,sc.colattr colattr
-                  ,df.type as coldeftype
-                  ,CASE df.type
-                         WHEN 'L' THEN get_default_value(sc.coltype, sc.extended_id, sc.collength, df.default::lvarchar(256))::VARCHAR(254)
-                         WHEN 'C' THEN 'current year to second'::VARCHAR(254)
-                         WHEN 'S' THEN 'dbservername'::VARCHAR(254)
-                         WHEN 'U' THEN 'user'::VARCHAR(254)
-                         WHEN 'T' THEN 'today'::VARCHAR(254)
-                         WHEN 'E' THEN de.default::VARCHAR(254) || ' '
+                  ,CASE WHEN bitand(sc.colattr,768) = 768 THEN 'G' ELSE df.type END as coldeftype
+                  ,CASE
+                         WHEN bitand(sc.colattr,768) = 768 THEN de.default::VARCHAR(254)
+                         WHEN df.type = 'L' THEN get_default_value(sc.coltype, sc.extended_id, sc.collength, df.default::lvarchar(256))::VARCHAR(254)
+                         WHEN df.type = 'C' THEN 'current year to second'::VARCHAR(254)
+                         WHEN df.type = 'S' THEN 'dbservername'::VARCHAR(254)
+                         WHEN df.type = 'U' THEN 'user'::VARCHAR(254)
+                         WHEN df.type = 'T' THEN 'today'::VARCHAR(254)
+                         WHEN df.type = 'E' THEN de.default::VARCHAR(254) || ' '
                          ELSE          NULL::VARCHAR(254)
                    END as coldef
                   ,CASE WHEN mod(sc.coltype,256) in (6,18,53) THEN 1 ELSE 0 END as ISAUTOINCREMENT
@@ -2972,6 +3042,8 @@ public final class Gbase8sDdlRepository implements DdlRepository {
                 // 可能存在多行默认值定义的情况，后续进行合并
                 columnsInfo.setColDef(trim(resultSet.getString("coldef")));
                 columnsInfo.setIsAutoincrement((resultSet.getInt("isautoincrement") == 1));
+                columnsInfo.setOnUpdateCurrentTimestamp(
+                        (resultSet.getInt("colattr") & 65536) == 65536);
                 columnsInfo.setColCollate(getMySQLCollate(resultSet.getInt("colattr")));
                 columnsInfoList.add(columnsInfo);
             }
@@ -2983,7 +3055,8 @@ public final class Gbase8sDdlRepository implements DdlRepository {
                     && (columnsInfoUniqueList.get(size - 1).getColNo() == columnsInfo.getColNo())){
                 // 多行默认值定义，进行合并
                 ColumnsInfo lastColumnsInfo = columnsInfoUniqueList.get(size - 1);
-                lastColumnsInfo.setColDef(lastColumnsInfo.getColDef() + columnsInfo.getColDef());
+                lastColumnsInfo.setColDef(lastColumnsInfo.getRawColDef()
+                        + columnsInfo.getRawColDef());
                 columnsInfoUniqueList.set(size - 1, lastColumnsInfo);
             } else {
                 columnsInfoUniqueList.add(columnsInfo);
@@ -3508,19 +3581,30 @@ public final class Gbase8sDdlRepository implements DdlRepository {
                 // 字段类型
                 ddl.append(" ").append(getColTypeName(columnsInfo.getColType(),columnsInfo.getColLength()));
                 // mysql模式增加collate
-                if ("MySQL".equalsIgnoreCase(tableInfo.getTableSqlMode())){
+                if ("MySQL".equalsIgnoreCase(tableInfo.getTableSqlMode())
+                        && !"G".equals(columnsInfo.getColDefType())){
                     if (! "".equals(columnsInfo.getColCollate())){
                         ddl.append(" collate ").append(columnsInfo.getColCollate());
                     }
                 }
                 // 默认值 
-                if (columnsInfo.getColDefType() != null){
+                if ("G".equals(columnsInfo.getColDefType())) {
+                    ddl.append(" GENERATED ALWAYS AS (")
+                            .append(columnsInfo.getRawColDef() == null
+                                    ? "NULL" : columnsInfo.getRawColDef().trim())
+                            .append(")");
+                } else if (columnsInfo.getColDefType() != null){
                     ddl.append(" DEFAULT ").append(getDefaults(columnsInfo.getColType(),
-                        columnsInfo.getColDefType(),columnsInfo.getColDef()));
+                        columnsInfo.getColDefType(), columnsInfo.getRawColDef(),
+                        tableInfo.getTableSqlMode()));
                 }
                 // 非空
                 if (! columnsInfo.isIsNullable()){
                     ddl.append(" NOT NULL");
+                }
+                if ("MySQL".equalsIgnoreCase(tableInfo.getTableSqlMode())
+                        && columnsInfo.isOnUpdateCurrentTimestamp()) {
+                    ddl.append(" ON UPDATE CURRENT_TIMESTAMP");
                 }
                 // 注释处理（MySQL表定义内注释，Oracle和GBase表定义外注释）
                 if (columnsInfo.getColComm() != null){
@@ -4392,14 +4476,24 @@ public final class Gbase8sDdlRepository implements DdlRepository {
             ddl.append(" ").append(getColTypeName(columnsInfoArrayList.get(i).getColType(),
                 columnsInfoArrayList.get(i).getColLength()));            
             // 默认值，依据ColDefType处理
-            if (columnsInfoArrayList.get(i).getColDefType() != null){
+            if ("G".equals(columnsInfoArrayList.get(i).getColDefType())) {
+                ddl.append(" GENERATED ALWAYS AS (")
+                        .append(columnsInfoArrayList.get(i).getRawColDef() == null
+                                ? "NULL"
+                                : columnsInfoArrayList.get(i).getRawColDef().trim())
+                        .append(")");
+            } else if (columnsInfoArrayList.get(i).getColDefType() != null){
                 ddl.append(" DEFAULT ").append(getDefaults(columnsInfoArrayList.get(i).getColType(),
                     columnsInfoArrayList.get(i).getColDefType(),
-                    columnsInfoArrayList.get(i).getColDef()));
+                    columnsInfoArrayList.get(i).getRawColDef(), sqlmode));
             }
             // 是否为 NOT NULL
             if (! columnsInfoArrayList.get(i).isIsNullable()){
                 ddl.append(" NOT NULL");
+            }
+            if ("MySQL".equalsIgnoreCase(sqlmode)
+                    && columnsInfoArrayList.get(i).isOnUpdateCurrentTimestamp()) {
+                ddl.append(" ON UPDATE CURRENT_TIMESTAMP");
             }
             // 非最后一个字段，后面加上 ,\n
             if (i<columnsInfoArrayList.size()-1){

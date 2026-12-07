@@ -1,6 +1,5 @@
 ### 20261207
-修复gbase8s导出外键丢失ON DELETE CASCADE ON UPDATE CASCADE  
-修复gbase8s mysql模式导出数据类型TIMESTAMP WITH TIME ZONE为TIMESTAMP  
+修复gbase8s mysql模式导出DDL部分场景错误  
 
 ### 20261206  
 新增GBase 8s GBase/MySQL/Oracle模式DDL导出实机测试

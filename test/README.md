@@ -37,51 +37,6 @@ SSH 连接通过 `ssh.<逻辑名>.connection=<dbboys.dat SSH连接名>` 引用�
 也可以通过环境变量 `DBBOYS_LIVE_TEST_CONFIG` 或 JVM 参数
 `-Ddbboys.live.config=路径` 指定其他配置文件。
 
-### GBase 8s SQLMODE 实机矩阵
-
-`Gbase8sSqlModeLiveTest` 使用 `db.gbase8s.connection`、
-`db.gbase8s.oracle.connection` 和 `db.gbase8s.mysql.connection`，分别验证：
-
-- 实际 SQLMODE 与切换结果。
-- 生产 `SqlParserSelector` 是否选择对应解析器。
-- GBase、Oracle、MySQL 模式下例程脚本的切分与语句分类。
-- 模式专属 SELECT 语法的解析和真实执行。
-- CREATE、INSERT、聚合、UPDATE、DELETE、事务回滚及清理。
-
-运行：
-
-```powershell
-$cp = @("test\build\live-test\classes", "lib\lib_modular\*", "lib\lib_nonmodular\*") +
-      (Get-ChildItem extlib -Recurse -Filter *.jar | ForEach-Object FullName)
-java -ea -cp ($cp -join ";") Gbase8sSqlModeLiveTest
-```
-
-测试使用独立 `DB_LT_MODE_*` 临时表，执行结束后自动删除。
-
-### GBase 8s DDL 导出实机矩阵
-
-`Gbase8sDdlExportLiveTest` 分别使用 `db.gbase8s.connection`、
-`db.gbase8s.mysql.connection` 和 `db.gbase8s.oracle.connection`，按三种模式创建
-独立表对象并调用生产 `Gbase8sDdlRepository` 导出 DDL。覆盖内容包括：
-
-- GBase（Informix）模式的 `SERIAL`/`SERIAL8`、日期时间、约束、索引、注释和外键。
-- MySQL 模式的 `AUTO_INCREMENT`、MySQL 注释、KEY/UNIQUE、约束和外键。
-- Oracle 模式的 `VARCHAR2`、`NUMBER`、`CLOB`、时间戳默认值、约束、索引和注释。
-- 外键 `ON DELETE CASCADE` 等引用动作的导出。
-- 导出文本的 SQLMODE 与模式专属语法校验。
-- 将导出 DDL 改名回放后，对比原表与回放表的 JDBC 列、主键、索引、外键元数据。
-- 对回放表再次导出并规范化对比，确认导出结果稳定且可执行。
-
-运行：
-
-```powershell
-$cp = @("test\build\live-test\classes", "lib\lib_modular\*", "lib\lib_nonmodular\*") +
-      (Get-ChildItem extlib -Recurse -Filter *.jar | ForEach-Object FullName)
-java -ea -cp ($cp -join ";") Gbase8sDdlExportLiveTest
-```
-
-测试使用独立 `D8_LT_DDL_*` 表，执行结束后自动删除原表、依赖表和回放表。
-
 ## 覆盖范围
 
 - `SqlParserUtil`：语句切分、可执行语句判断、大小写保护转换、SELECT 解析工具、

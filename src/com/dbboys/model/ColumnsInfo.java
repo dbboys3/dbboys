@@ -21,6 +21,7 @@ public class ColumnsInfo {
     private StringProperty colDef;
     private StringProperty colComm;
     private BooleanProperty isAutoincrement;
+    private BooleanProperty onUpdateCurrentTimestamp;
     private StringProperty colCollate;
 
     public ColumnsInfo() {
@@ -38,6 +39,7 @@ public class ColumnsInfo {
         this.colDef = new SimpleStringProperty();
         this.colComm = new SimpleStringProperty();
         this.isAutoincrement = new SimpleBooleanProperty();
+        this.onUpdateCurrentTimestamp = new SimpleBooleanProperty();
         this.colCollate = new SimpleStringProperty();
     }
 
@@ -203,6 +205,11 @@ public class ColumnsInfo {
         return def;
     }
 
+    /** Raw default/expression text as stored in the GBase system catalog. */
+    public String getRawColDef() {
+        return colDef.get();
+    }
+
     public StringProperty colDefProperty() {
         return colDef;
     }
@@ -233,6 +240,18 @@ public class ColumnsInfo {
 
     public void setIsAutoincrement(boolean isAutoincrement) {
         this.isAutoincrement.set(isAutoincrement);
+    }
+
+    public boolean isOnUpdateCurrentTimestamp() {
+        return onUpdateCurrentTimestamp.get();
+    }
+
+    public BooleanProperty onUpdateCurrentTimestampProperty() {
+        return onUpdateCurrentTimestamp;
+    }
+
+    public void setOnUpdateCurrentTimestamp(boolean onUpdateCurrentTimestamp) {
+        this.onUpdateCurrentTimestamp.set(onUpdateCurrentTimestamp);
     }
 
     public String getColCollate() {
