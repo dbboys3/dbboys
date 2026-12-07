@@ -1047,6 +1047,27 @@ public class MainController {
         }
     }
 
+    /**
+     * 分隔符位置联动脚本面板显隐：收起状态下向上拖动分隔符时自动展开并刷新列表，
+     * 拖到最下时收起。幂等：程序化 setDividerPositions 触发时状态已一致则不动。
+     */
+    private void syncScriptsPanelToDivider(double position) {
+        if (position >= 0.95) {
+            if (scriptsTreeStackPane.isVisible()) {
+                scriptsTreeStackPane.setVisible(false);
+                scriptsTreeStackPane.setManaged(false);
+                scriptsToggleButton.setGraphic(
+                        IconFactory.group(IconPaths.SEARCH_REPLACE_TOGGLE_UP, 0.5));
+            }
+        } else if (!scriptsTreeStackPane.isVisible()) {
+            scriptsTreeStackPane.setVisible(true);
+            scriptsTreeStackPane.setManaged(true);
+            scriptsToggleButton.setGraphic(
+                    IconFactory.group(IconPaths.SEARCH_REPLACE_TOGGLE_DOWN, 0.5));
+            refreshScriptsTreeViewIfChanged();
+        }
+    }
+
     /** 数据库列表下方的脚本分区：显示scripts目录下所有脚本，双击打开，右键删除。 */
     private void initScriptsTreeView() {
         scriptsTreeView.getSelectionModel().setSelectionMode(SelectionMode.MULTIPLE);
@@ -1073,6 +1094,9 @@ public class MainController {
                 toggleScriptsPanel();
             }
         });
+        //分隔符拖动联动脚本面板显隐：拉到最下收起，向上拉自动展开并刷新列表
+        connectSplitPane.getDividers().get(0).positionProperty().addListener((obs, oldPos, newPos) ->
+                syncScriptsPanelToDivider(newPos.doubleValue()));
         //鼠标移入时若scripts目录有变化则刷新（新建/保存/外部修改）
         scriptsTreeView.setOnMouseEntered(event -> refreshScriptsTreeViewIfChanged());
         //双击在新sql界面打开脚本
