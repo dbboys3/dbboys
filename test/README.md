@@ -36,8 +36,14 @@ test/live-test/
   mysql/MysqlFullTypeCreateLiveTest.java
   mysql/config/parent.ddl.sql
   mysql/config/full_type.ddl.sql
+  oracle/OracleFullTypeFixture.java
+  oracle/OracleFullTypeCreateLiveTest.java
+  oracle/config/parent.ddl.sql
+  oracle/config/full_type.ddl.sql
   migration/MysqlToGbase8sMigrationLiveTest.java
   migration/mysql_to_gbase8s_mysql.properties
+  migration/OracleToGbase8sOracleMigrationLiveTest.java
+  migration/oracle_to_gbase8s_oracle.properties
 ```
 
 MySQL DDL 已拆分为 `config/` 下的 SQL 配置文件。`MysqlFullTypeCreateLiveTest`
@@ -46,12 +52,18 @@ MySQL DDL 已拆分为 `config/` 下的 SQL 配置文件。`MysqlFullTypeCreateL
 位置、源端连接和目标端连接；当前 MySQL 到 GBase 8s MySQL 模式的迁移测试会在
 目标端验证默认值、生成列、CHECK 和外键。
 
+Oracle 目录采用相同结构：`OracleFullTypeCreateLiveTest` 验证
+`db.oracle.connection` 上的创建/导出，`OracleToGbase8sOracleMigrationLiveTest`
+按独立配置迁移到 `db.gbase8s.oracle.connection`。
+
 ```powershell
 $cp = @("test\build\live-test\classes", "resources", "lib\lib_modular\*",
         "lib\lib_nonmodular\*") +
       (Get-ChildItem extlib -Recurse -Filter *.jar | ForEach-Object FullName)
 java -ea -cp ($cp -join ";") MysqlFullTypeCreateLiveTest
 java -ea -cp ($cp -join ";") MysqlToGbase8sMigrationLiveTest
+java -ea -cp ($cp -join ";") OracleFullTypeCreateLiveTest
+java -ea -cp ($cp -join ";") OracleToGbase8sOracleMigrationLiveTest
 ```
 
 数据库连接通过 `db.<逻辑名>.connection=<dbboys.dat连接名>` 引用，

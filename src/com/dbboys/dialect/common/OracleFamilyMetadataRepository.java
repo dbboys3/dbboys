@@ -300,6 +300,7 @@ public abstract class OracleFamilyMetadataRepository implements MetadataReposito
                 c.column_id,
                 c.column_name,
                 c.data_type,
+                c.virtual_column,
                 nvl(c.char_length, c.data_length) as column_length,
                 case
                     when c.data_type in ('CHAR', 'NCHAR', 'VARCHAR2', 'NVARCHAR2') then nvl(c.char_length, c.data_length)
@@ -309,7 +310,7 @@ public abstract class OracleFamilyMetadataRepository implements MetadataReposito
                 c.nullable,
                 case when pk.column_name is not null then 1 else 0 end as is_pk,
                 nvl(cc.comments, '') as comments
-            from all_tab_columns c
+            from all_tab_cols c
             left join all_col_comments cc
               on cc.owner = c.owner
              and cc.table_name = c.table_name
@@ -328,6 +329,7 @@ public abstract class OracleFamilyMetadataRepository implements MetadataReposito
              and pk.column_name = c.column_name
             where upper(c.owner) = upper(?)
               and upper(c.table_name) = upper(?)
+              and c.hidden_column = 'NO'
             order by c.column_id
             """;
 
@@ -976,8 +978,13 @@ public abstract class OracleFamilyMetadataRepository implements MetadataReposito
             ColumnsInfo columnsInfo = new ColumnsInfo();
             // ALL_TAB_COLUMNS.DATA_DEFAULT is LONG: cannot appear in CASE/REPLACE/TO_CLOB in SQL; JDBC must read it before other columns.
             String defNorm = normalizeColumnDefault(rs.getString("default_value"));
-            columnsInfo.setColDefType(defNorm.isEmpty() ? "" : "DEFAULT");
-            columnsInfo.setColDef(defNorm);
+            boolean virtualColumn = "YES".equalsIgnoreCase(rs.getString("virtual_column"));
+            columnsInfo.setColDefType(virtualColumn ? "" : (defNorm.isEmpty() ? "" : "DEFAULT"));
+            columnsInfo.setColDef(virtualColumn ? "" : defNorm);
+            if (virtualColumn) {
+                columnsInfo.setGenerationExpression(defNorm);
+                columnsInfo.setGenerationStorage("VIRTUAL");
+            }
             columnsInfo.setColNo(rs.getInt("column_id"));
             columnsInfo.setColName(rs.getString("column_name"));
             columnsInfo.setColType(rs.getString("data_type"));

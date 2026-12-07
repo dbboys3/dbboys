@@ -505,9 +505,9 @@ public final class TypeMapper {
                     }
                     return "NUMBER"; // 无精度时不限定
                 case FLOAT:
-                    return "BINARY_FLOAT";
+                    return "FLOAT";
                 case DOUBLE:
-                    return "BINARY_DOUBLE";
+                    return "DOUBLE PRECISION";
                 case CHAR:
                     return "CHAR(" + (n > 0 ? n : 1) + ")";
                 case VARCHAR:

@@ -1,14 +1,6 @@
 ### 20261207
-调整mysql live测试为db.mysql迁移至db.gbase8s.mysql
-拆分mysql live测试为创建导出测试和迁移测试
-将mysql全类型测试DDL拆分为config目录SQL配置
-迁移测试移入migration目录并使用一对一properties配置
-修复mysql迁移丢失UNSIGNED修饰
-修复mysql CHECK约束字符集introducer和转义引号
-修复mysql函数默认值迁移到gbase8s mysql模式缺少括号
-修复mysql JSON默认值字符集introducer导致默认值丢失
-修复mysql生成列表达式和存储类型迁移丢失
-修复gbase8s mysql模式导出DDL部分场景错误  
+修复oracle迁移到gbase 8s oracle模式部分场景异常  
+修复mysql迁移到gbase8s mysql模式部分场景异常    
 
 ### 20261206  
 新增GBase 8s GBase/MySQL/Oracle模式DDL导出实机测试
