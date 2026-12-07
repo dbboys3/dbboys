@@ -19,6 +19,8 @@ public class ForeignKeyInfo {
     private StringProperty pkTabname = new SimpleStringProperty();
     private StringProperty pkCols = new SimpleStringProperty();
     private StringProperty pkIdxName = new SimpleStringProperty();
+    private StringProperty deleteRule = new SimpleStringProperty();
+    private StringProperty updateRule = new SimpleStringProperty();
     private BooleanProperty isdisabled=new SimpleBooleanProperty();
     /*
      * 表标识(smallint两字节)：
@@ -153,6 +155,30 @@ public class ForeignKeyInfo {
 
     public void setPkIdxName(String pkIdxName) {
         this.pkIdxName.set(pkIdxName);
+    }
+
+    public String getDeleteRule() {
+        return deleteRule.get();
+    }
+
+    public StringProperty deleteRuleProperty() {
+        return deleteRule;
+    }
+
+    public void setDeleteRule(String deleteRule) {
+        this.deleteRule.set(deleteRule);
+    }
+
+    public String getUpdateRule() {
+        return updateRule.get();
+    }
+
+    public StringProperty updateRuleProperty() {
+        return updateRule;
+    }
+
+    public void setUpdateRule(String updateRule) {
+        this.updateRule.set(updateRule);
     }
 
     public boolean isIsdisabled() {

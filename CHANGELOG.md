@@ -1,4 +1,11 @@
+### 20261207
+修复gbase8s导出外键丢失ON DELETE CASCADE ON UPDATE CASCADE  
+修复gbase8s mysql模式导出数据类型TIMESTAMP WITH TIME ZONE为TIMESTAMP  
+
 ### 20261206  
+新增GBase 8s GBase/MySQL/Oracle模式DDL导出实机测试
+修复GBase 8s DDL导出外键缺少ON DELETE/ON UPDATE引用动作
+修复GBase 8s MySQL模式时间戳类型导出为TIMESTAMP
 修复各数据库元数据操作SQL按平台使用双引号、反引号或方括号引用  
 修复dameng元数据列表无法删除模式  
 修复dameng模式导入导出异常问题  

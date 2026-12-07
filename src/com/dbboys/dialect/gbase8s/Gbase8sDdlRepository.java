@@ -506,7 +506,10 @@ public final class Gbase8sDdlRepository implements DdlRepository {
             case 64:
                 coltypeName = "NVARCHAR2";          break;
             case 65:
-                coltypeName = "TIMESTAMP WITH TIME ZONE"; break;
+                coltypeName = "MySQL".equals(sqlmode)
+                        ? "TIMESTAMP"
+                        : "TIMESTAMP WITH TIME ZONE";
+                break;
             case 66:
                 coltypeName = "BIGINT UNSIGNED";    break;
             case 67:
@@ -1128,7 +1131,8 @@ public final class Gbase8sDdlRepository implements DdlRepository {
                 SELECT fk_c.constrname,fk_t.owner AS fkowner, fk_t.tabid AS fktabid, fk_t.tabname AS fktabname, 
                 cast(fk_i.indexkeys as lvarchar) AS fk_keys, fk_c.idxname as fkidxname, pk_t.owner AS pkowner, 
                 pk_t.tabid AS pktabid, pk_t.tabname AS pktabname, cast(pk_i.indexkeys as lvarchar) AS pk_keys,
-                pk_i.idxname as pkidxname, obj.state, fk_t.flags
+                pk_i.idxname as pkidxname, obj.state, fk_t.flags,
+                fk_r.updrule, fk_r.delrule
                 FROM sysconstraints fk_c, systables fk_t, sysindices fk_i,sysreferences fk_r,
                      sysconstraints pk_c, systables pk_t, sysindices pk_i,sysobjstate obj
                 WHERE fk_c.tabid = fk_t.tabid
@@ -1156,6 +1160,8 @@ public final class Gbase8sDdlRepository implements DdlRepository {
             foreignKeyInfo.setPkTabname(resultSet.getString("pktabname"));
             foreignKeyInfo.setPkCols(resultSet.getString("pk_keys"));
             foreignKeyInfo.setPkIdxName(resultSet.getString("pkidxname"));
+            foreignKeyInfo.setUpdateRule(resultSet.getString("updrule"));
+            foreignKeyInfo.setDeleteRule(resultSet.getString("delrule"));
             foreignKeyInfo.setIsdisabled(("D".equals(resultSet.getString("state")))?true:false);
             foreignKeyInfo.setFlags(resultSet.getInt("flags"));
             foreignKeyInfo.setForeignKeySqlMode(resultSet.getInt("flags"));
@@ -1170,6 +1176,33 @@ public final class Gbase8sDdlRepository implements DdlRepository {
         }
         int separator = name.lastIndexOf("$$");
         return separator >= 0 ? name.substring(separator + 2) : name;
+    }
+
+    /**
+     * Informix/GBase {@code sysreferences} stores referential actions as
+     * one-character codes. RESTRICT/NO ACTION are the defaults and are omitted.
+     */
+    private static void appendForeignKeyRules(StringBuilder ddl, ForeignKeyInfo foreignKey) {
+        String deleteRule = foreignKeyRule(foreignKey.getDeleteRule());
+        if (deleteRule != null) {
+            ddl.append(" ON DELETE ").append(deleteRule);
+        }
+        String updateRule = foreignKeyRule(foreignKey.getUpdateRule());
+        if (updateRule != null) {
+            ddl.append(" ON UPDATE ").append(updateRule);
+        }
+    }
+
+    private static String foreignKeyRule(String code) {
+        if (code == null || code.isBlank()) {
+            return null;
+        }
+        return switch (Character.toUpperCase(code.trim().charAt(0))) {
+            case 'C' -> "CASCADE";
+            case 'S' -> "SET NULL";
+            case 'D' -> "SET DEFAULT";
+            default -> null;
+        };
     }
 
     /**
@@ -1570,6 +1603,7 @@ public final class Gbase8sDdlRepository implements DdlRepository {
             ArrayList<String> pkColumns = getColNameListByTablename(connection, foreignKey.getPkTabname());
             ddl.append("REFERENCES ").append(getName(foreignKey.getPkTabname(),sqlmode));
             ddl.append("(").append(getIdxCols(foreignKey.getPkCols(), pkColumns,sqlmode)).append(")");
+            appendForeignKeyRules(ddl, foreignKey);
 
             if ("GBase".equals(foreignKey.getForeignKeyModeFunc())) {
                 if (!Pattern.matches(patternConstraint, foreignKey.getFkName())) {
@@ -3900,7 +3934,8 @@ public final class Gbase8sDdlRepository implements DdlRepository {
             SELECT fk_c.constrname,fk_t.owner AS fkowner, fk_t.tabid AS fktabid, fk_t.tabname AS fktabname, 
                 cast(fk_i.indexkeys as lvarchar) AS fk_keys, fk_c.idxname as fkidxname, pk_t.owner AS pkowner, 
                 pk_t.tabid AS pktabid, pk_t.tabname AS pktabname, cast(pk_i.indexkeys as lvarchar) AS pk_keys,
-                pk_i.idxname as pkidxname, obj.state, fk_t.flags
+                pk_i.idxname as pkidxname, obj.state, fk_t.flags,
+                fk_r.updrule, fk_r.delrule
             FROM sysconstraints fk_c, systables fk_t, sysindices fk_i,sysreferences fk_r,
                  sysconstraints pk_c, systables pk_t, sysindices pk_i,sysobjstate obj
             WHERE fk_c.tabid = fk_t.tabid
@@ -3929,6 +3964,8 @@ public final class Gbase8sDdlRepository implements DdlRepository {
                 foreignKeyInfo.setPkTabname(resultSet.getString("pktabname"));
                 foreignKeyInfo.setPkCols(resultSet.getString("pk_keys"));
                 foreignKeyInfo.setPkIdxName(resultSet.getString("pkidxname"));
+                foreignKeyInfo.setUpdateRule(resultSet.getString("updrule"));
+                foreignKeyInfo.setDeleteRule(resultSet.getString("delrule"));
                 foreignKeyInfo.setIsdisabled(("D".equals(resultSet.getString("state")))?true:false);
                 foreignKeyInfo.setFlags(resultSet.getInt("flags"));
                 foreignKeyInfo.setForeignKeySqlMode(resultSet.getInt("flags"));
@@ -3980,6 +4017,7 @@ public final class Gbase8sDdlRepository implements DdlRepository {
                                 ));
 
             ddl.append(")");
+            appendForeignKeyRules(ddl, foreignKeyInfoArrayList.get(i));
             if ("GBase".equals(foreignKeyInfoArrayList.get(i).getForeignKeyModeFunc())){
                 if (!Pattern.matches(patternConstraint,foreignKeyInfoArrayList.get(i).getFkName())){
                     ddl.append(" CONSTRAINT ").append(foreignKeyInfoArrayList.get(i).getFkName());
