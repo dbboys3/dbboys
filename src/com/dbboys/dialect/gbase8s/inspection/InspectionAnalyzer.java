@@ -580,6 +580,7 @@ public final class InspectionAnalyzer {
             double perDay = cur.upDays > 0 ? seqscans / cur.upDays : seqscans;
             if (perDay > 10) {
                 frequent++;
+                seqScan.attentionRows.add(scanRows.size() - 1);
             }
         }
         seqScan.tableRows = scanRows;

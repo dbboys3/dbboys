@@ -94,6 +94,7 @@ public final class InspectionDocxReport {
 
     /** 环境说明/巡检记录：按“配置项/记录项”名称匹配填充“配置/记录内容”列 */
     private static void fillKeyValueTable(XWPFTable table, Map<String, String> values) {
+        org.openxmlformats.schemas.wordprocessingml.x2006.main.CTRPr donor = findRprDonor(table);
         for (int r = 1; r < table.getNumberOfRows(); r++) {
             XWPFTableRow row = table.getRow(r);
             if (row.getTableCells().size() < 3) {
@@ -102,7 +103,7 @@ public final class InspectionDocxReport {
             String name = cellText(row.getCell(1));
             String value = values.get(name);
             if (value != null) {
-                setCellText(row.getCell(2), value);
+                setCellText(row.getCell(2), value, null, donor);
             }
         }
     }
@@ -144,6 +145,7 @@ public final class InspectionDocxReport {
                 byName.put(normalizeCheckName(c.name), c);
             }
         }
+        org.openxmlformats.schemas.wordprocessingml.x2006.main.CTRPr donor = findRprDonor(table);
         for (int r = table.getNumberOfRows() - 1; r >= 2; r--) {
             XWPFTableRow row = table.getRow(r);
             InspectionReport.CheckItem c = byName.get(normalizeCheckName(cellText(row.getCell(0))));
@@ -156,13 +158,13 @@ public final class InspectionDocxReport {
                 record = record.isEmpty() ? c.conclusionText : record + "，" + c.conclusionText;
             }
             String color = conclusionColor(c.conclusion);
-            setCellText(row.getCell(1), record, color);
-            setCellText(row.getCell(2), c.conclusion.label, color);
+            setCellText(row.getCell(1), record, color, donor);
+            setCellText(row.getCell(2), c.conclusion.label, color, donor);
             if (row.getTableCells().size() > 3) {
-                setCellText(row.getCell(3), c.suggestion, color);
+                setCellText(row.getCell(3), c.suggestion, color, donor);
             }
             if (color != null) {
-                setCellText(row.getCell(0), cellText(row.getCell(0)), color);
+                setCellText(row.getCell(0), cellText(row.getCell(0)), color, donor);
             }
         }
     }
@@ -187,6 +189,7 @@ public final class InspectionDocxReport {
                 || section.check == null) {
             return;
         }
+        org.openxmlformats.schemas.wordprocessingml.x2006.main.CTRPr donor = findRprDonor(table);
         XWPFTableCell recordCell = table.getRow(1).getCell(1);
         if (!recordCell.getTables().isEmpty()) {
             XWPFTable nested = recordCell.getTables().get(0);
@@ -199,13 +202,17 @@ public final class InspectionDocxReport {
                 }
             }
         } else {
-            setCellText(recordCell, section.check.record);
+            setCellText(recordCell, section.check.record, null, donor);
         }
-        setCellText(table.getRow(2).getCell(1), section.check.conclusionText());
+        setCellText(table.getRow(2).getCell(1), section.check.conclusionText(), null, donor);
     }
 
     /** 填充内嵌数据表：保留表头行与行格式，替换全部数据行 */
     private static void fillDataTable(XWPFTable table, InspectionReport.Section section) {
+        // 浮动表格无法跨页断行，移除浮动定位使数据行可延续到下一页
+        if (table.getCTTbl().getTblPr() != null && table.getCTTbl().getTblPr().isSetTblpPr()) {
+            table.getCTTbl().getTblPr().unsetTblpPr();
+        }
         // 表头内容级更名：上次使用大小 → 上次总大小
         for (XWPFTableCell cell : table.getRow(0).getTableCells()) {
             if ("上次使用大小".equals(cellText(cell))) {
@@ -223,9 +230,10 @@ public final class InspectionDocxReport {
         while (table.getNumberOfRows() > 1) {
             table.removeRow(1);
         }
+        org.openxmlformats.schemas.wordprocessingml.x2006.main.CTRPr donor = findRprDonor(table);
         for (int i = 0; i < section.tableRows.size(); i++) {
             addClonedRow(table, prototype, section.tableRows.get(i),
-                    section.attentionRows.contains(i) ? COLOR_ATTENTION : null);
+                    section.attentionRows.contains(i) ? COLOR_ATTENTION : null, donor);
         }
     }
 
@@ -234,23 +242,26 @@ public final class InspectionDocxReport {
      * 注意必须先填充再 addRow：XWPFTable.addRow 将行 XML 拷贝进文档，
      * 挂接后再修改的只是游离副本，保存时会丢失。
      */
-    private static XWPFTableRow addClonedRow(XWPFTable table, CTRow prototype, String[] values, String colorHex) {
+    private static XWPFTableRow addClonedRow(XWPFTable table, CTRow prototype, String[] values,
+                                             String colorHex,
+                                             org.openxmlformats.schemas.wordprocessingml.x2006.main.CTRPr fallbackRpr) {
         XWPFTableRow row;
         if (prototype != null) {
             row = new XWPFTableRow((CTRow) prototype.copy(), table);
-            fillRowCells(row, values, colorHex);
+            fillRowCells(row, values, colorHex, fallbackRpr);
             table.addRow(row);
         } else {
             row = table.createRow();
-            fillRowCells(row, values, colorHex);
+            fillRowCells(row, values, colorHex, fallbackRpr);
         }
         return row;
     }
 
-    private static void fillRowCells(XWPFTableRow row, String[] values, String colorHex) {
+    private static void fillRowCells(XWPFTableRow row, String[] values, String colorHex,
+                                     org.openxmlformats.schemas.wordprocessingml.x2006.main.CTRPr fallbackRpr) {
         List<XWPFTableCell> cells = row.getTableCells();
         for (int c = 0; c < cells.size(); c++) {
-            setCellText(cells.get(c), c < values.length ? values[c] : "", colorHex);
+            setCellText(cells.get(c), c < values.length ? values[c] : "", colorHex, fallbackRpr);
         }
     }
 
@@ -272,10 +283,15 @@ public final class InspectionDocxReport {
 
     /** 设置单元格文本（支持 \n 多行，逐行生成段落），保留第一个段落/第一个 run 的格式 */
     private static void setCellText(XWPFTableCell cell, String text) {
-        setCellText(cell, text, null);
+        setCellText(cell, text, null, null);
     }
 
     private static void setCellText(XWPFTableCell cell, String text, String colorHex) {
+        setCellText(cell, text, colorHex, null);
+    }
+
+    private static void setCellText(XWPFTableCell cell, String text, String colorHex,
+                                    org.openxmlformats.schemas.wordprocessingml.x2006.main.CTRPr fallbackRpr) {
         String[] lines = (text == null ? "" : text).split("\n", -1);
         XWPFParagraph first = cell.getParagraphs().isEmpty()
                 ? cell.addParagraph() : cell.getParagraphs().get(0);
@@ -284,7 +300,7 @@ public final class InspectionDocxReport {
                 first.getCTP().isSetPPr() ? first.getCTP().getPPr() : null;
         org.openxmlformats.schemas.wordprocessingml.x2006.main.CTRPr rprDonor =
                 !first.getRuns().isEmpty() && first.getRuns().get(0).getCTR().isSetRPr()
-                        ? first.getRuns().get(0).getCTR().getRPr() : null;
+                        ? first.getRuns().get(0).getCTR().getRPr() : fallbackRpr;
         while (cell.getParagraphs().size() > 1) {
             cell.removeParagraph(cell.getParagraphs().size() - 1);
         }
@@ -316,6 +332,27 @@ public final class InspectionDocxReport {
         if (colorHex != null) {
             run.setColor(colorHex);
         }
+    }
+
+    /** 表格默认字体样板：优先取数据行第一个带格式的 run，其次表头行 */
+    private static org.openxmlformats.schemas.wordprocessingml.x2006.main.CTRPr findRprDonor(XWPFTable table) {
+        for (int pass = 0; pass < 2; pass++) {
+            for (int r = 0; r < table.getNumberOfRows(); r++) {
+                if (pass == 0 && r == 0) {
+                    continue; // 先跳过表头行
+                }
+                for (XWPFTableCell cell : table.getRow(r).getTableCells()) {
+                    for (XWPFParagraph p : cell.getParagraphs()) {
+                        for (XWPFRun run : p.getRuns()) {
+                            if (run.getCTR().isSetRPr()) {
+                                return run.getCTR().getRPr();
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        return null;
     }
 
     /** 设置段落文本，保留第一个 run 的格式 */
