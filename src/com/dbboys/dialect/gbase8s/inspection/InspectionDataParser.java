@@ -5,6 +5,7 @@ import java.nio.charset.Charset;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -33,11 +34,13 @@ public final class InspectionDataParser {
         InspectionData data = new InspectionData();
         data.dirName = dir.getFileName() == null ? "" : dir.getFileName().toString();
         parseDirName(data);
+        parseSqlhosts(data, dir.resolve("sqlhosts.unl"));
         parseOnstatV(data, dir.resolve("onstat_V.unl"));
         parseOnstatP(data, dir.resolve("onstat_p.unl"));
         parseVmstat(data, dir.resolve("vmstat.unl"));
         parseOsi(data, dir.resolve("onstat_g_osi.unl"));
         parseMachine(data, dir.resolve("machine.unl"));
+        data.instanceContent = contentOf(dir.resolve("instance.unl"));
         parseCluster(data, dir.resolve("onstat_g_cluster.unl"));
         parseSeg(data, dir.resolve("onstat_g_seg.unl"));
         parseOnlineLog(data, dir.resolve("online.log"));
@@ -95,14 +98,30 @@ public final class InspectionDataParser {
         }
     }
 
-    /** onstat 头行：GBase Database Server Version 12.10.FC4G1AEE -- On-Line -- Up 87 days 01:04:12 -- ... */
+    /** sqlhosts.unl：取第一列与实例名精确匹配行的第三列（IP/主机名） */
+    private static void parseSqlhosts(InspectionData data, Path file) {
+        List<String> lines = readLines(file);
+        if (lines == null || data.instanceName.isEmpty()) {
+            return;
+        }
+        for (String line : lines) {
+            String[] cols = line.trim().split("\\|", -1);
+            if (cols.length >= 3 && cols[0].trim().equals(data.instanceName)) {
+                data.sqlhostsIp = cols[2].trim();
+                return;
+            }
+        }
+    }
+
+    /** onstat 头行：GBase Database Server Version 12.10.FC4G1AEE -- On-Line -- Up 87 days 01:04:12 -- 193658752 Kbytes */
     private static void parseHeader(InspectionData data, String line) {
         Matcher m = Pattern.compile(
-                "GBase Database Server Version (.+?) -- (.+?) -- Up (.+?) --").matcher(line);
+                "GBase Database Server Version (.+?) -- (.+?) -- Up (.+?) --\\s*(\\d+) Kbytes").matcher(line);
         if (m.find()) {
             data.serverVersion = m.group(1).trim();
             data.instanceStatus = m.group(2).trim();
             data.upTimeText = m.group(3).trim();
+            data.sharedMemoryKb = Long.parseLong(m.group(4));
             Matcher d = Pattern.compile("(\\d+)\\s+days?").matcher(data.upTimeText);
             if (d.find()) {
                 data.upDays = Double.parseDouble(d.group(1));
@@ -113,10 +132,30 @@ public final class InspectionDataParser {
         }
     }
 
+    /** 读取文件内容并连接为多行文本（去掉末尾空行），文件不存在返回空串 */
+    private static String contentOf(Path file) {
+        List<String> lines = readLines(file);
+        if (lines == null) {
+            return "";
+        }
+        int end = lines.size();
+        while (end > 0 && lines.get(end - 1).isBlank()) {
+            end--;
+        }
+        return String.join("\n", lines.subList(0, end));
+    }
+
     private static void parseOnstatP(InspectionData data, Path file) {
         List<String> lines = readLines(file);
         if (lines == null) {
             return;
+        }
+        data.onstatPContent = contentOf(file);
+        for (String line : lines) {
+            if (!line.isBlank()) {
+                data.onstatPFirstLine = line.trim();
+                break;
+            }
         }
         String prevHeader = null;
         for (String line : lines) {
@@ -150,6 +189,7 @@ public final class InspectionDataParser {
         if (lines == null) {
             return;
         }
+        data.vmstatContent = contentOf(file);
         double sum = 0;
         int n = 0;
         for (String line : lines) {
@@ -174,6 +214,7 @@ public final class InspectionDataParser {
         if (lines == null) {
             return;
         }
+        data.osiContent = contentOf(file);
         for (String line : lines) {
             String t = line.trim();
             if (t.startsWith("System memory") && !t.contains("page")) {
@@ -235,6 +276,7 @@ public final class InspectionDataParser {
         if (lines == null) {
             return;
         }
+        data.clusterContent = contentOf(file);
         boolean inServers = false;
         for (String line : lines) {
             String t = line.trim();
@@ -266,6 +308,7 @@ public final class InspectionDataParser {
         if (lines == null) {
             return;
         }
+        data.segContent = contentOf(file);
         boolean header = false;
         int count = 0;
         for (String line : lines) {
@@ -291,6 +334,12 @@ public final class InspectionDataParser {
             return;
         }
         data.onlineLogPresent = true;
+        // 备份耗时：Level x Archive started 为开始，最后一个 Archive on ... Completed. 为结束
+        Pattern started = Pattern.compile(".*?(\\d{2}:\\d{2}:\\d{2})\\s+Level \\d+ Archive started.*");
+        Pattern completed = Pattern.compile(".*?(\\d{2}:\\d{2}:\\d{2})\\s+Archive on .+ Completed\\..*");
+        String sessionStart = null;
+        String sessionEnd = null;
+        boolean lastWasCompleted = false;
         for (String line : lines) {
             String lower = line.toLowerCase();
             if (lower.contains("modified")) {
@@ -300,7 +349,33 @@ public final class InspectionDataParser {
                 // 排除误报：时间戳开头的正常检查点/统计行含 full 的情况较少，原样保留供人工判断
                 data.onlineLogBadLines.add(line.trim());
             }
+            Matcher s = started.matcher(line);
+            if (s.matches()) {
+                if (sessionStart == null || lastWasCompleted) {
+                    sessionStart = s.group(1);
+                }
+                lastWasCompleted = false;
+                continue;
+            }
+            Matcher c = completed.matcher(line);
+            if (c.matches()) {
+                sessionEnd = c.group(1);
+                lastWasCompleted = true;
+            }
         }
+        if (sessionStart != null && sessionEnd != null) {
+            int startSec = secondsOfDay(sessionStart);
+            int endSec = secondsOfDay(sessionEnd);
+            if (endSec < startSec) {
+                endSec += 24 * 3600; // 跨午夜
+            }
+            data.backupDurationSeconds = endSec - startSec;
+        }
+    }
+
+    private static int secondsOfDay(String hms) {
+        String[] parts = hms.split(":");
+        return Integer.parseInt(parts[0]) * 3600 + Integer.parseInt(parts[1]) * 60 + Integer.parseInt(parts[2]);
     }
 
     private static void parseOnstatL(InspectionData data, Path file) {
@@ -311,8 +386,9 @@ public final class InspectionDataParser {
         boolean inLogs = false;
         int total = 0;
         int notArchived = 0;
-        for (String line : lines) {
-            String t = line.trim();
+        List<Integer> cFlagLines = new ArrayList<>();
+        for (int i = 0; i < lines.size(); i++) {
+            String t = lines.get(i).trim();
             if (t.startsWith("address") && t.contains("uniqid")) {
                 inLogs = true;
                 continue;
@@ -326,10 +402,32 @@ public final class InspectionDataParser {
                 if (!tokens[2].contains("B")) {
                     notArchived++;
                 }
+                if (tokens[2].contains("C")) {
+                    cFlagLines.add(i);
+                }
             }
         }
         data.logicalLogTotal = total;
         data.logicalLogNotArchived = notArchived;
+        // flags 含 C 标记的行及其前后各 10 行
+        if (!cFlagLines.isEmpty()) {
+            java.util.Set<Integer> keep = new java.util.TreeSet<>();
+            for (int idx : cFlagLines) {
+                for (int j = Math.max(0, idx - 10); j <= Math.min(lines.size() - 1, idx + 10); j++) {
+                    keep.add(j);
+                }
+            }
+            StringBuilder sb = new StringBuilder();
+            for (int j : keep) {
+                if (sb.length() > 0) {
+                    sb.append('\n');
+                }
+                sb.append(lines.get(j));
+            }
+            data.llogCFlagContext = sb.toString();
+        } else {
+            data.llogCFlagContext = contentOf(file);
+        }
     }
 
     private static void parseArc(InspectionData data, Path file) {
@@ -337,6 +435,7 @@ public final class InspectionDataParser {
         if (lines == null) {
             return;
         }
+        data.arcContent = contentOf(file);
         boolean inRows = false;
         Pattern datePat = Pattern.compile("\\d{2}/\\d{2}/\\d{4}\\.\\d{2}:\\d{2}");
         for (String line : lines) {
@@ -361,6 +460,7 @@ public final class InspectionDataParser {
         if (lines == null) {
             return;
         }
+        data.onstatDContent = contentOf(file);
         boolean inChunks = false;
         int total = 0;
         int down = 0;
@@ -417,6 +517,7 @@ public final class InspectionDataParser {
         if (lines == null) {
             return;
         }
+        data.onstatFContent = contentOf(file);
         boolean header = false;
         for (String line : lines) {
             String t = line.trim();
@@ -441,6 +542,7 @@ public final class InspectionDataParser {
         if (lines == null) {
             return;
         }
+        data.ckpContent = contentOf(file);
         double max = -1;
         Integer firstLog = null;
         int firstSeconds = 0;
@@ -486,6 +588,7 @@ public final class InspectionDataParser {
         if (lines == null) {
             return;
         }
+        data.ioqContent = contentOf(file);
         boolean inQueues = false;
         long max = -1;
         for (String line : lines) {
@@ -553,6 +656,7 @@ public final class InspectionDataParser {
         if (lines == null) {
             return;
         }
+        data.databaseContent = contentOf(file);
         for (String line : lines) {
             String[] cols = line.trim().split("\\|", -1);
             if (cols.length >= 5 && !cols[0].trim().isEmpty()) {

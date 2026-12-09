@@ -161,13 +161,21 @@ public class InspectionDataParserTest {
 
         assertSectionConclusion(report, "2.3.1", InspectionReport.Conclusion.NORMAL);
         // 未归档日志为 1 个，规则为不超过 1 个正常
-        assertSectionConclusion(report, "2.3.6", InspectionReport.Conclusion.NORMAL);
+        assertSectionConclusion(report, "2.3.7", InspectionReport.Conclusion.NORMAL);
         assertSectionConclusion(report, "2.4.2", InspectionReport.Conclusion.ATTENTION);
-        assertSectionConclusion(report, "2.5.3", InspectionReport.Conclusion.ATTENTION);
+        // 死锁 5 个/87 天 < 10 个/天，锁使用为正常
+        assertSectionConclusion(report, "2.5.3", InspectionReport.Conclusion.NORMAL);
         assertSectionConclusion(report, "2.5.5", InspectionReport.Conclusion.ATTENTION);
         // 测试数据行数差异未超过 10 倍，统计更新为正常
         assertSectionConclusion(report, "2.5.6", InspectionReport.Conclusion.NORMAL);
         assertSectionConclusion(report, "2.5.4", InspectionReport.Conclusion.ATTENTION);
+        // 2.5.4 列出行数超 100 万的所有表（2 个），按扫描次数倒序
+        for (InspectionReport.Section s : report.sections) {
+            if (s.number.equals("2.5.4")) {
+                Assert.assertEquals(2, s.tableRows.size(), "seq scan rows over 1M");
+                Assert.assertEquals("bigscan", s.tableRows.get(0)[1], "sorted by seqscans desc");
+            }
+        }
         // 2.5.6 只列出真实行数超 100 万的表（smalltable 50 万行被过滤）
         for (InspectionReport.Section s : report.sections) {
             if (s.number.equals("2.5.6")) {

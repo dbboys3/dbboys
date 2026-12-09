@@ -16,7 +16,7 @@ public class InspectionData {
     /** 从目录名解析出的巡检时间（yyyyMMddHHmmss 原始串） */
     public String inspectTimeRaw = "";
 
-    // ---- 主机信息（machine.unl / onstat_g_osi.unl） ----
+    // ---- 主机信息（machine.unl / onstat_g_osi.unl / sqlhosts.unl） ----
     public String osName = "";
     public String osRelease = "";
     public String hostName = "";
@@ -25,6 +25,10 @@ public class InspectionData {
     /** 物理内存（MB），-1 表示未知 */
     public long memoryTotalMb = -1;
     public long memoryFreeMb = -1;
+    /** sqlhosts.unl 中对应实例名行的第三列（IP/主机名） */
+    public String sqlhostsIp = "";
+    /** onstat 头行末尾的实例共享内存（KB），用于内存使用率计算 */
+    public long sharedMemoryKb = -1;
 
     // ---- 实例信息（onstat_p.unl 头行 / onstat_V.unl） ----
     public String serverVersion = "";
@@ -70,6 +74,8 @@ public class InspectionData {
     // ---- onstat_g_arc.unl 备份 ----
     /** 最后一次备份时间描述（原始串），空表示未知 */
     public String lastBackupDate = "";
+    /** 最后一次备份执行耗时（秒），从 online.log Archive started/Completed 计算，-1 表示未知 */
+    public double backupDurationSeconds = -1;
 
     // ---- onstat_d.unl ----
     public int chunkTotal = -1;
@@ -141,4 +147,21 @@ public class InspectionData {
         public double realRowsNum = -1;
     }
     public final List<StatRow> statRows = new ArrayList<>();
+
+    // ---- 原始文件内容（\n 连接，用于报告“检查记录”直接展示） ----
+    public String vmstatContent = "";
+    public String osiContent = "";
+    public String onstatPFirstLine = "";
+    public String onstatPContent = "";
+    public String clusterContent = "";
+    public String instanceContent = "";
+    public String segContent = "";
+    /** onstat_l.unl 中 flags 含 C 标记的行及其前后各 10 行 */
+    public String llogCFlagContext = "";
+    public String arcContent = "";
+    public String onstatDContent = "";
+    public String onstatFContent = "";
+    public String ckpContent = "";
+    public String ioqContent = "";
+    public String databaseContent = "";
 }

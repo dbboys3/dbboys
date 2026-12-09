@@ -31,8 +31,10 @@ public final class InspectionDocxReport {
 
     private static final String FONT = "Microsoft YaHei";
     private static final String TEMPLATE_PATH = "/inspection/gbase8s_report_template.docx";
-    /** 模板中已移除的“实例运行状态计数器”检查项名 */
-    private static final String REMOVED_CHECK_NAME = "实例运行状态计数器";
+    /** “关注”文字颜色 rgb(247,150,70) */
+    private static final String COLOR_ATTENTION = "F79646";
+    /** “异常”文字颜色（红） */
+    private static final String COLOR_ABNORMAL = "FF0000";
 
     private InspectionDocxReport() {
     }
@@ -42,6 +44,7 @@ public final class InspectionDocxReport {
             if (in != null) {
                 try (XWPFDocument doc = new XWPFDocument(in)) {
                     fillTemplate(doc, report);
+                    enableUpdateFieldsOnOpen(doc);
                     try (OutputStream out = Files.newOutputStream(output)) {
                         doc.write(out);
                     }
@@ -55,6 +58,17 @@ public final class InspectionDocxReport {
             try (OutputStream out = Files.newOutputStream(output)) {
                 doc.write(out);
             }
+        }
+    }
+
+    /** 打开文档时自动刷新域（目录页码等） */
+    private static void enableUpdateFieldsOnOpen(XWPFDocument doc) {
+        org.openxmlformats.schemas.wordprocessingml.x2006.main.CTSettings ct =
+                doc.getSettings().getCTSettings();
+        if (ct.isSetUpdateFields()) {
+            ct.getUpdateFields().setVal(true);
+        } else {
+            ct.addNewUpdateFields().setVal(true);
         }
     }
 
@@ -82,10 +96,7 @@ public final class InspectionDocxReport {
             }
         }
 
-        // 移除“实例运行状态计数器”小节（标题段 + 检查表）
-        removeCounterSection(doc, checkTableIndexes);
-
-        // 检查表与报告小节按顺序一一配对（去掉计数器后数量一致）
+        // 检查表与报告小节按顺序一一配对
         List<InspectionReport.Section> sections = report.sections;
         for (int i = 0; i < checkTableIndexes.size() && i < sections.size(); i++) {
             XWPFTable table = (XWPFTable) doc.getBodyElements().get(checkTableIndexes.get(i));
@@ -144,7 +155,7 @@ public final class InspectionDocxReport {
         return map;
     }
 
-    /** 总体结论表：r0 写总体结论，保留表头行，替换全部数据行 */
+    /** 总体结论表：r0 写总体结论，保留表头行，替换全部数据行；关注/异常行文字着色 */
     private static void fillSummaryTable(XWPFTable table, InspectionReport report) {
         setCellText(table.getRow(0).getCell(0), "总体结论：" + report.overallConclusion);
         CTRow prototype = table.getNumberOfRows() > 2
@@ -153,41 +164,35 @@ public final class InspectionDocxReport {
             table.removeRow(2);
         }
         for (InspectionReport.CheckItem c : report.allChecks()) {
-            String[] values = {c.name, c.record, c.conclusion.label, c.suggestion};
-            addClonedRow(table, prototype, values);
-        }
-    }
-
-    /** 移除计数器小节的检查表及其标题段 */
-    private static void removeCounterSection(XWPFDocument doc, List<Integer> checkTableIndexes) {
-        for (int i = 0; i < checkTableIndexes.size(); i++) {
-            int bodyIndex = checkTableIndexes.get(i);
-            XWPFTable table = (XWPFTable) doc.getBodyElements().get(bodyIndex);
-            String name = table.getRow(0).getTableCells().size() > 1
-                    ? cellText(table.getRow(0).getCell(1)) : "";
-            if (REMOVED_CHECK_NAME.equals(name)) {
-                doc.removeBodyElement(bodyIndex);
-                doc.removeBodyElement(bodyIndex - 1);
-                checkTableIndexes.remove(i);
-                for (int j = i; j < checkTableIndexes.size(); j++) {
-                    checkTableIndexes.set(j, checkTableIndexes.get(j) - 2);
-                }
-                return;
+            if (!c.inSummary) {
+                continue;
             }
+            // 检查结论列只放 正常/关注/异常，具体结论文本并入检查记录列
+            String record = c.summaryRecord();
+            if (!c.conclusionText.isEmpty()) {
+                record = record.isEmpty() ? c.conclusionText : record + "，" + c.conclusionText;
+            }
+            String[] values = {c.name, record, c.conclusion.label, c.suggestion};
+            addClonedRow(table, prototype, values, conclusionColor(c.conclusion));
         }
     }
 
-    /** 填充单个检查表：检查记录（或内嵌数据表）、检查结论 */
+    private static String conclusionColor(InspectionReport.Conclusion conclusion) {
+        return switch (conclusion) {
+            case ATTENTION -> COLOR_ATTENTION;
+            case ABNORMAL -> COLOR_ABNORMAL;
+            default -> null;
+        };
+    }
+
+    /** 填充单个检查表：同步检查项名、检查记录（或内嵌数据表）、检查结论 */
     private static void fillCheckTable(XWPFTable table, InspectionReport.Section section) {
-        if (table.getNumberOfRows() < 3 || table.getRow(0).getTableCells().size() < 2) {
+        if (table.getNumberOfRows() < 3 || table.getRow(0).getTableCells().size() < 2
+                || section.check == null) {
             return;
         }
-        // 检查项更名（内容级）
-        if ("2.3.7".equals(section.number)) {
-            setCellText(table.getRow(0).getCell(1), "事务提交数");
-        } else if ("2.4.6".equals(section.number)) {
-            setCellText(table.getRow(0).getCell(1), "热点表");
-        }
+        // 检查项名称同步（内容级，如 事务提交数、热点表、实例内存虚拟段）
+        setCellText(table.getRow(0).getCell(1), section.check.name);
         XWPFTableCell recordCell = table.getRow(1).getCell(1);
         if (!recordCell.getTables().isEmpty()) {
             XWPFTable nested = recordCell.getTables().get(0);
@@ -199,12 +204,10 @@ public final class InspectionDocxReport {
                     nested.removeRow(1);
                 }
             }
-        } else if (section.check != null) {
+        } else {
             setCellText(recordCell, section.check.record);
         }
-        if (section.check != null) {
-            setCellText(table.getRow(2).getCell(1), section.check.conclusion.label);
-        }
+        setCellText(table.getRow(2).getCell(1), section.check.conclusionText());
     }
 
     /** 填充内嵌数据表：保留表头行与行格式，替换全部数据行 */
@@ -226,8 +229,9 @@ public final class InspectionDocxReport {
         while (table.getNumberOfRows() > 1) {
             table.removeRow(1);
         }
-        for (String[] values : section.tableRows) {
-            addClonedRow(table, prototype, values);
+        for (int i = 0; i < section.tableRows.size(); i++) {
+            addClonedRow(table, prototype, section.tableRows.get(i),
+                    section.attentionRows.contains(i) ? COLOR_ATTENTION : null);
         }
     }
 
@@ -236,22 +240,23 @@ public final class InspectionDocxReport {
      * 注意必须先填充再 addRow：XWPFTable.addRow 将行 XML 拷贝进文档，
      * 挂接后再修改的只是游离副本，保存时会丢失。
      */
-    private static XWPFTableRow addClonedRow(XWPFTable table, CTRow prototype, String[] values) {
+    private static XWPFTableRow addClonedRow(XWPFTable table, CTRow prototype, String[] values, String colorHex) {
+        XWPFTableRow row;
         if (prototype != null) {
-            XWPFTableRow row = new XWPFTableRow((CTRow) prototype.copy(), table);
-            fillRowCells(row, values);
+            row = new XWPFTableRow((CTRow) prototype.copy(), table);
+            fillRowCells(row, values, colorHex);
             table.addRow(row);
-            return row;
+        } else {
+            row = table.createRow();
+            fillRowCells(row, values, colorHex);
         }
-        XWPFTableRow row = table.createRow();
-        fillRowCells(row, values);
         return row;
     }
 
-    private static void fillRowCells(XWPFTableRow row, String[] values) {
+    private static void fillRowCells(XWPFTableRow row, String[] values, String colorHex) {
         List<XWPFTableCell> cells = row.getTableCells();
         for (int c = 0; c < cells.size(); c++) {
-            setCellText(cells.get(c), c < values.length ? values[c] : "");
+            setCellText(cells.get(c), c < values.length ? values[c] : "", colorHex);
         }
     }
 
@@ -271,17 +276,38 @@ public final class InspectionDocxReport {
         }
     }
 
-    /** 设置单元格文本，保留第一个段落/第一个 run 的格式 */
+    /** 设置单元格文本（支持 \n 多行，逐行生成段落），保留第一个段落/第一个 run 的格式 */
     private static void setCellText(XWPFTableCell cell, String text) {
+        setCellText(cell, text, null);
+    }
+
+    private static void setCellText(XWPFTableCell cell, String text, String colorHex) {
+        String[] lines = (text == null ? "" : text).split("\n", -1);
+        XWPFParagraph first = cell.getParagraphs().isEmpty()
+                ? cell.addParagraph() : cell.getParagraphs().get(0);
+        // 保留段落/run 格式作为后续行的格式样板
+        org.openxmlformats.schemas.wordprocessingml.x2006.main.CTPPr pprDonor =
+                first.getCTP().isSetPPr() ? first.getCTP().getPPr() : null;
+        org.openxmlformats.schemas.wordprocessingml.x2006.main.CTRPr rprDonor =
+                !first.getRuns().isEmpty() && first.getRuns().get(0).getCTR().isSetRPr()
+                        ? first.getRuns().get(0).getCTR().getRPr() : null;
         while (cell.getParagraphs().size() > 1) {
             cell.removeParagraph(cell.getParagraphs().size() - 1);
         }
-        XWPFParagraph p = cell.getParagraphs().isEmpty() ? cell.addParagraph() : cell.getParagraphs().get(0);
-        setParagraphText(p, text);
+        writeLine(first, lines[0], rprDonor, colorHex);
+        for (int i = 1; i < lines.length; i++) {
+            XWPFParagraph np = cell.addParagraph();
+            if (pprDonor != null) {
+                np.getCTP().setPPr((org.openxmlformats.schemas.wordprocessingml.x2006.main.CTPPr) pprDonor.copy());
+            }
+            writeLine(np, lines[i], rprDonor, colorHex);
+        }
     }
 
-    /** 设置段落文本，保留第一个 run 的格式 */
-    private static void setParagraphText(XWPFParagraph p, String text) {
+    /** 在段落中写入一行文本：清空原有 run，复用第一个 run 的格式 */
+    private static void writeLine(XWPFParagraph p, String line,
+                                  org.openxmlformats.schemas.wordprocessingml.x2006.main.CTRPr rprDonor,
+                                  String colorHex) {
         for (int i = p.getRuns().size() - 1; i >= 1; i--) {
             p.removeRun(i);
         }
@@ -289,7 +315,21 @@ public final class InspectionDocxReport {
         while (run.getCTR().sizeOfTArray() > 0) {
             run.getCTR().removeT(0);
         }
-        run.setText(text);
+        if (rprDonor != null && !run.getCTR().isSetRPr()) {
+            run.getCTR().setRPr((org.openxmlformats.schemas.wordprocessingml.x2006.main.CTRPr) rprDonor.copy());
+        }
+        run.setText(line);
+        if (colorHex != null) {
+            run.setColor(colorHex);
+        }
+    }
+
+    /** 设置段落文本，保留第一个 run 的格式 */
+    private static void setParagraphText(XWPFParagraph p, String text) {
+        org.openxmlformats.schemas.wordprocessingml.x2006.main.CTRPr rprDonor =
+                !p.getRuns().isEmpty() && p.getRuns().get(0).getCTR().isSetRPr()
+                        ? p.getRuns().get(0).getCTR().getRPr() : null;
+        writeLine(p, text, rprDonor, null);
     }
 
     private static String cellText(XWPFTableCell cell) {

@@ -69,10 +69,17 @@ public final class InspectionHtmlReport {
                 .append(esc(report.overallConclusion)).append("</span></p>\n");
         html.append("<table><tr><th>检查项</th><th>检查记录</th><th>检查结论</th><th>建议/补充说明</th></tr>\n");
         for (InspectionReport.CheckItem c : report.allChecks()) {
-            html.append("<tr><td>").append(esc(c.name)).append("</td><td>").append(esc(c.record))
-                    .append("</td><td class=\"").append(cssClass(c.conclusion)).append("\">")
-                    .append(esc(c.conclusion.label)).append("</td><td>").append(esc(c.suggestion))
-                    .append("</td></tr>\n");
+            if (!c.inSummary) {
+                continue;
+            }
+            String record = c.summaryRecord();
+            if (!c.conclusionText.isEmpty()) {
+                record = record.isEmpty() ? c.conclusionText : record + "，" + c.conclusionText;
+            }
+            html.append("<tr class=\"").append(cssClass(c.conclusion)).append("\"><td>")
+                    .append(esc(c.name)).append("</td><td>").append(esc(record))
+                    .append("</td><td>").append(esc(c.conclusion.label))
+                    .append("</td><td>").append(esc(c.suggestion)).append("</td></tr>\n");
         }
         html.append("</table>\n");
 
@@ -88,9 +95,10 @@ public final class InspectionHtmlReport {
             html.append("<h3>").append(esc(s.number)).append(" ").append(esc(s.title)).append("</h3>\n");
             if (s.check != null) {
                 html.append("<table><tr><th>检查项</th><th>检查记录</th><th>检查结论</th></tr>\n");
-                html.append("<tr><td>").append(esc(s.check.name)).append("</td><td>").append(esc(s.check.record))
+                html.append("<tr><td>").append(esc(s.check.name)).append("</td><td>")
+                        .append(esc(s.check.record).replace("\n", "<br>"))
                         .append("</td><td class=\"").append(cssClass(s.check.conclusion)).append("\">")
-                        .append(esc(s.check.conclusion.label)).append("</td></tr></table>\n");
+                        .append(esc(s.check.conclusionText())).append("</td></tr></table>\n");
             }
             if (s.tableHeaders != null && !s.tableHeaders.isEmpty()) {
                 html.append("<table><tr>");
@@ -98,8 +106,9 @@ public final class InspectionHtmlReport {
                     html.append("<th>").append(esc(h)).append("</th>");
                 }
                 html.append("</tr>\n");
-                for (String[] row : s.tableRows) {
-                    html.append(rowHtml(row));
+                for (int i = 0; i < s.tableRows.size(); i++) {
+                    html.append(rowHtml(s.tableRows.get(i),
+                            s.attentionRows.contains(i) ? "attention" : null));
                 }
                 html.append("</table>\n");
             }
@@ -131,7 +140,11 @@ public final class InspectionHtmlReport {
     }
 
     private static String rowHtml(String[] row) {
-        StringBuilder sb = new StringBuilder("<tr>");
+        return rowHtml(row, null);
+    }
+
+    private static String rowHtml(String[] row, String cssClass) {
+        StringBuilder sb = new StringBuilder(cssClass == null ? "<tr>" : "<tr class=\"" + cssClass + "\">");
         for (String cell : row) {
             sb.append("<td>").append(esc(cell)).append("</td>");
         }

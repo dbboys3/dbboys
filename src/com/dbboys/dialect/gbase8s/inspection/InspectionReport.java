@@ -24,15 +24,30 @@ public class InspectionReport {
     /** 一个检查项及其结论 */
     public static class CheckItem {
         public String name = "";
+        /** 小节“检查记录”内容（可为多行原始输出） */
         public String record = "";
+        /** 总体结论表中使用的简短记录，为空时回退 record */
+        public String summaryRecord = "";
         public Conclusion conclusion = Conclusion.NORMAL;
+        /** “检查结论”列显示文本，为空时显示 conclusion.label */
+        public String conclusionText = "";
         public String suggestion = "";
+        /** 是否进入总体结论表（实例运行状态计数器等为 false） */
+        public boolean inSummary = true;
 
         public CheckItem(String name, String record, Conclusion conclusion, String suggestion) {
             this.name = name;
             this.record = record;
             this.conclusion = conclusion;
             this.suggestion = suggestion;
+        }
+
+        public String summaryRecord() {
+            return summaryRecord.isEmpty() ? record : summaryRecord;
+        }
+
+        public String conclusionText() {
+            return conclusionText.isEmpty() ? conclusion.label : conclusionText;
         }
     }
 
@@ -43,6 +58,8 @@ public class InspectionReport {
         public CheckItem check;
         public List<String> tableHeaders;
         public List<String[]> tableRows;
+        /** 数据表中需标为“关注”颜色的行下标（从 0 开始） */
+        public final List<Integer> attentionRows = new ArrayList<>();
         /** 补充说明（检查命令、输出文件、判定标准等） */
         public String note = "";
 
