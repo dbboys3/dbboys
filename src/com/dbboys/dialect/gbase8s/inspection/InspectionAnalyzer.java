@@ -512,17 +512,17 @@ public final class InspectionAnalyzer {
         for (InspectionData.TabSpaceRow ts : sortedSpace) {
             double nptotal = InspectionDataParser.parseDouble(
                     ts.cols.length > 7 ? ts.cols[7].trim() : "");
-            if (nptotal > 16777216 * 0.9) {
+            if (nptotal > 12000000) {
                 nearLimit.add(ts.cols[1].trim() + "（" + ts.cols[8].trim() + "）");
             }
         }
         tabSpace.tableHeaders = headers;
         tabSpace.tableRows = rows;
         tabSpace.check = check("大表空间使用情况",
-                nearLimit.isEmpty() ? "未见接近 1600w page 上限表" : String.join("；", nearLimit),
+                nearLimit.isEmpty() ? "未见总数据页超过 1200w 的表" : String.join("；", nearLimit),
                 nearLimit.isEmpty() ? Conclusion.NORMAL : Conclusion.ATTENTION,
-                nearLimit.isEmpty() ? "" : "表总页数接近单表 1600w page 上限，建议拆分或重建大表");
-        tabSpace.note = "输出文件：tab_space.unl。关注大表的空间占用情况。";
+                nearLimit.isEmpty() ? "" : "大表总数据页超过 1200w，建议拆分或重建大表");
+        tabSpace.note = "输出文件：tab_space.unl。删除第13、12、7、6、3列，按总数据页倒序取前10行，关注大表总数据页超过1200w的情况。";
         report.sections.add(tabSpace);
 
         Section lock = new Section("2.5.3", "表锁等待及死锁");
@@ -557,7 +557,7 @@ public final class InspectionAnalyzer {
 
         Section seqScan = new Section("2.5.4", "表顺序扫描");
         seqScan.tableHeaders = List.of("库名", "表名", "行数", "总大小", "已用大小", "扫描次数");
-        // 行数超过 100 万的表按扫描次数倒序列出
+        // 行数超过 100 万的表按行数（第3列）降序列出
         List<String[]> bigTables = new ArrayList<>();
         for (String[] c : cur.tabIoRows) {
             if (InspectionDataParser.parseDouble(c[2].trim()) > 1000000) {
@@ -565,8 +565,8 @@ public final class InspectionAnalyzer {
             }
         }
         bigTables.sort((a, b) -> {
-            double va = InspectionDataParser.parseDouble(a[5].trim());
-            double vb = InspectionDataParser.parseDouble(b[5].trim());
+            double va = InspectionDataParser.parseDouble(a[2].trim());
+            double vb = InspectionDataParser.parseDouble(b[2].trim());
             return Double.compare(vb, va);
         });
         List<String[]> scanRows = new ArrayList<>();
@@ -577,7 +577,8 @@ public final class InspectionAnalyzer {
                 continue; // 扫描次数为 0 的不显示
             }
             scanRows.add(new String[]{c[0].trim(), c[1].trim(), c[2].trim(), c[3].trim(), c[4].trim(), c[5].trim()});
-            if (seqscans > 1000) {
+            double perDay = cur.upDays > 0 ? seqscans / cur.upDays : seqscans;
+            if (perDay > 10) {
                 frequent++;
             }
         }
@@ -587,7 +588,7 @@ public final class InspectionAnalyzer {
                         : "存在 " + frequent + " 个大表频繁顺序扫描",
                 frequent == 0 ? Conclusion.NORMAL : Conclusion.ATTENTION,
                 frequent == 0 ? "" : "存在大表的频繁顺序扫描，需考虑创建索引优化，参考2.5.4章节");
-        seqScan.note = "输出文件：tab_io.unl。列出行数超过 100 万的表（按扫描次数倒序），扫描次数超过 1000 次的大表需关注。";
+        seqScan.note = "输出文件：tab_io.unl。按行数取超过 100 万行的表降序排序，保留前 6 列，存在大表频繁顺序扫描（平均每天超过 10 次）需考虑创建索引优化。";
         report.sections.add(seqScan);
 
         Section lockLevel = new Section("2.5.5", "表锁粒度");
