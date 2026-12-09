@@ -229,6 +229,13 @@ public final class InspectionDocxReport {
         }
         org.openxmlformats.schemas.wordprocessingml.x2006.main.CTRPr donor = findRprDonor(table);
         XWPFTableCell recordCell = table.getRow(1).getCell(1);
+        // 移除检查记录行的固定行高，使单元格高度随内嵌表格内容自适应
+        XWPFTableRow recordRow = table.getRow(1);
+        if (recordRow.getCtRow().isSetTrPr()) {
+            while (recordRow.getCtRow().getTrPr().sizeOfTrHeightArray() > 0) {
+                recordRow.getCtRow().getTrPr().removeTrHeight(0);
+            }
+        }
         if (!recordCell.getTables().isEmpty()) {
             XWPFTable nested = recordCell.getTables().get(0);
             if (section.tableRows != null && !section.tableRows.isEmpty()) {

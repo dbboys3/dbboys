@@ -45,6 +45,19 @@ public final class InspectionDataParser {
         parseSeg(data, dir.resolve("onstat_g_seg.unl"));
         parseOnlineLog(data, dir.resolve("online.log"));
         parseOnstatL(data, dir.resolve("onstat_l.unl"));
+        // 逻辑日志总数按 logicallog.unl 的总行数算
+        List<String> ll = readLines(dir.resolve("logicallog.unl"));
+        if (ll != null) {
+            int rows = 0;
+            for (String line : ll) {
+                if (line.contains("|")) {
+                    rows++;
+                }
+            }
+            if (rows > 0) {
+                data.logicalLogTotal = rows;
+            }
+        }
         parseArc(data, dir.resolve("onstat_g_arc.unl"));
         parseOnstatD(data, dir.resolve("onstat_d.unl"));
         parseDbspace(data, dir.resolve("dbspace.unl"));
@@ -337,9 +350,17 @@ public final class InspectionDataParser {
         // 备份耗时：Level x Archive started 为开始，最后一个 Archive on ... Completed. 为结束
         Pattern started = Pattern.compile(".*?(\\d{2}:\\d{2}:\\d{2})\\s+Level \\d+ Archive started.*");
         Pattern completed = Pattern.compile(".*?(\\d{2}:\\d{2}:\\d{2})\\s+Archive on .+ Completed\\..*");
+        // 检查点行：HH:MM:SS  Sun Nov 15 - loguniq 50589, ...（提供日期与 loguniq 对应关系）
+        Pattern ckpLine = Pattern.compile("^\\d{2}:\\d{2}:\\d{2}\\s+\\w{3}\\s+(\\w{3})\\s+(\\d{1,2})\\s+-\\s+loguniq\\s+(\\d+)");
+        // 逻辑日志切换行：HH:MM:SS  Logical Log 50589 Complete, ...
+        Pattern logComplete = Pattern.compile("Logical Log (\\d+) Complete");
         String sessionStart = null;
         String sessionEnd = null;
         boolean lastWasCompleted = false;
+        String firstCkpDate = null;
+        String lastCkpDate = null;
+        long firstLog = -1;
+        long lastLog = -1;
         for (String line : lines) {
             String lower = line.toLowerCase();
             if (lower.contains("modified")) {
@@ -362,6 +383,22 @@ public final class InspectionDataParser {
                 sessionEnd = c.group(1);
                 lastWasCompleted = true;
             }
+            Matcher ck = ckpLine.matcher(line);
+            if (ck.find()) {
+                String date = ck.group(1) + " " + ck.group(2);
+                if (firstCkpDate == null) {
+                    firstCkpDate = date;
+                }
+                lastCkpDate = date;
+            }
+            Matcher lc = logComplete.matcher(line);
+            if (lc.find()) {
+                long n = Long.parseLong(lc.group(1));
+                if (firstLog < 0) {
+                    firstLog = n;
+                }
+                lastLog = n;
+            }
         }
         if (sessionStart != null && sessionEnd != null) {
             int startSec = secondsOfDay(sessionStart);
@@ -371,6 +408,46 @@ public final class InspectionDataParser {
             }
             data.backupDurationSeconds = endSec - startSec;
         }
+        // 平均每天使用日志数：online.log 覆盖的整天数期间使用的逻辑日志数求平均
+        computeAvgLogsPerDay(data, firstCkpDate, lastCkpDate, firstLog, lastLog);
+    }
+
+    /** 按 online.log 日期跨度（整天数，如 1 号到 10 号算 9 天）与 Logical Log Complete 数量求日均 */
+    private static void computeAvgLogsPerDay(InspectionData data, String firstDate, String lastDate,
+                                             long firstLog, long lastLog) {
+        if (firstDate == null || lastDate == null || firstLog < 0 || lastLog < firstLog) {
+            return;
+        }
+        java.util.Map<String, Integer> months = java.util.Map.ofEntries(
+                Map.entry("Jan", 1), Map.entry("Feb", 2), Map.entry("Mar", 3), Map.entry("Apr", 4),
+                Map.entry("May", 5), Map.entry("Jun", 6), Map.entry("Jul", 7), Map.entry("Aug", 8),
+                Map.entry("Sep", 9), Map.entry("Oct", 10), Map.entry("Nov", 11), Map.entry("Dec", 12));
+        Integer m1 = months.get(firstDate.split(" ")[0]);
+        Integer m2 = months.get(lastDate.split(" ")[0]);
+        if (m1 == null || m2 == null) {
+            return;
+        }
+        int d1 = Integer.parseInt(firstDate.split(" ")[1]);
+        int d2 = Integer.parseInt(lastDate.split(" ")[1]);
+        int year = data.inspectTimeRaw.length() >= 4
+                ? Integer.parseInt(data.inspectTimeRaw.substring(0, 4)) : java.time.LocalDate.now().getYear();
+        java.time.LocalDate start = java.time.LocalDate.of(year, m1, d1);
+        java.time.LocalDate inspectDate = data.inspectTimeRaw.length() == 14
+                ? java.time.LocalDate.of(year, Integer.parseInt(data.inspectTimeRaw.substring(4, 6)),
+                        Integer.parseInt(data.inspectTimeRaw.substring(6, 8)))
+                : java.time.LocalDate.now();
+        if (start.isAfter(inspectDate)) {
+            start = start.minusYears(1); // online.log 起始日期晚于巡检日期，说明是上一年
+        }
+        java.time.LocalDate end = java.time.LocalDate.of(start.getYear(), m2, d2);
+        if (end.isBefore(start)) {
+            end = end.plusYears(1); // 跨年
+        }
+        long days = java.time.temporal.ChronoUnit.DAYS.between(start, end);
+        if (days < 1) {
+            days = 1;
+        }
+        data.avgLogsPerDay = (lastLog - firstLog + 1) * 1.0 / days;
     }
 
     private static int secondsOfDay(String hms) {
@@ -544,10 +621,6 @@ public final class InspectionDataParser {
         }
         data.ckpContent = contentOf(file);
         double max = -1;
-        Integer firstLog = null;
-        int firstSeconds = 0;
-        Integer lastLog = null;
-        int lastSeconds = 0;
         for (String line : lines) {
             String t = line.trim();
             String[] tokens = t.split("\\s+");
@@ -555,32 +628,9 @@ public final class InspectionDataParser {
             if (tokens.length >= 5 && tokens[0].matches("\\d+") && tokens[1].matches("\\d{2}:\\d{2}:\\d{2}")
                     && isNumber(tokens[4])) {
                 max = Math.max(max, Double.parseDouble(tokens[4]));
-                Matcher lsn = Pattern.compile("(\\d+):0x[0-9a-f]+", Pattern.CASE_INSENSITIVE)
-                        .matcher(tokens[3]);
-                if (lsn.matches()) {
-                    String[] hms = tokens[1].split(":");
-                    int seconds = Integer.parseInt(hms[0]) * 3600
-                            + Integer.parseInt(hms[1]) * 60 + Integer.parseInt(hms[2]);
-                    if (firstLog == null) {
-                        firstLog = Integer.parseInt(lsn.group(1));
-                        firstSeconds = seconds;
-                    }
-                    lastLog = Integer.parseInt(lsn.group(1));
-                    lastSeconds = seconds;
-                }
             }
         }
         data.checkpointMaxSeconds = max;
-        // 依据最近检查点覆盖的日志区间与时间跨度估算平均每天使用日志数量
-        if (firstLog != null && lastLog != null && lastLog >= firstLog) {
-            int spanSeconds = lastSeconds - firstSeconds;
-            if (spanSeconds < 0) {
-                spanSeconds += 24 * 3600; // 跨午夜
-            }
-            if (spanSeconds >= 60) {
-                data.avgLogsPerDay = (lastLog - firstLog + 1) * 24.0 * 3600.0 / spanSeconds;
-            }
-        }
     }
 
     private static void parseIoq(InspectionData data, Path file) {
