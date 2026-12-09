@@ -269,7 +269,6 @@ public final class InspectionAnalyzer {
             InspectionReport.CheckItem c = check("事务提交数",
                     String.format("commit：%d，rollbk：%d", cur.commitCount, cur.rollbkCount),
                     Conclusion.NORMAL, "");
-            c.summaryRecord = String.format("共提交 %d 个事务", cur.commitCount);
             if (prev != null && prev.commitCount >= 0 && prev.commitCount <= cur.commitCount) {
                 double days = daysBetween(prev.inspectTimeRaw, cur.inspectTimeRaw);
                 if (days > 0) {
@@ -299,11 +298,6 @@ public final class InspectionAnalyzer {
         report.sections.add(onlineLog);
 
         Section backup = new Section("2.3.10", "备份检查");
-        InspectionReport.CheckItem bak = check("数据库备份",
-                cur.arcContent.isEmpty() ? "无 onstat_g_arc.unl 数据" : cur.arcContent,
-                cur.lastBackupDate.isEmpty() ? Conclusion.ATTENTION : Conclusion.NORMAL,
-                cur.lastBackupDate.isEmpty() ? "请确认是否有完善的备份策略" : "");
-        bak.summaryRecord = cur.lastBackupDate.isEmpty() ? "未获取到备份时间" : "最后一次备份时间：" + cur.lastBackupDate;
         StringBuilder duration = new StringBuilder();
         if (cur.backupDurationSeconds >= 0) {
             duration.append("最后一次备份执行耗时：").append(formatDuration(cur.backupDurationSeconds));
@@ -314,7 +308,13 @@ public final class InspectionAnalyzer {
             }
             duration.append("上次巡检时备份耗时：").append(formatDuration(prev.backupDurationSeconds));
         }
-        bak.conclusionText = duration.toString();
+        String suggestion = duration.length() > 0 ? duration.toString()
+                : cur.lastBackupDate.isEmpty() ? "请确认是否有完善的备份策略" : "";
+        InspectionReport.CheckItem bak = check("数据库备份",
+                cur.arcContent.isEmpty() ? "无 onstat_g_arc.unl 数据" : cur.arcContent,
+                cur.lastBackupDate.isEmpty() ? Conclusion.ATTENTION : Conclusion.NORMAL,
+                suggestion);
+        bak.summaryRecord = cur.lastBackupDate.isEmpty() ? "未获取到备份时间" : "最后一次备份时间：" + cur.lastBackupDate;
         backup.check = bak;
         backup.note = "检查命令：onstat -g arc；输出文件：onstat_g_arc.unl。date 显示时间为最后一次备份时间，备份耗时取 online.log 中 Archive started 与最后一个 Archive Completed 的时间差。";
         report.sections.add(backup);

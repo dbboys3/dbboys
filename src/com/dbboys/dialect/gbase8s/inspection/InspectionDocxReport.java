@@ -166,6 +166,18 @@ public final class InspectionDocxReport {
             if (color != null) {
                 setCellText(row.getCell(0), cellText(row.getCell(0)), color, donor);
             }
+            unboldRow(row);
+        }
+    }
+
+    /** 总体结论表填充内容不加粗 */
+    private static void unboldRow(XWPFTableRow row) {
+        for (XWPFTableCell cell : row.getTableCells()) {
+            for (XWPFParagraph p : cell.getParagraphs()) {
+                for (XWPFRun run : p.getRuns()) {
+                    run.setBold(false);
+                }
+            }
         }
     }
 
