@@ -44,7 +44,6 @@ public final class InspectionDocxReport {
             if (in != null) {
                 try (XWPFDocument doc = new XWPFDocument(in)) {
                     fillTemplate(doc, report);
-                    enableUpdateFieldsOnOpen(doc);
                     try (OutputStream out = Files.newOutputStream(output)) {
                         doc.write(out);
                     }
@@ -58,17 +57,6 @@ public final class InspectionDocxReport {
             try (OutputStream out = Files.newOutputStream(output)) {
                 doc.write(out);
             }
-        }
-    }
-
-    /** 打开文档时自动刷新域（目录页码等） */
-    private static void enableUpdateFieldsOnOpen(XWPFDocument doc) {
-        org.openxmlformats.schemas.wordprocessingml.x2006.main.CTSettings ct =
-                doc.getSettings().getCTSettings();
-        if (ct.isSetUpdateFields()) {
-            ct.getUpdateFields().setVal(true);
-        } else {
-            ct.addNewUpdateFields().setVal(true);
         }
     }
 
@@ -101,18 +89,6 @@ public final class InspectionDocxReport {
         for (int i = 0; i < checkTableIndexes.size() && i < sections.size(); i++) {
             XWPFTable table = (XWPFTable) doc.getBodyElements().get(checkTableIndexes.get(i));
             fillCheckTable(table, sections.get(i));
-        }
-
-        // 标题更名（内容级，不改格式）
-        for (IBodyElement el : doc.getBodyElements()) {
-            if (el instanceof XWPFParagraph p) {
-                String text = p.getText() == null ? "" : p.getText().trim();
-                if ("事务数及成功率检查".equals(text)) {
-                    setParagraphText(p, "事务提交数检查");
-                } else if ("表IO".equals(text)) {
-                    setParagraphText(p, "热点表");
-                }
-            }
         }
     }
 
@@ -155,26 +131,46 @@ public final class InspectionDocxReport {
         return map;
     }
 
-    /** 总体结论表：r0 写总体结论，保留表头行，替换全部数据行；关注/异常行文字着色 */
+    /**
+     * 总体结论表：r0 写总体结论；数据行的检查项以模板中的描述为准，
+     * 按名称匹配填充检查记录/检查结论/建议，模板中没有匹配项的行删除；
+     * 检查结论列只放 正常/关注/异常，具体结论文本并入检查记录列；关注/异常行文字着色。
+     */
     private static void fillSummaryTable(XWPFTable table, InspectionReport report) {
         setCellText(table.getRow(0).getCell(0), "总体结论：" + report.overallConclusion);
-        CTRow prototype = table.getNumberOfRows() > 2
-                ? (CTRow) table.getRow(2).getCtRow().copy() : null;
-        while (table.getNumberOfRows() > 2) {
-            table.removeRow(2);
-        }
+        Map<String, InspectionReport.CheckItem> byName = new HashMap<>();
         for (InspectionReport.CheckItem c : report.allChecks()) {
-            if (!c.inSummary) {
+            if (c.inSummary) {
+                byName.put(normalizeCheckName(c.name), c);
+            }
+        }
+        for (int r = table.getNumberOfRows() - 1; r >= 2; r--) {
+            XWPFTableRow row = table.getRow(r);
+            InspectionReport.CheckItem c = byName.get(normalizeCheckName(cellText(row.getCell(0))));
+            if (c == null) {
+                table.removeRow(r);
                 continue;
             }
-            // 检查结论列只放 正常/关注/异常，具体结论文本并入检查记录列
             String record = c.summaryRecord();
             if (!c.conclusionText.isEmpty()) {
                 record = record.isEmpty() ? c.conclusionText : record + "，" + c.conclusionText;
             }
-            String[] values = {c.name, record, c.conclusion.label, c.suggestion};
-            addClonedRow(table, prototype, values, conclusionColor(c.conclusion));
+            String color = conclusionColor(c.conclusion);
+            setCellText(row.getCell(1), record, color);
+            setCellText(row.getCell(2), c.conclusion.label, color);
+            if (row.getTableCells().size() > 3) {
+                setCellText(row.getCell(3), c.suggestion, color);
+            }
+            if (color != null) {
+                setCellText(row.getCell(0), cellText(row.getCell(0)), color);
+            }
         }
+    }
+
+    /** 检查项名称归一化：忽略“数据库/实例”前缀、空白和大小写差异 */
+    private static String normalizeCheckName(String name) {
+        return name == null ? "" : name.replace("数据库", "").replace("实例", "")
+                .replaceAll("\\s+", "").toLowerCase();
     }
 
     private static String conclusionColor(InspectionReport.Conclusion conclusion) {
@@ -185,14 +181,12 @@ public final class InspectionDocxReport {
         };
     }
 
-    /** 填充单个检查表：同步检查项名、检查记录（或内嵌数据表）、检查结论 */
+    /** 填充单个检查表：检查项名称以模板为准，仅填检查记录（或内嵌数据表）和检查结论 */
     private static void fillCheckTable(XWPFTable table, InspectionReport.Section section) {
         if (table.getNumberOfRows() < 3 || table.getRow(0).getTableCells().size() < 2
                 || section.check == null) {
             return;
         }
-        // 检查项名称同步（内容级，如 事务提交数、热点表、实例内存虚拟段）
-        setCellText(table.getRow(0).getCell(1), section.check.name);
         XWPFTableCell recordCell = table.getRow(1).getCell(1);
         if (!recordCell.getTables().isEmpty()) {
             XWPFTable nested = recordCell.getTables().get(0);

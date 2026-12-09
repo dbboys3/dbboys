@@ -359,8 +359,11 @@ public final class InspectionAnalyzer {
                 InspectionData.DbspaceRow p = prevMap.get(d.name);
                 String prevFree = p == null ? "-" : p.freeSize;
                 String trend = "-";
-                if (p != null && p.freeGb >= 0 && d.freeGb >= 0) {
-                    trend = trendArrow(d.freeGb - p.freeGb, "GB");
+                if (p != null && p.freeGb >= 0 && d.freeGb >= 0 && p.totalGb >= 0 && d.totalGb >= 0) {
+                    // 按已用空间变化计算，与表空间大小变化箭头语义一致（增长为 ↑）
+                    double curUsed = d.totalGb - d.freeGb;
+                    double prevUsed = p.totalGb - p.freeGb;
+                    trend = trendArrow(curUsed - prevUsed, "GB");
                 }
                 cols.add(prevFree);
                 cols.add(trend);
