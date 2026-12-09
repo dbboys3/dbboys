@@ -60,6 +60,34 @@ public final class InspectionDocxReport {
         }
     }
 
+    /**
+     * 用本机安装的 Microsoft Word（COM 自动化）后台打开文档刷新目录等域并保存，
+     * 避免打开文档时弹出“是否更新域”提示。Word 不可用或执行失败返回 false。
+     */
+    public static boolean refreshFieldsWithWord(Path docxPath) {
+        String path = docxPath.toAbsolutePath().toString().replace("'", "''");
+        String script = "$word = New-Object -ComObject Word.Application; "
+                + "$word.Visible = $false; "
+                + "$doc = $word.Documents.Open('" + path + "'); "
+                + "foreach ($toc in $doc.TablesOfContents) { $toc.Update() }; "
+                + "$doc.Save(); "
+                + "$doc.Close(); "
+                + "$word.Quit()";
+        try {
+            Process process = new ProcessBuilder(
+                    "powershell", "-NoProfile", "-NonInteractive", "-Command", script)
+                    .redirectErrorStream(true)
+                    .start();
+            if (!process.waitFor(120, java.util.concurrent.TimeUnit.SECONDS)) {
+                process.destroyForcibly();
+                return false;
+            }
+            return process.exitValue() == 0;
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
     // ==================== 模板填充模式 ====================
 
     private static void fillTemplate(XWPFDocument doc, InspectionReport report) {
@@ -153,10 +181,8 @@ public final class InspectionDocxReport {
                 table.removeRow(r);
                 continue;
             }
-            String record = c.summaryRecord();
-            if (!c.conclusionText.isEmpty()) {
-                record = record.isEmpty() ? c.conclusionText : record + "，" + c.conclusionText;
-            }
+            // 有具体结论文本时检查记录只显示结论文本（如事务提交数），否则显示简短记录
+            String record = c.conclusionText.isEmpty() ? c.summaryRecord() : c.conclusionText;
             String color = conclusionColor(c.conclusion);
             setCellText(row.getCell(1), record, color, donor);
             setCellText(row.getCell(2), c.conclusion.label, color, donor);

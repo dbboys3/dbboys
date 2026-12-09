@@ -159,6 +159,7 @@ public class InspectionParseDialog {
             progressBar.setVisible(true);
             progressBar.setProgress(ProgressBar.INDETERMINATE_PROGRESS);
 
+            boolean[] tocRefreshFailed = {false};
             Task<Path> reportTask = new Task<>() {
                 @Override
                 protected Path call() throws Exception {
@@ -172,6 +173,8 @@ public class InspectionParseDialog {
                     Path output = Path.of(outputPath);
                     if (word) {
                         InspectionDocxReport.generate(report, output);
+                        // 生成后用本机 Word 后台刷新目录页码，避免打开时弹出更新域提示
+                        tocRefreshFailed[0] = !InspectionDocxReport.refreshFieldsWithWord(output);
                     } else {
                         InspectionHtmlReport.generate(report, output);
                     }
@@ -180,8 +183,13 @@ public class InspectionParseDialog {
             };
             reportTask.setOnSucceeded(ev -> {
                 resetRunState(runButton, progressBar);
-                AlertUtil.showAlert(title, I18n.t("inspection.dialog.done", "报告已生成：%s")
-                        .formatted(reportTask.getValue().toAbsolutePath()), dialog);
+                String message = I18n.t("inspection.dialog.done", "报告已生成：%s")
+                        .formatted(reportTask.getValue().toAbsolutePath());
+                if (tocRefreshFailed[0]) {
+                    message += "\n" + I18n.t("inspection.dialog.toc_failed",
+                            "目录页码刷新失败，请在 Word 中 Ctrl+A 后按 F9 手动更新");
+                }
+                AlertUtil.showAlert(title, message, dialog);
             });
             reportTask.setOnFailed(ev -> {
                 Throwable ex = reportTask.getException();

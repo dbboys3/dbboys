@@ -72,10 +72,7 @@ public final class InspectionHtmlReport {
             if (!c.inSummary) {
                 continue;
             }
-            String record = c.summaryRecord();
-            if (!c.conclusionText.isEmpty()) {
-                record = record.isEmpty() ? c.conclusionText : record + "，" + c.conclusionText;
-            }
+            String record = c.conclusionText.isEmpty() ? c.summaryRecord() : c.conclusionText;
             html.append("<tr class=\"").append(cssClass(c.conclusion)).append("\"><td>")
                     .append(esc(c.name)).append("</td><td>").append(esc(record))
                     .append("</td><td>").append(esc(c.conclusion.label))
