@@ -85,7 +85,7 @@ public class InspectionParseDialog {
 
         ComboBox<String> formatCombo = new ComboBox<>();
         formatCombo.getItems().addAll("HTML", "Word");
-        formatCombo.getSelectionModel().selectFirst();
+        formatCombo.getSelectionModel().select("Word");
 
         systemNameField.textProperty().addListener((obs, old, name) ->
                 updateDefaultOutput(outputField, formatCombo, systemNameField));
@@ -259,13 +259,11 @@ public class InspectionParseDialog {
         File desktop = new File(home, "Desktop");
         File dir = desktop.isDirectory() ? desktop : new File(home);
         String systemName = systemNameField.getText().trim();
-        if (systemName.isEmpty()) {
-            systemName = "XXX";
-        }
         boolean word = "Word".equals(formatCombo.getSelectionModel().getSelectedItem());
         String date = LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyyMMdd"));
+        String prefix = systemName.isEmpty() ? "T_" : "T_" + systemName + "_";
         outputField.setText(new File(dir,
-                "T_" + systemName + "_GBase 8s数据库巡检报告_" + date + (word ? ".docx" : ".html"))
+                prefix + "GBase 8s数据库巡检报告_" + date + (word ? ".docx" : ".html"))
                 .getAbsolutePath());
     }
 

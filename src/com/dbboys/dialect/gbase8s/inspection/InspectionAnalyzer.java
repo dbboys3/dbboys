@@ -126,7 +126,7 @@ public final class InspectionAnalyzer {
             InspectionReport.CheckItem c = check("系统CPU资源使用", cur.vmstatContent,
                     ok ? Conclusion.NORMAL : Conclusion.ATTENTION,
                     ok ? "" : "CPU 使用率偏高，建议关注业务高峰期的 CPU 负载");
-            c.summaryRecord = String.format("%.1f%%", usage);
+            c.summaryRecord = String.format("%.0f%%", usage);
             cpu.check = c;
         }
         cpu.note = "检查命令：vmstat 1 5；输出文件：vmstat.unl。id 列为空闲百分比，一般不低于 20%（即使用率 80%）正常。";
@@ -142,7 +142,7 @@ public final class InspectionAnalyzer {
                     : usedPct <= 90 ? Conclusion.ATTENTION : Conclusion.ABNORMAL;
             InspectionReport.CheckItem c = check("系统内存资源使用", cur.osiContent, level,
                     level == Conclusion.NORMAL ? "" : "内存使用率偏高，建议关注内存增长趋势避免系统内存用满");
-            c.summaryRecord = String.format("%.1f%%", usedPct);
+            c.summaryRecord = String.format("%.0f%%", usedPct);
             mem.check = c;
         }
         mem.note = "检查命令：onstat -g osi；输出文件：onstat_g_osi.unl。内存使用率按实例共享内存（onstat 头行 Kbytes）占物理内存比例计算。";
@@ -684,7 +684,7 @@ public final class InspectionAnalyzer {
 
     private static String formatDuration(double seconds) {
         if (seconds >= 60) {
-            return String.format("%.1f 分钟", seconds / 60.0);
+            return String.format("%.0f 分钟", seconds / 60.0);
         }
         return String.format("%.0f 秒", seconds);
     }
