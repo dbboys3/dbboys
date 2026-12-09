@@ -110,6 +110,12 @@ src/com/dbboys/service/migration/TableMapping.java
 src/com/dbboys/service/ddl/DdlTextSupport.java
 src/com/dbboys/service/migration/TableMigrationService.java
 src/com/dbboys/service/migration/ViewSynonymDdlConverter.java
+src/com/dbboys/dialect/gbase8s/inspection/InspectionData.java
+src/com/dbboys/dialect/gbase8s/inspection/InspectionDataParser.java
+src/com/dbboys/dialect/gbase8s/inspection/InspectionReport.java
+src/com/dbboys/dialect/gbase8s/inspection/InspectionAnalyzer.java
+src/com/dbboys/dialect/gbase8s/inspection/InspectionHtmlReport.java
+src/com/dbboys/dialect/gbase8s/inspection/InspectionDocxReport.java
 EOF
 
 find src/com/dbboys/model -name "*.java" -type f >> "$SOURCES"

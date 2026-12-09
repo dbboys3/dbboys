@@ -1,0 +1,226 @@
+package com.dbboys.dialect.gbase8s.inspection;
+
+import com.dbboys.test.Assert;
+import com.dbboys.test.Test;
+
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.Comparator;
+
+/**
+ * 巡检数据解析与报告分析测试：在临时目录构造最小化的 GBase8schk 巡检数据，
+ * 验证 {@link InspectionDataParser} 的解析结果和 {@link InspectionAnalyzer} 的检查结论。
+ */
+public class InspectionDataParserTest {
+
+    private Path dir;
+
+    public void setUp() throws IOException {
+        dir = Files.createTempDirectory("inspection_test")
+                .resolve("GBase8schk_testdb_20261207153002");
+        Files.createDirectories(dir);
+
+        write("onstat_p.unl", """
+                GBase Database Server Version 12.10.FC4G1AEE -- On-Line -- Up 87 days 01:04:12 -- 193658752 Kbytes
+
+                Profile
+                dskreads   pagreads   bufreads   %cached dskwrits   pagwrits   bufwrits   %cached
+                1173930880 27875414463 539159060229 99.78   1029184292 7068359634 18187432296 94.35
+
+                isamtot    open       start      read       write      rewrite    delete     commit     rollbk
+                934676254534 119186208818 81121425362 174600097473 7823924894 496891017  187315462  504971102  13396760
+
+                ovlock     ovuserthread ovbuff     usercpu  syscpu   numckpts   flushes
+                0          0            0          4734787.65 428314.94 26485      349190
+                """);
+
+        write("vmstat.unl", """
+                procs -----------memory---------- ---swap-- -----io---- -system-- ------cpu-----
+                 r  b   swpd   free   buff  cache   si   so    bi    bo   in   cs us sy id wa st
+                 0  0      0 187422400 430784 307665344    0    0   58    18    0    0  1  1 99  0  0
+                 2  0      0 187417664 430784 307668480    0    0  260   468 15892 18058  1  0 90  0  0
+                """);
+
+        write("machine.unl",
+                "Linux|4.19.90-89.43.v2401|host1|#1 SMP|aarch64|128|128|65536|1099511627776|549755813888|32768|\n");
+
+        write("onstat_g_seg.unl", """
+                GBase Database Server Version 12.10.FC4G1AEE -- On-Line -- Up 87 days 01:04:11 -- 193658752 Kbytes
+
+                Segment Summary:
+                id         key        addr             size             ovhd     class blkused  blkfree
+                1142816768 52564801   44000000         1432485888       17220440 R     349721   7
+                1142849537 52564802   99620000         20971520000      245761992 V     1863271  3256729
+                Total:     -          -                198306562048     -        -     45157952 3256736
+                """);
+
+        write("onstat_l.unl", """
+                GBase Database Server Version 12.10.FC4G1AEE -- On-Line -- Up 87 days 01:04:12 -- 193658752 Kbytes
+
+                address          number   flags    uniqid   begin                size     used    %used
+                ac64bfa0         7        U-B----  52159    3:53               250000   250000   100.00
+                ac832fa0         8        U------  52160    4:53               250000   219200    87.68
+                """);
+
+        write("dbspace.unl", """
+                1|rootdbs|Dbspace|9.54GB|9.45GB|0.92%|2KB|1|
+                2|plogdbs|Dbspace|39.06GB|0.92GB|97.65%|2KB|1|
+                3|datadbs|Dbspace|500.00GB|20.00GB|96.00%|16KB|40|
+                """);
+
+        write("tab_lock.unl", """
+                beebhxdb|pe50_idx02|4046269821.0|0.0|0.0|
+                beebhxdb|rapfx0|4001509726.0|100.0|5.0|
+                """);
+
+        write("database.unl", "beebhxdb|gbasedbt|2026-09-11 T|datadbs|Unbuffered logging|\n");
+
+        write("testdb_stat.unl", """
+                japf70|2026-09-11|64105010.0|64924310.0|R|2026-09-13 00:55:24|ja70_idx01|ja70acid|32440843.0|
+                bigtable|2026-09-11|1000000.0|2000000.0|P|2026-09-13 00:55:24|big_idx01|col1|100.0|
+                smalltable|2026-09-11|500000.0|500000.0|R|2026-09-13 00:55:24|sm_idx01|col1|10.0|
+                """);
+
+        write("tab_io.unl", """
+                beebhxdb|abpf40|15962825.0|11000.00MB|10847.41MB|5.0|42517557.0|704417191.0|18781595.0|1084578.0|43602135.0|94.3|94.54|
+                beebhxdb|bigscan|20000000.0|5000.00MB|4000.00MB|5000.0|100.0|200.0|10.0|5.0|105.0|90.0|80.0|
+                """);
+    }
+
+    public void tearDown() throws IOException {
+        Path tempRoot = dir.getParent();
+        if (tempRoot != null && Files.exists(tempRoot)) {
+            Files.walk(tempRoot)
+                    .sorted(Comparator.reverseOrder())
+                    .forEach(p -> {
+                        try {
+                            Files.deleteIfExists(p);
+                        } catch (IOException ignored) {
+                        }
+                    });
+        }
+    }
+
+    @Test
+    public void parsesDirectoryNameAndHeader() {
+        InspectionData data = InspectionDataParser.parse(dir);
+        Assert.assertEquals("testdb", data.instanceName, "instance name");
+        Assert.assertEquals("20261207153002", data.inspectTimeRaw, "inspect time");
+        Assert.assertEquals("On-Line", data.instanceStatus, "instance status");
+        Assert.assertEquals("12.10.FC4G1AEE", data.serverVersion, "server version");
+        Assert.assertEquals(87.0, data.upDays, "up days");
+    }
+
+    @Test
+    public void parsesCountersAndVmstat() {
+        InspectionData data = InspectionDataParser.parse(dir);
+        Assert.assertEquals(504971102L, data.commitCount, "commit count");
+        Assert.assertEquals(13396760L, data.rollbkCount, "rollbk count");
+        Assert.assertEquals(0L, data.ovlock, "ovlock");
+        Assert.assertEquals(0L, data.ovuserthread, "ovuserthread");
+        Assert.assertEquals(0L, data.ovbuff, "ovbuff");
+        Assert.assertEquals(94.5, data.cpuIdleAvg, "cpu idle average");
+    }
+
+    @Test
+    public void parsesMachineAndDbspace() {
+        InspectionData data = InspectionDataParser.parse(dir);
+        Assert.assertEquals("Linux", data.osName, "os name");
+        Assert.assertEquals("host1", data.hostName, "host name");
+        Assert.assertEquals(128, data.cpuCount, "cpu count");
+        Assert.assertEquals(1048576L, data.memoryTotalMb, "memory total mb");
+
+        Assert.assertEquals(3, data.dbspaces.size(), "dbspace count");
+        InspectionData.DbspaceRow datadbs = data.dbspaces.get(2);
+        Assert.assertEquals("datadbs", datadbs.name, "datadbs name");
+        Assert.assertEquals(500.0, datadbs.totalGb, "datadbs total gb");
+        Assert.assertEquals(20.0, datadbs.freeGb, "datadbs free gb");
+    }
+
+    @Test
+    public void parsesSegmentsLogicalLogsLocksAndStats() {
+        InspectionData data = InspectionDataParser.parse(dir);
+        Assert.assertEquals(1, data.virtualSegmentCount, "virtual segment count");
+        Assert.assertEquals(2, data.logicalLogTotal, "logical log total");
+        Assert.assertEquals(1, data.logicalLogNotArchived, "logical log not archived");
+        Assert.assertEquals(5L, data.deadlockTotal, "deadlock total");
+        Assert.assertEquals(3, data.statRows.size(), "stat rows");
+        Assert.assertEquals(2, data.tabIoRows.size(), "tab io rows");
+    }
+
+    @Test
+    public void analyzerFlagsAttentionItems() {
+        InspectionData data = InspectionDataParser.parse(dir);
+        InspectionReport report = InspectionAnalyzer.analyze(data, null, "测试系统");
+
+        Assert.assertEquals("测试系统", report.systemName, "system name");
+        Assert.assertEquals(InspectionReport.Conclusion.ATTENTION, report.overallLevel,
+                "overall should be attention (space usage/deadlocks/page lock/stat diff/not archived)");
+
+        assertSectionConclusion(report, "2.3.1", InspectionReport.Conclusion.NORMAL);
+        // 未归档日志为 1 个，规则为不超过 1 个正常
+        assertSectionConclusion(report, "2.3.6", InspectionReport.Conclusion.NORMAL);
+        assertSectionConclusion(report, "2.4.2", InspectionReport.Conclusion.ATTENTION);
+        assertSectionConclusion(report, "2.5.3", InspectionReport.Conclusion.ATTENTION);
+        assertSectionConclusion(report, "2.5.5", InspectionReport.Conclusion.ATTENTION);
+        // 测试数据行数差异未超过 10 倍，统计更新为正常
+        assertSectionConclusion(report, "2.5.6", InspectionReport.Conclusion.NORMAL);
+        assertSectionConclusion(report, "2.5.4", InspectionReport.Conclusion.ATTENTION);
+        // 2.5.6 只列出真实行数超 100 万的表（smalltable 50 万行被过滤）
+        for (InspectionReport.Section s : report.sections) {
+            if (s.number.equals("2.5.6")) {
+                Assert.assertEquals(2, s.tableRows.size(), "stat rows over 1M");
+            }
+        }
+    }
+
+    @Test
+    public void analyzerAddsPrevComparisonColumns() {
+        InspectionData current = InspectionDataParser.parse(dir);
+        InspectionData previous = InspectionDataParser.parse(dir);
+        InspectionReport report = InspectionAnalyzer.analyze(current, previous, "测试系统");
+
+        for (InspectionReport.Section s : report.sections) {
+            if (s.number.equals("2.4.2")) {
+                Assert.assertTrue(s.tableHeaders.contains("上次巡检剩余"), "dbspace prev column");
+                Assert.assertTrue(s.tableHeaders.contains("变化趋势"), "dbspace trend column");
+                // 与上次完全一致时变化趋势应为持平箭头
+                String[] row = s.tableRows.get(0);
+                Assert.assertEquals("→", row[row.length - 1], "zero diff trend");
+            }
+            if (s.number.equals("2.5.2")) {
+                Assert.assertTrue(s.tableHeaders.contains("上次总大小"), "tab space prev column");
+            }
+        }
+    }
+
+    @Test
+    public void htmlReportContainsKeyContent() throws IOException {
+        InspectionData data = InspectionDataParser.parse(dir);
+        InspectionReport report = InspectionAnalyzer.analyze(data, null, "测试系统");
+        Path output = dir.resolve("report.html");
+        InspectionHtmlReport.generate(report, output);
+        String html = Files.readString(output, StandardCharsets.UTF_8);
+        Assert.assertContains(html, "巡检总体结论", "html overall section");
+        Assert.assertContains(html, "测试系统", "html system name");
+        Assert.assertContains(html, "空间使用率", "html space usage");
+        Assert.assertContains(html, "datadbs", "html datadbs row");
+    }
+
+    private void assertSectionConclusion(InspectionReport report, String number,
+                                         InspectionReport.Conclusion expected) {
+        for (InspectionReport.Section s : report.sections) {
+            if (s.number.equals(number)) {
+                Assert.assertEquals(expected, s.check.conclusion, "section " + number + " conclusion");
+                return;
+            }
+        }
+        Assert.fail("section " + number + " not found");
+    }
+
+    private void write(String name, String content) throws IOException {
+        Files.writeString(dir.resolve(name), content, StandardCharsets.UTF_8);
+    }
+}

@@ -151,6 +151,8 @@ public class MainController {
     @FXML
     private CustomShortcutMenuItem menuConfigGbaseOnlog;
     @FXML
+    private CustomShortcutMenuItem menuConfigGbaseInspection;
+    @FXML
     private Menu menuConfigOracle;
     @FXML
     private CustomShortcutMenuItem menuConfigInstallOracle;
@@ -354,6 +356,7 @@ public class MainController {
         menuConfigInstallGbase.setGraphic(null);
         menuConfigUninstallGbase.setGraphic(null);
         menuConfigGbaseOnlog.setGraphic(null);
+        menuConfigGbaseInspection.setGraphic(null);
         menuConfigOracle.setGraphic(DatabaseConnectionIcons.createDatabaseTypeGraphic("ORACLE"));
         menuConfigInstallOracle.setGraphic(null);
         menuConfigUninstallOracle.setGraphic(null);
@@ -855,6 +858,7 @@ public class MainController {
         bindText(menuConfigInstallGbase, "main.menu.config.install_gbase");
         bindText(menuConfigUninstallGbase, "main.menu.config.uninstall_gbase");
         bindText(menuConfigGbaseOnlog, "main.menu.config.onlog_gbase");
+        bindText(menuConfigGbaseInspection, "main.menu.config.inspection_gbase");
         bindText(menuConfigOracle, "main.menu.config.oracle");
         bindText(menuConfigInstallOracle, "main.menu.config.install_oracle");
         bindText(menuConfigUninstallOracle, "main.menu.config.uninstall_oracle");
@@ -2760,6 +2764,10 @@ public class MainController {
 
     public void parseGbaseLogicalLog(){
         com.dbboys.ui.dialog.OnlogParseDialog.showDialog(AppState.getWindow());
+    }
+
+    public void parseGbaseInspectionData(){
+        com.dbboys.ui.dialog.InspectionParseDialog.showDialog(AppState.getWindow());
     }
 
     public void installInformix(){

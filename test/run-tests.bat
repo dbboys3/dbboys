@@ -116,6 +116,12 @@ for %%f in (
   src\com\dbboys\service\migration\TableMigrationService.java
   src\com\dbboys\service\migration\ViewSynonymDdlConverter.java
   src\com\dbboys\service\migration\TableMapping.java
+  src\com\dbboys\dialect\gbase8s\inspection\InspectionData.java
+  src\com\dbboys\dialect\gbase8s\inspection\InspectionDataParser.java
+  src\com\dbboys\dialect\gbase8s\inspection\InspectionReport.java
+  src\com\dbboys\dialect\gbase8s\inspection\InspectionAnalyzer.java
+  src\com\dbboys\dialect\gbase8s\inspection\InspectionHtmlReport.java
+  src\com\dbboys\dialect\gbase8s\inspection\InspectionDocxReport.java
 ) do echo %%f>> "%SOURCES%"
 
 for /r "src\com\dbboys\model" %%f in (*.java) do echo %%f>> "%SOURCES%"

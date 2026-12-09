@@ -79,6 +79,8 @@
                                     </CustomShortcutMenuItem>
                                     <CustomShortcutMenuItem fx:id="menuConfigGbaseOnlog" mnemonicParsing="false" onAction="#parseGbaseLogicalLog">
                                     </CustomShortcutMenuItem>
+                                    <CustomShortcutMenuItem fx:id="menuConfigGbaseInspection" mnemonicParsing="false" onAction="#parseGbaseInspectionData">
+                                    </CustomShortcutMenuItem>
                                 </items>
                             </CustomMenu>
 
