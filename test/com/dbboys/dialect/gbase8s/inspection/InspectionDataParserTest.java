@@ -156,13 +156,17 @@ public class InspectionDataParserTest {
         InspectionReport report = InspectionAnalyzer.analyze(data, null, "测试系统");
 
         Assert.assertEquals("测试系统", report.systemName, "system name");
-        Assert.assertEquals(InspectionReport.Conclusion.ATTENTION, report.overallLevel,
-                "overall should be attention (space usage/deadlocks/page lock/stat diff/not archived)");
+        // datadbs 使用率 96% > 90%，总体为异常
+        Assert.assertEquals(InspectionReport.Conclusion.ABNORMAL, report.overallLevel,
+                "overall should be abnormal (datadbs 96% > 90%)");
+        Assert.assertEquals("数据库运行存在异常，需要及时处理。", report.overallConclusion,
+                "abnormal overall text");
 
         assertSectionConclusion(report, "2.3.1", InspectionReport.Conclusion.NORMAL);
         // 未归档日志为 1 个，规则为不超过 1 个正常
         assertSectionConclusion(report, "2.3.7", InspectionReport.Conclusion.NORMAL);
-        assertSectionConclusion(report, "2.4.2", InspectionReport.Conclusion.ATTENTION);
+        // datadbs 96% 超过 90% 为异常
+        assertSectionConclusion(report, "2.4.2", InspectionReport.Conclusion.ABNORMAL);
         // 死锁 5 个/87 天 < 10 个/天，锁使用为正常
         assertSectionConclusion(report, "2.5.3", InspectionReport.Conclusion.NORMAL);
         assertSectionConclusion(report, "2.5.5", InspectionReport.Conclusion.ATTENTION);

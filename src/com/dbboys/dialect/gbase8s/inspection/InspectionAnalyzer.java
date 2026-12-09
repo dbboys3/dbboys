@@ -119,13 +119,14 @@ public final class InspectionAnalyzer {
     private static void buildOsSections(InspectionReport report, InspectionData cur) {
         Section cpu = new Section("2.2.1", "系统CPU使用率");
         if (cur.cpuIdleAvg < 0) {
-            cpu.check = check("系统CPU资源使用", "无 vmstat.unl 数据", Conclusion.NORMAL, "");
+            cpu.check = check("系统CPU资源使用", "", Conclusion.NORMAL, "");
         } else {
             double usage = 100 - cur.cpuIdleAvg;
-            boolean ok = cur.cpuIdleAvg >= 20;
-            InspectionReport.CheckItem c = check("系统CPU资源使用", cur.vmstatContent,
-                    ok ? Conclusion.NORMAL : Conclusion.ATTENTION,
-                    ok ? "" : "CPU 使用率偏高，建议关注业务高峰期的 CPU 负载");
+            // 使用率超过60%关注，超过80%异常
+            Conclusion level = usage > 80 ? Conclusion.ABNORMAL
+                    : usage > 60 ? Conclusion.ATTENTION : Conclusion.NORMAL;
+            InspectionReport.CheckItem c = check("系统CPU资源使用", cur.vmstatContent, level,
+                    level == Conclusion.NORMAL ? "" : "CPU 使用率偏高，建议关注业务高峰期的 CPU 负载");
             c.summaryRecord = String.format("%.0f%%", usage);
             cpu.check = c;
         }
@@ -134,12 +135,13 @@ public final class InspectionAnalyzer {
 
         Section mem = new Section("2.2.2", "系统内存使用率");
         if (cur.memoryTotalMb <= 0 || cur.sharedMemoryKb < 0) {
-            mem.check = check("系统内存资源使用", "无 onstat_g_osi.unl 数据", Conclusion.NORMAL, "");
+            mem.check = check("系统内存资源使用", "", Conclusion.NORMAL, "");
         } else {
             double usedMb = cur.sharedMemoryKb / 1024.0;
             double usedPct = usedMb * 100.0 / cur.memoryTotalMb;
-            Conclusion level = usedPct <= 80 ? Conclusion.NORMAL
-                    : usedPct <= 90 ? Conclusion.ATTENTION : Conclusion.ABNORMAL;
+            // 超过60%关注，超过80%异常
+            Conclusion level = usedPct > 80 ? Conclusion.ABNORMAL
+                    : usedPct > 60 ? Conclusion.ATTENTION : Conclusion.NORMAL;
             InspectionReport.CheckItem c = check("系统内存资源使用", cur.osiContent, level,
                     level == Conclusion.NORMAL ? "" : "内存使用率偏高，建议关注内存增长趋势避免系统内存用满");
             c.summaryRecord = String.format("%.0f%%", usedPct);
@@ -165,18 +167,19 @@ public final class InspectionAnalyzer {
 
         Section cluster = new Section("2.3.2", "集群状态检查");
         if (!cur.clusterPresent) {
-            cluster.check = check("数据库集群状态", "单实例或无集群数据", Conclusion.NORMAL, "");
+            cluster.check = check("数据库集群状态", "单实例", Conclusion.NORMAL, "");
         } else {
-            List<String> disconnected = new ArrayList<>();
+            // Connected,On 或 Connected,Active 正常，其他状态异常
+            List<String> bad = new ArrayList<>();
             for (String[] node : cur.clusterNodes) {
-                if (node[1].toLowerCase().contains("disconnected")) {
-                    disconnected.add(node[0]);
+                if (!node[1].contains("Connected,On") && !node[1].contains("Connected,Active")) {
+                    bad.add(node[0] + "（" + node[1] + "）");
                 }
             }
-            if (!disconnected.isEmpty()) {
+            if (!bad.isEmpty()) {
                 cluster.check = check("数据库集群状态", cur.clusterContent, Conclusion.ABNORMAL,
-                        "存在断开的集群节点，请立即检查集群网络与节点状态");
-                cluster.check.summaryRecord = "Disconnected实例：" + String.join("、", disconnected);
+                        "存在状态异常的集群节点，请立即检查集群网络与节点状态");
+                cluster.check.summaryRecord = "异常节点：" + String.join("、", bad);
             } else {
                 cluster.check = check("数据库集群状态", cur.clusterContent, Conclusion.NORMAL, "");
                 cluster.check.summaryRecord = "Connected,Active";
@@ -186,8 +189,7 @@ public final class InspectionAnalyzer {
         report.sections.add(cluster);
 
         Section uptime = new Section("2.3.3", "运行时间检查");
-        InspectionReport.CheckItem up = check("数据库实例运行时间",
-                cur.instanceContent.isEmpty() ? "无 instance.unl 数据" : cur.instanceContent,
+        InspectionReport.CheckItem up = check("数据库实例运行时间", cur.instanceContent,
                 Conclusion.NORMAL, "");
         up.summaryRecord = cur.upTimeText.isEmpty() ? "" : "已运行 " + cur.upTimeText;
         uptime.check = up;
@@ -196,7 +198,7 @@ public final class InspectionAnalyzer {
 
         Section seg = new Section("2.3.4", "实例虚拟内存段检查");
         if (cur.virtualSegmentCount < 0) {
-            seg.check = check("实例内存虚拟段", "无 onstat_g_seg.unl 数据", Conclusion.NORMAL, "");
+            seg.check = check("实例内存虚拟段", "", Conclusion.NORMAL, "");
         } else {
             boolean ok = cur.virtualSegmentCount <= 3;
             InspectionReport.CheckItem c = check("实例内存虚拟段", cur.segContent,
@@ -210,8 +212,7 @@ public final class InspectionAnalyzer {
 
         Section params = new Section("2.3.5", "参数检查");
         params.check = check("实例参数变更",
-                cur.onlineLogPresent ? (cur.paramsModified ? "online.log 中存在 modified 关键字" : "未见参数变更")
-                        : "无 online.log 数据",
+                cur.onlineLogPresent ? (cur.paramsModified ? "online.log 中存在 modified 关键字" : "未见参数变更") : "",
                 cur.paramsModified ? Conclusion.ATTENTION : Conclusion.NORMAL,
                 cur.paramsModified ? "参数发生过变更，请确认变更内容与影响" : "");
         params.note = "检查命令：onstat -m；输出文件：online.log。online.log 中无 modified 关键字表示参数无变更。";
@@ -229,11 +230,11 @@ public final class InspectionAnalyzer {
             overflow.add("ovbuff=" + cur.ovbuff + "，需要增加 Buffers");
         }
         boolean counterKnown = cur.ovlock >= 0 && cur.ovuserthread >= 0 && cur.ovbuff >= 0;
-        InspectionReport.CheckItem cnt = check("实例运行状态计数器",
-                cur.onstatPContent.isEmpty() ? "无 onstat_p.unl 数据" : cur.onstatPContent,
-                overflow.isEmpty() ? Conclusion.NORMAL : Conclusion.ATTENTION,
+        // 模板说明未明确关注/异常阈值，溢出时仅提示建议，结论为正常
+        InspectionReport.CheckItem cnt = check("实例运行状态计数器", cur.onstatPContent,
+                Conclusion.NORMAL,
                 overflow.isEmpty() ? "" : "存在资源溢出计数，请按建议调整 onconfig 参数");
-        cnt.summaryRecord = !counterKnown ? "无数据" : overflow.isEmpty()
+        cnt.summaryRecord = !counterKnown ? "" : overflow.isEmpty()
                 ? "ovlock=0，ovuserthread=0，ovbuff=0" : String.join("；", overflow);
         // 实例运行状态计数器不进入总体结论表
         cnt.inSummary = false;
@@ -243,8 +244,9 @@ public final class InspectionAnalyzer {
 
         Section llog = new Section("2.3.7", "逻辑日志使用检查");
         if (cur.logicalLogTotal < 0) {
-            llog.check = check("逻辑日志使用", "无 onstat_l.unl 数据", Conclusion.NORMAL, "");
+            llog.check = check("逻辑日志使用", "", Conclusion.NORMAL, "");
         } else {
+            // U- 状态（未归档）日志数量大于 1 个异常
             boolean ok = cur.logicalLogNotArchived <= 1;
             StringBuilder summary = new StringBuilder();
             if (cur.avgLogsPerDay >= 0) {
@@ -252,8 +254,7 @@ public final class InspectionAnalyzer {
             }
             summary.append(String.format("当前日志 %d 个，未归档 %d 个",
                     cur.logicalLogTotal, cur.logicalLogNotArchived));
-            InspectionReport.CheckItem c = check("逻辑日志使用",
-                    cur.llogCFlagContext.isEmpty() ? "无 onstat_l.unl 数据" : cur.llogCFlagContext,
+            InspectionReport.CheckItem c = check("逻辑日志使用", cur.llogCFlagContext,
                     ok ? Conclusion.NORMAL : Conclusion.ABNORMAL,
                     ok ? "" : "未归档逻辑日志超过 1 个，存在日志未及时归档，需配置实时归档");
             c.summaryRecord = summary.toString();
@@ -264,7 +265,7 @@ public final class InspectionAnalyzer {
 
         Section txn = new Section("2.3.8", "事务提交数检查");
         if (cur.commitCount < 0) {
-            txn.check = check("事务提交数", "无 onstat_p.unl 数据", Conclusion.NORMAL, "");
+            txn.check = check("事务提交数", "", Conclusion.NORMAL, "");
         } else {
             InspectionReport.CheckItem c = check("事务提交数",
                     String.format("commit：%d，rollbk：%d", cur.commitCount, cur.rollbkCount),
@@ -285,11 +286,12 @@ public final class InspectionAnalyzer {
 
         Section onlineLog = new Section("2.3.9", "online.log日志检查");
         boolean logOk = cur.onlineLogBadLines.isEmpty();
+        // 无 assert/err/fail/full 关键字正常，有就异常
         onlineLog.check = check("检查online.log",
-                !cur.onlineLogPresent ? "无 online.log 数据" : logOk ? "无明显异常"
+                !cur.onlineLogPresent ? "" : logOk ? "无明显异常"
                         : String.join("\n", cur.onlineLogBadLines),
-                logOk ? Conclusion.NORMAL : Conclusion.ATTENTION,
-                logOk ? "" : "请人工确认 online.log 中的异常关键字行");
+                logOk ? Conclusion.NORMAL : Conclusion.ABNORMAL,
+                logOk ? "" : "online.log 中存在异常关键字，请立即排查");
         if (!logOk) {
             onlineLog.check.summaryRecord = "发现 " + cur.onlineLogBadLines.size()
                     + " 行含 assert/err/fail/full 关键字";
@@ -310,11 +312,12 @@ public final class InspectionAnalyzer {
         }
         String suggestion = duration.length() > 0 ? duration.toString()
                 : cur.lastBackupDate.isEmpty() ? "请确认是否有完善的备份策略" : "";
-        InspectionReport.CheckItem bak = check("数据库备份",
-                cur.arcContent.isEmpty() ? "无 onstat_g_arc.unl 数据" : cur.arcContent,
-                cur.lastBackupDate.isEmpty() ? Conclusion.ATTENTION : Conclusion.NORMAL,
-                suggestion);
-        bak.summaryRecord = cur.lastBackupDate.isEmpty() ? "未获取到备份时间" : "最后一次备份时间：" + cur.lastBackupDate;
+        // 最后一次备份时间距巡检时间超过 24 小时，关注
+        boolean backupStale = backupOlderThan24h(cur.lastBackupDate, cur.inspectTimeRaw);
+        InspectionReport.CheckItem bak = check("数据库备份", cur.arcContent,
+                backupStale ? Conclusion.ATTENTION : Conclusion.NORMAL,
+                backupStale && suggestion.isEmpty() ? "最后一次备份时间距巡检时间超过 24 小时" : suggestion);
+        bak.summaryRecord = cur.lastBackupDate.isEmpty() ? "" : "最后一次备份时间：" + cur.lastBackupDate;
         backup.check = bak;
         backup.note = "检查命令：onstat -g arc；输出文件：onstat_g_arc.unl。date 显示时间为最后一次备份时间，备份耗时取 online.log 中 Archive started 与最后一个 Archive Completed 的时间差。";
         report.sections.add(backup);
@@ -324,7 +327,7 @@ public final class InspectionAnalyzer {
     private static void buildSpaceIoSections(InspectionReport report, InspectionData cur, InspectionData prev) {
         Section spaceStatus = new Section("2.4.1", "空间状态");
         if (cur.chunkTotal < 0) {
-            spaceStatus.check = check("数据库空间状态", "无 onstat_d.unl 数据", Conclusion.NORMAL, "");
+            spaceStatus.check = check("数据库空间状态", "", Conclusion.NORMAL, "");
         } else {
             boolean ok = cur.chunkDownCount == 0;
             InspectionReport.CheckItem c = check("数据库空间状态", cur.onstatDContent,
@@ -350,6 +353,7 @@ public final class InspectionAnalyzer {
                 "DBS Num", "空间名", "空间类型", "空间总大小", "空间剩余大小", "空间使用率", "空间页大小", "空间chunk个数",
                 "上次巡检剩余", "变化趋势"));
         List<String> attention = new ArrayList<>();
+        List<String> abnormal = new ArrayList<>();
         for (InspectionData.DbspaceRow d : cur.dbspaces) {
             List<String> cols = new ArrayList<>(List.of(
                     d.num, d.name, d.type, d.totalSize, d.freeSize, d.usedPct, d.pageSize, d.nchunks));
@@ -366,22 +370,29 @@ public final class InspectionAnalyzer {
             cols.add(trend);
             rows.add(cols.toArray(new String[0]));
             double pct = parsePct(d.usedPct);
-            if (pct > 80 && !isLogSpace(d.name) && !isBlobOrTemp(d.type)) {
-                attention.add(d.name + " 空间使用率 " + d.usedPct);
+            if (!isLogSpace(d.name) && !isBlobOrTemp(d.type)) {
+                if (pct > 90) {
+                    abnormal.add(d.name + " 空间使用率 " + d.usedPct);
+                } else if (pct > 80) {
+                    attention.add(d.name + " 空间使用率 " + d.usedPct);
+                }
             }
         }
         spaceUsage.tableHeaders = headers;
         spaceUsage.tableRows = rows;
-        spaceUsage.check = check("数据库空间使用率",
-                attention.isEmpty() ? "各空间使用率正常" : String.join("；", attention),
-                attention.isEmpty() ? Conclusion.NORMAL : Conclusion.ATTENTION,
-                attention.isEmpty() ? "" : "如持续增长需及时扩容");
-        spaceUsage.note = "检查命令：dbaccess sysmaster 查询 syschktab/sysdbstab；输出文件：dbspace.unl。空间使用率超过 80% 需关注扩容，blob 类型空间、tempdbspace 及 plogdbs、llogdbs 无需关注。";
+        // 超过 80% 关注，超过 90% 异常
+        Conclusion spaceLevel = !abnormal.isEmpty() ? Conclusion.ABNORMAL
+                : !attention.isEmpty() ? Conclusion.ATTENTION : Conclusion.NORMAL;
+        String spaceRecord = spaceLevel == Conclusion.NORMAL ? "各空间使用率正常"
+                : String.join("；", abnormal.isEmpty() ? attention : abnormal);
+        spaceUsage.check = check("数据库空间使用率", spaceRecord, spaceLevel,
+                spaceLevel == Conclusion.NORMAL ? "" : "如持续增长需及时扩容");
+        spaceUsage.note = "检查命令：dbaccess sysmaster 查询 syschktab/sysdbstab；输出文件：dbspace.unl。空间使用率超过 80% 需关注扩容，超过 90% 异常，blob 类型空间、tempdbspace 及 plogdbs、llogdbs 无需关注。";
         report.sections.add(spaceUsage);
 
         Section writeMode = new Section("2.4.3", "磁盘写入方式检查");
         if (cur.fgWrites < 0 || cur.lruWrites < 0) {
-            writeMode.check = check("磁盘写入方式", "无 onstat_F.unl 数据", Conclusion.NORMAL, "");
+            writeMode.check = check("磁盘写入方式", "", Conclusion.NORMAL, "");
         } else {
             boolean ok = cur.fgWrites == 0 && cur.lruWrites == 0;
             InspectionReport.CheckItem c = check("磁盘写入方式", cur.onstatFContent,
@@ -395,7 +406,7 @@ public final class InspectionAnalyzer {
 
         Section ckp = new Section("2.4.4", "检查点执行时间检查");
         if (cur.checkpointMaxSeconds < 0) {
-            ckp.check = check("检查点执行时间", "无 onstat_g_ckp.unl 数据", Conclusion.NORMAL, "");
+            ckp.check = check("检查点执行时间", "", Conclusion.NORMAL, "");
         } else {
             boolean ok = cur.checkpointMaxSeconds <= 10;
             InspectionReport.CheckItem c = check("检查点执行时间", cur.ckpContent,
@@ -409,7 +420,7 @@ public final class InspectionAnalyzer {
 
         Section ioq = new Section("2.4.5", "IO队列检查");
         if (cur.ioqMaxLen < 0) {
-            ioq.check = check("磁盘IO队列", "无 onstat_g_ioq.unl 数据", Conclusion.NORMAL, "");
+            ioq.check = check("磁盘IO队列", "", Conclusion.NORMAL, "");
         } else {
             boolean ok = cur.ioqMaxLen <= 1024;
             InspectionReport.CheckItem c = check("磁盘IO队列", cur.ioqContent,
@@ -439,10 +450,10 @@ public final class InspectionAnalyzer {
         }
         tabIo.tableRows = ioRows;
         InspectionReport.CheckItem io = check("热点表",
-                ioRows.isEmpty() ? "无 tab_io.unl 数据" : "已列出磁盘读写页数前 " + ioRows.size() + " 的表",
+                ioRows.isEmpty() ? "" : "已列出磁盘读写页数前 " + ioRows.size() + " 的表",
                 lowHit ? Conclusion.ATTENTION : Conclusion.NORMAL,
                 lowHit ? "热点表读/写缓存命中率低于 50%，考虑增加数据库 BUFFERPOOL 大小" : "");
-        io.summaryRecord = ioRows.isEmpty() ? "无数据" : lowHit ? "存在读写缓存命中率低于 50% 的热点表" : "读写缓存命中率正常";
+        io.summaryRecord = ioRows.isEmpty() ? "" : lowHit ? "存在读写缓存命中率低于 50% 的热点表" : "读写缓存命中率正常";
         tabIo.check = io;
         tabIo.note = "输出文件：tab_io.unl。关注前 10 个表的 IO 情况，这些表为业务热点表，读写缓存命中率低于 50% 需关注。";
         report.sections.add(tabIo);
@@ -457,8 +468,7 @@ public final class InspectionAnalyzer {
                 notUnbuf.add(db[0].trim() + "(" + db[4].trim() + ")");
             }
         }
-        logging.check = check("数据库日志模式",
-                cur.databaseContent.isEmpty() ? "无 database.unl 数据" : cur.databaseContent,
+        logging.check = check("数据库日志模式", cur.databaseContent,
                 notUnbuf.isEmpty() ? Conclusion.NORMAL : Conclusion.ATTENTION,
                 notUnbuf.isEmpty() ? "" : "生产环境数据库日志模式要求使用 Unbuffered logging");
         logging.check.summaryRecord = notUnbuf.isEmpty() ? "均为 Unbuffered logging" : String.join("；", notUnbuf);
@@ -503,20 +513,28 @@ public final class InspectionAnalyzer {
             cols.add(trend);
             rows.add(cols.toArray(new String[0]));
         }
+        List<String> limitAbnormal = new ArrayList<>();
         for (InspectionData.TabSpaceRow ts : sortedSpace) {
             double nptotal = InspectionDataParser.parseDouble(
                     ts.cols.length > 7 ? ts.cols[7].trim() : "");
-            if (nptotal > 12000000) {
+            if (nptotal == 16777215) {
+                limitAbnormal.add(ts.cols[1].trim());
+            } else if (nptotal > 12000000) {
                 nearLimit.add(ts.cols[1].trim() + "（" + ts.cols[8].trim() + "）");
             }
         }
         tabSpace.tableHeaders = headers;
         tabSpace.tableRows = rows;
+        // 总数据页超过 1200w 关注，等于 16777215（单表页数上限）异常
+        Conclusion tabSpaceLevel = !limitAbnormal.isEmpty() ? Conclusion.ABNORMAL
+                : !nearLimit.isEmpty() ? Conclusion.ATTENTION : Conclusion.NORMAL;
         tabSpace.check = check("大表空间使用情况",
-                nearLimit.isEmpty() ? "未见总数据页超过 1200w 的表" : String.join("；", nearLimit),
-                nearLimit.isEmpty() ? Conclusion.NORMAL : Conclusion.ATTENTION,
-                nearLimit.isEmpty() ? "" : "大表总数据页超过 1200w，建议拆分或重建大表");
-        tabSpace.note = "输出文件：tab_space.unl。删除第13、12、7、6、3列，按总数据页倒序取前10行，关注大表总数据页超过1200w的情况。";
+                tabSpaceLevel == Conclusion.NORMAL ? "未见总数据页超过 1200w 的表"
+                        : !limitAbnormal.isEmpty() ? "表总数据页已达 16777215 上限：" + String.join("、", limitAbnormal)
+                        : String.join("；", nearLimit),
+                tabSpaceLevel,
+                tabSpaceLevel == Conclusion.NORMAL ? "" : "大表总数据页接近或达到上限，建议拆分或重建大表");
+        tabSpace.note = "输出文件：tab_space.unl。删除第13、12、7、6、3列，按总数据页倒序取前10行，总数据页超过1200w关注，等于16777215异常。";
         report.sections.add(tabSpace);
 
         Section lock = new Section("2.5.3", "表锁等待及死锁");
@@ -581,7 +599,7 @@ public final class InspectionAnalyzer {
         }
         seqScan.tableRows = scanRows;
         seqScan.check = check("数据库顺序扫描",
-                scanRows.isEmpty() ? "无 tab_io.unl 数据" : frequent == 0 ? "未见大表频繁顺序扫描"
+                scanRows.isEmpty() ? "" : frequent == 0 ? "未见大表频繁顺序扫描"
                         : "存在 " + frequent + " 个大表频繁顺序扫描",
                 frequent == 0 ? Conclusion.NORMAL : Conclusion.ATTENTION,
                 frequent == 0 ? "" : "存在大表的频繁顺序扫描，需考虑创建索引优化，参考2.5.4章节");
@@ -599,7 +617,7 @@ public final class InspectionAnalyzer {
         }
         lockLevel.tableRows = pageLockRows;
         lockLevel.check = check("表锁粒度",
-                cur.statRows.isEmpty() ? "无 *_stat.unl 数据" : pageLockRows.isEmpty() ? "无锁粒度为 page 的表"
+                cur.statRows.isEmpty() ? "" : pageLockRows.isEmpty() ? "无锁粒度为 page 的表"
                         : "发现 " + pageLockRows.size() + " 个锁粒度为 page 的表",
                 pageLockRows.isEmpty() ? Conclusion.NORMAL : Conclusion.ATTENTION,
                 pageLockRows.isEmpty() ? "" : "锁粒度为 page 的表建议修改为 row 锁粒度");
@@ -632,7 +650,7 @@ public final class InspectionAnalyzer {
         }
         stats.tableRows = statRowsOut;
         stats.check = check("数据库统计更新",
-                cur.statRows.isEmpty() ? "无 *_stat.unl 数据" : diffTables.isEmpty()
+                cur.statRows.isEmpty() ? "" : diffTables.isEmpty()
                         ? "超 100 万行的 " + statRowsOut.size() + " 个表统计信息无明显差异"
                         : "部分表统计信息不准确",
                 diffTables.isEmpty() ? Conclusion.NORMAL : Conclusion.ATTENTION,
@@ -654,7 +672,7 @@ public final class InspectionAnalyzer {
         }
         if (hasAbnormal) {
             report.overallLevel = Conclusion.ABNORMAL;
-            report.overallConclusion = "数据库存在异常检查项，需尽快处理，详见各小节。";
+            report.overallConclusion = "数据库运行存在异常，需要及时处理。";
         } else {
             // 无异常（含仅有关注项）：总体运行良好
             report.overallLevel = hasAttention ? Conclusion.ATTENTION : Conclusion.NORMAL;
@@ -700,6 +718,22 @@ public final class InspectionAnalyzer {
         }
         return diff > 0 ? String.format("↑ %.2f %s", diff, unit)
                 : String.format("↓ %.2f %s", -diff, unit);
+    }
+
+    /** 最后一次备份时间（如 12/07/2026.05:00）距巡检时间是否超过 24 小时 */
+    private static boolean backupOlderThan24h(String backupDate, String inspectTimeRaw) {
+        if (backupDate == null || backupDate.isEmpty() || inspectTimeRaw == null || inspectTimeRaw.length() != 14) {
+            return false;
+        }
+        try {
+            java.time.format.DateTimeFormatter fmt = java.time.format.DateTimeFormatter.ofPattern("MM/dd/yyyy.HH:mm");
+            java.time.LocalDateTime backup = java.time.LocalDateTime.parse(backupDate, fmt);
+            java.time.LocalDateTime inspect = java.time.LocalDateTime.parse(inspectTimeRaw,
+                    java.time.format.DateTimeFormatter.ofPattern("yyyyMMddHHmmss"));
+            return java.time.Duration.between(backup, inspect).toHours() > 24;
+        } catch (java.time.format.DateTimeParseException e) {
+            return false;
+        }
     }
 
     /** 两个巡检时间戳（yyyyMMddHHmmss）之间的天数差，解析失败返回 -1 */
