@@ -63,6 +63,7 @@ public final class InspectionAnalyzer {
         rows.add(row(seq++, "CPU数", cur.cpuCount > 0 ? cur.cpuCount + " cores" : "", ""));
         rows.add(row(seq++, "物理内存", cur.memoryTotalMb > 0 ? cur.memoryTotalMb / 1024 + " GB" : "", ""));
         rows.add(row(seq++, "数据库版本", displayVersion(cur), ""));
+        rows.add(row(seq++, "实例名", cur.instanceName, ""));
         StringBuilder dbs = new StringBuilder();
         for (String[] db : cur.databaseRows) {
             if (dbs.length() > 0) {
@@ -71,7 +72,6 @@ public final class InspectionAnalyzer {
             dbs.append(db[0].trim());
         }
         rows.add(row(seq++, "数据库名称", dbs.toString(), ""));
-        rows.add(row(seq++, "实例名", cur.instanceName, ""));
         StringBuilder clusterEnv = new StringBuilder("PRI");
         for (String type : cur.clusterNodeTypes) {
             clusterEnv.append('+').append(type);
@@ -345,29 +345,25 @@ public final class InspectionAnalyzer {
                 prevMap.put(p.name, p);
             }
         }
+        // 对比列始终保留，无上次巡检数据时留空
         List<String> headers = new ArrayList<>(List.of(
-                "DBS Num", "空间名", "空间类型", "空间总大小", "空间剩余大小", "空间使用率", "空间页大小", "空间chunk个数"));
-        if (hasPrev) {
-            headers.add("上次巡检剩余");
-            headers.add("变化趋势");
-        }
+                "DBS Num", "空间名", "空间类型", "空间总大小", "空间剩余大小", "空间使用率", "空间页大小", "空间chunk个数",
+                "上次巡检剩余", "变化趋势"));
         List<String> attention = new ArrayList<>();
         for (InspectionData.DbspaceRow d : cur.dbspaces) {
             List<String> cols = new ArrayList<>(List.of(
                     d.num, d.name, d.type, d.totalSize, d.freeSize, d.usedPct, d.pageSize, d.nchunks));
-            if (hasPrev) {
-                InspectionData.DbspaceRow p = prevMap.get(d.name);
-                String prevFree = p == null ? "-" : p.freeSize;
-                String trend = "-";
-                if (p != null && p.freeGb >= 0 && d.freeGb >= 0 && p.totalGb >= 0 && d.totalGb >= 0) {
-                    // 按已用空间变化计算，与表空间大小变化箭头语义一致（增长为 ↑）
-                    double curUsed = d.totalGb - d.freeGb;
-                    double prevUsed = p.totalGb - p.freeGb;
-                    trend = trendArrow(curUsed - prevUsed, "GB");
-                }
-                cols.add(prevFree);
-                cols.add(trend);
+            InspectionData.DbspaceRow p = hasPrev ? prevMap.get(d.name) : null;
+            String prevFree = p == null ? "" : p.freeSize;
+            String trend = "";
+            if (p != null && p.freeGb >= 0 && d.freeGb >= 0 && p.totalGb >= 0 && d.totalGb >= 0) {
+                // 按已用空间变化计算，与表空间大小变化箭头语义一致（增长为 ↑）
+                double curUsed = d.totalGb - d.freeGb;
+                double prevUsed = p.totalGb - p.freeGb;
+                trend = trendArrow(curUsed - prevUsed, "GB");
             }
+            cols.add(prevFree);
+            cols.add(trend);
             rows.add(cols.toArray(new String[0]));
             double pct = parsePct(d.usedPct);
             if (pct > 80 && !isLogSpace(d.name) && !isBlobOrTemp(d.type)) {
@@ -432,7 +428,9 @@ public final class InspectionAnalyzer {
         boolean lowHit = false;
         for (int i = 0; i < Math.min(10, cur.tabIoRows.size()); i++) {
             String[] c = cur.tabIoRows.get(i);
-            ioRows.add(new String[]{c[0], c[1], c[2], c[3], c[6], c[7], c[8], c[9], c[10], c[11], c.length > 12 ? c[12] : ""});
+            ioRows.add(new String[]{c[0], c[1], stripDecimalZero(c[2]), c[3],
+                    stripDecimalZero(c[6]), stripDecimalZero(c[7]), stripDecimalZero(c[8]),
+                    stripDecimalZero(c[9]), stripDecimalZero(c[10]), c[11], c.length > 12 ? c[12] : ""});
             double rHit = InspectionDataParser.parseDouble(c.length > 11 ? c[11].trim() : "");
             double wHit = InspectionDataParser.parseDouble(c.length > 12 ? c[12].trim() : "");
             if ((rHit >= 0 && rHit < 50) || (wHit >= 0 && wHit < 50)) {
@@ -484,12 +482,9 @@ public final class InspectionAnalyzer {
             double vb = InspectionDataParser.parseDouble(b.cols.length > 7 ? b.cols[7].trim() : "");
             return Double.compare(vb, va);
         });
+        // 对比列始终保留，无上次巡检数据时留空
         List<String> headers = new ArrayList<>(List.of(
-                "库名", "表名", "extents", "行数", "总数据页", "总大小", "已用页数", "已用大小"));
-        if (hasPrev) {
-            headers.add("上次总大小");
-            headers.add("变化趋势");
-        }
+                "库名", "表名", "extents", "行数", "总数据页", "总大小", "已用页数", "已用大小", "上次总大小", "变化趋势"));
         List<String[]> rows = new ArrayList<>();
         List<String> nearLimit = new ArrayList<>();
         int limit = Math.min(10, sortedSpace.size());
@@ -497,16 +492,15 @@ public final class InspectionAnalyzer {
             InspectionData.TabSpaceRow ts = sortedSpace.get(i);
             String[] c = ts.cols;
             List<String> cols = new ArrayList<>(List.of(
-                    c[0].trim(), c[1].trim(), c[3].trim(), c[4].trim(), c[7].trim(), c[8].trim(), c[9].trim(), c[10].trim()));
-            if (hasPrev) {
-                Double prevMb = prevTotal.get(c[0].trim() + "|" + c[1].trim());
-                cols.add(prevMb == null ? "-" : formatMb(prevMb));
-                String trend = "-";
-                if (prevMb != null && ts.totalMb >= 0) {
-                    trend = trendArrow(ts.totalMb - prevMb, "MB");
-                }
-                cols.add(trend);
+                    stripDecimalZero(c[0]), c[1].trim(), stripDecimalZero(c[3]), stripDecimalZero(c[4]),
+                    stripDecimalZero(c[7]), c[8].trim(), stripDecimalZero(c[9]), c[10].trim()));
+            Double prevMb = hasPrev ? prevTotal.get(c[0].trim() + "|" + c[1].trim()) : null;
+            cols.add(prevMb == null ? "" : formatMb(prevMb));
+            String trend = "";
+            if (prevMb != null && ts.totalMb >= 0) {
+                trend = trendArrow(ts.totalMb - prevMb, "MB");
             }
+            cols.add(trend);
             rows.add(cols.toArray(new String[0]));
         }
         for (InspectionData.TabSpaceRow ts : sortedSpace) {
@@ -538,7 +532,8 @@ public final class InspectionAnalyzer {
         List<String> deadlockTables = new ArrayList<>();
         for (int i = 0; i < Math.min(10, sortedLocks.size()); i++) {
             String[] c = sortedLocks.get(i);
-            lockRows.add(new String[]{c[0].trim(), c[1].trim(), c[2].trim(), c[3].trim(), c[4].trim()});
+            lockRows.add(new String[]{c[0].trim(), c[1].trim(), stripDecimalZero(c[2]),
+                    stripDecimalZero(c[3]), stripDecimalZero(c[4])});
         }
         for (String[] c : sortedLocks) {
             double deadlocks = InspectionDataParser.parseDouble(c[4].trim());
@@ -576,7 +571,8 @@ public final class InspectionAnalyzer {
             if (seqscans <= 0) {
                 continue; // 扫描次数为 0 的不显示
             }
-            scanRows.add(new String[]{c[0].trim(), c[1].trim(), c[2].trim(), c[3].trim(), c[4].trim(), c[5].trim()});
+            scanRows.add(new String[]{c[0].trim(), c[1].trim(), stripDecimalZero(c[2]),
+                    c[3].trim(), c[4].trim(), stripDecimalZero(c[5])});
             double perDay = cur.upDays > 0 ? seqscans / cur.upDays : seqscans;
             if (perDay > 10) {
                 frequent++;
@@ -597,7 +593,8 @@ public final class InspectionAnalyzer {
         List<String[]> pageLockRows = new ArrayList<>();
         for (InspectionData.StatRow s : cur.statRows) {
             if ("P".equalsIgnoreCase(s.lockLevel)) {
-                pageLockRows.add(new String[]{s.dbName, s.tabName, s.created, s.realRows, s.lockLevel});
+                pageLockRows.add(new String[]{s.dbName, s.tabName, s.created,
+                        stripDecimalZero(s.realRows), s.lockLevel});
             }
         }
         lockLevel.tableRows = pageLockRows;
@@ -622,7 +619,8 @@ public final class InspectionAnalyzer {
         List<String[]> statRowsOut = new ArrayList<>();
         List<String> diffTables = new ArrayList<>();
         for (InspectionData.StatRow s : bigStats) {
-            statRowsOut.add(new String[]{s.dbName, s.tabName, s.nrows, s.realRows, s.ustlowts});
+            statRowsOut.add(new String[]{s.dbName, s.tabName, stripDecimalZero(s.nrows),
+                    stripDecimalZero(s.realRows), s.ustlowts});
             if (s.nrowsNum >= 0 && s.realRowsNum > 0) {
                 double bigger = Math.max(s.realRowsNum, Math.max(s.nrowsNum, 0));
                 double smaller = Math.max(Math.min(s.realRowsNum, Math.max(s.nrowsNum, 0)), 1);
@@ -672,6 +670,12 @@ public final class InspectionAnalyzer {
     private static boolean isBlobOrTemp(String type) {
         String t = type == null ? "" : type.toLowerCase();
         return t.contains("blob") || t.contains("temp");
+    }
+
+    /** 纯数字串末尾的 .0 去掉（如 15962825.0 → 15962825），非纯数字原样返回 */
+    private static String stripDecimalZero(String s) {
+        String t = s == null ? "" : s.trim();
+        return t.matches("-?\\d+\\.0+") ? t.substring(0, t.indexOf('.')) : t;
     }
 
     private static double parsePct(String usedPct) {

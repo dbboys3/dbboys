@@ -104,7 +104,8 @@ public final class InspectionDocxReport {
             if ("检查项".equals(firstCell)) {
                 checkTableIndexes.add(i);
             } else if ("序号".equals(firstCell) && "配置项".equals(secondCell)) {
-                fillKeyValueTable(table, envValueMap(report));
+                // 环境说明表按分析结果整表重建（行序与 HTML 一致，含实例名行）
+                rebuildEnvTable(table, report.envRows);
             } else if ("序号".equals(firstCell) && "记录项".equals(secondCell)) {
                 fillKeyValueTable(table, recordValueMap(report));
             } else if (firstCell.startsWith("总体结论")) {
@@ -117,6 +118,19 @@ public final class InspectionDocxReport {
         for (int i = 0; i < checkTableIndexes.size() && i < sections.size(); i++) {
             XWPFTable table = (XWPFTable) doc.getBodyElements().get(checkTableIndexes.get(i));
             fillCheckTable(table, sections.get(i));
+        }
+    }
+
+    /** 环境说明表：保留表头行，数据行按 report.envRows 整表重建（克隆模板行格式） */
+    private static void rebuildEnvTable(XWPFTable table, List<String[]> envRows) {
+        CTRow prototype = table.getNumberOfRows() > 1
+                ? (CTRow) table.getRow(1).getCtRow().copy() : null;
+        org.openxmlformats.schemas.wordprocessingml.x2006.main.CTRPr donor = findRprDonor(table);
+        while (table.getNumberOfRows() > 1) {
+            table.removeRow(1);
+        }
+        for (String[] values : envRows) {
+            addClonedRow(table, prototype, values, null, donor);
         }
     }
 
@@ -134,20 +148,6 @@ public final class InspectionDocxReport {
                 setCellText(row.getCell(2), value, null, donor);
             }
         }
-    }
-
-    private static Map<String, String> envValueMap(InspectionReport report) {
-        Map<String, String> map = new HashMap<>();
-        for (String[] row : report.envRows) {
-            if (row.length >= 3) {
-                map.put(row[1], row[2]);
-            }
-        }
-        String cluster = map.get("集群环境");
-        if (cluster != null) {
-            map.put("集群环境说明", cluster);
-        }
-        return map;
     }
 
     private static Map<String, String> recordValueMap(InspectionReport report) {
@@ -257,12 +257,6 @@ public final class InspectionDocxReport {
                 setCellText(cell, "上次总大小");
             }
         }
-        int templateCols = table.getRow(0).getTableCells().size();
-        int dataCols = section.tableHeaders.size();
-        if (dataCols < templateCols) {
-            // 无上次巡检数据时移除“上次/变化趋势”对比列
-            removeColumnsAfter(table, dataCols);
-        }
         CTRow prototype = table.getNumberOfRows() > 1
                 ? (CTRow) table.getRow(1).getCtRow().copy() : null;
         while (table.getNumberOfRows() > 1) {
@@ -300,22 +294,6 @@ public final class InspectionDocxReport {
         List<XWPFTableCell> cells = row.getTableCells();
         for (int c = 0; c < cells.size(); c++) {
             setCellText(cells.get(c), c < values.length ? values[c] : "", colorHex, fallbackRpr);
-        }
-    }
-
-    /** 删除 keepCount 之后的所有列（含表格网格定义） */
-    private static void removeColumnsAfter(XWPFTable table, int keepCount) {
-        for (XWPFTableRow row : table.getRows()) {
-            int toRemove = row.getCtRow().sizeOfTcArray() - keepCount;
-            for (int k = 0; k < toRemove; k++) {
-                row.getCtRow().removeTc(row.getCtRow().sizeOfTcArray() - 1);
-            }
-        }
-        if (table.getCTTbl().getTblGrid() != null) {
-            while (table.getCTTbl().getTblGrid().sizeOfGridColArray() > keepCount) {
-                table.getCTTbl().getTblGrid().removeGridCol(
-                        table.getCTTbl().getTblGrid().sizeOfGridColArray() - 1);
-            }
         }
     }
 
@@ -383,7 +361,9 @@ public final class InspectionDocxReport {
                     for (XWPFParagraph p : cell.getParagraphs()) {
                         for (XWPFRun run : p.getRuns()) {
                             if (run.getCTR().isSetRPr()) {
-                                return run.getCTR().getRPr();
+                                // 立即复制，避免后续删除数据行后样板被游离
+                                return (org.openxmlformats.schemas.wordprocessingml.x2006.main.CTRPr)
+                                        run.getCTR().getRPr().copy();
                             }
                         }
                     }

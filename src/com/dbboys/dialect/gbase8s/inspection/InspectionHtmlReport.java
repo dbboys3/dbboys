@@ -33,19 +33,6 @@ public final class InspectionHtmlReport {
         html.append("</style>\n</head>\n<body>\n");
 
         html.append("<h1>").append(esc(report.title)).append("</h1>\n");
-        StringBuilder meta = new StringBuilder();
-        if (!report.inspectTime.isEmpty()) {
-            meta.append("本次巡检时间：").append(esc(report.inspectTime));
-        }
-        if (!report.prevInspectTime.isEmpty()) {
-            if (meta.length() > 0) {
-                meta.append("　|　");
-            }
-            meta.append("上次巡检时间：").append(esc(report.prevInspectTime));
-        }
-        if (meta.length() > 0) {
-            html.append("<div class=\"meta\">").append(meta).append("</div>\n");
-        }
 
         // 1. 概述
         html.append("<h2>1. 概述</h2>\n");
