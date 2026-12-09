@@ -138,3 +138,14 @@
   -fx-padding: inherit;
   -color-bg-sidebar: #1c1e22;
 }
+
+/* 深色主题：表头使用深色交替行，奇偶行背景互换 */
+.table-view {
+  -color-cell-bg: -color-bg-subtle;
+  -color-cell-bg-odd: -color-bg-default;
+  -color-header-bg: -color-bg-default;
+}
+
+.tree-table-view {
+  -color-header-bg: -color-bg-default;
+}
