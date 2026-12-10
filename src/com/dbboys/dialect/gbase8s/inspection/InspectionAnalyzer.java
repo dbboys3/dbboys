@@ -267,7 +267,7 @@ public final class InspectionAnalyzer {
         if (cur.commitCount < 0) {
             txn.check = check("事务提交数", "", Conclusion.NORMAL, "");
         } else {
-            // 旧版（8s V8.8）onstat -p 无 rollbk 值，只显示 commit
+            // rollbk 缺失时只显示 commit
             String txnRecord = cur.rollbkCount >= 0
                     ? String.format("commit：%d，rollbk：%d", cur.commitCount, cur.rollbkCount)
                     : String.format("commit：%d", cur.commitCount);

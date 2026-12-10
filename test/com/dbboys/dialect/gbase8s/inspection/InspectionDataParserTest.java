@@ -116,7 +116,7 @@ public class InspectionDataParserTest {
     @Test
     public void parsesLegacyInformixStyleHeader() throws IOException {
         // 旧版（8s V8.8 / Informix 风格）头行：实例名: On-Line -- Up ... -- ... Kbytes，无版本号段；
-        // isamtot 表头比新版多 begin 列（10 列），数据行只有 9 个值（rollbk 缺失），需按列名定位
+        // isamtot 表头比新版多 begin 列（10 列），数据行只有 9 个值（rollbk 缺失），按表头列号取对应列的值
         write("onstat_p.unl", """
                 gbase01: On-Line -- Up 1 days 21:44:33 -- 2164648 Kbytes
 
@@ -131,10 +131,46 @@ public class InspectionDataParserTest {
         Assert.assertEquals("1 days 21:44:33", data.upTimeText, "legacy header uptime");
         Assert.assertEquals(2164648L, data.sharedMemoryKb, "legacy header shared memory kb");
         Assert.assertEquals(1.0, data.upDays, "legacy header up days");
-        // 按表头列名定位：begin=3683、commit=33、rollbk 缺失
+        // 按表头列号取对应列：commit=33、rollbk 缺失
         Assert.assertEquals(33L, data.commitCount, "legacy header commit count");
         Assert.assertEquals(-1L, data.rollbkCount, "legacy header rollbk missing");
         Assert.assertEquals("GBase8sV8.8_3.6.5_2L1_13", data.serverFullVersion, "legacy onstat -V version");
+    }
+
+    @Test
+    public void parsesLongFormatLogFlags() throws IOException {
+        // 部分版本 flags 为 12 位（如 U-B---------、U---C-L---R-），A 开头为新增空闲日志不算未归档
+        write("onstat_l.unl", """
+                gbase01: On-Line -- Up 2 days 00:21:33 -- 2164648 Kbytes
+
+                address          number   flags        uniqid   begin                size     used    %used
+                b572afb0         7        U-B--------- 13       3:53                51200        1     0.00
+                bff9af90         8        U-B--------- 14       3:51253             51200    51200   100.00
+                c0119f90         9        U-B--------- 15       3:102453            51200     6657    13.00
+                c0298f90         10       U---C-L---R- 16       3:153653            51200      113     0.22
+                c0416f90         11       A----------- 0        3:204853            51200        0     0.00
+                 5 active, 5 total
+                """);
+        InspectionData data = InspectionDataParser.parse(dir);
+        Assert.assertEquals(5, data.logicalLogTotal, "long flags logical log total");
+        Assert.assertEquals(1, data.logicalLogNotArchived, "long flags not archived (U---C)");
+    }
+
+    @Test
+    public void parsesBackupDurationWithUnrecordedCompletion() throws IOException {
+        // SDS 节点 online.log：完成行为小写 "completed without being recorded."，
+        // ABORTED 的备份会话不应参与耗时计算
+        write("online.log", """
+                15:51:07  Level 0 Archive started on rootdbs, plogdbs
+                16:09:33  Archive on rootdbs, plogdbs ABORTED.
+                16:13:30  Level 0 Archive started on rootdbs, plogdbs
+                16:13:31  Archive on rootdbs, plogdbs Completed.
+                11:01:44  Level 0 Archive started on rootdbs, plogdbs
+                11:17:21  Archive on rootdbs, plogdbs completed without being recorded.
+                """);
+        InspectionData data = InspectionDataParser.parse(dir);
+        // 最后一次备份 11:01:44 → 11:17:21 = 937 秒
+        Assert.assertEquals(937.0, data.backupDurationSeconds, "backup duration seconds");
     }
 
     @Test

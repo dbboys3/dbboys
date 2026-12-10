@@ -26,8 +26,8 @@ public final class InspectionDataParser {
     private static final Pattern BAD_KEYWORD =
             Pattern.compile(".*\\b(assert|err|error|fail|failed|failure|full)\\b.*",
                     Pattern.CASE_INSENSITIVE);
-    /** 逻辑日志 flags 形态，例如 U-B----、U---C---、F------ */
-    private static final Pattern LOG_FLAGS = Pattern.compile("[UFC][-A-Z]{5,7}");
+    /** 逻辑日志 flags 形态，长度随版本不同，例如 U-B----、U------、U-B---------、U---C-L---R-、A----------- */
+    private static final Pattern LOG_FLAGS = Pattern.compile("[UFCA][-A-Z]{2,}");
     private static final Pattern SIZE_PATTERN = Pattern.compile("([0-9.]+)([KMGT]?)B?");
 
     public static InspectionData parse(Path dir) {
@@ -243,8 +243,8 @@ public final class InspectionDataParser {
                     data.ovuserthread = parseLong(tokenAt(tokens, 1));
                     data.ovbuff = parseLong(tokenAt(tokens, 2));
                 } else if ("isamtot".equals(prevHeader)) {
-                    // 按表头列名定位：新版无 begin 列（9 列），
-                    // 旧版（8s V8.8）表头含 begin 且 rollbk 值可能缺失
+                    // 按表头列名定位列号，取数据行同列号的值：
+                    // 新版无 begin 列（9 列），旧版（8s V8.8）表头含 begin 且 rollbk 值可能缺失
                     data.commitCount = parseLong(tokenAt(tokens, columnIndex(isamtotCols, "commit")));
                     data.rollbkCount = parseLong(tokenAt(tokens, columnIndex(isamtotCols, "rollbk")));
                 }
@@ -421,9 +421,13 @@ public final class InspectionDataParser {
             return;
         }
         data.onlineLogPresent = true;
-        // 备份耗时：Level x Archive started 为开始，最后一个 Archive on ... Completed. 为结束
+        // 备份耗时：Level x Archive started 为开始，最后一个 Archive on ... Completed 为结束
         Pattern started = Pattern.compile(".*?(\\d{2}:\\d{2}:\\d{2})\\s+Level \\d+ Archive started.*");
-        Pattern completed = Pattern.compile(".*?(\\d{2}:\\d{2}:\\d{2})\\s+Archive on .+ Completed\\..*");
+        // 完成行除 "Completed." 外还有 SDS/RSS 节点的 "completed without being recorded."，忽略大小写
+        Pattern completed = Pattern.compile(".*?(\\d{2}:\\d{2}:\\d{2})\\s+Archive on .+? completed\\b.*",
+                Pattern.CASE_INSENSITIVE);
+        // 备份中断（ABORTED.）不计入耗时，丢弃未完成的开始时间
+        Pattern aborted = Pattern.compile(".*?\\d{2}:\\d{2}:\\d{2}\\s+Archive on .+ ABORTED\\..*");
         // 检查点行：HH:MM:SS  Sun Nov 15 - loguniq 50589, ...（提供日期与 loguniq 对应关系）
         Pattern ckpLine = Pattern.compile("^\\d{2}:\\d{2}:\\d{2}\\s+\\w{3}\\s+(\\w{3})\\s+(\\d{1,2})\\s+-\\s+loguniq\\s+(\\d+)");
         // 逻辑日志切换行：HH:MM:SS  Logical Log 50589 Complete, ...
@@ -456,6 +460,12 @@ public final class InspectionDataParser {
             if (c.matches()) {
                 sessionEnd = c.group(1);
                 lastWasCompleted = true;
+                continue;
+            }
+            if (aborted.matcher(line).matches()) {
+                sessionStart = null;
+                lastWasCompleted = false;
+                continue;
             }
             Matcher ck = ckpLine.matcher(line);
             if (ck.find()) {
@@ -550,7 +560,8 @@ public final class InspectionDataParser {
             String[] tokens = t.split("\\s+");
             if (tokens.length >= 3 && LOG_FLAGS.matcher(tokens[2]).matches()) {
                 total++;
-                if (!tokens[2].contains("B")) {
+                // U 开头且不含 B 标记（形如 U--…）为未归档；A（新增空闲）、F（空闲）不算
+                if (tokens[2].startsWith("U") && !tokens[2].contains("B")) {
                     notArchived++;
                 }
                 if (tokens[2].contains("C")) {
