@@ -202,6 +202,20 @@ public class InspectionDataParserTest {
     }
 
     @Test
+    public void parsesAvgLogsWithDatePrefixedOnlineLog() throws IOException {
+        // 部分版本 online.log 行首带日期：12/10/26 01:09:02  Thu Dec 10 - loguniq 1, ...
+        write("online.log", """
+                12/10/26 01:09:02  Thu Dec 10 - loguniq 1, logpos 0x424, timestamp: 0xaf Interval: 2
+                12/10/26 01:09:06  Thu Dec 10 - loguniq 3, logpos 0x466018, timestamp: 0x2d0bb Interval: 3
+                12/10/26 01:09:09  Logical Log 1 Complete, Current 5.
+                12/10/26 01:10:09  Logical Log 3 Complete, Current 7.
+                """);
+        InspectionData data = InspectionDataParser.parse(dir);
+        // 同一天按 1 天计：日志 1~3 共 3 个
+        Assert.assertEquals(3.0, data.avgLogsPerDay, "avg logs per day");
+    }
+
+    @Test
     public void parsesCountersAndVmstat() {
         InspectionData data = InspectionDataParser.parse(dir);
         Assert.assertEquals(504971102L, data.commitCount, "commit count");

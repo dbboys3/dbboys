@@ -429,7 +429,8 @@ public final class InspectionDataParser {
         // 备份中断（ABORTED.）不计入耗时，丢弃未完成的开始时间
         Pattern aborted = Pattern.compile(".*?\\d{2}:\\d{2}:\\d{2}\\s+Archive on .+ ABORTED\\..*");
         // 检查点行：HH:MM:SS  Sun Nov 15 - loguniq 50589, ...（提供日期与 loguniq 对应关系）
-        Pattern ckpLine = Pattern.compile("^\\d{2}:\\d{2}:\\d{2}\\s+\\w{3}\\s+(\\w{3})\\s+(\\d{1,2})\\s+-\\s+loguniq\\s+(\\d+)");
+        // 部分版本 online.log 行首还带日期，如 12/10/26 01:09:02  Thu Dec 10 - loguniq 1, ...
+        Pattern ckpLine = Pattern.compile("^(?:\\d{2}/\\d{2}/\\d{2}\\s+)?\\d{2}:\\d{2}:\\d{2}\\s+\\w{3}\\s+(\\w{3})\\s+(\\d{1,2})\\s+-\\s+loguniq\\s+(\\d+)");
         // 逻辑日志切换行：HH:MM:SS  Logical Log 50589 Complete, ...
         Pattern logComplete = Pattern.compile("Logical Log (\\d+) Complete");
         String sessionStart = null;
