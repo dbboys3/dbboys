@@ -599,7 +599,7 @@ public final class InspectionAnalyzer {
         }
         seqScan.tableRows = scanRows;
         seqScan.check = check("数据库顺序扫描",
-                scanRows.isEmpty() ? "" : frequent == 0 ? "未见大表频繁顺序扫描"
+                frequent == 0 ? "未见大表频繁顺序扫描"
                         : "存在 " + frequent + " 个大表频繁顺序扫描",
                 frequent == 0 ? Conclusion.NORMAL : Conclusion.ATTENTION,
                 frequent == 0 ? "" : "存在大表的频繁顺序扫描，需考虑创建索引优化，参考2.5.4章节");
