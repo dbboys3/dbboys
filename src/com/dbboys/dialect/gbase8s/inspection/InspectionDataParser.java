@@ -81,6 +81,48 @@ public final class InspectionDataParser {
         }
     }
 
+    /** 在同级目录中寻找同实例、时间早于本次的最新一个 GBase8schk_<实例>_<时间戳> 目录，无则返回空串 */
+    public static String findPreviousDir(Path currentDir) {
+        if (currentDir == null || !Files.isDirectory(currentDir)) {
+            return "";
+        }
+        Path namePath = currentDir.getFileName();
+        if (namePath == null) {
+            return "";
+        }
+        Matcher m = Pattern.compile("^GBase8schk_(.+?)_(\\d{14})$")
+                .matcher(namePath.toString());
+        if (!m.matches()) {
+            return "";
+        }
+        String instance = m.group(1);
+        String timestamp = m.group(2);
+        Path parent = currentDir.getParent();
+        if (parent == null) {
+            return "";
+        }
+        java.io.File[] siblings = parent.toFile()
+                .listFiles((d, n) -> n.startsWith("GBase8schk_" + instance + "_"));
+        if (siblings == null) {
+            return "";
+        }
+        List<java.io.File> candidates = new ArrayList<>();
+        for (java.io.File sibling : siblings) {
+            if (!sibling.isDirectory() || sibling.equals(currentDir.toFile())) {
+                continue;
+            }
+            Matcher sm = Pattern.compile("^GBase8schk_.+?_(\\d{14})$")
+                    .matcher(sibling.getName());
+            if (sm.matches() && sm.group(1).compareTo(timestamp) < 0) {
+                candidates.add(sibling);
+            }
+        }
+        return candidates.stream()
+                .max(java.util.Comparator.comparing(java.io.File::getName))
+                .map(java.io.File::getAbsolutePath)
+                .orElse("");
+    }
+
     /** 读取文件全部行，文件不存在返回 null；依次尝试 UTF-8 / GBK 解码 */
     private static List<String> readLines(Path file) {
         if (!Files.isRegularFile(file)) {

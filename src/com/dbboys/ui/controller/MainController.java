@@ -153,6 +153,10 @@ public class MainController {
     @FXML
     private CustomShortcutMenuItem menuConfigGbaseInspection;
     @FXML
+    private CustomShortcutMenuItem menuConfigGbaseExportScript;
+    @FXML
+    private CustomShortcutMenuItem menuConfigGbaseDeepInspection;
+    @FXML
     private Menu menuConfigOracle;
     @FXML
     private CustomShortcutMenuItem menuConfigInstallOracle;
@@ -357,6 +361,8 @@ public class MainController {
         menuConfigUninstallGbase.setGraphic(null);
         menuConfigGbaseOnlog.setGraphic(null);
         menuConfigGbaseInspection.setGraphic(null);
+        menuConfigGbaseExportScript.setGraphic(null);
+        menuConfigGbaseDeepInspection.setGraphic(null);
         menuConfigOracle.setGraphic(DatabaseConnectionIcons.createDatabaseTypeGraphic("ORACLE"));
         menuConfigInstallOracle.setGraphic(null);
         menuConfigUninstallOracle.setGraphic(null);
@@ -859,6 +865,8 @@ public class MainController {
         bindText(menuConfigUninstallGbase, "main.menu.config.uninstall_gbase");
         bindText(menuConfigGbaseOnlog, "main.menu.config.onlog_gbase");
         bindText(menuConfigGbaseInspection, "main.menu.config.inspection_gbase");
+        bindText(menuConfigGbaseExportScript, "main.menu.config.export_inspection_script_gbase");
+        bindText(menuConfigGbaseDeepInspection, "main.menu.config.deep_inspection_gbase");
         bindText(menuConfigOracle, "main.menu.config.oracle");
         bindText(menuConfigInstallOracle, "main.menu.config.install_oracle");
         bindText(menuConfigUninstallOracle, "main.menu.config.uninstall_oracle");
@@ -2768,6 +2776,34 @@ public class MainController {
 
     public void parseGbaseInspectionData(){
         com.dbboys.ui.dialog.InspectionParseDialog.showDialog(AppState.getWindow());
+    }
+
+    public void exportGbaseInspectionScript(){
+        String scriptName = "GBase8schk.sh";
+        FileChooser fileChooser = new FileChooser();
+        fileChooser.setTitle(I18n.t("main.menu.config.export_inspection_script_gbase"));
+        fileChooser.setInitialFileName(scriptName);
+        File desktopDir = new File(System.getProperty("user.home") + File.separator + "Desktop");
+        if (desktopDir.exists()) fileChooser.setInitialDirectory(desktopDir);
+        fileChooser.getExtensionFilters().add(new FileChooser.ExtensionFilter("Shell Script", "*.sh"));
+        File target = fileChooser.showSaveDialog(AppState.getWindow());
+        if (target == null) {
+            return;
+        }
+        File source = new File("scripts", scriptName);
+        try {
+            Files.copy(source.toPath(), target.toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+            NotificationUtil.showMainNotification(
+                    I18n.t("inspection.export.script_done", "巡检脚本已导出到%s")
+                            .formatted(target.getAbsolutePath()));
+        } catch (IOException e) {
+            log.error("导出巡检脚本失败", e);
+            AlertUtil.CustomAlert(I18n.t("common.error"), e.getMessage());
+        }
+    }
+
+    public void deepGbaseInspection(){
+        com.dbboys.ui.dialog.InspectionDeepDialog.showDialog(AppState.getWindow());
     }
 
     public void installInformix(){

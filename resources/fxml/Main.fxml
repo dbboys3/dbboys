@@ -81,6 +81,10 @@
                                     </CustomShortcutMenuItem>
                                     <CustomShortcutMenuItem fx:id="menuConfigGbaseInspection" mnemonicParsing="false" onAction="#parseGbaseInspectionData">
                                     </CustomShortcutMenuItem>
+                                    <CustomShortcutMenuItem fx:id="menuConfigGbaseExportScript" mnemonicParsing="false" onAction="#exportGbaseInspectionScript">
+                                    </CustomShortcutMenuItem>
+                                    <CustomShortcutMenuItem fx:id="menuConfigGbaseDeepInspection" mnemonicParsing="false" onAction="#deepGbaseInspection">
+                                    </CustomShortcutMenuItem>
                                 </items>
                             </CustomMenu>
 

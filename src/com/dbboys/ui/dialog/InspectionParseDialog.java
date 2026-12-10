@@ -213,42 +213,8 @@ public class InspectionParseDialog {
     }
 
     /** 在同级目录中寻找同实例、时间早于本次的最新一个 GBase8schk_<实例>_<时间戳> 目录 */
-    private static String suggestPreviousDir(String currentDir) {
-        File dir = new File(currentDir.trim());
-        if (!dir.isDirectory()) {
-            return "";
-        }
-        String name = dir.getName();
-        java.util.regex.Matcher m = java.util.regex.Pattern
-                .compile("^GBase8schk_(.+?)_(\\d{14})$").matcher(name);
-        if (!m.matches()) {
-            return "";
-        }
-        String instance = m.group(1);
-        String timestamp = m.group(2);
-        File parent = dir.getParentFile();
-        if (parent == null) {
-            return "";
-        }
-        File[] siblings = parent.listFiles((d, n) -> n.startsWith("GBase8schk_" + instance + "_"));
-        if (siblings == null) {
-            return "";
-        }
-        List<File> candidates = new ArrayList<>();
-        for (File sibling : siblings) {
-            if (!sibling.isDirectory() || sibling.equals(dir)) {
-                continue;
-            }
-            java.util.regex.Matcher sm = java.util.regex.Pattern
-                    .compile("^GBase8schk_.+?_(\\d{14})$").matcher(sibling.getName());
-            if (sm.matches() && sm.group(1).compareTo(timestamp) < 0) {
-                candidates.add(sibling);
-            }
-        }
-        return candidates.stream()
-                .max(Comparator.comparing(File::getName))
-                .map(File::getAbsolutePath)
-                .orElse("");
+    public static String suggestPreviousDir(String currentDir) {
+        return InspectionDataParser.findPreviousDir(Path.of(currentDir.trim()));
     }
 
     /** 默认输出文件：桌面 T_<系统名>GBase 8s数据库巡检报告_yyyyMMdd.<html|docx> */
