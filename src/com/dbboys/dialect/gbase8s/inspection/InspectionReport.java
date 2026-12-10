@@ -49,6 +49,12 @@ public class InspectionReport {
         public String conclusionText() {
             return conclusionText.isEmpty() ? conclusion.label : conclusionText;
         }
+
+        /** 小节“检查结论”输出：结论内容（结论文本/简短记录）+ 结论，如 “1% 正常” */
+        public String conclusionOutput() {
+            String content = conclusionText.isEmpty() ? summaryRecord() : conclusionText;
+            return content.isEmpty() ? conclusion.label : content + " " + conclusion.label;
+        }
     }
 
     /** 报告小节：编号、标题、检查项和可选数据表 */
@@ -91,5 +97,15 @@ public class InspectionReport {
             }
         }
         return result;
+    }
+
+    /** 总结表“建议/补充说明”列内容：现有补充信息 + 参考章节（已含章节号时不重复追加） */
+    public static String supplement(String suggestion, String sectionNumber) {
+        String sug = suggestion == null ? "" : suggestion.trim();
+        if (sectionNumber == null || sectionNumber.isEmpty() || sug.contains(sectionNumber)) {
+            return sug;
+        }
+        String ref = "参考" + sectionNumber + "章节";
+        return sug.isEmpty() ? ref : sug + "，" + ref;
     }
 }

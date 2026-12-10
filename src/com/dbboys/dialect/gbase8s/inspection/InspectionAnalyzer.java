@@ -622,7 +622,7 @@ public final class InspectionAnalyzer {
         }
         lockLevel.tableRows = pageLockRows;
         lockLevel.check = check("表锁粒度",
-                cur.statRows.isEmpty() ? "" : pageLockRows.isEmpty() ? "未见锁模式为Page的表"
+                pageLockRows.isEmpty() ? "未见锁模式为Page的表"
                         : "发现 " + pageLockRows.size() + " 个锁粒度为 page 的表",
                 pageLockRows.isEmpty() ? Conclusion.NORMAL : Conclusion.ATTENTION,
                 pageLockRows.isEmpty() ? "" : "锁粒度为 page 的表建议修改为 row 锁粒度");
@@ -655,9 +655,7 @@ public final class InspectionAnalyzer {
         }
         stats.tableRows = statRowsOut;
         stats.check = check("数据库统计更新",
-                cur.statRows.isEmpty() ? "" : diffTables.isEmpty()
-                        ? "未见大表统计信息异常"
-                        : "部分表统计信息不准确",
+                diffTables.isEmpty() ? "未见大表统计信息异常" : "部分表统计信息不准确",
                 diffTables.isEmpty() ? Conclusion.NORMAL : Conclusion.ATTENTION,
                 diffTables.isEmpty() ? "" : "参考2.5.6章节");
         stats.note = "输出文件：*_stat.unl（* 为库名）。列出真实数据量超过 100 万行的所有表，系统表行数与真实行数差异超过 10 倍的需及时做统计更新（update statistics）。";

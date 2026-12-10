@@ -236,15 +236,18 @@ public final class InspectionDocxReport {
     private static void fillSummaryTable(XWPFTable table, InspectionReport report) {
         setCellText(table.getRow(0).getCell(0), "总体结论：" + report.overallConclusion);
         Map<String, InspectionReport.CheckItem> byName = new HashMap<>();
-        for (InspectionReport.CheckItem c : report.allChecks()) {
-            if (c.inSummary) {
-                byName.put(normalizeCheckName(c.name), c);
+        Map<String, String> refByName = new HashMap<>();
+        for (InspectionReport.Section s : report.sections) {
+            if (s.check != null && s.check.inSummary) {
+                byName.put(normalizeCheckName(s.check.name), s.check);
+                refByName.put(normalizeCheckName(s.check.name), s.number);
             }
         }
         org.openxmlformats.schemas.wordprocessingml.x2006.main.CTRPr donor = findRprDonor(table);
         for (int r = table.getNumberOfRows() - 1; r >= 2; r--) {
             XWPFTableRow row = table.getRow(r);
-            InspectionReport.CheckItem c = byName.get(normalizeCheckName(cellText(row.getCell(0))));
+            String rowName = normalizeCheckName(cellText(row.getCell(0)));
+            InspectionReport.CheckItem c = byName.get(rowName);
             if (c == null) {
                 table.removeRow(r);
                 continue;
@@ -255,7 +258,11 @@ public final class InspectionDocxReport {
             setCellText(row.getCell(1), record, color, donor);
             setCellText(row.getCell(2), c.conclusion.label, color, donor);
             if (row.getTableCells().size() > 3) {
-                setCellText(row.getCell(3), c.suggestion, color, donor);
+                // 结论正常只写现有补充信息，关注/异常才追加参考章节
+                setCellText(row.getCell(3),
+                        c.conclusion == InspectionReport.Conclusion.NORMAL ? c.suggestion
+                                : InspectionReport.supplement(c.suggestion, refByName.get(rowName)),
+                        color, donor);
             }
             if (color != null) {
                 setCellText(row.getCell(0), cellText(row.getCell(0)), color, donor);
@@ -317,7 +324,7 @@ public final class InspectionDocxReport {
         } else {
             setCellText(recordCell, section.check.record, null, donor);
         }
-        setCellText(table.getRow(2).getCell(1), section.check.conclusionText(), null, donor);
+        setCellText(table.getRow(2).getCell(1), section.check.conclusionOutput(), null, donor);
     }
 
     /** 填充内嵌数据表：保留表头行与行格式，替换全部数据行 */
@@ -494,8 +501,15 @@ public final class InspectionDocxReport {
         XWPFParagraph overall = doc.createParagraph();
         addRun(overall, "总体结论：" + report.overallConclusion, 11, true, levelColor(report.overallLevel));
         List<String[]> summaryRows = new ArrayList<>();
-        for (InspectionReport.CheckItem c : report.allChecks()) {
-            summaryRows.add(new String[]{c.name, c.record, c.conclusion.label, c.suggestion});
+        for (InspectionReport.Section s : report.sections) {
+            InspectionReport.CheckItem c = s.check;
+            if (c == null || !c.inSummary) {
+                continue;
+            }
+            String record = c.conclusionText.isEmpty() ? c.summaryRecord() : c.conclusionText;
+            summaryRows.add(new String[]{c.name, record, c.conclusion.label,
+                    c.conclusion == InspectionReport.Conclusion.NORMAL ? c.suggestion
+                            : InspectionReport.supplement(c.suggestion, s.number)});
         }
         addTable(doc, List.of("检查项", "检查记录", "检查结论", "建议/补充说明"), summaryRows);
 
@@ -511,7 +525,7 @@ public final class InspectionDocxReport {
             if (s.check != null) {
                 addTable(doc, List.of("检查项", "检查记录", "检查结论"),
                         java.util.Collections.singletonList(
-                                new String[]{s.check.name, s.check.record, s.check.conclusion.label}));
+                                new String[]{s.check.name, s.check.record, s.check.conclusionOutput()}));
             }
             if (s.tableHeaders != null && !s.tableHeaders.isEmpty()) {
                 addTable(doc, s.tableHeaders, s.tableRows);

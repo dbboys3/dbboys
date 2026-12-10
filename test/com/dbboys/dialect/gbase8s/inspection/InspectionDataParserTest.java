@@ -310,6 +310,21 @@ public class InspectionDataParserTest {
         Assert.assertContains(html, "datadbs", "html datadbs row");
     }
 
+    @Test
+    public void reportWritesConclusionOutputAndSectionRefs() throws IOException {
+        InspectionData data = InspectionDataParser.parse(dir);
+        InspectionReport report = InspectionAnalyzer.analyze(data, null, "测试系统");
+        Path output = dir.resolve("report.html");
+        InspectionHtmlReport.generate(report, output);
+        String html = Files.readString(output, StandardCharsets.UTF_8);
+        // 小节检查结论 = 结论内容 + 结论
+        Assert.assertContains(html, "未见大表统计信息异常 正常", "section conclusion content + label");
+        // 总结表补充说明列：关注行含参考章节且不重复追加，正常行不含参考章节
+        Assert.assertContains(html, "参考2.5.4章节", "attention row keeps ref");
+        Assert.assertNotContains(html, "参考2.5.4章节，参考", "no duplicate ref appended");
+        Assert.assertNotContains(html, "参考2.5.6章节", "normal row has no ref");
+    }
+
     private void assertSectionConclusion(InspectionReport report, String number,
                                          InspectionReport.Conclusion expected) {
         for (InspectionReport.Section s : report.sections) {

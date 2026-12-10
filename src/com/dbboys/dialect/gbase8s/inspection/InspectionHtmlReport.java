@@ -55,15 +55,20 @@ public final class InspectionHtmlReport {
         html.append("<p>总体结论：<span class=\"").append(cssClass(report.overallLevel)).append("\">")
                 .append(esc(report.overallConclusion)).append("</span></p>\n");
         html.append("<table><tr><th>检查项</th><th>检查记录</th><th>检查结论</th><th>建议/补充说明</th></tr>\n");
-        for (InspectionReport.CheckItem c : report.allChecks()) {
-            if (!c.inSummary) {
+        for (InspectionReport.Section s : report.sections) {
+            InspectionReport.CheckItem c = s.check;
+            if (c == null || !c.inSummary) {
                 continue;
             }
             String record = c.conclusionText.isEmpty() ? c.summaryRecord() : c.conclusionText;
+            // 结论正常只写现有补充信息，关注/异常才追加参考章节
+            String supplement = c.conclusion == InspectionReport.Conclusion.NORMAL ? c.suggestion
+                    : InspectionReport.supplement(c.suggestion, s.number);
             html.append("<tr class=\"").append(cssClass(c.conclusion)).append("\"><td>")
                     .append(esc(c.name)).append("</td><td>").append(esc(record))
                     .append("</td><td>").append(esc(c.conclusion.label))
-                    .append("</td><td>").append(esc(c.suggestion)).append("</td></tr>\n");
+                    .append("</td><td>").append(esc(supplement))
+                    .append("</td></tr>\n");
         }
         html.append("</table>\n");
 
@@ -82,7 +87,7 @@ public final class InspectionHtmlReport {
                 html.append("<tr><td>").append(esc(s.check.name)).append("</td><td>")
                         .append(esc(s.check.record).replace("\n", "<br>"))
                         .append("</td><td class=\"").append(cssClass(s.check.conclusion)).append("\">")
-                        .append(esc(s.check.conclusionText())).append("</td></tr></table>\n");
+                        .append(esc(s.check.conclusionOutput())).append("</td></tr></table>\n");
             }
             if (s.tableHeaders != null && !s.tableHeaders.isEmpty()) {
                 html.append("<table><tr>");
