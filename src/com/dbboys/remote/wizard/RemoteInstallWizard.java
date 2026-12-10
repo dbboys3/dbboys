@@ -460,7 +460,7 @@ public class RemoteInstallWizard {
                             AlertUtil.CustomAlert(I18n.t("common.error", "错误"), I18n.t("remote.install.error.cpu_mismatch_local", "需上传的安装包文件与远程服务器CPU不匹配！"), wizardOwner());
                         }else{
                             selectedFile=new File(installFilePathField.getText());
-                            remoteFilePath=remotePathField.getText();
+                            remoteFilePath=remotePathField.getText().trim();
                             if(remoteFilePath.isEmpty()){
                                 remoteFilePath="/tmp/"+selectedFile.getName();
                             }
@@ -559,7 +559,7 @@ public class RemoteInstallWizard {
                         if(remotePathField.getText().isEmpty()){
                             AlertUtil.CustomAlert(I18n.t("common.error", "错误"), I18n.t("remote.install.error.remote_path_empty", "远程服务器上安装包路径不能为空！"), wizardOwner());
                         }else {
-                            remoteFilePath=remotePathField.getText();
+                            remoteFilePath=remotePathField.getText().trim();
                             try {
                                 if(!remoteFileExists(remoteFilePath)) {
                                     AlertUtil.CustomAlert(I18n.t("common.error", "错误"), I18n.t("remote.install.error.remote_package_missing", "远程服务器上安装包文件不存在！"), wizardOwner());

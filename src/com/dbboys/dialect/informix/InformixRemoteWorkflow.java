@@ -269,8 +269,10 @@ public final class InformixRemoteWorkflow {
     }
 
     private static void installDatabaseBinary(RemoteInstallExecutionContext ctx) throws Exception {
-        if (ctx.executeCommandWithExitStatus("tar -xvf " + ctx.shellQuote(ctx.remotePackagePath())) != 0) {
-            throw new Exception(I18n.t("remote.install.error.extract_package_failed", "解压安装包【%s】失败！").formatted(ctx.remotePackagePath()));
+        // 用户粘贴的路径可能带首尾空格，需 trim 后再使用
+        String packagePath = ctx.remotePackagePath() == null ? "" : ctx.remotePackagePath().trim();
+        if (ctx.executeCommandWithExitStatus("tar -xvf " + ctx.shellQuote(packagePath)) != 0) {
+            throw new Exception(I18n.t("remote.install.error.extract_package_failed", "解压安装包【%s】失败！").formatted(packagePath));
         }
         String installCmd;
         if (ctx.executeCommandWithExitStatus("test -f installserver") == 0) {
