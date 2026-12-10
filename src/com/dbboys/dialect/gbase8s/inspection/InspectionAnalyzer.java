@@ -314,14 +314,17 @@ public final class InspectionAnalyzer {
         }
         String suggestion = duration.length() > 0 ? duration.toString()
                 : cur.lastBackupDate.isEmpty() ? "请确认是否有完善的备份策略" : "";
+        // arc 输出存在但 date 列全空：从未备份，关注
+        boolean neverBackedUp = cur.lastBackupDate.isEmpty() && !cur.arcContent.isEmpty();
         // 最后一次备份时间距巡检时间超过 24 小时，关注
         boolean backupStale = backupOlderThan24h(cur.lastBackupDate, cur.inspectTimeRaw);
         InspectionReport.CheckItem bak = check("数据库备份", cur.arcContent,
-                backupStale ? Conclusion.ATTENTION : Conclusion.NORMAL,
+                neverBackedUp || backupStale ? Conclusion.ATTENTION : Conclusion.NORMAL,
                 backupStale && suggestion.isEmpty() ? "最后一次备份时间距巡检时间超过 24 小时" : suggestion);
-        bak.summaryRecord = cur.lastBackupDate.isEmpty() ? "" : "最后一次备份时间：" + cur.lastBackupDate;
+        bak.summaryRecord = neverBackedUp ? "从未备份"
+                : cur.lastBackupDate.isEmpty() ? "" : "最后一次备份时间：" + cur.lastBackupDate;
         backup.check = bak;
-        backup.note = "检查命令：onstat -g arc；输出文件：onstat_g_arc.unl。date 显示时间为最后一次备份时间，备份耗时取 online.log 中 Archive started 与最后一个 Archive Completed 的时间差。";
+        backup.note = "检查命令：onstat -g arc；输出文件：onstat_g_arc.unl。date 显示时间为最后一次备份时间，date 列为空表示从未备份（关注），备份耗时取 online.log 中 Archive started 与最后一个 Archive Completed 的时间差。";
         report.sections.add(backup);
     }
 
@@ -619,7 +622,7 @@ public final class InspectionAnalyzer {
         }
         lockLevel.tableRows = pageLockRows;
         lockLevel.check = check("表锁粒度",
-                cur.statRows.isEmpty() ? "" : pageLockRows.isEmpty() ? "无锁粒度为 page 的表"
+                cur.statRows.isEmpty() ? "" : pageLockRows.isEmpty() ? "未见锁模式为Page的表"
                         : "发现 " + pageLockRows.size() + " 个锁粒度为 page 的表",
                 pageLockRows.isEmpty() ? Conclusion.NORMAL : Conclusion.ATTENTION,
                 pageLockRows.isEmpty() ? "" : "锁粒度为 page 的表建议修改为 row 锁粒度");

@@ -5,6 +5,7 @@
 修复mysql、oracle迁移到GBase 8s部分缺陷  
 优化所有库卸载，没有数据库用户时不扫描/删除用户文件  
 优化GBase 8s安装，增加检查/usr/share/javazi-1.8/tzdb.dat  
+优化ssh登录超时从5秒修改为20秒  
 
 ### 20261206  
 修复GBase 8s DDL导出外键缺少ON DELETE/ON UPDATE引用动作  

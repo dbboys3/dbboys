@@ -174,6 +174,34 @@ public class InspectionDataParserTest {
     }
 
     @Test
+    public void analyzerFlagsNeverBackedUp() throws IOException {
+        // onstat -g arc 各 dbspace 的 level/date 列全空表示从未备份：结论关注，总结写"从未备份"
+        write("onstat_g_arc.unl", """
+                gbase01: On-Line -- Up 00:38:50 -- 2113448 Kbytes
+
+                num   DBSpace            Q Size Q Len  Buffer partnum    size     scanner
+
+                Dbspaces - Archive Status
+                name               number level date             log        log-position
+                rootdbs            1
+                plogdbs            2
+                llogdbs            3
+                """);
+        InspectionData data = InspectionDataParser.parse(dir);
+        Assert.assertEquals("", data.lastBackupDate, "no backup date");
+        InspectionReport report = InspectionAnalyzer.analyze(data, null, "测试系统");
+        for (InspectionReport.Section s : report.sections) {
+            if (s.number.equals("2.3.10")) {
+                Assert.assertEquals(InspectionReport.Conclusion.ATTENTION, s.check.conclusion,
+                        "never backed up should be attention");
+                Assert.assertEquals("从未备份", s.check.summaryRecord, "never backed up summary");
+                return;
+            }
+        }
+        Assert.fail("section 2.3.10 not found");
+    }
+
+    @Test
     public void parsesCountersAndVmstat() {
         InspectionData data = InspectionDataParser.parse(dir);
         Assert.assertEquals(504971102L, data.commitCount, "commit count");
