@@ -95,7 +95,10 @@ public final class Gbase8sRemoteWorkflow {
                 }
                 return;
             case 4:
-                ctx.executeCommandWithExitStatus("find / -user gbasedbt -group gbasedbt -exec rm -rf {} +");
+                // 用户不存在时 find 会报 "not the name of a known user"，先检查用户再执行删除
+                if (ctx.executeCommandWithExitStatus("id gbasedbt") == 0) {
+                    ctx.executeCommandWithExitStatus("find / -user gbasedbt -group gbasedbt -exec rm -rf {} +");
+                }
                 return;
             case 5:
                 if (ctx.executeCommandWithExitStatus("test -d /etc/gbasedbt") == 0) {
@@ -183,7 +186,10 @@ public final class Gbase8sRemoteWorkflow {
     private static void cleanupExistingInstall(RemoteInstallExecutionContext ctx) throws Exception {
         ctx.executeCommandWithExitStatus("ps -ef |grep gbasedbt |grep -v grep |awk '{print \"kill -9 \"$2}' |sh");
         ctx.executeCommandWithExitStatus(removeAutostartServiceCommand());
-        ctx.executeCommandWithExitStatus("find / -user gbasedbt -exec rm -rf {} +");
+        // 用户不存在时 find 会报 "not the name of a known user"，先检查用户再执行删除
+        if (ctx.executeCommandWithExitStatus("id gbasedbt") == 0) {
+            ctx.executeCommandWithExitStatus("find / -user gbasedbt -exec rm -rf {} +");
+        }
         if (ctx.executeCommandWithExitStatus("test -f /GBASEDBTTMP/.infxdirs") == 0) {
             if (ctx.executeCommandWithExitStatus("cat /GBASEDBTTMP/.infxdirs  |awk '{print \"rm -rf \"$1}'|sh") != 0) {
                 throw new Exception(I18n.t("remote.install.error.cleanup_install_dir", "删除数据库安装目录失败！"));

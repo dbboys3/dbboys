@@ -56,7 +56,7 @@ public final class OracleRemoteWorkflow {
                "rm -f /etc/systemd/system/oracle.service /etc/oratab /etc/oraInst.loc\n" +
                "rm -f /etc/init.d/oracle 2>/dev/null \n" +
                "systemctl daemon-reload 2>/dev/null \n" +
-               "find / -user oracle 2>/dev/null -exec rm -rf {} + 2>/dev/null; \n" +
+               "id oracle >/dev/null 2>&1 && find / -user oracle 2>/dev/null -exec rm -rf {} + 2>/dev/null; \n" +
                "echo OK";
     }
     private static String uninstallStep5Cmd() {
