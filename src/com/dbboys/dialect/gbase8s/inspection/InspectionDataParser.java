@@ -440,10 +440,15 @@ public final class InspectionDataParser {
         String lastCkpDate = null;
         long firstLog = -1;
         long lastLog = -1;
+        long firstLogUniq = -1;
+        long lastLogUniq = -1;
         for (String line : lines) {
             String lower = line.toLowerCase();
             if (lower.contains("modified")) {
                 data.paramsModified = true;
+                if (data.paramModifiedLines.size() < 20) {
+                    data.paramModifiedLines.add(line.trim());
+                }
             }
             if (data.onlineLogBadLines.size() < 20 && BAD_KEYWORD.matcher(line.trim()).matches()) {
                 // 排除误报：时间戳开头的正常检查点/统计行含 full 的情况较少，原样保留供人工判断
@@ -475,6 +480,11 @@ public final class InspectionDataParser {
                     firstCkpDate = date;
                 }
                 lastCkpDate = date;
+                long uniq = Long.parseLong(ck.group(3));
+                if (firstLogUniq < 0) {
+                    firstLogUniq = uniq;
+                }
+                lastLogUniq = uniq;
             }
             Matcher lc = logComplete.matcher(line);
             if (lc.find()) {
@@ -494,13 +504,22 @@ public final class InspectionDataParser {
             data.backupDurationSeconds = endSec - startSec;
         }
         // 平均每天使用日志数：online.log 覆盖的整天数期间使用的逻辑日志数求平均
-        computeAvgLogsPerDay(data, firstCkpDate, lastCkpDate, firstLog, lastLog);
+        computeAvgLogsPerDay(data, firstCkpDate, lastCkpDate, firstLog, lastLog, firstLogUniq, lastLogUniq);
     }
 
-    /** 按 online.log 日期跨度（整天数，如 1 号到 10 号算 9 天）与 Logical Log Complete 数量求日均 */
+    /** 按 online.log 日期跨度（整天数，如 1 号到 10 号算 9 天）与 Logical Log Complete 数量求日均；
+     *  无 Logical Log Complete 行时（如 SDS 节点）用检查点行的 loguniq 差值估算 */
     private static void computeAvgLogsPerDay(InspectionData data, String firstDate, String lastDate,
-                                             long firstLog, long lastLog) {
-        if (firstDate == null || lastDate == null || firstLog < 0 || lastLog < firstLog) {
+                                             long firstLog, long lastLog, long firstLogUniq, long lastLogUniq) {
+        long logsUsed;
+        if (firstLog >= 0 && lastLog >= firstLog) {
+            logsUsed = lastLog - firstLog + 1;
+        } else if (firstLogUniq >= 0 && lastLogUniq >= firstLogUniq) {
+            logsUsed = lastLogUniq - firstLogUniq;
+        } else {
+            return;
+        }
+        if (firstDate == null || lastDate == null) {
             return;
         }
         java.util.Map<String, Integer> months = java.util.Map.ofEntries(
@@ -532,7 +551,7 @@ public final class InspectionDataParser {
         if (days < 1) {
             days = 1;
         }
-        data.avgLogsPerDay = (lastLog - firstLog + 1) * 1.0 / days;
+        data.avgLogsPerDay = logsUsed * 1.0 / days;
     }
 
     private static int secondsOfDay(String hms) {

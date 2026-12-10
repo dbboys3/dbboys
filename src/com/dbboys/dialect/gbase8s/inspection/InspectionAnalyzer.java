@@ -211,11 +211,17 @@ public final class InspectionAnalyzer {
         report.sections.add(seg);
 
         Section params = new Section("2.3.5", "参数检查");
-        params.check = check("实例参数变更",
-                cur.onlineLogPresent ? (cur.paramsModified ? "online.log 中存在 modified 关键字" : "未见参数变更") : "",
+        // 与 online.log 日志检查一致，把含 modified 的匹配行列入检查记录
+        String paramsRecord = !cur.onlineLogPresent ? ""
+                : cur.paramsModified ? String.join("\n", cur.paramModifiedLines) : "未见参数变更";
+        InspectionReport.CheckItem prm = check("实例参数变更", paramsRecord,
                 cur.paramsModified ? Conclusion.ATTENTION : Conclusion.NORMAL,
                 cur.paramsModified ? "参数发生过变更，请确认变更内容与影响" : "");
-        params.note = "检查命令：onstat -m；输出文件：online.log。online.log 中无 modified 关键字表示参数无变更。";
+        if (cur.paramsModified) {
+            prm.summaryRecord = "发现 " + cur.paramModifiedLines.size() + " 条参数变更记录";
+        }
+        params.check = prm;
+        params.note = "检查命令：onstat -m；输出文件：online.log。online.log 中无 modified 关键字表示参数无变更，匹配行列于检查记录。";
         report.sections.add(params);
 
         Section counters = new Section("2.3.6", "运行状态统计检查");

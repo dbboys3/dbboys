@@ -206,6 +206,7 @@ public class InspectionDeepDialog {
             sc.setKeyPassphrase(keyMode ? keyPassphraseField.getText() : "");
 
             startButton.setDisable(true);
+            logArea.clear();
             progressBar.setVisible(true);
             progressBar.setProgress(ProgressBar.INDETERMINATE_PROGRESS);
 

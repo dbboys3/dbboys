@@ -216,6 +216,29 @@ public class InspectionDataParserTest {
     }
 
     @Test
+    public void parsesAvgLogsFromLoguniqAndCollectsModifiedLines() throws IOException {
+        // 无 Logical Log Complete 行时用检查点行 loguniq 差值估算（SDS 节点）；
+        // 含 modified 关键字的行要收集到参数检查记录
+        write("online.log", """
+                15:07:37  Thu Jan  8 - loguniq 11, logpos 0x8d57018, timestamp: 0x7e6ffb2 Interval: 834
+                12/10/26 01:08:34  onconfig file /home/gbasedbt/etc/onconfig.gbase01 modified
+                15:20:29  Tue Jan 13 - loguniq 13, logpos 0x19472018, timestamp: 0x10ee947c Interval: 1828
+                """);
+        InspectionData data = InspectionDataParser.parse(dir);
+        // Jan 8 → Jan 13 共 5 天，loguniq 11 → 13 用了 2 个，日均 0.4
+        Assert.assertEquals(0.4, data.avgLogsPerDay, "avg logs per day via loguniq");
+        Assert.assertTrue(data.paramsModified, "params modified");
+        Assert.assertEquals(1, data.paramModifiedLines.size(), "modified lines collected");
+        InspectionReport report = InspectionAnalyzer.analyze(data, null, "测试");
+        for (InspectionReport.Section s : report.sections) {
+            if (s.number.equals("2.3.5")) {
+                Assert.assertContains(s.check.record, "modified", "params record lists matched line");
+                Assert.assertEquals("发现 1 条参数变更记录", s.check.summaryRecord, "params summary");
+            }
+        }
+    }
+
+    @Test
     public void parsesCountersAndVmstat() {
         InspectionData data = InspectionDataParser.parse(dir);
         Assert.assertEquals(504971102L, data.commitCount, "commit count");

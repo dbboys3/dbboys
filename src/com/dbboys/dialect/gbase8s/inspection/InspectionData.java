@@ -64,6 +64,8 @@ public class InspectionData {
     // ---- online.log ----
     public boolean onlineLogPresent = false;
     public boolean paramsModified = false;
+    /** online.log 中含 modified 关键字的匹配行（参数检查的检查记录） */
+    public final List<String> paramModifiedLines = new ArrayList<>();
     public final List<String> onlineLogBadLines = new ArrayList<>();
 
     // ---- onstat_l.unl 逻辑日志 ----
