@@ -33,7 +33,7 @@ import java.io.File;
 import java.nio.file.Path;
 
 /**
- * GBASE 8S 深度巡检对话框：选择或填写 SSH 登录信息连接数据库服务器，
+ * GBASE 8S 深度巡检对话框：填写 SSH 登录信息（用户名固定 gbasedbt）连接数据库服务器，
  * 上传 scripts/GBase8schk.sh 巡检脚本，source ~/.bash_profile 后执行，
  * 将生成的 GBase8schk_<实例>_<时间戳>.tar.gz 下载到本地桌面并解压，
  * 解析巡检数据生成 Word 巡检报告（自动匹配桌面上同实例的上次巡检目录做对比）。
@@ -67,16 +67,13 @@ public class InspectionDeepDialog {
         Stage dialog = new Stage();
 
         // ---------- SSH 登录表单 ----------
-        ChoiceBox<String> connChoice = new ChoiceBox<>();
-        connChoice.getStyleClass().add("choice-box-with-border");
-        connChoice.setMaxWidth(Double.MAX_VALUE);
-        SshConnectionPicker picker = new SshConnectionPicker(connChoice);
-
         CustomUserTextField hostField = growField(new CustomUserTextField());
         CustomUserTextField portField = new CustomUserTextField();
         portField.setText("22");
         portField.setPrefWidth(70);
         CustomUserTextField userField = growField(new CustomUserTextField());
+        userField.setText("gbasedbt");
+        userField.setDisable(true);
         ChoiceBox<String> authChoice = new ChoiceBox<>();
         authChoice.getStyleClass().add("choice-box-with-border");
         authChoice.getItems().addAll(
@@ -102,22 +99,21 @@ public class InspectionDeepDialog {
         c1.setHgrow(Priority.ALWAYS);
         form.getColumnConstraints().addAll(c0, c1, new ColumnConstraints());
 
-        form.addRow(0, boundLabel("inspection.deep.saved", "已有连接"), connChoice);
         HBox hostPortBox = new HBox(8, hostField, boundLabel("createconnect.label.ssh_port", "SSH 端口"), portField);
         hostPortBox.setAlignment(javafx.geometry.Pos.CENTER_LEFT);
         HBox.setHgrow(hostField, Priority.ALWAYS);
-        form.addRow(1, boundLabel("createconnect.label.ssh_host", "SSH 主机"), hostPortBox);
-        form.addRow(2, boundLabel("createconnect.label.ssh_user", "SSH 用户"), userField);
-        form.addRow(3, boundLabel("ssh.label.auth_type", "认证方式"), authChoice);
-        form.addRow(4, boundLabel("createconnect.label.ssh_password", "SSH 密码"), passwordField);
+        form.addRow(0, boundLabel("createconnect.label.ssh_host", "SSH 主机"), hostPortBox);
+        form.addRow(1, boundLabel("createconnect.label.ssh_user", "SSH 用户"), userField);
+        form.addRow(2, boundLabel("ssh.label.auth_type", "认证方式"), authChoice);
+        form.addRow(3, boundLabel("createconnect.label.ssh_password", "SSH 密码"), passwordField);
         HBox keyBox = new HBox(8, keyPathField, keyBrowseButton, keyPassphraseField);
         keyBox.setAlignment(javafx.geometry.Pos.CENTER_LEFT);
         HBox.setHgrow(keyPathField, Priority.ALWAYS);
         keyPassphraseField.setPromptText(I18n.t("ssh.prompt.key_passphrase", "私钥口令（可选）"));
-        form.addRow(5, boundLabel("ssh.prompt.key_path", "选择 SSH 私钥文件"), keyBox);
+        form.addRow(4, boundLabel("ssh.prompt.key_path", "选择 SSH 私钥文件"), keyBox);
 
-        int passwordRowIndex = 4;
-        int keyRowIndex = 5;
+        int passwordRowIndex = 3;
+        int keyRowIndex = 4;
         Runnable updateAuthRows = () -> {
             boolean keyMode = authChoice.getSelectionModel().getSelectedIndex() == 1;
             for (javafx.scene.Node node : form.getChildren()) {
@@ -137,10 +133,6 @@ public class InspectionDeepDialog {
         updateAuthRows.run();
         authChoice.getSelectionModel().selectedIndexProperty()
                 .addListener((obs, o, n) -> updateAuthRows.run());
-
-        picker.refresh();
-        picker.bindFill(new SshConnectionPicker.Fields(hostField, portField, userField,
-                authChoice, passwordField, keyPathField, keyPassphraseField), updateAuthRows);
 
         // ---------- 执行日志与进度 ----------
         TextArea logArea = new TextArea();

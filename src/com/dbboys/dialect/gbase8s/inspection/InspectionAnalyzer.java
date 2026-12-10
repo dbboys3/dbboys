@@ -267,9 +267,11 @@ public final class InspectionAnalyzer {
         if (cur.commitCount < 0) {
             txn.check = check("事务提交数", "", Conclusion.NORMAL, "");
         } else {
-            InspectionReport.CheckItem c = check("事务提交数",
-                    String.format("commit：%d，rollbk：%d", cur.commitCount, cur.rollbkCount),
-                    Conclusion.NORMAL, "");
+            // 旧版（8s V8.8）onstat -p 无 rollbk 值，只显示 commit
+            String txnRecord = cur.rollbkCount >= 0
+                    ? String.format("commit：%d，rollbk：%d", cur.commitCount, cur.rollbkCount)
+                    : String.format("commit：%d", cur.commitCount);
+            InspectionReport.CheckItem c = check("事务提交数", txnRecord, Conclusion.NORMAL, "");
             if (prev != null && prev.commitCount >= 0 && prev.commitCount <= cur.commitCount) {
                 double days = daysBetween(prev.inspectTimeRaw, cur.inspectTimeRaw);
                 if (days > 0) {
@@ -517,7 +519,7 @@ public final class InspectionAnalyzer {
         for (InspectionData.TabSpaceRow ts : sortedSpace) {
             double nptotal = InspectionDataParser.parseDouble(
                     ts.cols.length > 7 ? ts.cols[7].trim() : "");
-            if (nptotal == 16777215) {
+            if (nptotal >= 16777215) {
                 limitAbnormal.add(ts.cols[1].trim());
             } else if (nptotal > 12000000) {
                 nearLimit.add(ts.cols[1].trim() + "（" + ts.cols[8].trim() + "）");
@@ -525,16 +527,16 @@ public final class InspectionAnalyzer {
         }
         tabSpace.tableHeaders = headers;
         tabSpace.tableRows = rows;
-        // 总数据页超过 1200w 关注，等于 16777215（单表页数上限）异常
+        // 总数据页超过 1200w 关注，大于等于 16777215（单表页数上限）异常
         Conclusion tabSpaceLevel = !limitAbnormal.isEmpty() ? Conclusion.ABNORMAL
                 : !nearLimit.isEmpty() ? Conclusion.ATTENTION : Conclusion.NORMAL;
         tabSpace.check = check("大表空间使用情况",
                 tabSpaceLevel == Conclusion.NORMAL ? "未见总数据页超过 1200w 的表"
-                        : !limitAbnormal.isEmpty() ? "表总数据页已达 16777215 上限：" + String.join("、", limitAbnormal)
+                        : !limitAbnormal.isEmpty() ? "表总数据页达到或超过 16777215 上限：" + String.join("、", limitAbnormal)
                         : String.join("；", nearLimit),
                 tabSpaceLevel,
                 tabSpaceLevel == Conclusion.NORMAL ? "" : "大表总数据页接近或达到上限，建议拆分或重建大表");
-        tabSpace.note = "输出文件：tab_space.unl。删除第13、12、7、6、3列，按总数据页倒序取前10行，总数据页超过1200w关注，等于16777215异常。";
+        tabSpace.note = "输出文件：tab_space.unl。删除第13、12、7、6、3列，按总数据页倒序取前10行，总数据页超过1200w关注，大于等于16777215异常。";
         report.sections.add(tabSpace);
 
         Section lock = new Section("2.5.3", "表锁等待及死锁");

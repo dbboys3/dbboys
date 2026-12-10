@@ -115,20 +115,26 @@ public class InspectionDataParserTest {
 
     @Test
     public void parsesLegacyInformixStyleHeader() throws IOException {
-        // 旧版（8s V8.8 / Informix 风格）头行：实例名: On-Line -- Up ... -- ... Kbytes，无版本号段
+        // 旧版（8s V8.8 / Informix 风格）头行：实例名: On-Line -- Up ... -- ... Kbytes，无版本号段；
+        // isamtot 表头比新版多 begin 列（10 列），数据行只有 9 个值（rollbk 缺失），需按列名定位
         write("onstat_p.unl", """
                 gbase01: On-Line -- Up 1 days 21:44:33 -- 2164648 Kbytes
 
                 Profile
-                isamtot    open       start      read       write      rewrite    delete     commit     rollbk
+                isamtot    open       start      read       write      rewrite    delete     begin      commit     rollbk
                 170114     6529       45877      84300      507        10         0          3683       33
                 """);
+        // 旧版 onstat -V 直接输出版本串
+        write("onstat_V.unl", "GBase8sV8.8_3.6.5_2L1_13\n");
         InspectionData data = InspectionDataParser.parse(dir);
         Assert.assertEquals("On-Line", data.instanceStatus, "legacy header status");
         Assert.assertEquals("1 days 21:44:33", data.upTimeText, "legacy header uptime");
         Assert.assertEquals(2164648L, data.sharedMemoryKb, "legacy header shared memory kb");
         Assert.assertEquals(1.0, data.upDays, "legacy header up days");
-        Assert.assertEquals(3683L, data.commitCount, "legacy header commit count");
+        // 按表头列名定位：begin=3683、commit=33、rollbk 缺失
+        Assert.assertEquals(33L, data.commitCount, "legacy header commit count");
+        Assert.assertEquals(-1L, data.rollbkCount, "legacy header rollbk missing");
+        Assert.assertEquals("GBase8sV8.8_3.6.5_2L1_13", data.serverFullVersion, "legacy onstat -V version");
     }
 
     @Test

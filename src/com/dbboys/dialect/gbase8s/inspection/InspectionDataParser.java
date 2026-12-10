@@ -146,10 +146,14 @@ public final class InspectionDataParser {
         if (lines == null || lines.isEmpty()) {
             return;
         }
+        String first = lines.get(0).trim();
         Matcher m = Pattern.compile("GBase Database Server Version (.+?)(?:\\s+Software Serial Number.*)?$")
-                .matcher(lines.get(0).trim());
+                .matcher(first);
         if (m.find()) {
             data.serverFullVersion = m.group(1).trim();
+        } else if (!first.isEmpty()) {
+            // 旧版 onstat -V 直接输出版本串，如 GBase8sV8.8_3.6.5_2L1_13
+            data.serverFullVersion = first;
         }
     }
 
@@ -228,6 +232,7 @@ public final class InspectionDataParser {
             }
         }
         String prevHeader = null;
+        String[] isamtotCols = null;
         for (String line : lines) {
             parseHeader(data, line);
             String t = line.trim();
@@ -238,9 +243,10 @@ public final class InspectionDataParser {
                     data.ovuserthread = parseLong(tokenAt(tokens, 1));
                     data.ovbuff = parseLong(tokenAt(tokens, 2));
                 } else if ("isamtot".equals(prevHeader)) {
-                    // isamtot open start read write rewrite delete commit rollbk
-                    data.commitCount = parseLong(tokenAt(tokens, 7));
-                    data.rollbkCount = parseLong(tokenAt(tokens, 8));
+                    // 按表头列名定位：新版无 begin 列（9 列），
+                    // 旧版（8s V8.8）表头含 begin 且 rollbk 值可能缺失
+                    data.commitCount = parseLong(tokenAt(tokens, columnIndex(isamtotCols, "commit")));
+                    data.rollbkCount = parseLong(tokenAt(tokens, columnIndex(isamtotCols, "rollbk")));
                 }
                 prevHeader = null;
             }
@@ -248,8 +254,21 @@ public final class InspectionDataParser {
                 prevHeader = "ovlock";
             } else if (t.startsWith("isamtot")) {
                 prevHeader = "isamtot";
+                isamtotCols = t.split("\\s+");
             }
         }
+    }
+
+    /** 表头列名下标，未找到返回 -1 */
+    private static int columnIndex(String[] cols, String name) {
+        if (cols != null) {
+            for (int i = 0; i < cols.length; i++) {
+                if (name.equals(cols[i])) {
+                    return i;
+                }
+            }
+        }
+        return -1;
     }
 
     private static void parseVmstat(InspectionData data, Path file) {
@@ -850,7 +869,7 @@ public final class InspectionDataParser {
     }
 
     private static String tokenAt(String[] tokens, int idx) {
-        return idx < tokens.length ? tokens[idx] : "";
+        return idx >= 0 && idx < tokens.length ? tokens[idx] : "";
     }
 
     private static String col(String[] cols, int idx) {
