@@ -341,7 +341,7 @@ public class RemoteInstallWizard {
                                 try {
                                     remoteClient.connect(username, hostname, port, password,
                                             authTypeChoiceBox.getSelectionModel().getSelectedIndex() == 1,
-                                            keyPathField.getText().trim(), keyPassphraseField.getText(), 5000);
+                                            keyPathField.getText().trim(), keyPassphraseField.getText(), 20000);
                                     return null;
                                 } catch (Exception e) {
                                     throw new Exception(I18n.t("remote.install.error.connect_failed", "连接失败: %s").formatted(e.getMessage()));

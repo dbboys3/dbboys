@@ -179,7 +179,7 @@ public class RemoteEnvCheckWizard {
                             @Override
                             protected Void call() throws Exception {
                                 try {
-                                    remoteClient.connect(username, hostname, port, password, 5000);
+                                    remoteClient.connect(username, hostname, port, password, 20000);
                                     return null;
                                 } catch (Exception e) {
                                     throw new Exception(I18n.t("remote.check.error.connect_failed", "连接失败: %s").formatted(e.getMessage()));

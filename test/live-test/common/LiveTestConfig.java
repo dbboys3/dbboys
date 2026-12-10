@@ -19,7 +19,7 @@ import java.util.Properties;
  */
 final class LiveTestConfig {
 
-    static final int SSH_TIMEOUT_MS = 15_000;
+    static final int SSH_TIMEOUT_MS = 20_000;
     private static final String CONFIG_PATH_PROPERTY = "dbboys.live.config";
     private static final String CONFIG_PATH_ENV = "DBBOYS_LIVE_TEST_CONFIG";
     private static final Path DEFAULT_CONFIG_PATH = Path.of(

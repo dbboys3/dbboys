@@ -34,7 +34,7 @@ import java.nio.file.Path;
 
 /**
  * GBASE 8S 深度巡检对话框：填写 SSH 登录信息（用户名固定 gbasedbt）连接数据库服务器，
- * 上传 scripts/GBase8schk.sh 巡检脚本，source ~/.bash_profile 后执行，
+ * 上传 GBase8schk.sh 巡检脚本（本地 scripts/ 或 jar 内资源），source ~/.bash_profile 后执行，
  * 将生成的 GBase8schk_<实例>_<时间戳>.tar.gz 下载到本地桌面并解压，
  * 解析巡检数据生成 Word 巡检报告（自动匹配桌面上同实例的上次巡检目录做对比）。
  * 窗口样式与巡检数据解析对话框一致，非模态单例。

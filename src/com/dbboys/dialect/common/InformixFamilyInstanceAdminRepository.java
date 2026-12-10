@@ -231,7 +231,7 @@ public abstract class InformixFamilyInstanceAdminRepository implements InstanceA
     public void killLockSession(Connect connect, String owner) throws Exception {
         RemoteSessionClient remoteClient = new RemoteSessionClient();
         try {
-            remoteClient.connect(connect.getUsername(), connect.getIp(), 22, connect.getPassword(), 5000);
+            remoteClient.connect(connect.getUsername(), connect.getIp(), 22, connect.getPassword(), 20000);
             int status = remoteClient.executeCommandWithExitStatus("source ~/.bash_profile && onmode -z " + owner);
             if (status != 0) {
                 throw new Exception(I18n.t("locksession.error.kill_failed", "KILL会话执行失败，退出码：%d").formatted(status));
@@ -255,7 +255,7 @@ public abstract class InformixFamilyInstanceAdminRepository implements InstanceA
     public String getLockSessionDetail(Connect connect, String sid) throws Exception {
         RemoteSessionClient remoteClient = new RemoteSessionClient();
         try {
-            remoteClient.connect(connect.getUsername(), connect.getIp(), 22, connect.getPassword(), 5000);
+            remoteClient.connect(connect.getUsername(), connect.getIp(), 22, connect.getPassword(), 20000);
             String command = remoteCommandPrefix(connect) + "onstat -g ses " + sid;
             return remoteClient.executeCommand(command);
         } finally {

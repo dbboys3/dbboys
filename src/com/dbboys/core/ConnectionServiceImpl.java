@@ -69,10 +69,10 @@ public class ConnectionServiceImpl implements ConnectionService {
                 ? Integer.parseInt(connect.getSshPort().trim()) : 22;
         if (connect.isSshAuthKey()) {
             session = SshUtil.getKeySession(connect.getSshUser(), connect.getSshHost(), sshPort,
-                    connect.getSshKeyPath(), connect.getSshKeyPassphrase(), 10000);
+                    connect.getSshKeyPath(), connect.getSshKeyPassphrase(), 20000);
         } else {
             session = SshUtil.getPasswordSession(connect.getSshUser(), connect.getSshHost(), sshPort,
-                    connect.getSshPassword(), 10000);
+                    connect.getSshPassword(), 20000);
         }
         // 保活：30 秒一次心跳，连续 5 次无响应视为断开（与原 JSch 配置一致）
         CoreModuleProperties.HEARTBEAT_INTERVAL.set(session, Duration.ofSeconds(30));

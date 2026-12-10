@@ -21,7 +21,7 @@ import java.util.EnumSet;
 import java.util.zip.GZIPInputStream;
 
 /**
- * GBASE 8S 深度巡检执行器：通过 SSH 上传 scripts/GBase8schk.sh 巡检脚本，
+ * GBASE 8S 深度巡检执行器：通过 SSH 上传 GBase8schk.sh 巡检脚本（本地 scripts/ 或 jar 内资源），
  * source ~/.bash_profile 后执行，将生成的 GBase8schk_<实例>_<时间戳>.tar.gz
  * 下载到本地目录解压，解析巡检数据并生成 Word 巡检报告
  * （自动在同级目录匹配同实例的上次巡检目录做对比）。
@@ -53,13 +53,8 @@ public final class InspectionDeepRunner {
     public static Path run(SshConnect ssh, Path localScript, Path workDir,
                            String systemName, String engineer, Progress progress) throws Exception {
         progress.log(I18n.t("inspection.deep.step.connect", "正在连接 SSH ..."));
-        try (ClientSession session = SshUtil.getSshSession(ssh, 10000)) {
+        try (ClientSession session = SshUtil.getSshSession(ssh, 20000)) {
             progress.log("SSH OK: " + ssh.getUsername() + "@" + ssh.getHost());
-
-            if (!Files.isRegularFile(localScript)) {
-                throw new IOException(I18n.t("inspection.deep.script_missing",
-                        "本地巡检脚本不存在：%s").formatted(localScript.toAbsolutePath()));
-            }
 
             String home = SshUtil.executeCommand(session, "echo $HOME").trim();
             if (home.isEmpty()) {
@@ -70,8 +65,7 @@ public final class InspectionDeepRunner {
             progress.log(I18n.t("inspection.deep.step.upload", "正在上传巡检脚本 ...")
                     + " -> " + remoteScript);
             // 统一转为 LF 行尾，避免 Windows 编辑后的 CRLF 在 Linux 上执行报错
-            String scriptText = Files.readString(localScript, StandardCharsets.UTF_8)
-                    .replace("\r\n", "\n");
+            String scriptText = readScriptText(localScript).replace("\r\n", "\n");
             try (SftpClient sftp = SshUtil.createSftpClient(session);
                  OutputStream os = sftp.write(remoteScript, EnumSet.of(
                          SftpClient.OpenMode.Create, SftpClient.OpenMode.Write,
@@ -130,6 +124,20 @@ public final class InspectionDeepRunner {
             }
             return reportPath;
         }
+    }
+
+    /** 读取巡检脚本内容：本地文件存在则读文件（开发环境），否则读 jar 内资源 /scripts/GBase8schk.sh（发布版） */
+    private static String readScriptText(Path localScript) throws IOException {
+        if (Files.isRegularFile(localScript)) {
+            return Files.readString(localScript, StandardCharsets.UTF_8);
+        }
+        try (InputStream in = InspectionDeepRunner.class.getResourceAsStream("/scripts/" + SCRIPT_NAME)) {
+            if (in != null) {
+                return new String(in.readAllBytes(), StandardCharsets.UTF_8);
+            }
+        }
+        throw new IOException(I18n.t("inspection.deep.script_missing",
+                "本地巡检脚本不存在：%s").formatted(localScript.toAbsolutePath()));
     }
 
     /** 解压 tar.gz 到目标目录，返回顶层巡检数据目录（GBase8schk_<实例>_<时间戳>） */

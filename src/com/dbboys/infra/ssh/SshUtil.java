@@ -34,7 +34,7 @@ import java.util.regex.Pattern;
 
 public class SshUtil {
     private static final Logger log = LogManager.getLogger(SshUtil.class);
-    private static final long DEFAULT_TIMEOUT_MS = 5000;
+    private static final long DEFAULT_TIMEOUT_MS = 20000;
     private static volatile SshClient client;
 
     /**

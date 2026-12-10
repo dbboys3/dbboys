@@ -2790,9 +2790,16 @@ public class MainController {
         if (target == null) {
             return;
         }
-        File source = new File("scripts", scriptName);
         try {
-            Files.copy(source.toPath(), target.toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+            // 发布版脚本打包在 jar 内（/scripts/GBase8schk.sh），开发环境回退到 scripts/ 目录
+            try (InputStream in = MainController.class.getResourceAsStream("/scripts/" + scriptName)) {
+                if (in != null) {
+                    Files.copy(in, target.toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+                } else {
+                    Files.copy(Path.of("scripts", scriptName).toAbsolutePath().normalize(), target.toPath(),
+                            java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+                }
+            }
             NotificationUtil.showMainNotification(
                     I18n.t("inspection.export.script_done", "巡检脚本已导出到%s")
                             .formatted(target.getAbsolutePath()));

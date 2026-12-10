@@ -13,7 +13,7 @@ import org.apache.sshd.common.util.net.SshdSocketAddress;
 public final class SshTunnelUtil {
     private static final Logger log = LogManager.getLogger(SshTunnelUtil.class);
 
-    private static final long CONNECT_TIMEOUT_MS = 10000;
+    private static final long CONNECT_TIMEOUT_MS = 20000;
 
     private SshTunnelUtil() {}
 
