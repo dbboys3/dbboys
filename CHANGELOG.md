@@ -1,11 +1,13 @@
 ### 20261207
+新增GBase 8s深度巡检及报告生成功能  
 修复oracle迁移到gbase 8s oracle模式部分场景异常  
-修复mysql迁移到gbase8s mysql模式部分场景异常    
+修复mysql迁移到gbase8s mysql模式部分场景异常   
+修复mysql、oracle迁移到GBase 8s部分缺陷  
+优化所有库卸载，没有数据库用户时不扫描/删除用户文件  
+优化GBase 8s安装，增加检查/usr/share/javazi-1.8/tzdb.dat  
 
 ### 20261206  
-新增GBase 8s GBase/MySQL/Oracle模式DDL导出实机测试
-修复GBase 8s DDL导出外键缺少ON DELETE/ON UPDATE引用动作
-修复GBase 8s MySQL模式时间戳类型导出为TIMESTAMP
+修复GBase 8s DDL导出外键缺少ON DELETE/ON UPDATE引用动作  
 修复各数据库元数据操作SQL按平台使用双引号、反引号或方括号引用  
 修复dameng元数据列表无法删除模式  
 修复dameng模式导入导出异常问题  

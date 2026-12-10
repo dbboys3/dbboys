@@ -280,6 +280,10 @@ public final class Gbase8sRemoteWorkflow {
         if (ctx.executeCommandWithExitStatus("tar -xvf " + ctx.shellQuote(packagePath)) != 0) {
             throw new Exception(I18n.t("remote.install.error.extract_package_failed", "解压安装包【%s】失败！").formatted(packagePath));
         }
+        // silent 安装的 JVM 需要 /usr/share/javazi-1.8/tzdb.dat，缺失时从安装包 PluginPak 复制（架构目录随平台为 x86_64/aarch64）
+        if (ctx.executeCommandWithExitStatus("[ -f /usr/share/javazi-1.8/tzdb.dat ] || { mkdir -p /usr/share/javazi-1.8 && cp PluginPak/lib/$(uname -m)/tzdb.dat /usr/share/javazi-1.8/; }") != 0) {
+            throw new Exception(I18n.t("remote.install.error.prepare_tzdb_failed", "准备时区数据文件tzdb.dat失败！"));
+        }
         int status = ctx.executeCommandWithExitStatus("source ~gbasedbt/.bash_profile && mkdir -p $GBASEDBTDIR && chown gbasedbt:gbasedbt $GBASEDBTDIR && ./ids_install -i silent -DLICENSE_ACCEPTED=TRUE");
         if (status != 0) {
             throw new Exception(I18n.t("remote.install.error.install_to_gbasedbtdir_failed", "安装数据库到$GBASEDBTDIR失败！"));
