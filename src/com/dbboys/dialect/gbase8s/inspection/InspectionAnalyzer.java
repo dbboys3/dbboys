@@ -651,7 +651,7 @@ public final class InspectionAnalyzer {
         stats.tableRows = statRowsOut;
         stats.check = check("数据库统计更新",
                 cur.statRows.isEmpty() ? "" : diffTables.isEmpty()
-                        ? "超 100 万行的 " + statRowsOut.size() + " 个表统计信息无明显差异"
+                        ? "未见大表统计信息异常"
                         : "部分表统计信息不准确",
                 diffTables.isEmpty() ? Conclusion.NORMAL : Conclusion.ATTENTION,
                 diffTables.isEmpty() ? "" : "参考2.5.6章节");

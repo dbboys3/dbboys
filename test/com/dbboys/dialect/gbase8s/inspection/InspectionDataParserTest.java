@@ -114,6 +114,24 @@ public class InspectionDataParserTest {
     }
 
     @Test
+    public void parsesLegacyInformixStyleHeader() throws IOException {
+        // 旧版（8s V8.8 / Informix 风格）头行：实例名: On-Line -- Up ... -- ... Kbytes，无版本号段
+        write("onstat_p.unl", """
+                gbase01: On-Line -- Up 1 days 21:44:33 -- 2164648 Kbytes
+
+                Profile
+                isamtot    open       start      read       write      rewrite    delete     commit     rollbk
+                170114     6529       45877      84300      507        10         0          3683       33
+                """);
+        InspectionData data = InspectionDataParser.parse(dir);
+        Assert.assertEquals("On-Line", data.instanceStatus, "legacy header status");
+        Assert.assertEquals("1 days 21:44:33", data.upTimeText, "legacy header uptime");
+        Assert.assertEquals(2164648L, data.sharedMemoryKb, "legacy header shared memory kb");
+        Assert.assertEquals(1.0, data.upDays, "legacy header up days");
+        Assert.assertEquals(3683L, data.commitCount, "legacy header commit count");
+    }
+
+    @Test
     public void parsesCountersAndVmstat() {
         InspectionData data = InspectionDataParser.parse(dir);
         Assert.assertEquals(504971102L, data.commitCount, "commit count");
@@ -184,6 +202,7 @@ public class InspectionDataParserTest {
         for (InspectionReport.Section s : report.sections) {
             if (s.number.equals("2.5.6")) {
                 Assert.assertEquals(2, s.tableRows.size(), "stat rows over 1M");
+                Assert.assertEquals("未见大表统计信息异常", s.check.record, "stats normal record text");
             }
         }
     }

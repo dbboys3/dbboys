@@ -63,8 +63,11 @@ public final class InspectionDocxReport {
     /**
      * 用本机安装的 Microsoft Word（COM 自动化）后台打开文档刷新目录等域并保存，
      * 避免打开文档时弹出“是否更新域”提示。Word 不可用或执行失败返回 false。
+     * Word 保存时会按内容重算各表 tblGrid 列宽（单元格 tcW 不变），
+     * 导致总体结论等表格列宽偏离模板，故刷新前快照 tblGrid，刷新后恢复。
      */
     public static boolean refreshFieldsWithWord(Path docxPath) {
+        List<List<Long>> gridSnapshot = snapshotTableGrids(docxPath);
         String path = docxPath.toAbsolutePath().toString().replace("'", "''");
         String script = "$word = New-Object -ComObject Word.Application; "
                 + "$word.Visible = $false; "
@@ -82,9 +85,74 @@ public final class InspectionDocxReport {
                 process.destroyForcibly();
                 return false;
             }
-            return process.exitValue() == 0;
+            if (process.exitValue() != 0) {
+                return false;
+            }
+            restoreTableGrids(docxPath, gridSnapshot);
+            return true;
         } catch (Exception e) {
             return false;
+        }
+    }
+
+    /** 快照文档所有顶层表格的 tblGrid 列宽（dxa） */
+    private static List<List<Long>> snapshotTableGrids(Path docxPath) {
+        try (InputStream in = Files.newInputStream(docxPath);
+             XWPFDocument doc = new XWPFDocument(in)) {
+            List<List<Long>> grids = new ArrayList<>();
+            for (XWPFTable table : doc.getTables()) {
+                List<Long> cols = new ArrayList<>();
+                if (table.getCTTbl().getTblGrid() != null) {
+                    for (org.openxmlformats.schemas.wordprocessingml.x2006.main.CTTblGridCol col
+                            : table.getCTTbl().getTblGrid().getGridColList()) {
+                        cols.add(col.getW() == null ? -1L
+                                : new java.math.BigInteger(col.getW().toString()).longValue());
+                    }
+                }
+                grids.add(cols);
+            }
+            return grids;
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    /** 把快照的 tblGrid 列宽写回文档，撤销 Word 保存时的列宽重算 */
+    private static void restoreTableGrids(Path docxPath, List<List<Long>> snapshot) {
+        if (snapshot == null) {
+            return;
+        }
+        try (InputStream in = Files.newInputStream(docxPath);
+             XWPFDocument doc = new XWPFDocument(in)) {
+            List<XWPFTable> tables = doc.getTables();
+            boolean changed = false;
+            for (int i = 0; i < tables.size() && i < snapshot.size(); i++) {
+                List<Long> cols = snapshot.get(i);
+                org.openxmlformats.schemas.wordprocessingml.x2006.main.CTTblGrid grid =
+                        tables.get(i).getCTTbl().getTblGrid();
+                if (grid == null || cols.isEmpty() || grid.sizeOfGridColArray() != cols.size()) {
+                    continue;
+                }
+                for (int c = 0; c < cols.size(); c++) {
+                    if (cols.get(c) < 0) {
+                        continue;
+                    }
+                    long current = grid.getGridColArray(c).getW() == null ? -1L
+                            : new java.math.BigInteger(
+                                    grid.getGridColArray(c).getW().toString()).longValue();
+                    if (current != cols.get(c)) {
+                        grid.getGridColArray(c).setW(java.math.BigInteger.valueOf(cols.get(c)));
+                        changed = true;
+                    }
+                }
+            }
+            if (changed) {
+                try (OutputStream out = Files.newOutputStream(docxPath)) {
+                    doc.write(out);
+                }
+            }
+        } catch (Exception e) {
+            // 恢复列宽失败不影响目录刷新结果
         }
     }
 

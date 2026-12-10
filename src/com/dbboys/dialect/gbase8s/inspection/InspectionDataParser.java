@@ -168,22 +168,37 @@ public final class InspectionDataParser {
         }
     }
 
-    /** onstat 头行：GBase Database Server Version 12.10.FC4G1AEE -- On-Line -- Up 87 days 01:04:12 -- 193658752 Kbytes */
+    /** 新版头行：GBase Database Server Version 12.10.FC4G1AEE -- On-Line -- Up 87 days 01:04:12 -- 193658752 Kbytes */
+    private static final Pattern HEADER_VERSION = Pattern.compile(
+            "Database Server Version (.+?) -- (.+?) -- Up (.+?) --\\s*(\\d+) Kbytes");
+    /** 旧版头行（Informix 风格，如 8s V8.8）：gbase01: On-Line -- Up 1 days 21:44:33 -- 2164648 Kbytes */
+    private static final Pattern HEADER_PLAIN = Pattern.compile(
+            "^\\s*\\S+:\\s*(.+?) -- Up (.+?) --\\s*(\\d+) Kbytes");
+
+    /** onstat 头行解析：兼容新版带版本号和旧版“实例名:”两种格式 */
     private static void parseHeader(InspectionData data, String line) {
-        Matcher m = Pattern.compile(
-                "GBase Database Server Version (.+?) -- (.+?) -- Up (.+?) --\\s*(\\d+) Kbytes").matcher(line);
+        Matcher m = HEADER_VERSION.matcher(line);
         if (m.find()) {
             data.serverVersion = m.group(1).trim();
-            data.instanceStatus = m.group(2).trim();
-            data.upTimeText = m.group(3).trim();
-            data.sharedMemoryKb = Long.parseLong(m.group(4));
-            Matcher d = Pattern.compile("(\\d+)\\s+days?").matcher(data.upTimeText);
-            if (d.find()) {
-                data.upDays = Double.parseDouble(d.group(1));
-            } else {
-                // Up HH:MM:SS 不足一天
-                data.upDays = 0;
-            }
+            applyHeader(data, m.group(2), m.group(3), m.group(4));
+            return;
+        }
+        m = HEADER_PLAIN.matcher(line);
+        if (m.find()) {
+            applyHeader(data, m.group(1), m.group(2), m.group(3));
+        }
+    }
+
+    private static void applyHeader(InspectionData data, String status, String upText, String kbytes) {
+        data.instanceStatus = status.trim();
+        data.upTimeText = upText.trim();
+        data.sharedMemoryKb = Long.parseLong(kbytes.trim());
+        Matcher d = Pattern.compile("(\\d+)\\s+days?").matcher(data.upTimeText);
+        if (d.find()) {
+            data.upDays = Double.parseDouble(d.group(1));
+        } else {
+            // Up HH:MM:SS 不足一天
+            data.upDays = 0;
         }
     }
 
@@ -214,9 +229,7 @@ public final class InspectionDataParser {
         }
         String prevHeader = null;
         for (String line : lines) {
-            if (line.contains("GBase Database Server Version")) {
-                parseHeader(data, line);
-            }
+            parseHeader(data, line);
             String t = line.trim();
             if (prevHeader != null && !t.isEmpty()) {
                 String[] tokens = t.split("\\s+");
