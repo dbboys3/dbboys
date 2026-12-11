@@ -641,6 +641,9 @@ public class SftpDialogController {
         tbl.setOnDragDetected(e -> {
             ObservableList<FileEntry> sel = tbl.getSelectionModel().getSelectedItems();
             if (sel.isEmpty()) return;
+            // DragDetected 会从列头（调整列宽的手势）冒泡到表格，若仍启动拖拽会把列头的
+            // 调整手势抢走，导致一次文件拖拽后列宽再也无法拖动；只有从表格行发起才启动拖拽
+            if (!isDragFromTableBody(tbl, e)) return;
             javafx.scene.input.Dragboard db = tbl.startDragAndDrop(TransferMode.COPY);
             javafx.scene.input.ClipboardContent cc = new javafx.scene.input.ClipboardContent();
             List<java.io.File> list = new ArrayList<>();
@@ -701,6 +704,17 @@ public class SftpDialogController {
         VBox w = new VBox(sl, pane);
         VBox.setVgrow(pane, Priority.ALWAYS);
         return w;
+    }
+
+    /** 判断 DragDetected 事件是否从表格行区域发起；列头（调整列宽）或空白区发起的返回 false。 */
+    private static boolean isDragFromTableBody(TableView<?> tbl, javafx.scene.input.MouseEvent e) {
+        javafx.scene.input.PickResult pickResult = e.getPickResult();
+        javafx.scene.Node n = pickResult == null ? null : pickResult.getIntersectedNode();
+        for (javafx.scene.Node p = n; p != null; p = p.getParent()) {
+            if (p instanceof TableRow) return true;
+            if (p == tbl) return false;
+        }
+        return false;
     }
 
     // =========================== Navigation ===========================
