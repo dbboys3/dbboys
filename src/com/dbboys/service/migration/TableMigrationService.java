@@ -534,14 +534,18 @@ public class TableMigrationService {
         return Math.max(1, Math.min(configuredReadThreads, workUnits));
     }
 
-    /** Writer 数量按实际数据表/后置对象工作量计算，且不超过用户配置。 */
+    /**
+     * Writer 数量以用户配置为准：超出表数的 writer 会被分配为各表的辅助 lane
+     * （{@link #buildTableWriterLanes}），并通过跨 lane 窃取协助写同一张大表的批次，
+     * 因此不按表/后置对象数量封顶。无工作单元时为 0。
+     */
     static int writerCountFor(int tableCount, boolean migrateData, int postObjectCount,
                               int configuredWriteThreads) {
         int workUnits = Math.max(0, tableCount) + Math.max(0, postObjectCount);
         if (workUnits <= 0) {
             return 0;
         }
-        return Math.max(1, Math.min(configuredWriteThreads, workUnits));
+        return Math.max(1, configuredWriteThreads);
     }
 
     private static void recordWorkerFatal(MigrationContext ctx,
@@ -757,7 +761,7 @@ public class TableMigrationService {
     private void executeDeferredForLane(MigrationContext ctx, WorkerSession ws,
                                         List<DeferredTableDdl> deferred,
                                         Map<String, Integer> tableLanes,
-                                        int writerLane,
+                                        int writerLane, int writerCount,
                                         List<ItemResult> results,
                                         AtomicReference<Exception> workerFatal) {
         for (DeferredTableDdl ddl : deferred) {
@@ -773,7 +777,7 @@ public class TableMigrationService {
                             null,
                             ddl.table().name()),
                     tableLanes,
-                    ctx.request.writeThreadCount());
+                    writerCount);
             if (writerLane == ownerLane) {
                 executeDeferredDdl(ctx, ws, ddl, results);
             }
@@ -1337,7 +1341,7 @@ public class TableMigrationService {
                         checkCancelled(ctx.backSqlTask);
                         // 同一宿主表的延迟约束、索引、外键和触发器只由当前 lane 的执行。
                         executeDeferredForLane(ctx, ws, ctx.deferredConstraints,
-                                tablePostLanes, writerLane, results, workerFatal);
+                                tablePostLanes, writerLane, dataQueues.size(), results, workerFatal);
                         executePostDdlPlans(ctx, ws, postDdlQueue, results, workerFatal);
                         return;
                     }

@@ -123,7 +123,12 @@ find src/com/dbboys/model -name "*.java" -type f >> "$SOURCES"
 find "$TESTROOT" -name "*.java" -type f -not -path "$TESTROOT/live-test/*" >> "$SOURCES"
 
 echo "Compiling SQL parser tests..."
-TEST_CP="$CLASSES:lib/lib_modular/*:lib/lib_nonmodular/*"
+# Windows 的 javac/java 只认 ; 分隔符；Git Bash / MSYS / Cygwin 下切换
+SEP=":"
+case "$(uname -s 2>/dev/null || echo unknown)" in
+    MINGW*|MSYS*|CYGWIN*) SEP=";" ;;
+esac
+TEST_CP="$CLASSES${SEP}lib/lib_modular/*${SEP}lib/lib_nonmodular/*"
 javac -encoding UTF-8 -sourcepath src -cp "$TEST_CP" -d "$CLASSES" @"$SOURCES"
 
 mkdir -p "$CLASSES/i18n"

@@ -81,15 +81,31 @@ public class TableMigrationRoutingTest {
     }
 
     @Test
-    public void ddlOnlyMigrationDoesNotStartDataReaders() {
-        Assert.assertEquals(0,
+    public void readerCountIsCappedByWorkUnits() {
+        // 读线程按游标独占整表、无法互助，因此按表+后置对象工作量封顶；
+        // migrateData 参数已不影响：DDL-only 迁移同样需要读线程生成表/后置对象的 DDL 计划
+        Assert.assertEquals(8,
                 TableMigrationService.readerCountFor(100, false, 8),
-                "DDL-only migration skips the data phase");
+                "readers capped by configured count when work is plentiful");
         Assert.assertEquals(3,
                 TableMigrationService.readerCountFor(3, true, 8),
-                "data migration config is honored when enabled");
+                "readers capped by table count when fewer than configured");
         Assert.assertEquals(0,
                 TableMigrationService.readerCountFor(0, true, 8),
                 "no tables means no readers");
+    }
+
+    @Test
+    public void writerCountFollowsConfiguredValue() {
+        // 写线程以用户配置为准：多余的 writer 作为辅助 lane 协助写同一张大表的批次
+        Assert.assertEquals(8,
+                TableMigrationService.writerCountFor(2, true, 0, 8),
+                "writers honor configured count even with fewer tables");
+        Assert.assertEquals(1,
+                TableMigrationService.writerCountFor(5, true, 2, 1),
+                "at least one writer when work exists");
+        Assert.assertEquals(0,
+                TableMigrationService.writerCountFor(0, true, 0, 8),
+                "no work units means no writers");
     }
 }
