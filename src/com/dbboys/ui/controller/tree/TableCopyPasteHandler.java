@@ -269,7 +269,16 @@ public final class TableCopyPasteHandler {
         whereField.setPromptText(I18n.t("tablecopy.dialog.where", "WHERE 条件（可选，例如 id > 100）"));
         whereField.disableProperty().bind(migrateDataCheck.selectedProperty().not());
 
-        HBox optionsRow = new HBox(8, migrateDataCheck, whereField);
+        // 写入线程数：默认 1，仅允许数字，确认时解析（非法输入回退 1，上限 32）
+        javafx.scene.control.TextField writeThreadsField = new javafx.scene.control.TextField("1");
+        writeThreadsField.setPrefWidth(60);
+        writeThreadsField.setTextFormatter(new javafx.scene.control.TextFormatter<>(change ->
+                change.getControlNewText().matches("\\d{0,2}") ? change : null));
+        writeThreadsField.disableProperty().bind(migrateDataCheck.selectedProperty().not());
+
+        HBox optionsRow = new HBox(8, migrateDataCheck, whereField,
+                new Label(I18n.t("tablecopy.dialog.write_threads", "数据写入线程数(1-32)")),
+                writeThreadsField);
         HBox.setHgrow(whereField, Priority.ALWAYS);
 
         Label noteLabel = new Label(I18n.t("tablecopy.dialog.original_ddl", "源对象DDL（注释参考，不会执行）") + ":");
@@ -539,7 +548,7 @@ public final class TableCopyPasteHandler {
             });
             if (migrateData) {
                 submitDataMigration(src, targetSession, targetDatabase, targetSchema, name, ddlTargetName,
-                        where, item, finalDeferred);
+                        where, item, finalDeferred, parseWriteThreads(writeThreadsField.getText()));
             }
         });
     }
@@ -579,11 +588,20 @@ public final class TableCopyPasteHandler {
         migrateDataCheck.setDisable(true);
 
         CustomUserTextField whereField = new CustomUserTextField();
-        whereField.setPrefWidth(360);
+        whereField.setPrefWidth(230);
         whereField.setPromptText(I18n.t("tablecopy.dialog.where", "WHERE 条件（可选，例如 id > 100）"));
         whereField.disableProperty().bind(migrateDataCheck.selectedProperty().not());
 
-        HBox optionsRow = new HBox(8, migrateDataCheck, whereField);
+        // 写入线程数：默认 1，仅允许数字，确认时解析（非法输入回退 1，上限 32）
+        javafx.scene.control.TextField writeThreadsField = new javafx.scene.control.TextField("1");
+        writeThreadsField.setPrefWidth(60);
+        writeThreadsField.setTextFormatter(new javafx.scene.control.TextFormatter<>(change ->
+                change.getControlNewText().matches("\\d{0,2}") ? change : null));
+        writeThreadsField.disableProperty().bind(migrateDataCheck.selectedProperty().not());
+
+        HBox optionsRow = new HBox(8, migrateDataCheck, whereField,
+                new Label(I18n.t("tablecopy.dialog.write_threads_brief", "写入线程数(1-32)")),
+                writeThreadsField);
         HBox.setHgrow(whereField, Priority.ALWAYS);
 
         // 源对象位置：连接名 / catalog.schema.表名（表）
@@ -608,7 +626,7 @@ public final class TableCopyPasteHandler {
         }
         String where = whereField.getText() == null ? "" : whereField.getText().trim();
         submitDataMigration(src, dst, targetDatabase, targetSchema, srcTable, dstTable, where, item,
-                List.of());
+                List.of(), parseWriteThreads(writeThreadsField.getText()));
     }
 
     // ------------------------------------------------------------------
@@ -876,6 +894,16 @@ public final class TableCopyPasteHandler {
         return sessionConnect;
     }
 
+    /** 解析写入线程数输入：空/非法回退 1，限制在 1-32。 */
+    private static int parseWriteThreads(String text) {
+        try {
+            int value = Integer.parseInt(text.trim());
+            return Math.max(1, Math.min(32, value));
+        } catch (Exception e) {
+            return 1;
+        }
+    }
+
     // ------------------------------------------------------------------
     // 数据迁移
     // ------------------------------------------------------------------
@@ -885,7 +913,8 @@ public final class TableCopyPasteHandler {
                                             String targetDatabase, String targetSchema,
                                             String srcTable, String dstTable, String where,
                                             TreeItem<TreeData> treeItem,
-                                            List<String> deferredStatements) {
+                                            List<String> deferredStatements,
+                                            int writeThreads) {
         // 库级 sqlmode（openGauss 系 DBCOMPATIBILITY）：数据迁移以粘贴目标库的属性为准，
         // 覆盖从列表连接复制的连接级 sqlmode；其余平台解析结果与连接口径一致
         String scopedSqlMode = MigrationConnectInfo.resolveSqlMode(dst, targetDatabase, targetSchema);
@@ -895,7 +924,7 @@ public final class TableCopyPasteHandler {
                 MigrationObjectRef.Kind.TABLE, srcTable, where);
         TableMigrationService.MigrationRequest request = new TableMigrationService.MigrationRequest(
                 src, dst, targetDatabase, targetSchema, List.of(ref),
-                false, true, false, false, 1, 1, Map.of(),
+                false, true, false, false, 1, writeThreads, Map.of(),
                 Map.of(srcTable, dstTable));
         var task = new TableMigrationService().createTask(request, null);
         task.setOnSucceeded(e -> {
