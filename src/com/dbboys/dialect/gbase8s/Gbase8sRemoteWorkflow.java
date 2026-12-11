@@ -331,6 +331,8 @@ public final class Gbase8sRemoteWorkflow {
                         "sed -i \"s#^SBSPACENAME.*#SBSPACENAME sbspace01#g\" $GBASEDBTDIR/etc/$ONCONFIG && " +
                         "sed -i \"s#^DBSPACETEMP.*#DBSPACETEMP tempdbs01#g\" $GBASEDBTDIR/etc/$ONCONFIG && " +
                         "sed -i \"s#^VPCLASS cpu.*#VPCLASS " + ctx.fieldValue(Gbase8sRemoteFields.VPCLASS) + "#g\" $GBASEDBTDIR/etc/$ONCONFIG && " +
+                        "sed -i \"s#^VPCLASS mv.*#VPCLASS mv,num=" + mvVpCount(ctx) + ",noage#g\" $GBASEDBTDIR/etc/$ONCONFIG && " +
+                        "sed -i \"s#^MAX_FILL_DATA_PAGES.*#MAX_FILL_DATA_PAGES 1#g\" $GBASEDBTDIR/etc/$ONCONFIG && " +
                         "sed -i \"s#^TEMPTAB_NOLOG.*#TEMPTAB_NOLOG 1#g\" $GBASEDBTDIR/etc/$ONCONFIG && " +
                         "sed -i \"s#^NS_CACHE.*#NS_CACHE host=0,service=0,user=0,group=0#g\" $GBASEDBTDIR/etc/$ONCONFIG && " +
                         "sed -i \"s#^DUMPSHMEM.*#DUMPSHMEM 0#g\" $GBASEDBTDIR/etc/$ONCONFIG && " +
@@ -514,6 +516,18 @@ public final class Gbase8sRemoteWorkflow {
 
     private static int intValue(RemoteInstallExecutionContext ctx, String fieldId) {
         return Integer.parseInt(ctx.fieldValue(fieldId));
+    }
+
+    /** mv 类 VP 数量：取 VPCLASS cpu 的 num 的 1/4 取整，至少为 1。 */
+    private static int mvVpCount(RemoteInstallExecutionContext ctx) {
+        String vpclass = ctx.fieldValue(Gbase8sRemoteFields.VPCLASS);
+        if (vpclass != null) {
+            java.util.regex.Matcher matcher = java.util.regex.Pattern.compile("num=(\\d+)").matcher(vpclass);
+            if (matcher.find()) {
+                return Math.max(1, Integer.parseInt(matcher.group(1)) / 4);
+            }
+        }
+        return 1;
     }
 
     private static void installUtilityScripts(RemoteInstallExecutionContext ctx) throws Exception {
