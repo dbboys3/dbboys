@@ -89,6 +89,7 @@ public final class OracleMetadataRepository extends OracleFamilyMetadataReposito
             left join all_cons_columns cc
               on cc.owner = c.owner
              and cc.constraint_name = c.constraint_name
+             and cc.table_name = c.table_name
             where c.owner = ?
               and c.table_name = ?
               and c.constraint_type = 'U'

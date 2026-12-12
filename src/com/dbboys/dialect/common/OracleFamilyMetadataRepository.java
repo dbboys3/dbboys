@@ -114,8 +114,9 @@ public abstract class OracleFamilyMetadataRepository implements MetadataReposito
             left join all_cons_columns cc
               on cc.owner = c.owner
              and cc.constraint_name = c.constraint_name
-            where upper(c.owner) = upper(?)
-              and upper(c.table_name) = upper(?)
+             and cc.table_name = c.table_name
+            where c.owner = ?
+              and c.table_name = ?
               and c.constraint_type = 'U'
             order by c.constraint_name, cc.position
             """;
@@ -123,8 +124,8 @@ public abstract class OracleFamilyMetadataRepository implements MetadataReposito
     private static final String SQL_TABLE_CHECK_CONSTRAINTS = """
             select c.constraint_name, c.search_condition
             from all_constraints c
-            where upper(c.owner) = upper(?)
-              and upper(c.table_name) = upper(?)
+            where c.owner = ?
+              and c.table_name = ?
               and c.constraint_type = 'C'
               and c.search_condition is not null
             order by c.constraint_name
@@ -290,8 +291,8 @@ public abstract class OracleFamilyMetadataRepository implements MetadataReposito
     private static final String SQL_TABLE_COMMENT = """
             select nvl(comments, '')
             from all_tab_comments
-            where upper(owner) = upper(?)
-              and upper(table_name) = upper(?)
+            where owner = ?
+              and table_name = ?
             """;
 
     private static final String SQL_COLUMNS = """
@@ -323,12 +324,14 @@ public abstract class OracleFamilyMetadataRepository implements MetadataReposito
                  and ac.table_name = acc.table_name
                  and ac.constraint_name = acc.constraint_name
                 where ac.constraint_type = 'P'
+                  and acc.owner = ?
+                  and acc.table_name = ?
             ) pk
               on pk.owner = c.owner
              and pk.table_name = c.table_name
              and pk.column_name = c.column_name
-            where upper(c.owner) = upper(?)
-              and upper(c.table_name) = upper(?)
+            where c.owner = ?
+              and c.table_name = ?
               and c.hidden_column = 'NO'
             order by c.column_id
             """;
@@ -348,11 +351,13 @@ public abstract class OracleFamilyMetadataRepository implements MetadataReposito
             join all_cons_columns cc
               on cc.owner = c.owner
              and cc.constraint_name = c.constraint_name
+             and cc.table_name = c.table_name
             join all_cons_columns rcc
               on rcc.owner = r.owner
              and rcc.constraint_name = r.constraint_name
+             and rcc.table_name = r.table_name
              and rcc.position = cc.position
-            where upper(c.owner) = upper(?)
+            where c.owner = ?
               and c.constraint_type = 'R'
               and c.status = 'ENABLED'
             order by c.constraint_name, cc.position
@@ -373,15 +378,63 @@ public abstract class OracleFamilyMetadataRepository implements MetadataReposito
             join all_cons_columns cc
               on cc.owner = c.owner
              and cc.constraint_name = c.constraint_name
+             and cc.table_name = c.table_name
             join all_cons_columns rcc
               on rcc.owner = r.owner
              and rcc.constraint_name = r.constraint_name
+             and rcc.table_name = r.table_name
              and rcc.position = cc.position
-            where upper(c.owner) = upper(?)
+            where c.owner = ?
               and c.table_name = ?
               and c.constraint_type = 'R'
               and c.status = 'ENABLED'
             order by c.constraint_name, cc.position
+            """;
+
+    /** 单表索引清单（粘贴建表用）：只查宿主表的索引，避免全模式 all_ind_columns 聚合。 */
+    private static final String SQL_TABLE_INDEXES = """
+            select
+                i.owner,
+                i.index_name,
+                i.table_name,
+                i.index_type,
+                i.uniqueness,
+                nvl(cols.index_cols, '') as index_cols,
+                nvl(i.blevel, 0) as blevel,
+                nvl(i.distinct_keys, 0) as distinct_keys,
+                nvl(i.leaf_blocks, 0) as leaf_blocks,
+                cast(0 as number) as size_bytes,
+                nvl(i.status, 'VALID') as status
+            from all_indexes i
+            left join (
+                select index_owner, index_name,
+                       listagg(column_name, ',') within group (order by column_position) as index_cols
+                from all_ind_columns
+                where table_owner = ?
+                  and table_name = ?
+                group by index_owner, index_name
+            ) cols
+              on cols.index_owner = i.owner
+             and cols.index_name = i.index_name
+            where i.table_owner = ?
+              and i.table_name = ?
+              and i.generated = 'N'
+              and not exists (
+                  select 1
+                  from all_objects o
+                  where o.owner = i.owner
+                    and o.object_name = i.index_name
+                    and o.object_type = 'INDEX'
+                    and o.generated = 'Y'
+              )
+              and not exists (
+                  select 1
+                  from all_constraints c
+                  where c.owner = i.owner
+                    and c.index_name = i.index_name
+                    and c.constraint_type in ('P', 'U')
+              )
+            order by i.index_name
             """;
 
     private static final String SQL_INDEX_COUNT = """
@@ -776,8 +829,8 @@ public abstract class OracleFamilyMetadataRepository implements MetadataReposito
                 select index_name,
                        listagg(column_name, ',') within group (order by column_position) as cols
                 from all_ind_columns
-                where upper(table_owner) = upper(?)
-                  and upper(table_name) = upper(?)
+                where table_owner = ?
+                  and table_name = ?
                 group by index_name
             )
             order by 1
@@ -974,7 +1027,8 @@ public abstract class OracleFamilyMetadataRepository implements MetadataReposito
         QualifiedObjectName objectName = parseObjectName(tableName);
         SqlRunner runner = runner(conn);
         String owner = resolveOwner(conn, objectName.owner());
-        List<ColumnsInfo> rows = runner.query(SQL_COLUMNS, List.of(owner, objectName.objectName()), rs -> {
+        List<ColumnsInfo> rows = runner.query(SQL_COLUMNS,
+                List.of(owner, objectName.objectName(), owner, objectName.objectName()), rs -> {
             ColumnsInfo columnsInfo = new ColumnsInfo();
             // ALL_TAB_COLUMNS.DATA_DEFAULT is LONG: cannot appear in CASE/REPLACE/TO_CLOB in SQL; JDBC must read it before other columns.
             String defNorm = normalizeColumnDefault(rs.getString("default_value"));
@@ -1112,6 +1166,16 @@ public abstract class OracleFamilyMetadataRepository implements MetadataReposito
         String owner = resolveBrowsedSchemaOwner(conn, databaseName);
         // 索引列表不查询段大小，避免 dba/all_segments 查询拖慢列表加载
         return runner.query(SQL_INDEXES_WITHOUT_SEGMENT_BYTES, List.of(owner), rs -> mapIndex(rs, owner, false));
+    }
+
+    @Override
+    public List<Index> getTableIndexes(Connection conn, String databaseName, String tableName)
+            throws SQLException {
+        QualifiedObjectName objectName = parseObjectName(tableName);
+        String owner = resolveTableOwner(conn, databaseName, objectName.owner());
+        String table = objectName.objectName();
+        return runner(conn).query(SQL_TABLE_INDEXES,
+                List.of(owner, table, owner, table), rs -> mapIndex(rs, owner, false));
     }
 
     @Override
@@ -1778,18 +1842,24 @@ public abstract class OracleFamilyMetadataRepository implements MetadataReposito
         return new QualifiedObjectName(owner, objectName);
     }
 
+    /**
+     * 归一化为字典存储形式：去掉包围引号/反引号；未加引号的标识符按 Oracle 规则转大写，
+     * 加引号的保持原样（大小写敏感）。字典查询用 {@code =} 精确匹配，避免 {@code upper()} 全扫。
+     */
     private String normalizeIdentifier(String identifier) {
         if (identifier == null) {
             return "";
         }
         String normalized = identifier.trim();
-        if (normalized.startsWith("\"") && normalized.endsWith("\"") && normalized.length() >= 2) {
+        boolean quoted = false;
+        if (normalized.length() >= 2 && normalized.startsWith("\"") && normalized.endsWith("\"")) {
+            normalized = normalized.substring(1, normalized.length() - 1);
+            quoted = true;
+        } else if (normalized.length() >= 2 && normalized.startsWith("`") && normalized.endsWith("`")) {
             normalized = normalized.substring(1, normalized.length() - 1);
         }
-        if (normalized.startsWith("`") && normalized.endsWith("`") && normalized.length() >= 2) {
-            normalized = normalized.substring(1, normalized.length() - 1);
-        }
-        return normalized.trim();
+        normalized = normalized.trim();
+        return quoted ? normalized : normalized.toUpperCase(Locale.ROOT);
     }
 
     private record QualifiedObjectName(String owner, String objectName) {

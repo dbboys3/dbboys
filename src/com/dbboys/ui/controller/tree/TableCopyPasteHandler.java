@@ -348,17 +348,18 @@ public final class TableCopyPasteHandler {
             String pasteTargetType = targetMappingType(targetSession);
             boolean oracleCompatibilityMode = MigrationConnectInfo.isOracleCompatibilityMode(
                     targetSession, pasteTargetType);
-            try {
+            // 三个阶段（原DDL/转换/索引）共享同一个源连接：省去重复建连，字典查询也能吃到同一会话的预热
+            try (Connection sourceConn = new ConnectionServiceImpl().getConnectionWithSessionInit(src)) {
                 if (isTable) {
-                    originalDdl = fetchOriginalDdl(src, name);
+                    originalDdl = fetchOriginalDdl(sourceConn, src, name);
                     String targetName = resolveTargetTableName(targetSession, targetSchema, name);
-                    convertedDdl = buildConvertedDdl(src, targetSession, name, targetName);
+                    convertedDdl = buildConvertedDdl(sourceConn, src, targetSession, name, targetName);
                     indexDdl = buildIndexDdl(
-                            src, targetSession, name, targetName, convertedDdl.script());
+                            sourceConn, src, targetSession, name, targetName, convertedDdl.script());
                 } else {
                     // 视图/序列/同义词跨库时重建目标 DDL；其余对象仍按源端 DDL 回放。
                     // 源 DDL 同时作为注释参考块显示（与表一致）。
-                    originalDdl = fetchObjectDdl(src, kind, name);
+                    originalDdl = fetchObjectDdl(sourceConn, src, kind, name);
                     String sourceEffectiveType = MigrationConnectInfo.resolveSourceEffectiveType(
                             src, sourceCatalog, sourceSchema);
                     boolean replayNative = MigrationConnectInfo.canReplayNativeObjectDdl(
@@ -634,10 +635,8 @@ public final class TableCopyPasteHandler {
     // ------------------------------------------------------------------
 
     /** 原表完整 DDL（与表右键导出一致，含索引/约束/触发器；连接会话已定位到表所在库/模式）。 */
-    private static String fetchOriginalDdl(Connect src, String table) throws Exception {
-        try (Connection conn = new ConnectionServiceImpl().getConnectionWithSessionInit(src)) {
-            return PlatformResolvers.get().ddl(src).printTableWithDependencies(conn, table);
-        }
+    private static String fetchOriginalDdl(Connection conn, Connect src, String table) throws Exception {
+        return PlatformResolvers.get().ddl(src).printTableWithDependencies(conn, table);
     }
 
     /** 剔除弹窗内容前部的源 DDL 注释参考块（仅精确匹配前缀；用户改过注释块时不剔除，注释行由 SQL 解析器跳过）。 */
@@ -650,15 +649,13 @@ public final class TableCopyPasteHandler {
     }
 
     /** 非表对象源端 DDL（原样回放，不做类型转换；连接会话已定位到对象所在库/模式）。 */
-    private static String fetchObjectDdl(Connect src, CopyKind kind, String name) throws Exception {
-        try (Connection conn = new ConnectionServiceImpl().getConnectionWithSessionInit(src)) {
-            DdlRepository ddl = PlatformResolvers.get().ddl(src);
-            try {
-                return ObjectDdlService.requireDdl(conn, ddl, objectKindOf(kind), name);
-            } catch (ObjectDdlService.DdlUnsupportedException e) {
-                throw new IllegalStateException(
-                        I18n.t("tablecopy.error.ddl_unsupported", "该数据库不支持导出此对象的DDL"));
-            }
+    private static String fetchObjectDdl(Connection conn, Connect src, CopyKind kind, String name) throws Exception {
+        DdlRepository ddl = PlatformResolvers.get().ddl(src);
+        try {
+            return ObjectDdlService.requireDdl(conn, ddl, objectKindOf(kind), name);
+        } catch (ObjectDdlService.DdlUnsupportedException e) {
+            throw new IllegalStateException(
+                    I18n.t("tablecopy.error.ddl_unsupported", "该数据库不支持导出此对象的DDL"));
         }
     }
 
@@ -682,27 +679,25 @@ public final class TableCopyPasteHandler {
 
     /** DDL 转换基准：GBase 仅 mysql sqlmode 按 MySQL 处理，oracle sqlmode 忽略、按数据库类型转换。
      *  主键、唯一、CHECK 等约束随建表执行；外键和触发器在数据完成后执行。 */
-    private static ConvertedDdl buildConvertedDdl(Connect src, Connect dst,
+    private static ConvertedDdl buildConvertedDdl(Connection conn, Connect src, Connect dst,
                                                   String srcTable, String dstTable) throws Exception {
         DatabasePlatform sourcePlatform = platform(src);
-        try (Connection conn = new ConnectionServiceImpl().getConnectionWithSessionInit(src)) {
-            String sourceType = sourceMappingType(src);
-            String targetType = targetMappingType(dst);
-            String sourceEffectiveType = MigrationConnectInfo.resolveSourceEffectiveType(src, conn);
-            boolean nativeReplay = sourceType != null && targetType != null
-                    && MigrationConnectInfo.canReplayNativeTableDdl(
-                            src, dst, targetType, sourceEffectiveType);
-            String sourceDbName = sourceSchema != null && !sourceSchema.isBlank()
-                    ? sourceSchema : sourceCatalog;
-            try {
-                return TableDdlConverter.convert(conn, sourcePlatform, sourceDbName,
-                        sourceType, targetType, sourceEffectiveType, nativeReplay,
-                        srcTable, dstTable,
-                        MigrationConnectInfo.usesOracleQuotedIdentifiers(dst, targetType));
-            } catch (ObjectDdlService.DdlUnsupportedException e) {
-                throw new IllegalStateException(
-                        I18n.t("tablecopy.error.ddl_unsupported", "该数据库不支持导出此对象的DDL"));
-            }
+        String sourceType = sourceMappingType(src);
+        String targetType = targetMappingType(dst);
+        String sourceEffectiveType = MigrationConnectInfo.resolveSourceEffectiveType(src, conn);
+        boolean nativeReplay = sourceType != null && targetType != null
+                && MigrationConnectInfo.canReplayNativeTableDdl(
+                        src, dst, targetType, sourceEffectiveType);
+        String sourceDbName = sourceSchema != null && !sourceSchema.isBlank()
+                ? sourceSchema : sourceCatalog;
+        try {
+            return TableDdlConverter.convert(conn, sourcePlatform, sourceDbName,
+                    sourceType, targetType, sourceEffectiveType, nativeReplay,
+                    srcTable, dstTable,
+                    MigrationConnectInfo.usesOracleQuotedIdentifiers(dst, targetType));
+        } catch (ObjectDdlService.DdlUnsupportedException e) {
+            throw new IllegalStateException(
+                    I18n.t("tablecopy.error.ddl_unsupported", "该数据库不支持导出此对象的DDL"));
         }
     }
 
@@ -1037,7 +1032,8 @@ public final class TableCopyPasteHandler {
 
     /** 生成源表索引 DDL，供建表弹窗编辑并在建表时一并执行；跳过主键支撑索引（已在建表 DDL 内联创建）。
      *  改名粘贴时索引名改为 <目标表名>_<原索引名> 避免同模式冲突。 */
-    private static String buildIndexDdl(Connect src, Connect dst, String srcTable, String dstTable,
+    private static String buildIndexDdl(Connection conn, Connect src, Connect dst,
+                                        String srcTable, String dstTable,
                                         String convertedDdl) {
         String targetType = targetMappingType(dst);
         boolean oracleQuoteIdentifiers =
@@ -1047,9 +1043,10 @@ public final class TableCopyPasteHandler {
         List<String> pkColumns;
         String sourceEffectiveType;
         DatabasePlatform sourcePlatform = platform(src);
-        try (Connection conn = new ConnectionServiceImpl().getConnectionWithSessionInit(src)) {
+        try {
             sourceEffectiveType = MigrationConnectInfo.resolveSourceEffectiveType(src, conn);
-            indexes = sourcePlatform.metadata().getIndexes(conn, dbName);
+            // 按表取索引：全模式列表在 Oracle 等库上要对整个 all_ind_columns 做聚合，很慢
+            indexes = sourcePlatform.metadata().getTableIndexes(conn, dbName, srcTable);
             pkColumns = sourcePlatform.metadata().getPrimaryKeyColumns(conn, srcTable);
         } catch (Exception e) {
             LOG.error("索引DDL生成失败: {}", e.getMessage(), e);

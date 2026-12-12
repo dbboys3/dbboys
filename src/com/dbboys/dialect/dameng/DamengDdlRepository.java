@@ -178,18 +178,44 @@ public final class DamengDdlRepository extends OracleFamilyDdlRepository {
 
     @Override
     protected void configureMetadataTransform(Connection conn) throws SQLException {
-        setTransformParam(conn, "STORAGE", false);
-        setTransformParam(conn, "TABLESPACE", false);
-        setTransformParam(conn, "SEGMENT_ATTRIBUTES", false);
-        setTransformParam(conn, "SQLTERMINATOR", true);
+        setTransformParams(conn,
+                new String[]{"STORAGE", "FALSE"},
+                new String[]{"TABLESPACE", "FALSE"},
+                new String[]{"SEGMENT_ATTRIBUTES", "FALSE"},
+                new String[]{"SQLTERMINATOR", "TRUE"});
     }
 
     @Override
     protected void setEmbeddedTableConstraintsInMetadata(
             Connection conn, boolean constraints, boolean referentialConstraints) throws SQLException {
-        setTransformParam(conn, "CONSTRAINTS", constraints);
-        setTransformParam(conn, "REF_CONSTRAINTS", referentialConstraints);
+        setTransformParams(conn,
+                new String[]{"CONSTRAINTS", constraints ? "TRUE" : "FALSE"},
+                new String[]{"REF_CONSTRAINTS", referentialConstraints ? "TRUE" : "FALSE"});
     }
+
+    /** 批量设置 transform 参数（一条匿名块一次往返）；含不支持的参数时回退为逐条设置。 */
+    private void setTransformParams(Connection conn, String[]... params) throws SQLException {
+        StringBuilder sb = new StringBuilder("BEGIN ");
+        for (String[] param : params) {
+            sb.append("DBMS_METADATA.SET_TRANSFORM_PARAM(DBMS_METADATA.SESSION_TRANSFORM,'")
+                    .append(param[0]).append("',").append(param[1]).append(");");
+        }
+        sb.append(" END;");
+        try (var stmt = conn.createStatement()) {
+            stmt.execute(sb.toString());
+            return;
+        } catch (SQLException e) {
+            if (!isUnsupportedTransformParam(e)) {
+                throw e;
+            }
+            log.debug("Dameng batched transform params rejected, falling back to per-param", e);
+        }
+        for (String[] param : params) {
+            setTransformParam(conn, param[0], "TRUE".equals(param[1]));
+        }
+    }
+
+    private void setTransformParam(Connection conn, String paramName, boolean value) throws SQLException {
 
     @Override
     public String printTableWithDependencies(Connection conn, String objectName) throws SQLException {

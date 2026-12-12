@@ -50,8 +50,10 @@ test/live-test/
   mysql/config/full_type.ddl.sql
   oracle/OracleFullTypeFixture.java
   oracle/OracleFullTypeCreateLiveTest.java
+  oracle/OracleTableStructureTimingLiveTest.java
   oracle/config/parent.ddl.sql
   oracle/config/full_type.ddl.sql
+  dameng/DamengTableStructureTimingLiveTest.java
   migration/MysqlToGbase8sMigrationLiveTest.java
   migration/mysql_to_gbase8s_mysql.properties
   migration/OracleToGbase8sOracleMigrationLiveTest.java

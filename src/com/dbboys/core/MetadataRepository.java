@@ -69,6 +69,33 @@ public interface MetadataRepository {
 
     List<Index> getIndexes(Connection conn, String databaseName) throws SQLException;
 
+    /**
+     * 单表索引清单（表复制粘贴等只需要一张表索引的场景）；
+     * 默认取库/模式级列表后按宿主表过滤，方言可覆盖为按表查询提速。
+     */
+    default List<Index> getTableIndexes(Connection conn, String databaseName, String tableName)
+            throws SQLException {
+        if (tableName == null || tableName.isBlank()) {
+            return List.of();
+        }
+        String bare = tableName.contains(".")
+                ? tableName.substring(tableName.lastIndexOf('.') + 1)
+                : tableName;
+        List<Index> matches = new ArrayList<>();
+        for (Index index : getIndexes(conn, databaseName)) {
+            if (index == null) {
+                continue;
+            }
+            String idxTable = index.getTableName() != null && !index.getTableName().isBlank()
+                    ? index.getTableName()
+                    : index.getTabname();
+            if (idxTable != null && idxTable.equalsIgnoreCase(bare)) {
+                matches.add(index);
+            }
+        }
+        return matches;
+    }
+
     int getIndexCount(Connection conn) throws SQLException;
 
     /** 带目录（模式）上下文的计数；默认退回无上下文版本。 */
