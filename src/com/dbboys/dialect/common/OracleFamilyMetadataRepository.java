@@ -302,9 +302,11 @@ public abstract class OracleFamilyMetadataRepository implements MetadataReposito
                 c.column_name,
                 c.data_type,
                 c.virtual_column,
-                nvl(c.char_length, c.data_length) as column_length,
+                -- char_length 对非字符类型是 0 而非 NULL（如 RAW），nvl 不会落到 data_length，须按 >0 判断
+                case when c.char_length > 0 then c.char_length else c.data_length end as column_length,
                 case
-                    when c.data_type in ('CHAR', 'NCHAR', 'VARCHAR2', 'NVARCHAR2') then nvl(c.char_length, c.data_length)
+                    when c.data_type in ('CHAR', 'NCHAR', 'VARCHAR2', 'NVARCHAR2')
+                        then case when c.char_length > 0 then c.char_length else c.data_length end
                     else nvl(c.data_precision, 0)
                 end as precision_value,
                 nvl(c.data_scale, 0) as scale_value,
