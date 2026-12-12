@@ -7,24 +7,107 @@ import javafx.application.Platform;
 import javafx.collections.FXCollections;
 import javafx.collections.ObservableList;
 import javafx.concurrent.Task;
+
+import java.nio.charset.StandardCharsets;
+import java.sql.ParameterMetaData;
+import java.sql.PreparedStatement;
 import java.sql.ResultSet;
+import java.sql.ResultSetMetaData;
 import java.sql.SQLException;
+import java.sql.Types;
 import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.IdentityHashMap;
 import java.util.List;
+import java.util.Locale;
+import java.util.Map;
 
 public class ResultSetFetchHelper {
+    /** 大对象单元格在结果集表格里的预览长度（字符数）；完整内容点击单元格弹框查看。 */
+    public static final int LOB_PREVIEW_CHARS = 100;
+
+    /** 大对象类别：字符型（CLOB/TEXT 等）/ 字节型（BLOB/BYTE 等），按结果集列类型名识别。 */
+    public enum LobKind { NONE, CHAR, BINARY }
+
+    /** 与结果集列构建（ResultSetColumnBuilder）共用的 LOB 类型名分类。 */
+    public static LobKind lobKindOf(String typeName) {
+        String t = typeName == null ? "" : typeName.trim().toLowerCase(Locale.ROOT);
+        return switch (t) {
+            case "clob", "nclob", "text", "longvarchar" -> LobKind.CHAR;
+            case "byte", "blob", "bytea", "image", "longvarbinary" -> LobKind.BINARY;
+            default -> LobKind.NONE;
+        };
+    }
+
+    /** 大对象单元格的表格预览：换行显示为 ↵，最多前 {@value #LOB_PREVIEW_CHARS} 个字符。 */
+    public static String lobPreview(String text) {
+        String t = text.replace("\n", "↵");
+        return t.length() > LOB_PREVIEW_CHARS ? t.substring(0, LOB_PREVIEW_CHARS) : t;
+    }
+
+    /** 字节编码展示（弹框用）：连续大写十六进制。 */
+    public static String toHex(byte[] bytes) {
+        StringBuilder sb = new StringBuilder(bytes.length * 2);
+        for (byte b : bytes) {
+            sb.append(Character.forDigit((b >> 4) & 0xF, 16)).append(Character.forDigit(b & 0xF, 16));
+        }
+        return sb.toString().toUpperCase(Locale.ROOT);
+    }
+
+    /** 绑定变量按类型绑定：字节型（BLOB/BYTE/RAW 等）把输入字符按 UTF-8 转为字节绑定，其余原样。 */
+    public static void bindParamValue(PreparedStatement stmt, ParameterMetaData meta,
+                                      int index, Object value) throws SQLException {
+        if (value != null && isBinaryParameter(meta, index)) {
+            stmt.setBytes(index, value.toString().getBytes(StandardCharsets.UTF_8));
+        } else {
+            stmt.setObject(index, value);
+        }
+    }
+
+    private static boolean isBinaryParameter(ParameterMetaData meta, int index) {
+        try {
+            if (meta == null) {
+                return false;
+            }
+            int type = meta.getParameterType(index);
+            if (type == Types.BLOB || type == Types.BINARY || type == Types.VARBINARY
+                    || type == Types.LONGVARBINARY) {
+                return true;
+            }
+            String typeName = meta.getParameterTypeName(index);
+            String t = typeName == null ? "" : typeName.trim().toLowerCase(Locale.ROOT);
+            return switch (t) {
+                case "byte", "blob", "bytea", "image", "longvarbinary",
+                     "raw", "binary", "varbinary" -> true;
+                default -> false;
+            };
+        } catch (SQLException e) {
+            return false;
+        }
+    }
+
+    /** 一页行数据 + 字节型大对象单元格的原始字节（行对象 → 列号 → 字节，供弹框显示字节编码）。 */
+    public record FetchResult(List<ObservableList<String>> rows,
+                              Map<ObservableList<String>, Map<Integer, byte[]>> binaryCells) {}
+
     private final ResultSetTabController ctrl;
 
     public ResultSetFetchHelper(ResultSetTabController ctrl) {
         this.ctrl = ctrl;
     }
 
-    public static List<ObservableList<String>> fetchRows(ResultSet resultSet,
-                                                         int perpage,
-                                                         Task<?> sqlTask,
-                                                         int columnCount,
-                                                         java.util.function.IntConsumer progressCallback) throws SQLException {
+    public static FetchResult fetchRows(ResultSet resultSet,
+                                        int perpage,
+                                        Task<?> sqlTask,
+                                        int columnCount,
+                                        java.util.function.IntConsumer progressCallback) throws SQLException {
         List<ObservableList<String>> rows = new ArrayList<>();
+        Map<ObservableList<String>, Map<Integer, byte[]>> binaryCells = new IdentityHashMap<>();
+        ResultSetMetaData meta = resultSet.getMetaData();
+        LobKind[] lobKinds = new LobKind[columnCount + 1];
+        for (int z = 1; z <= columnCount; z++) {
+            lobKinds[z] = lobKindOf(meta.getColumnTypeName(z));
+        }
         int fetched = 0;
         while (fetched < perpage && resultSet.next()) {
             if (sqlTask != null && sqlTask.isCancelled()) {
@@ -33,7 +116,18 @@ public class ResultSetFetchHelper {
             ObservableList<String> row = FXCollections.observableArrayList();
             row.add(null);
             for (int z = 1; z <= columnCount; z++) {
-                row.add(resultSet.getString(z));
+                if (lobKinds[z] == LobKind.BINARY) {
+                    // 字节型大对象：表格按字符显示（UTF-8 解码），原始字节留存供弹框显示字节编码
+                    byte[] bytes = resultSet.getBytes(z);
+                    if (bytes == null) {
+                        row.add(null);
+                    } else {
+                        row.add(new String(bytes, StandardCharsets.UTF_8));
+                        binaryCells.computeIfAbsent(row, k -> new HashMap<>()).put(z, bytes);
+                    }
+                } else {
+                    row.add(resultSet.getString(z));
+                }
             }
             rows.add(row);
             fetched++;
@@ -41,7 +135,7 @@ public class ResultSetFetchHelper {
                 progressCallback.accept(fetched);
             }
         }
-        return rows;
+        return new FetchResult(rows, binaryCells);
     }
 
     public String formatFetchedRows(int fetched) {
@@ -107,13 +201,15 @@ public class ResultSetFetchHelper {
                     setFetchStatus(" " + I18n.t("sql.result.fetching"));
                     ctrl.sqlFetchStartTime = System.currentTimeMillis();
                     int perPage = fetchAll ? Integer.MAX_VALUE : getPerPageLimit();
-                    List<ObservableList<String>> fetchedRows = fetchRows(
+                    FetchResult fetchResult = fetchRows(
                             rs,
                             perPage,
                             ctrl.sqlTask,
                             columnCount,
                             fetched -> setFetchStatus(formatFetchedRows(fetched))
                     );
+                    List<ObservableList<String>> fetchedRows = fetchResult.rows();
+                    ctrl.binaryLobCells.putAll(fetchResult.binaryCells());
                     ctrl.sqlResultSetList.addAll(fetchedRows);
                     ctrl.sqlFetchedRows += fetchedRows.size();
                     ctrl.sqlFetchedOffset += fetchedRows.size();

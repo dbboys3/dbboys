@@ -166,6 +166,8 @@ public class ResultSetTabController {
     public List<String> resultTableCols = new ArrayList<>();
     public ResultSet priSqlResult;
     public List<Object> sqlParamList = new ArrayList<>();
+    /** 字节型大对象单元格的原始字节：行对象 → 列号（1 基）→ 字节，点击单元格弹框显示字节编码用。 */
+    public final Map<ObservableList<String>, Map<Integer, byte[]>> binaryLobCells = new IdentityHashMap<>();
     public ResultSetMetaData sqlMetaData;
     public Runnable eventEnd = () -> Platform.runLater(this::finishFetch);
     //最后一次执行的sql
@@ -936,6 +938,7 @@ public class ResultSetTabController {
         sqlFetchedOffset = 0;
         sqlFetchedTime = 0;
         sqlFetchedRows = 0;
+        binaryLobCells.clear();
         Platform.runLater(() -> {
             setEditCommitContext(null, null);
             resultSetEditAllowed.set(false);
@@ -1039,12 +1042,14 @@ public class ResultSetTabController {
             fetchHelper.setFetchStatus(" " + I18n.t("sql.result.fetching"));
         }
 
-        List<ObservableList<String>> fetchedRows = ResultSetFetchHelper.fetchRows(
+        ResultSetFetchHelper.FetchResult selectFetchResult = ResultSetFetchHelper.fetchRows(
                 sqlResultSet,
                 perpage,
                 sqlTask, columnCount,
                 showFetching ? fetched -> fetchHelper.setFetchStatus(fetchHelper.formatFetchedRows(fetched)) : null
         );
+        List<ObservableList<String>> fetchedRows = selectFetchResult.rows();
+        binaryLobCells.putAll(selectFetchResult.binaryCells());
         sqlResultSetList.addAll(fetchedRows);
         sqlFetchedRows += fetchedRows.size();
         sqlFetchedOffset = fetchedRows.size();
@@ -1103,13 +1108,15 @@ public class ResultSetTabController {
                 fetchHelper.setFetchStatus(" " + I18n.t("sql.result.fetching"));
             }
 
-            List<ObservableList<String>> fetchedRows = ResultSetFetchHelper.fetchRows(
+            ResultSetFetchHelper.FetchResult callFetchResult = ResultSetFetchHelper.fetchRows(
                     sqlResultSet,
                     perpage,
                     sqlTask,
                     columnCount,
                     showFetching ? fetched -> fetchHelper.setFetchStatus(fetchHelper.formatFetchedRows(fetched)) : null
             );
+            List<ObservableList<String>> fetchedRows = callFetchResult.rows();
+            binaryLobCells.putAll(callFetchResult.binaryCells());
             sqlResultSetList.addAll(fetchedRows);
             sqlFetchedRows += fetchedRows.size();
             //与DBeaver对齐：取完立即关闭游标释放表锁
@@ -1143,7 +1150,8 @@ public class ResultSetTabController {
                     ResultSetEditHelper.PrimaryKeyInfo info = editHelper.fetchPrimaryKeyInfo(sqlExe);
                     Platform.runLater(() -> editHelper.applyPrimaryKeyInfo(info));
                 } catch (SQLException | UnsupportedOperationException e) {
-                    // ignore primary key failures
+                    // 主键/ROWID 探测失败时结果集不可编辑；记录日志便于定位（此前静默吞掉）
+                    log.warn("Load primary key info failed for {}: {}", resultFromTable, e.getMessage());
                 }
                 return null;
             }
@@ -1277,7 +1285,7 @@ public class ResultSetTabController {
             return;
         }
         for (int z = 1; z <= sqlParamList.size(); z++) {
-            stmt.setObject(z, (sqlParamList.get(z - 1)));
+            ResultSetFetchHelper.bindParamValue(stmt, parameterMetaData, z, sqlParamList.get(z - 1));
         }
     }
 
@@ -1286,8 +1294,14 @@ public class ResultSetTabController {
             return;
         }
         for (int z = 1; z <= sqlParamList.size(); z++) {
-            stmt.setObject(z, (sqlParamList.get(z - 1)));
+            ResultSetFetchHelper.bindParamValue(stmt, parameterMetaData, z, sqlParamList.get(z - 1));
         }
+    }
+
+    /** 字节型大对象单元格的原始字节（无记录时返回 null，调用方回退显示单元格文本）。 */
+    public byte[] binaryLobCellBytes(ObservableList<String> row, int columnIndex) {
+        Map<Integer, byte[]> cells = binaryLobCells.get(row);
+        return cells == null ? null : cells.get(columnIndex);
     }
 
     String getNullLabel() {

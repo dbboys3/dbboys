@@ -65,7 +65,7 @@ public class ResultSetColumnBuilder {
             String normalizedTypeName = rawTypeName == null ? "" : rawTypeName.trim();
             final String colTypeNameFinal = normalizedTypeName;
             final String headerTypeFinal = buildDisplayType(metaData, j, normalizedTypeName);
-            final boolean isLob = isLobType(normalizedTypeName);
+            final ResultSetFetchHelper.LobKind lobKind = ResultSetFetchHelper.lobKindOf(normalizedTypeName);
             String colName = metaData.getColumnLabel(j);
             if (colName == null || colName.isBlank()) {
                 colName = metaData.getColumnName(j);
@@ -95,8 +95,13 @@ public class ResultSetColumnBuilder {
             column.setCellFactory(col -> new CustomLostFocusCommitTableCell<ObservableList<String>, Object>() {
                 {
                     setOnMouseClicked(ev -> {
-                        if (isLob && ev.getClickCount() == 1 && !isEmpty() && getItem() != null) {
-                            Platform.runLater(() -> buildLobPopup(columnIndex, colTypeNameFinal, sqlTransactionText, commitmode));
+                        if (lobKind != ResultSetFetchHelper.LobKind.NONE && ev.getClickCount() == 1
+                                && !isEmpty() && getItem() != null) {
+                            if (lobKind == ResultSetFetchHelper.LobKind.BINARY) {
+                                Platform.runLater(() -> buildBinaryLobPopup(columnIndex, colTypeNameFinal));
+                            } else {
+                                Platform.runLater(() -> buildLobPopup(columnIndex, colTypeNameFinal, sqlTransactionText, commitmode));
+                            }
                             ev.consume();
                         }
                     });
@@ -112,8 +117,9 @@ public class ResultSetColumnBuilder {
                     if (item == null) {
                         setText(ctrl.getNullLabel());
                         setTooltip(null);
-                    } else if (isLob) {
-                        setText(colTypeNameFinal.toUpperCase(Locale.ROOT));
+                    } else if (lobKind != ResultSetFetchHelper.LobKind.NONE) {
+                        // 大对象表格只显示前 100 个字符预览，点击单元格弹框查看全部/字节编码
+                        setText(ResultSetFetchHelper.lobPreview(item.toString()));
                     } else {
                         setText(item.toString().replace("\n", "\u21B5"));
                         setTooltip(null);
@@ -124,6 +130,33 @@ public class ResultSetColumnBuilder {
                             getStyleClass().add(CELL_PENDING_UPDATE_STYLE);
                         }
                     }
+                }
+
+                /** 字节型大对象弹框：显示原始字节的十六进制编码，只读。 */
+                private void buildBinaryLobPopup(int colIdx, String typeName) {
+                    Stage lobDataPopupStage = new Stage();
+                    lobDataPopupStage.setTitle(typeName.toUpperCase(Locale.ROOT));
+                    CustomInfoCodeArea customInfoCodeArea = new CustomInfoCodeArea();
+                    CustomInfoStackPane customInfoStackPane = new CustomInfoStackPane(customInfoCodeArea);
+                    customInfoCodeArea.setWrapText(false);
+                    customInfoCodeArea.setEditable(false);
+                    customInfoStackPane.codeAreaSnapshotButton.setVisible(false);
+                    VBox root = new VBox(customInfoStackPane);
+                    VBox.setVgrow(customInfoStackPane, Priority.ALWAYS);
+                    root.setPrefHeight(Double.MAX_VALUE);
+                    CustomWindowFrameUtil.createModalPopup(
+                            lobDataPopupStage,
+                            lobDataPopupStage.titleProperty(),
+                            root,
+                            800,
+                            400,
+                            true
+                    );
+                    ObservableList<String> row = getTableView().getItems().get(getIndex());
+                    byte[] bytes = ctrl.binaryLobCellBytes(row, colIdx);
+                    customInfoCodeArea.replaceText(bytes == null ? getItem().toString()
+                            : ResultSetFetchHelper.toHex(bytes));
+                    lobDataPopupStage.showAndWait();
                 }
 
                 private void buildLobPopup(int colIdx, String typeName,
@@ -302,11 +335,6 @@ public class ResultSetColumnBuilder {
                 || normalized.equals("number")
                 || normalized.equals("double")
                 || normalized.equals("real");
-    }
-
-    private boolean isLobType(String typeName) {
-        String normalized = normalizeTypeName(typeName);
-        return normalized.matches("(byte|blob|clob|text|bytea|image|longvarbinary|longvarchar)");
     }
 
     private String buildDisplayType(ResultSetMetaData metaData, int columnIndex, String typeName) throws SQLException {

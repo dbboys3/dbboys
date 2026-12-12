@@ -361,9 +361,15 @@ public interface MetadataRepository {
     private static List<String> lookupPrimaryKeyColumns(DatabaseMetaData metaData,
                                                         Connection conn,
                                                         QualifiedName qualifiedName) throws SQLException {
+        // null/空表名在 JDBC 元数据里表示"匹配所有表"：整库扫描且结果错误，必须排除
+        List<String> tables = candidateValues(qualifiedName.table());
+        tables.removeIf(t -> t == null || t.isBlank());
+        if (tables.isEmpty()) {
+            return List.of();
+        }
         for (String catalog : candidateValues(conn.getCatalog())) {
             for (String schema : candidateValues(qualifiedName.schema(), conn.getSchema())) {
-                for (String table : candidateValues(qualifiedName.table())) {
+                for (String table : tables) {
                     List<String> columns = readPrimaryKeys(metaData, catalog, schema, table);
                     if (!columns.isEmpty()) {
                         return columns;
@@ -377,9 +383,15 @@ public interface MetadataRepository {
     private static List<String> lookupTableColumnNames(DatabaseMetaData metaData,
                                                        Connection conn,
                                                        QualifiedName qualifiedName) throws SQLException {
+        // null/空表名在 JDBC 元数据里表示"匹配所有表"：整库扫描且结果错误，必须排除
+        List<String> tables = candidateValues(qualifiedName.table());
+        tables.removeIf(t -> t == null || t.isBlank());
+        if (tables.isEmpty()) {
+            return List.of();
+        }
         for (String catalog : candidateValues(conn.getCatalog())) {
             for (String schema : candidateValues(qualifiedName.schema(), conn.getSchema())) {
-                for (String table : candidateValues(qualifiedName.table())) {
+                for (String table : tables) {
                     List<String> columns = readColumnNames(metaData, catalog, schema, table);
                     if (!columns.isEmpty()) {
                         return columns;
@@ -436,19 +448,19 @@ public interface MetadataRepository {
     }
 
     private static List<String> candidateValues(String... values) {
+        // 精确值优先（含大小写变体），null（= 不限制，匹配任意）作为最后兜底
         LinkedHashSet<String> candidates = new LinkedHashSet<>();
-        candidates.add(null);
-        if (values == null) {
-            return new ArrayList<>(candidates);
-        }
-        for (String value : values) {
-            if (value == null || value.isBlank()) {
-                continue;
+        if (values != null) {
+            for (String value : values) {
+                if (value == null || value.isBlank()) {
+                    continue;
+                }
+                candidates.add(value);
+                candidates.add(value.toUpperCase(Locale.ROOT));
+                candidates.add(value.toLowerCase(Locale.ROOT));
             }
-            candidates.add(value);
-            candidates.add(value.toUpperCase(Locale.ROOT));
-            candidates.add(value.toLowerCase(Locale.ROOT));
         }
+        candidates.add(null);
         return new ArrayList<>(candidates);
     }
 

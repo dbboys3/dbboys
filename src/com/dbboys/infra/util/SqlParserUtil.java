@@ -932,9 +932,10 @@ public class SqlParserUtil {
 
     public static String getFromTable(String sql) {
         String fromTable = null;
+        // 注意：不能剥掉双引号内容——Oracle/DB2/达梦等库的双引号是限定标识符
+        // （如 FROM "SCOTT"."EMP"），剥掉会得到 "." 之类的错误表名。
         Pattern pattern = Pattern.compile(
                 "(?<STRING>" + STRING_PATTERN_TEXT + ")"
-                        + "|(?<DOUBLESTRING>" + DOUBLE_STRING_PATTERN_TEXT + ")"
                         + "|(?<COMMENT>" + COMMENT_PATTERN_TEXT + ")"
         );
         Matcher matcherAll = pattern.matcher(sql);

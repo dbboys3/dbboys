@@ -51,6 +51,8 @@ test/live-test/
   oracle/OracleFullTypeFixture.java
   oracle/OracleFullTypeCreateLiveTest.java
   oracle/OracleTableStructureTimingLiveTest.java
+  oracle/OracleLobPreviewLiveTest.java
+  oracle/OracleRowidEditabilityLiveTest.java
   oracle/config/parent.ddl.sql
   oracle/config/full_type.ddl.sql
   dameng/DamengTableStructureTimingLiveTest.java
