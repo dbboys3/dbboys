@@ -210,8 +210,8 @@ public abstract class OracleFamilyMetadataRepository implements MetadataReposito
                 group by segment_name
             ) s
               on s.segment_name = t.table_name
-            where upper(t.owner) = upper(?)
-              and upper(t.table_name) = upper(?)
+            where t.owner = ?
+              and t.table_name = ?
             """;
 
     private static final String SQL_TABLE_DETAIL_VIA_USER_SEGMENTS = """
@@ -239,8 +239,8 @@ public abstract class OracleFamilyMetadataRepository implements MetadataReposito
                 group by segment_name
             ) s
               on s.segment_name = t.table_name
-            where upper(t.owner) = upper(?)
-              and upper(t.table_name) = upper(?)
+            where t.owner = ?
+              and t.table_name = ?
             """;
 
     private static final String SQL_TABLE_DETAIL_WITHOUT_SEGMENT_BYTES = """
@@ -261,8 +261,8 @@ public abstract class OracleFamilyMetadataRepository implements MetadataReposito
             left join all_tab_comments tc
               on tc.owner = t.owner
              and tc.table_name = t.table_name
-            where upper(t.owner) = upper(?)
-              and upper(t.table_name) = upper(?)
+            where t.owner = ?
+              and t.table_name = ?
             """;
 
     /** Same row shape as detail queries; coarse size from blocks (aligned with SQL_USER_TABLES) when all_segments is unavailable. */
@@ -284,8 +284,8 @@ public abstract class OracleFamilyMetadataRepository implements MetadataReposito
             left join all_tab_comments tc
               on tc.owner = t.owner
              and tc.table_name = t.table_name
-            where upper(t.owner) = upper(?)
-              and upper(t.table_name) = upper(?)
+            where t.owner = ?
+              and t.table_name = ?
             """;
 
     private static final String SQL_TABLE_COMMENT = """
@@ -650,8 +650,8 @@ public abstract class OracleFamilyMetadataRepository implements MetadataReposito
                 group by segment_name
             ) s
               on s.segment_name = i.index_name
-            where upper(i.owner) = upper(?)
-              and upper(i.index_name) = upper(?)
+            where i.owner = ?
+              and i.index_name = ?
               and i.generated = 'N'
             """;
 
@@ -683,8 +683,8 @@ public abstract class OracleFamilyMetadataRepository implements MetadataReposito
                 group by segment_name
             ) s
               on s.segment_name = i.index_name
-            where upper(i.owner) = upper(?)
-              and upper(i.index_name) = upper(?)
+            where i.owner = ?
+              and i.index_name = ?
               and i.generated = 'N'
             """;
 
@@ -709,8 +709,8 @@ public abstract class OracleFamilyMetadataRepository implements MetadataReposito
             ) cols
               on cols.index_owner = i.owner
              and cols.index_name = i.index_name
-            where upper(i.owner) = upper(?)
-              and upper(i.index_name) = upper(?)
+            where i.owner = ?
+              and i.index_name = ?
               and i.generated = 'N'
             """;
 

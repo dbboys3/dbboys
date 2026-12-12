@@ -215,8 +215,6 @@ public final class DamengDdlRepository extends OracleFamilyDdlRepository {
         }
     }
 
-    private void setTransformParam(Connection conn, String paramName, boolean value) throws SQLException {
-
     @Override
     public String printTableWithDependencies(Connection conn, String objectName) throws SQLException {
         String schema = currentSchema(conn);
