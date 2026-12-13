@@ -373,7 +373,7 @@ public final class TypeMapper {
      * @return 可直接拼进 DDL 的字面量文本，或 null 表示不输出 DEFAULT 子句
      */
     private static String mapDefault(String def, String sourceDbType, String targetDbType,
-            String col, List<String> warnings) {
+            String sourceProductDbType, String col, List<String> warnings) {
         if (def == null) {
             return null;
         }
@@ -391,6 +391,11 @@ public final class TypeMapper {
             return d;
         }
         String upper = d.toUpperCase(Locale.ROOT);
+        String informixCurrent = mapInformixCurrentDefault(
+                upper, sourceProductDbType, targetDbType);
+        if (informixCurrent != null) {
+            return informixCurrent;
+        }
         switch (upper) {
             case "NULL":
                 return "NULL";
@@ -426,6 +431,44 @@ public final class TypeMapper {
                 warnings.add("列 " + col + " 的默认值 '" + def + "' 不是简单字面量，已丢弃");
                 return null;
         }
+    }
+
+    /**
+     * GBase 8s / Informix use qualified CURRENT defaults such as
+     * {@code CURRENT YEAR TO SECOND}. Other products use CURRENT_TIMESTAMP or
+     * CURRENT_DATE, so translate them when leaving the Informix family.
+     */
+    private static String mapInformixCurrentDefault(String def, String sourceProductDbType,
+                                                    String targetDbType) {
+        if (def == null) {
+            return null;
+        }
+        String normalized = def.trim();
+        while (normalized.startsWith("(") && normalized.endsWith(")")
+                && normalized.length() > 2) {
+            normalized = normalized.substring(1, normalized.length() - 1).trim();
+        }
+        boolean informixSource = isInformixFamily(sourceProductDbType);
+        boolean currentYearTo = normalized.startsWith("CURRENT YEAR TO ");
+        if (!informixSource && !currentYearTo) {
+            return null;
+        }
+        if (isInformixFamily(targetDbType)) {
+            return normalized;
+        }
+        if ("TODAY".equals(normalized)) {
+            return "CURRENT_DATE";
+        }
+        if ("CURRENT".equals(normalized) || currentYearTo) {
+            if (currentYearTo) {
+                String qualifier = normalized.substring("CURRENT YEAR TO ".length()).trim();
+                if ("DAY".equals(qualifier) || "MONTH".equals(qualifier)) {
+                    return "CURRENT_DATE";
+                }
+            }
+            return "CURRENT_TIMESTAMP";
+        }
+        return null;
     }
 
     /** 判断是否是可安全拼接到列定义中的函数/序列默认表达式。 */
@@ -819,7 +862,8 @@ public final class TypeMapper {
                     line.append(' ').append(storage.toUpperCase(Locale.ROOT));
                 }
             } else {
-                String def = mapDefault(column.getColDef(), sourceDbType, targetDbType, col, warnings);
+                String def = mapDefault(column.getColDef(), sourceDbType, targetDbType,
+                        sourceProductDbType, col, warnings);
                 if (def != null) {
                     line.append(" DEFAULT ").append(def);
                 }

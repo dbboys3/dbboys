@@ -102,7 +102,7 @@ public class MigrationMappingDialogController {
         this.sourceProductDbType = blankTo(sourceProductDbType, sourceDbType);
         this.targetProductDbType = blankTo(targetProductDbType, targetDbType);
         this.sourceTypes = columnTypes(sourceDbType, this.sourceProductDbType);
-        this.targetTypes = columnTypes(targetDbType, this.targetProductDbType);
+        this.targetTypes = sortedTypes(columnTypes(targetDbType, this.targetProductDbType));
         this.mappingNotRequired = !MigrationConnectInfo.requiresTypeMapping(
                 sourceDbType, targetDbType)
                 && sameProduct(this.sourceProductDbType, this.targetProductDbType);
@@ -429,6 +429,12 @@ public class MigrationMappingDialogController {
         addPlatformColumnTypes(types, mappingType);
         addPlatformColumnTypes(types, productDbType);
         return new ArrayList<>(types);
+    }
+
+    private static List<String> sortedTypes(List<String> types) {
+        List<String> sorted = new ArrayList<>(types);
+        sorted.sort(String.CASE_INSENSITIVE_ORDER);
+        return sorted;
     }
 
     private static void addPlatformColumnTypes(Set<String> target, String platformType) {

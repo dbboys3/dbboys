@@ -986,6 +986,54 @@ public class TypeMapperTest {
     }
 
     @Test
+    public void gbase8sCurrentDatetimeDefaultsTranslateForTarget() {
+        ColumnsInfo dateTime = col("created_at", "DATETIME YEAR TO SECOND", 0, 0, 0);
+        dateTime.setColDef("CURRENT YEAR TO SECOND");
+
+        String kingbase = TypeMapper.buildCreateTableScript(
+                "ORACLE", "ORACLE", "T_DATETIME_DEFAULT", List.of(dateTime),
+                null, null, new ArrayList<>(), Map.of(), false, true,
+                List.of(), "GBASE 8S", "KINGBASE");
+        Assert.assertContains(kingbase,
+                "\"CREATED_AT\" TIMESTAMP DEFAULT CURRENT_TIMESTAMP",
+                "GBase CURRENT YEAR TO SECOND must become CURRENT_TIMESTAMP");
+
+        String oracle = TypeMapper.buildCreateTableScript(
+                "ORACLE", "ORACLE", "T_DATETIME_DEFAULT", List.of(dateTime),
+                null, null, new ArrayList<>(), Map.of(), false, true,
+                List.of(), "GBASE 8S", "ORACLE");
+        Assert.assertContains(oracle,
+                "\"CREATED_AT\" DATE DEFAULT CURRENT_TIMESTAMP",
+                "Oracle target must use CURRENT_TIMESTAMP for date-time defaults");
+
+        String mysql = TypeMapper.buildCreateTableScript(
+                "ORACLE", "MYSQL", "t_datetime_default", List.of(dateTime),
+                null, null, new ArrayList<>(), Map.of(), false, false,
+                List.of(), "GBASE 8S", "MYSQL");
+        Assert.assertContains(mysql,
+                "created_at DATETIME DEFAULT CURRENT_TIMESTAMP",
+                "MySQL target must use CURRENT_TIMESTAMP for date-time defaults");
+
+        String gbase = TypeMapper.buildCreateTableScript(
+                "ORACLE", "GBASE 8S", "t_datetime_default", List.of(dateTime),
+                null, null, new ArrayList<>(), Map.of(), false, false,
+                List.of(), "GBASE 8S", "GBASE 8S");
+        Assert.assertContains(gbase,
+                "created_at DATETIME YEAR TO SECOND DEFAULT CURRENT YEAR TO SECOND",
+                "GBase target must keep the qualified CURRENT default");
+
+        ColumnsInfo today = col("created_day", "DATETIME YEAR TO DAY", 0, 0, 0);
+        today.setColDef("TODAY");
+        String todaySql = TypeMapper.buildCreateTableScript(
+                "ORACLE", "ORACLE", "T_TODAY", List.of(today),
+                null, null, new ArrayList<>(), Map.of(), false, true,
+                List.of(), "GBASE 8S", "KINGBASE");
+        Assert.assertContains(todaySql,
+                "\"CREATED_DAY\" TIMESTAMP DEFAULT CURRENT_DATE",
+                "GBase TODAY must become CURRENT_DATE");
+    }
+
+    @Test
     public void kingbaseDropsVirtualStorageKeyword() {
         ColumnsInfo generated = col("T_SUM", "NUMBER", 0, 19, 0);
         generated.setGenerationExpression("T_INTEGER+100");
