@@ -932,6 +932,60 @@ public class TypeMapperTest {
     }
 
     @Test
+    public void gbase8sSourceDatetimeMapsToKingbaseTimestamp() {
+        ColumnsInfo dateTime = col("created_at", "DATETIME YEAR TO SECOND", 0, 0, 0);
+        ColumnsInfo fraction = col("created_at", "DATETIME YEAR TO FRACTION(5)", 0, 0, 0);
+
+        Assert.assertEquals("TIMESTAMP",
+                TypeMapper.mapDefaultType("ORACLE", "ORACLE", "GBASE 8S", "KINGBASE",
+                        dateTime, new ArrayList<>()),
+                "GBase 8s DATETIME YEAR TO SECOND is date-time and must not leak to Kingbase");
+        Assert.assertEquals("TIMESTAMP",
+                TypeMapper.mapDefaultType("ORACLE", "ORACLE", "GBASE 8S", "KINGBASE",
+                        fraction, new ArrayList<>()),
+                "GBase 8s DATETIME YEAR TO FRACTION is date-time and must not leak to Kingbase");
+        Assert.assertEquals("TIMESTAMP",
+                TypeMapper.mapDefaultTypeForMappingTable(
+                        "ORACLE", "ORACLE", "GBASE 8S", "KINGBASE",
+                        dateTime, new ArrayList<>()),
+                "the mapping table must also show TIMESTAMP for GBase 8s DATETIME");
+        Assert.assertEquals("DATE",
+                TypeMapper.mapDefaultType("ORACLE", "ORACLE", "GBASE 8S", "ORACLE",
+                        dateTime, new ArrayList<>()),
+                "Oracle target must use DATE for a GBase 8s date-time");
+        Assert.assertEquals("DATETIME",
+                TypeMapper.mapDefaultType("ORACLE", "MYSQL", "GBASE 8S", "MYSQL",
+                        dateTime, new ArrayList<>()),
+                "MySQL target must use DATETIME for a GBase 8s date-time");
+        Assert.assertEquals("DATETIME YEAR TO SECOND",
+                TypeMapper.mapDefaultType("ORACLE", "ORACLE", "GBASE 8S", "GBASE 8S",
+                        dateTime, new ArrayList<>()),
+                "GBase 8s target keeps its physical DATETIME qualifier");
+        Assert.assertEquals("VARCHAR(100)",
+                TypeMapper.mapDefaultType("ORACLE", "ORACLE", "GBASE 8S", "KINGBASE",
+                        col("c", "LVARCHAR", 100, 0, 0), new ArrayList<>()),
+                "GBase 8s physical LVARCHAR must use the target product type");
+        Assert.assertEquals("BYTEA",
+                TypeMapper.mapDefaultType("ORACLE", "ORACLE", "GBASE 8S", "KINGBASE",
+                        col("c", "BYTE", 0, 0, 0), new ArrayList<>()),
+                "GBase 8s physical BYTE must use the target product type");
+        Assert.assertEquals("REAL",
+                TypeMapper.mapDefaultType("ORACLE", "ORACLE", "GBASE 8S", "KINGBASE",
+                        col("c", "SMALLFLOAT", 0, 0, 0), new ArrayList<>()),
+                "GBase 8s physical SMALLFLOAT must use the target product type");
+        Assert.assertEquals("VARCHAR2(100)",
+                TypeMapper.mapDefaultType("ORACLE", "ORACLE", "GBASE 8S", "KINGBASE",
+                        col("c", "VARCHAR2", 0, 100, 0), new ArrayList<>()),
+                "Oracle names must still use Oracle passthrough");
+
+        String sql = TypeMapper.buildCreateTableScript(
+                "ORACLE", "ORACLE", "T_DATETIME", List.of(dateTime), null, null,
+                new ArrayList<>(), Map.of(), false, true, List.of(), "GBASE 8S", "KINGBASE");
+        Assert.assertContains(sql, "\"CREATED_AT\" TIMESTAMP",
+                "GBase 8s DATETIME source must become Kingbase TIMESTAMP");
+    }
+
+    @Test
     public void kingbaseDropsVirtualStorageKeyword() {
         ColumnsInfo generated = col("T_SUM", "NUMBER", 0, 19, 0);
         generated.setGenerationExpression("T_INTEGER+100");

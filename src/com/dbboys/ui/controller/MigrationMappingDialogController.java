@@ -38,6 +38,7 @@ import org.apache.logging.log4j.Logger;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -240,6 +241,7 @@ public class MigrationMappingDialogController {
         Map<String, String> overrides = initial;
         List<String> mappedSourceTypes = sourceTypes;
         boolean prefilled = !mappingNotRequired && !mappedSourceTypes.isEmpty();
+        Set<String> listedTypes = new HashSet<>();
         if (prefilled) {
             for (String sourceType : mappedSourceTypes) {
                 if (isExcluded(sourceType)) {
@@ -247,7 +249,11 @@ public class MigrationMappingDialogController {
                 }
                 String defaultTarget = defaultTargetType(sourceType);
                 String override = getIgnoreCase(overrides, sourceType);
+                if (override == null && !hasMappingDifference(sourceType, defaultTarget)) {
+                    continue;
+                }
                 addRow(sourceType, override != null ? override : defaultTarget, defaultTarget);
+                listedTypes.add(normalizeType(sourceType));
             }
         } else if (!mappingNotRequired && sourceTypes.isEmpty()) {
             addRow("", "", "");
@@ -258,19 +264,11 @@ public class MigrationMappingDialogController {
             if (savedType == null || savedType.isBlank()) {
                 continue;
             }
-            boolean listed = false;
-            if (prefilled) {
-                for (String sourceType : mappedSourceTypes) {
-                    if (savedType.equalsIgnoreCase(sourceType)) {
-                        listed = true;
-                        break;
-                    }
-                }
-            }
-            if (!listed) {
+            if (!listedTypes.contains(normalizeType(savedType))) {
                 addRow(savedType, entry.getValue(), defaultTargetType(savedType));
             }
         }
+        sortRowsBySourceType();
     }
 
     private void addRow(String sourceType, String targetType, String defaultTarget) {
@@ -353,9 +351,34 @@ public class MigrationMappingDialogController {
         } else {
             for (String sourceType : sourceTypes) {
                 String defaultTarget = defaultTargetType(sourceType);
-                addRow(sourceType, defaultTarget, defaultTarget);
+                if (hasMappingDifference(sourceType, defaultTarget)) {
+                    addRow(sourceType, defaultTarget, defaultTarget);
+                }
             }
         }
+        sortRowsBySourceType();
+    }
+
+    private static boolean hasMappingDifference(String sourceType, String defaultTarget) {
+        return defaultTarget != null && !defaultTarget.isBlank()
+                && (sourceType == null
+                || !defaultTarget.trim().equalsIgnoreCase(sourceType.trim()));
+    }
+
+    private void sortRowsBySourceType() {
+        rows.sort((first, second) -> {
+            String firstType = first.sourceType.getValue();
+            String secondType = second.sourceType.getValue();
+            boolean firstBlank = firstType == null || firstType.isBlank();
+            boolean secondBlank = secondType == null || secondType.isBlank();
+            if (firstBlank != secondBlank) {
+                return firstBlank ? 1 : -1;
+            }
+            if (firstBlank) {
+                return 0;
+            }
+            return firstType.trim().compareToIgnoreCase(secondType.trim());
+        });
     }
 
     private void scrollToBottom() {
@@ -402,18 +425,28 @@ public class MigrationMappingDialogController {
         if (!profileTypes.isEmpty()) {
             return new ArrayList<>(profileTypes);
         }
-        String platformType = mappingType == null || mappingType.isBlank()
-                ? productDbType : mappingType;
+        Set<String> types = new LinkedHashSet<>();
+        addPlatformColumnTypes(types, mappingType);
+        addPlatformColumnTypes(types, productDbType);
+        return new ArrayList<>(types);
+    }
+
+    private static void addPlatformColumnTypes(Set<String> target, String platformType) {
         if (platformType == null || platformType.isBlank()) {
-            return List.of();
+            return;
         }
         try {
             DatabasePlatform platform = PlatformResolvers.get().requirePlatform(platformType);
             List<String> types = platform.getColumnTypes();
-            return types == null ? List.of() : new ArrayList<>(types);
+            if (types != null) {
+                for (String type : types) {
+                    if (type != null && !type.isBlank()) {
+                        target.add(type);
+                    }
+                }
+            }
         } catch (Exception e) {
             log.debug("load column types failed for {}", platformType, e);
-            return List.of();
         }
     }
 

@@ -6,6 +6,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 import java.util.Optional;
+import java.util.Set;
 
 /**
  * Single entry point for source type normalization and target type selection.
@@ -15,6 +16,26 @@ import java.util.Optional;
  * profile family override, optional Oracle passthrough, then target renderer.</p>
  */
 public final class TypeMappingResolver {
+
+    /**
+     * Type names that are valid Oracle declarations. An Oracle-compatible
+     * source product can report both these names and its own physical names;
+     * only the former may use Oracle passthrough.
+     */
+    private static final Set<String> ORACLE_TYPE_NAMES = Set.of(
+            "NUMBER", "INTEGER", "INT", "SMALLINT", "DECIMAL", "NUMERIC",
+            "FLOAT", "REAL", "DOUBLE PRECISION",
+            "BINARY_FLOAT", "BINARY_DOUBLE",
+            "CHAR", "CHARACTER", "CHARACTER VARYING", "CHAR VARYING",
+            "VARCHAR", "VARCHAR2",
+            "NCHAR", "NATIONAL CHAR", "NATIONAL CHARACTER", "NCHAR VARYING",
+            "NVARCHAR", "NVARCHAR2",
+            "DATE", "TIMESTAMP", "TIMESTAMP WITH TIME ZONE",
+            "TIMESTAMP WITH LOCAL TIME ZONE",
+            "INTERVAL YEAR TO MONTH", "INTERVAL DAY TO SECOND",
+            "RAW", "LONG", "LONG RAW",
+            "BLOB", "CLOB", "NCLOB", "BFILE",
+            "BOOLEAN", "JSON", "ROWID", "UROWID", "XMLTYPE");
 
     private TypeMappingResolver() {
     }
@@ -138,14 +159,41 @@ public final class TypeMappingResolver {
         if (familyOverride != null) {
             return familyOverride;
         }
-        if (profile.passthroughUnmappedOracleTypes()) {
+        boolean physicalSourceType =
+                isPhysicalSourceType(sourceDbType, sourceProductDbType, sourceColumn);
+        if (!physicalSourceType && profile.passthroughUnmappedOracleTypes()) {
             String original = oracleOriginalType(sourceDbType, sourceColumn);
             if (original != null) {
                 return original;
             }
         }
-        return renderTarget(profile.targetMappingType(), genericType,
+        String renderType = physicalSourceType
+                && TypeFamily.of(profile.targetMappingType()) == TypeFamily.ORACLE
+                && targetProductDbType != null && !targetProductDbType.isBlank()
+                ? targetProductDbType
+                : profile.targetMappingType();
+        return renderTarget(renderType, genericType,
                 sourceColumn, effectiveWarnings);
+    }
+
+    /**
+     * A GBase 8s / Informix connection in Oracle SQLMODE can expose both
+     * Oracle names and its own physical names (DATETIME YEAR TO SECOND,
+     * LVARCHAR, BYTE, SMALLFLOAT, ...). Physical names must not use Oracle
+     * passthrough; they are normalized and rendered by the target product.
+     */
+    private static boolean isPhysicalSourceType(String sourceDbType,
+                                                String sourceProductDbType,
+                                                ColumnType column) {
+        return column != null
+                && TypeFamily.of(sourceDbType) == TypeFamily.ORACLE
+                && sourceProductDbType != null && !sourceProductDbType.isBlank()
+                && TypeFamily.of(sourceProductDbType) != TypeFamily.ORACLE
+                && !isOracleTypeName(column.base());
+    }
+
+    private static boolean isOracleTypeName(String base) {
+        return ORACLE_TYPE_NAMES.contains(base) || base.startsWith("INTERVAL ");
     }
 
     /**
