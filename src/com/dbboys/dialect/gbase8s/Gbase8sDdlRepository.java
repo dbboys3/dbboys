@@ -939,7 +939,8 @@ public final class Gbase8sDdlRepository implements DdlRepository {
         List<CheckInfo> rows = runner.query(sql, List.of(tablename), resultSet -> {
             CheckInfo checkInfo = new CheckInfo();
             checkInfo.setConstrName(resultSet.getString("constrname"));
-            checkInfo.setCheckText(trim(resultSet.getString("checkText")));
+            checkInfo.setCheckText(normalizeCheckText(
+                    trim(resultSet.getString("checkText"))));
             return checkInfo;
         });
 
@@ -956,6 +957,14 @@ public final class Gbase8sDdlRepository implements DdlRepository {
             }
         }
         return arrayList;
+    }
+
+    /** GBase emits integer literals as "0." in some CHECK texts; drop only that trailing dot. */
+    static String normalizeCheckText(String text) {
+        if (text == null || text.isEmpty()) {
+            return text;
+        }
+        return text.replaceAll("(?<=\\d)\\.(?=\\s|\\)|,|;|$)", "");
     }
 
     /**
@@ -3245,7 +3254,8 @@ public final class Gbase8sDdlRepository implements DdlRepository {
                 CheckInfo checkInfo = new CheckInfo();
                 checkInfo.setTableId(resultSet.getInt("tabid"));
                 checkInfo.setConstrName(resultSet.getString("constrname"));
-                checkInfo.setCheckText(resultSet.getString("checktext"));
+                checkInfo.setCheckText(normalizeCheckText(
+                        trim(resultSet.getString("checktext"))));
                 checkInfoList.add(checkInfo);
             }
         }

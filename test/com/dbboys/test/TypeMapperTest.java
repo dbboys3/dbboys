@@ -1216,6 +1216,17 @@ public class TypeMapperTest {
     }
 
     @Test
+    public void gbaseMysqlVarbinaryWhitelistMappingApplies() {
+        ColumnsInfo binary = col("BIN_DATA", "VARBINARY", 0, 32, 0);
+        String sql = TypeMapper.buildCreateTableScript(
+                "MYSQL", "ORACLE", "T_BINARY", List.of(binary), null, null,
+                new ArrayList<>(), Map.of("VARBINARY", "RAW(32)"),
+                false, false, List.of(), "GBASE 8S", "KINGBASE");
+        Assert.assertContains(sql, "BIN_DATA RAW(32)",
+                "explicit VARBINARY mapping must override source type in whitelist mode");
+    }
+
+    @Test
     public void kingbaseOracleDefaultMappingAppliesWithoutUserOverrides() {
         ColumnsInfo raw = col("RAW_VALUE", "RAW", 32, 0, 0);
 

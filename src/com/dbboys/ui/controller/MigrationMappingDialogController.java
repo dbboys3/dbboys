@@ -395,13 +395,11 @@ public class MigrationMappingDialogController {
         for (MappingRow row : rows) {
             String sourceType = row.sourceType.getValue();
             String targetType = row.targetType.getValue();
-            String defaultTarget = row.defaultTarget == null ? "" : row.defaultTarget.trim();
             if (sourceType != null && !sourceType.isBlank()) {
                 excludedTypes.remove(normalizeType(sourceType));
             }
             if (sourceType == null || sourceType.isBlank()
-                    || targetType == null || targetType.isBlank()
-                    || targetType.trim().equalsIgnoreCase(defaultTarget)) {
+                    || targetType == null || targetType.isBlank()) {
                 continue;
             }
             overrides.put(sourceType.trim(), targetType.trim());

@@ -30,6 +30,8 @@ public class KeywordsHighlightUtilTest {
         for (String name : new String[]{
                 "BINARY", "VARBINARY", "DATETIME2", "DATETIMEOFFSET",
                 "UNIQUEIDENTIFIER", "TIMESTAMPTZ", "JSONB",
+                "CHARACTER VARYING", "DOUBLE PRECISION", "REAL",
+                "BINARY_FLOAT", "BINARY_DOUBLE", "FLOAT4", "FLOAT8",
                 "STRING_AGG", "GROUP_CONCAT", "JSON_VALUE", "TIMESTAMPDIFF"}) {
             Assert.assertTrue(functions.contains(name), "missing type/function: " + name);
         }

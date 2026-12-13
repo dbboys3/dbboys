@@ -173,6 +173,11 @@ public final class KeywordsHighlightUtil {
             "GEOMETRY", "IMAGE", "INET", "CIDR", "MACADDR", "NTEXT", "ROWVERSION",
             "SMALLDATETIME", "SMALLMONEY", "TIMESTAMPTZ", "TIMETZ", "TINYINT",
             "UNIQUEIDENTIFIER", "VARBINARY", "XML", "JSONB", "OID",
+            "CHARACTER", "CHARACTER VARYING", "CHAR VARYING",
+            "NATIONAL CHAR", "NATIONAL CHARACTER",
+            "NCHAR VARYING", "DOUBLE", "DOUBLE PRECISION", "REAL",
+            "BINARY_FLOAT", "BINARY_DOUBLE", "FLOAT4", "FLOAT8",
+            "TIME WITH TIME ZONE", "TIMESTAMP WITH LOCAL TIME ZONE",
 
             // Additional common functions
             "ARRAY_AGG", "BOOL_AND", "BOOL_OR", "CHARINDEX", "CONCAT_WS", "CUME_DIST",
