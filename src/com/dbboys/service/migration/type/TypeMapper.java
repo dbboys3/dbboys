@@ -1049,11 +1049,15 @@ public final class TypeMapper {
         }
         if (mysqlTarget) {
             return mysqlQuoteIdentifiers
-                    ? rewriteConstraintIdentifiers(definition, true) : definition;
+                    ? rewriteConstraintIdentifiers(
+                            definition, ConstraintIdentifierStyle.MYSQL)
+                    : definition;
         }
         if (oracleTarget) {
-            return oracleQuoteIdentifiers
-                    ? rewriteConstraintIdentifiers(definition, false) : definition;
+            return rewriteConstraintIdentifiers(
+                    definition, oracleQuoteIdentifiers
+                            ? ConstraintIdentifierStyle.ORACLE_QUOTED
+                            : ConstraintIdentifierStyle.UNQUOTED);
         }
         if (isInformixFamily(sourceDbType)) {
             return definition;
@@ -1121,7 +1125,14 @@ public final class TypeMapper {
      * lower-case backticks; Oracle-compatible targets use upper-case double
      * quotes. Keywords, function names, literals and operators stay unchanged.
      */
-    private static String rewriteConstraintIdentifiers(String definition, boolean mysql) {
+    private enum ConstraintIdentifierStyle {
+        MYSQL,
+        ORACLE_QUOTED,
+        UNQUOTED
+    }
+
+    private static String rewriteConstraintIdentifiers(
+            String definition, ConstraintIdentifierStyle style) {
         StringBuilder result = new StringBuilder(definition.length());
         for (int i = 0; i < definition.length();) {
             char ch = definition.charAt(i);
@@ -1152,7 +1163,7 @@ public final class TypeMapper {
                 String identifier = definition.substring(
                                 i + 1, Math.max(i + 1, end - 1))
                         .replace(ch == '"' ? "\"\"" : "``", String.valueOf(ch));
-                result.append(quoteConstraintIdentifier(identifier, mysql));
+                result.append(quoteConstraintIdentifier(identifier, style));
                 i = end;
                 continue;
             }
@@ -1162,7 +1173,7 @@ public final class TypeMapper {
                 String identifier = definition.substring(
                                 i + 1, Math.max(i + 1, end - 1))
                         .replace("]]", "]");
-                result.append(quoteConstraintIdentifier(identifier, mysql));
+                result.append(quoteConstraintIdentifier(identifier, style));
                 i = end;
                 continue;
             }
@@ -1209,11 +1220,11 @@ public final class TypeMapper {
                         cursor = partEnd;
                         break;
                     }
-                    result.append(quoteConstraintIdentifier(path.toString(), mysql));
+                    result.append(quoteConstraintIdentifier(path.toString(), style));
                     i = cursor;
                     continue;
                 }
-                result.append(quoteConstraintIdentifier(word, mysql));
+                result.append(quoteConstraintIdentifier(word, style));
                 i = end;
                 continue;
             }
@@ -1223,8 +1234,13 @@ public final class TypeMapper {
         return result.toString();
     }
 
-    private static String quoteConstraintIdentifier(String identifier, boolean mysql) {
-        return mysql ? quoteMysqlName(identifier) : quoteOracleName(identifier);
+    private static String quoteConstraintIdentifier(String identifier,
+                                                    ConstraintIdentifierStyle style) {
+        return switch (style) {
+            case MYSQL -> quoteMysqlName(identifier);
+            case ORACLE_QUOTED -> quoteOracleName(identifier);
+            case UNQUOTED -> identifier.toUpperCase(Locale.ROOT);
+        };
     }
 
     private static int scanSqlQuoted(String text, int start, char quote) {

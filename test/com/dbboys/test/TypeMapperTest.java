@@ -1117,6 +1117,35 @@ public class TypeMapperTest {
     }
 
     @Test
+    public void gbaseMysqlGeneratedColumnsAndConstraintsSurviveMigration() {
+        ColumnsInfo id = col("ID", "DECIMAL", 0, 19, 0);
+        ColumnsInfo uniqueCode = col("UNIQUE_CODE", "VARCHAR", 0, 32, 0);
+        ColumnsInfo total = col("T_SUM", "DECIMAL", 0, 16, 0);
+        total.setGenerationExpression("100.");
+        ColumnsInfo upperName = col("T_UPPER_NAME", "VARCHAR", 0, 64, 0);
+        upperName.setGenerationExpression("'T_VARCHAR'");
+        List<TableConstraint> constraints = List.of(
+                new TableConstraint("UK_CODE", List.of(), "UNIQUE (`unique_code`)"),
+                new TableConstraint("CK_INT", List.of(),
+                        "CHECK (`t_integer` >= -1000000 )"));
+
+        String sql = TypeMapper.buildCreateTableScript(
+                "MYSQL", "ORACLE", "T_ALL_TYPE",
+                List.of(id, uniqueCode, total, upperName), null, null,
+                new ArrayList<>(), Map.of(), false, false, constraints,
+                "GBASE 8S", "KINGBASE");
+
+        Assert.assertContains(sql, "T_SUM NUMBER(16,0) GENERATED ALWAYS AS (100.)",
+                "generated column expression must survive");
+        Assert.assertContains(sql, "T_UPPER_NAME VARCHAR2(64) GENERATED ALWAYS AS ('T_VARCHAR')",
+                "generated expression with literal must survive");
+        Assert.assertContains(sql, "UNIQUE (UNIQUE_CODE)",
+                "unique constraint must survive and drop MySQL backticks");
+        Assert.assertContains(sql, "CHECK (T_INTEGER >= -1000000 )",
+                "check constraint must survive and drop MySQL backticks");
+    }
+
+    @Test
     public void kingbaseOracleDefaultMappingAppliesWithoutUserOverrides() {
         ColumnsInfo raw = col("RAW_VALUE", "RAW", 32, 0, 0);
 

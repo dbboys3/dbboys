@@ -97,6 +97,13 @@ public class Gbase8sMetadataRepository extends InformixFamilyMetadataRepository 
     }
 
     @Override
+    public List<TableConstraint> getTableConstraints(Connection conn, String tableName)
+            throws SQLException {
+        return Gbase8sSqlexeRepository.executeInGbaseMode(
+                conn, () -> Gbase8sDdlRepository.getTableConstraintsForMigration(conn, tableName));
+    }
+
+    @Override
     public int getObjectTypeCount(Connection conn, String databaseName) throws SQLException {
         try {
             SqlRunner runner = new SqlRunner(conn, DEFAULT_QUERY_TIMEOUT_SECONDS);

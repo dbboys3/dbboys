@@ -33,6 +33,7 @@ import com.dbboys.model.Procedure;
 import com.dbboys.model.Sequence;
 import com.dbboys.model.Synonym;
 import com.dbboys.model.Table;
+import com.dbboys.model.TableConstraint;
 import com.dbboys.model.TableWithColumn;
 import com.dbboys.model.Trigger;
 import com.dbboys.model.View;
@@ -725,8 +726,16 @@ public final class Gbase8sDdlRepository implements DdlRepository {
             columnsInfo.setColTypePS(resultSet.getInt("collength"), coltypename, tableInfo.getDbVersion());     
             columnsInfo.setIsNullable((resultSet.getInt("isnullable") == 1));
             columnsInfo.setIsPK(getIsPkColattr(resultSet.getInt("colattr")));
-            columnsInfo.setColDefType(resultSet.getString("coldeftype"));
-            columnsInfo.setColDef(trim(resultSet.getString("coldef")));
+            String colDefType = resultSet.getString("coldeftype");
+            String colDef = trim(resultSet.getString("coldef"));
+            columnsInfo.setColDefType(colDefType);
+            if ("G".equalsIgnoreCase(colDefType)) {
+                columnsInfo.setGenerationExpression(colDef);
+                columnsInfo.setGenerationStorage("");
+                columnsInfo.setColDef("");
+            } else {
+                columnsInfo.setColDef(colDef);
+            }
             columnsInfo.setIsAutoincrement((resultSet.getInt("isautoincrement") == 1));
             columnsInfo.setOnUpdateCurrentTimestamp(
                     (resultSet.getInt("colattr") & 65536) == 65536);
@@ -747,6 +756,8 @@ public final class Gbase8sDdlRepository implements DdlRepository {
                 columnsInfo.setIsPK(last.isIsPK());
                 columnsInfo.setColDefType(last.getColDefType());
                 columnsInfo.setColDef(last.getRawColDef() + trim(columnsInfo.getRawColDef()));
+                columnsInfo.setGenerationExpression(last.getGenerationExpression());
+                columnsInfo.setGenerationStorage(last.getGenerationStorage());
                 columnsInfo.setIsAutoincrement(last.isIsAutoincrement());
                 columnsInfo.setOnUpdateCurrentTimestamp(
                         last.isOnUpdateCurrentTimestamp());
@@ -975,6 +986,39 @@ public final class Gbase8sDdlRepository implements DdlRepository {
             primaryKeyInfo.setConstrType(resultSet.getString("constrtype"));
             return primaryKeyInfo;
         }));
+    }
+
+    /**
+     * Cross-dialect table constraints used by migration: UNIQUE/CHECK only.
+     * PRIMARY KEY is transferred separately by the migration engine.
+     */
+    public static List<TableConstraint> getTableConstraintsForMigration(
+            Connection connection, String tablename) throws SQLException {
+        Table tableInfo = getTableInfo(connection, tablename);
+        String sqlmode = tableInfo.getTableSqlMode();
+        ArrayList<ColumnsInfo> columns = getColInfo(connection, tableInfo);
+        List<TableConstraint> constraints = new ArrayList<>();
+        for (PrimaryKeyInfo key : getPrimaryKey(connection, columns, tablename, sqlmode)) {
+            String type = key.getConstrType() == null
+                    ? "" : key.getConstrType().trim().toUpperCase(java.util.Locale.ROOT);
+            String keyColumns = key.getIdxCols() == null ? "" : key.getIdxCols().trim();
+            if (("U".equals(type) || "Q".equals(type)) && !keyColumns.isBlank()) {
+                constraints.add(new TableConstraint(
+                        key.getConstrName(), List.of(),
+                        "UNIQUE (" + keyColumns + ")"));
+            }
+        }
+        for (CheckInfo check : getCheck(connection, tablename)) {
+            String text = check.getCheckText() == null ? "" : check.getCheckText().trim();
+            if (text.isBlank()) {
+                continue;
+            }
+            String definition = text.regionMatches(true, 0, "CHECK", 0, 5)
+                    ? text
+                    : "CHECK " + (text.startsWith("(") ? text : "(" + text + ")");
+            constraints.add(new TableConstraint(check.getConstrName(), List.of(), definition));
+        }
+        return constraints;
     }
 
     /**
