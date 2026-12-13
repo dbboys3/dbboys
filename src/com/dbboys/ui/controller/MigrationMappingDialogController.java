@@ -9,7 +9,11 @@ import com.dbboys.service.migration.type.TypeMapper;
 import com.dbboys.service.migration.type.TypeProfileRegistry;
 import com.dbboys.ui.component.CustomTableView;
 import com.dbboys.ui.component.CustomContextMenu;
+import com.dbboys.ui.component.CustomShortcutMenuItem;
 import com.dbboys.ui.dialog.AlertUtil;
+import com.dbboys.ui.icon.IconFactory;
+import com.dbboys.ui.icon.IconPaths;
+import com.dbboys.ui.util.MenuItemUtil;
 import javafx.beans.property.ReadOnlyObjectWrapper;
 import javafx.event.ActionEvent;
 import javafx.collections.FXCollections;
@@ -20,7 +24,6 @@ import javafx.scene.control.ButtonType;
 import javafx.scene.control.ComboBox;
 import javafx.scene.control.ContextMenu;
 import javafx.scene.control.Label;
-import javafx.scene.control.MenuItem;
 import javafx.scene.control.TableCell;
 import javafx.scene.control.TableColumn;
 import javafx.scene.control.TableView;
@@ -306,20 +309,34 @@ public class MigrationMappingDialogController {
     }
 
     private static ContextMenu createTextContextMenu(TextField editor) {
-        MenuItem cut = new MenuItem(I18n.t("menu.cut", "剪切"));
-        cut.setOnAction(e -> editor.cut());
-        MenuItem copy = new MenuItem(I18n.t("menu.copy", "复制"));
-        copy.setOnAction(e -> editor.copy());
-        MenuItem paste = new MenuItem(I18n.t("menu.paste", "粘贴"));
-        paste.setOnAction(e -> editor.paste());
+        CustomShortcutMenuItem copyMenuItem = MenuItemUtil.createMenuItemI18n(
+                "menu.copy",
+                "Ctrl+C",
+                IconFactory.group(IconPaths.COPY, 0.7)
+        );
+        CustomShortcutMenuItem cutMenuItem = MenuItemUtil.createMenuItemI18n(
+                "menu.cut",
+                "Ctrl+X",
+                IconFactory.group(IconPaths.CUT, 0.65)
+        );
+        CustomShortcutMenuItem pasteMenuItem = MenuItemUtil.createMenuItemI18n(
+                "menu.paste",
+                "Ctrl+V",
+                IconFactory.group(IconPaths.PASTE, 0.65)
+        );
 
-        ContextMenu menu = new CustomContextMenu(cut, copy, paste);
+        copyMenuItem.setOnAction(e -> editor.copy());
+        cutMenuItem.setOnAction(e -> editor.cut());
+        pasteMenuItem.setOnAction(e -> editor.paste());
+
+        ContextMenu menu = new CustomContextMenu(copyMenuItem, cutMenuItem, pasteMenuItem);
         menu.getStyleClass().add("mapping-type-context-menu");
         menu.setOnShowing(e -> {
             boolean hasSelection = editor.getSelection().getLength() > 0;
-            cut.setDisable(!hasSelection);
-            copy.setDisable(!hasSelection);
-            paste.setDisable(!Clipboard.getSystemClipboard().hasString());
+            boolean editable = editor.isEditable();
+            copyMenuItem.setDisable(!hasSelection);
+            cutMenuItem.setDisable(!editable || !hasSelection);
+            pasteMenuItem.setDisable(!editable || !Clipboard.getSystemClipboard().hasString());
         });
         return menu;
     }
