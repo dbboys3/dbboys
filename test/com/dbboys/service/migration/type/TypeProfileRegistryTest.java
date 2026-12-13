@@ -16,18 +16,20 @@ public class TypeProfileRegistryTest {
                 "GBase mysql mode must select its product profile");
         Assert.assertEquals("MYSQL", gbaseMysql.targetMappingType(),
                 "GBase mysql profile must use MySQL base mapping");
-        Assert.assertTrue(gbaseMysql.passthroughTypes().contains("NCHAR"),
-                "GBase profile keeps Oracle national and JSON types");
+        Assert.assertTrue(gbaseMysql.passthroughTypes().isEmpty(),
+                "GBase MySQL mode must not keep Oracle national or JSON types");
 
         TypeProfile gbaseOracle = TypeProfileRegistry.resolve(
                 "ORACLE", "ORACLE", "GBASE 8S", "ORACLE");
         Assert.assertEquals("GBASE8S_ORACLE", gbaseOracle.name(),
                 "GBase Oracle mode must select its product profile");
+        Assert.assertEquals("ORACLE", gbaseOracle.targetMappingType(),
+                "GBase Oracle mode must keep Oracle target mapping type");
         Assert.assertEquals("BYTE", gbaseOracle.familyOverrides().get(
                         TypeMapper.GenericType.BLOB),
                 "GBase Oracle profile must apply physical type rules");
         Assert.assertTrue(gbaseOracle.passthroughUnmappedOracleTypes(),
-                "GBase Oracle profile keeps other Oracle source types");
+                "GBase Oracle profile keeps Oracle source types");
     }
 
     @Test

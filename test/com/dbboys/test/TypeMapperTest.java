@@ -715,14 +715,14 @@ public class TypeMapperTest {
                 TypeMapper.mapDefaultTypeForMappingTable(
                         "ORACLE", "MYSQL", "GBASE 8S", variable, new ArrayList<>()),
                 "GBase mysql mode mapping table omits VARCHAR length");
-        Assert.assertEquals("NCHAR",
+        Assert.assertEquals("CHAR",
                 TypeMapper.mapDefaultTypeForMappingTable(
                         "ORACLE", "MYSQL", "GBASE 8S", nationalFixed, new ArrayList<>()),
-                "NCHAR maps to NCHAR in Oracle -> MySQL rules");
-        Assert.assertEquals("NVARCHAR2",
+                "NCHAR maps to CHAR in GBase MySQL mode");
+        Assert.assertEquals("VARCHAR",
                 TypeMapper.mapDefaultTypeForMappingTable(
                         "ORACLE", "MYSQL", "GBASE 8S", nationalVariable, new ArrayList<>()),
-                "NVARCHAR2 maps to NVARCHAR2 in Oracle -> MySQL rules");
+                "NVARCHAR2 maps to VARCHAR in GBase MySQL mode");
         Assert.assertEquals("JSON",
                 TypeMapper.mapDefaultTypeForMappingTable(
                         "ORACLE", "MYSQL", "GBASE 8S", json, new ArrayList<>()),
@@ -736,24 +736,25 @@ public class TypeMapperTest {
                 TypeMapper.mapDefaultTypeForMappingTable(
                         "ORACLE", "GBASE 8S", "GBASE 8S", variable, new ArrayList<>()),
                 "GBase mode mapping table omits VARCHAR length");
-        Assert.assertEquals("NCHAR",
+        Assert.assertEquals("CHAR",
                 TypeMapper.mapDefaultTypeForMappingTable(
                         "ORACLE", "GBASE 8S", "GBASE 8S", nationalFixed, new ArrayList<>()),
-                "NCHAR maps to NCHAR in Oracle -> GBase rules");
-        Assert.assertEquals("NVARCHAR2",
+                "NCHAR maps to CHAR in Oracle -> GBase rules");
+        Assert.assertEquals("VARCHAR",
                 TypeMapper.mapDefaultTypeForMappingTable(
                         "ORACLE", "GBASE 8S", "GBASE 8S", nationalVariable, new ArrayList<>()),
-                "NVARCHAR2 maps to NVARCHAR2 in Oracle -> GBase rules");
-        Assert.assertEquals("JSON",
+                "NVARCHAR2 maps to VARCHAR in Oracle -> GBase rules");
+        Assert.assertEquals("TEXT",
                 TypeMapper.mapDefaultTypeForMappingTable(
                         "ORACLE", "GBASE 8S", "GBASE 8S", json, new ArrayList<>()),
-                "JSON maps to JSON in Oracle -> GBase rules");
+                "JSON maps to GBase TEXT in Oracle -> GBase rules");
 
         String mysqlModeDdl = TypeMapper.buildCreateTableScript(
                 "ORACLE", "MYSQL", "t_mysql_mode",
                 List.of(col("created_at", "DATE", 0, 0, 0),
                         col("payload", "BLOB", 0, 0, 0),
                         col("content", "CLOB", 0, 0, 0),
+                        col("name", "VARCHAR2", 0, 64, 0),
                         col("national_name", "NCHAR", 0, 10, 0),
                         col("national_variable_name", "NVARCHAR2", 0, 20, 0),
                         col("config", "JSON", 0, 0, 0)),
@@ -765,12 +766,18 @@ public class TypeMapperTest {
                 "GBase mysql mode DDL uses MySQL BLOB rule");
         Assert.assertContains(mysqlModeDdl, "content LONGTEXT",
                 "GBase mysql mode DDL uses MySQL CLOB rule");
-        Assert.assertContains(mysqlModeDdl, "national_name NCHAR(10)",
-                "GBase mysql mode keeps NCHAR");
-        Assert.assertContains(mysqlModeDdl, "national_variable_name NVARCHAR2(20)",
-                "GBase mysql mode keeps NVARCHAR2");
+        Assert.assertContains(mysqlModeDdl, "name VARCHAR(64)",
+                "GBase mysql mode DDL converts VARCHAR2 to VARCHAR");
+        Assert.assertContains(mysqlModeDdl, "national_name CHAR(10)",
+                "GBase mysql mode converts NCHAR to CHAR");
+        Assert.assertContains(mysqlModeDdl, "national_variable_name VARCHAR(20)",
+                "GBase mysql mode converts NVARCHAR2 to VARCHAR");
         Assert.assertContains(mysqlModeDdl, "config JSON",
                 "GBase mysql mode keeps JSON");
+        Assert.assertNotContains(mysqlModeDdl, "VARCHAR2",
+                "VARCHAR2 must not leak into GBase mysql mode");
+        Assert.assertNotContains(mysqlModeDdl, "NVARCHAR2",
+                "NVARCHAR2 must not leak into GBase mysql mode");
 
         String gbaseModeDdl = TypeMapper.buildCreateTableScript(
                 "ORACLE", "GBASE 8S", "t_gbase_mode",
@@ -779,16 +786,16 @@ public class TypeMapperTest {
                         col("config", "JSON", 0, 0, 0)),
                 null, null, new ArrayList<>(), null,
                 false, false, List.of(), "GBASE 8S");
-        Assert.assertContains(gbaseModeDdl, "national_name NCHAR(10)",
-                "GBase mode keeps NCHAR");
-        Assert.assertContains(gbaseModeDdl, "national_variable_name NVARCHAR2(20)",
-                "GBase mode keeps NVARCHAR2");
-        Assert.assertContains(gbaseModeDdl, "config JSON",
-                "GBase mode keeps JSON");
+        Assert.assertContains(gbaseModeDdl, "national_name CHAR(10)",
+                "GBase mode converts NCHAR to CHAR");
+        Assert.assertContains(gbaseModeDdl, "national_variable_name VARCHAR(20)",
+                "GBase mode converts NVARCHAR2 to VARCHAR");
+        Assert.assertContains(gbaseModeDdl, "config TEXT",
+                "GBase mode converts JSON to TEXT");
     }
 
     @Test
-    public void oracleToGbase8sOracleModePreservesOtherOracleTypes() {
+    public void oracleToGbase8sOracleModePreservesOracleTypes() {
         List<ColumnsInfo> columns = List.of(
                 col("num4", "NUMBER", 0, 4, 0),
                 col("amount", "NUMBER", 0, 18, 4),
@@ -810,11 +817,11 @@ public class TypeMapperTest {
         Assert.assertContains(sql, "NUM4 SMALLINT",
                 "GBase 8s Oracle mode must normalize NUMBER(4) to SMALLINT");
         Assert.assertContains(sql, "AMOUNT NUMBER(18,4)", "NUMBER scale must be preserved");
-        Assert.assertContains(sql, "NAME VARCHAR2(64)", "VARCHAR2 length must be preserved");
-        Assert.assertContains(sql, "NATIONAL_NAME NCHAR(10)", "NCHAR must map to itself");
+        Assert.assertContains(sql, "NAME VARCHAR2(64)", "VARCHAR2 must be preserved");
+        Assert.assertContains(sql, "NATIONAL_NAME NCHAR(10)", "NCHAR must be preserved");
         Assert.assertContains(sql, "NATIONAL_VARIABLE_NAME NVARCHAR2(20)",
-                "NVARCHAR2 must use normal default mapping");
-        Assert.assertContains(sql, "RAW_VALUE RAW(32)", "RAW length must be preserved");
+                "NVARCHAR2 must be preserved");
+        Assert.assertContains(sql, "RAW_VALUE RAW(32)", "RAW must be preserved");
         Assert.assertContains(sql, "FLOAT_VALUE FLOAT(126)", "FLOAT precision must be preserved");
         Assert.assertContains(sql, "BINARY_FLOAT_VALUE FLOAT", "BINARY_FLOAT -> FLOAT");
         Assert.assertContains(sql, "BINARY_DOUBLE_VALUE DOUBLE PRECISION",

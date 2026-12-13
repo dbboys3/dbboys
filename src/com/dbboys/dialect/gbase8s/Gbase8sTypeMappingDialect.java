@@ -28,7 +28,7 @@ public final class Gbase8sTypeMappingDialect implements TypeMappingDialect {
                                 TypeMapper.GenericType.DATETIME,
                                 "DATETIME YEAR TO SECOND"))
                         .withOraclePassthrough(),
-                TypeProfile.oracleCompatible("GBASE 8S", "MYSQL", "MYSQL"),
-                TypeProfile.oracleCompatible("GBASE 8S", "GBASE 8S", "GBASE 8S"));
+                TypeProfile.standard("GBASE 8S", "MYSQL", "MYSQL"),
+                TypeProfile.standard("GBASE 8S", "GBASE 8S", "GBASE 8S"));
     }
 }
