@@ -7,6 +7,7 @@ import com.dbboys.app.AppState;
 import com.dbboys.infra.i18n.I18n;
 import com.dbboys.infra.util.SqlIdentifierUtil;
 import com.dbboys.model.*;
+import com.dbboys.service.migration.MigrationConnections;
 import com.dbboys.ui.treemodel.*;
 import com.dbboys.ui.dialog.AlertUtil;
 import com.dbboys.ui.notification.NotificationUtil;
@@ -397,7 +398,7 @@ public class TableDataTransferHandler {
             return cached;
         }
         Connect workerConnect = new Connect(connect);
-        Connection created = AppContext.get(com.dbboys.core.ConnectionService.class).getConnectionWithSessionInit(workerConnect);
+        Connection created = MigrationConnections.create(workerConnect);
         connectionCache.put(cacheKey, created);
         runtime.activeConnections.add(created);
         return created;

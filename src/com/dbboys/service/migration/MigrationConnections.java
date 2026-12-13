@@ -12,7 +12,7 @@ import java.sql.Connection;
  * （避免 GBase 8S 的 sqlmode 强制等会话级设置影响迁移的 DDL 与类型映射判定，
  * 保留服务器默认/sysdbopen 设定的模式）。
  * 库/模式选择由连接 URL（catalog/sessionCatalog）承载。
- * 源端为 GBase 8S 时例外，调用 {@link #createSource(Connect)} 与表粘贴一致执行完整 sessionInit。
+ * GBase 8S 属于数据库模型，不做 sessionInit，直接使用服务器默认模式。
  * 例外：SCHEMA / DATABASE_SCHEMA 模型（oracle/dameng/postgresql）的模式切换
  * 无法由 URL 承载（CURRENT_SCHEMA / search_path），这类平台补做方言会话初始化。
  */
@@ -21,17 +21,10 @@ public final class MigrationConnections {
     private MigrationConnections() {}
 
     /**
-     * 迁移源端连接：GBase 8S 与表粘贴保持一致，执行完整方言 sessionInit
-     *（会执行 SET ENVIRONMENT SQLMODE 'gbase'）；其他源库继续使用轻量迁移连接。
+     * 迁移源端连接：迁移/粘贴/导出均使用轻量连接；
+     * GBase 8S 不执行 sessionInit（不强制切换到 gbase 模式）。
      */
     public static Connection createSource(Connect connect) throws Exception {
-        if (connect != null && connect.getDbtype() != null
-                && "GBASE 8S".equalsIgnoreCase(connect.getDbtype().trim())) {
-            Connection conn = BackgroundSqlService.getConnectionService()
-                    .getConnectionWithSessionInit(connect);
-            EVER.put(conn, new Throwable("session-init source connection created"));
-            return conn;
-        }
         return create(connect);
     }
 

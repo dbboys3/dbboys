@@ -53,9 +53,47 @@ public class Gbase8sMetadataRepository extends InformixFamilyMetadataRepository 
 
     @Override
     public ArrayList<ColumnsInfo> getColumns(Connection conn, String tableName) throws SQLException {
-        ArrayList<ColumnsInfo> columns = Gbase8sDdlRepository.getColInfo(conn, tableName);
-        applyPrimaryKeyFlags(conn, tableName, columns);
-        return columns;
+        return Gbase8sSqlexeRepository.executeInGbaseMode(conn, () -> {
+            ArrayList<ColumnsInfo> columns = Gbase8sDdlRepository.getColInfo(conn, tableName);
+            applyPrimaryKeyFlags(conn, tableName, columns);
+            return columns;
+        });
+    }
+
+    @Override
+    public List<String> getPrimaryKeyColumns(Connection conn, String tableName) throws SQLException {
+        return Gbase8sSqlexeRepository.executeInGbaseMode(
+                conn, () -> super.getPrimaryKeyColumns(conn, tableName));
+    }
+
+    @Override
+    public String getTableComment(Connection conn, String tableName) throws SQLException {
+        return Gbase8sSqlexeRepository.executeInGbaseMode(
+                conn, () -> super.getTableComment(conn, tableName));
+    }
+
+    @Override
+    public List<Index> getIndexes(Connection conn, String databaseName) throws SQLException {
+        return Gbase8sSqlexeRepository.executeInGbaseMode(
+                conn, () -> super.getIndexes(conn, databaseName));
+    }
+
+    @Override
+    public Index getIndex(Connection conn, String databaseName, String indexName) throws SQLException {
+        return Gbase8sSqlexeRepository.executeInGbaseMode(
+                conn, () -> super.getIndex(conn, databaseName, indexName));
+    }
+
+    @Override
+    public List<String> getIndexColumnsForTable(Connection conn, String tableName) throws SQLException {
+        return Gbase8sSqlexeRepository.executeInGbaseMode(
+                conn, () -> super.getIndexColumnsForTable(conn, tableName));
+    }
+
+    @Override
+    public List<ForeignKey> getTableForeignKeys(Connection conn, String tableName) throws SQLException {
+        return Gbase8sSqlexeRepository.executeInGbaseMode(
+                conn, () -> super.getTableForeignKeys(conn, tableName));
     }
 
     @Override

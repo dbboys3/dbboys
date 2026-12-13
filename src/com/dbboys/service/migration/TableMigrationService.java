@@ -2578,11 +2578,10 @@ public class TableMigrationService {
         }
     }
 
-    /** 迁移对象清单展开使用完整 sessionInit 源连接，失败时统一标记为源端连接错误。 */
+    /** 迁移对象清单展开使用轻量源连接；GBase 8s 不执行 sessionInit。 */
     static Connection openSessionInitSourceConnection(Connect connect) {
         try {
-            Connection conn = BackgroundSqlService.getConnectionService()
-                    .getConnectionWithSessionInit(connect);
+            Connection conn = MigrationConnections.create(connect);
             if (conn == null) {
                 throw new SQLException("cannot open source connection");
             }

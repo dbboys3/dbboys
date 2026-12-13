@@ -6,6 +6,7 @@ import com.dbboys.core.DatabasePlatform;
 import com.dbboys.infra.i18n.I18n;
 import com.dbboys.infra.util.SqlIdentifierUtil;
 import com.dbboys.model.*;
+import com.dbboys.service.migration.MigrationConnections;
 import com.dbboys.ui.treemodel.*;
 import com.dbboys.ui.controller.tree.TableDataTransferHandler.DatabaseExportRuntime;
 import com.dbboys.ui.controller.tree.TableDataTransferHandler.ExportFormat;
@@ -250,7 +251,7 @@ public class DatabaseDdlExportHandler {
         Connect dbConnect = new Connect(exportBaseConnect);
         dbConnect.setCatalog(database.getName());
         dbConnect.setSessionCatalog("");
-        try (Connection conn = TreeViewUtil.connectionService.getConnectionWithSessionInit(dbConnect)) {
+        try (Connection conn = MigrationConnections.create(dbConnect)) {
             List<Schema> schemas = platform == null ? List.of() : platform.metadata().getSchemas(conn);
             for (Schema schema : schemas) {
                 if (platform == null || !platform.isSystemDatabase(schema.getName())) {
@@ -291,7 +292,7 @@ public class DatabaseDdlExportHandler {
                 postDdlFile.delete();
             }
 
-            try (Connection conn = TreeViewUtil.connectionService.getConnectionWithSessionInit(dbConnect);
+            try (Connection conn = MigrationConnections.create(dbConnect);
                  java.io.BufferedWriter preWriter = Files.newBufferedWriter(
                          preDdlFile.toPath(), StandardCharsets.UTF_8);
                  java.io.BufferedWriter postWriter = Files.newBufferedWriter(

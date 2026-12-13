@@ -666,7 +666,7 @@ public final class Gbase8sDdlRepository implements DdlRepository {
      * @throws SQLException
      */
     private static ArrayList<ColumnsInfo> getColInfo(Connection connection, Table tableInfo) throws SQLException {
-        // DDL 导出使用建立连接时已执行 sessionInit 的 gbase 模式连接。
+        // 调用方负责在 gbase 模式下执行；迁移/导出入口会临时切换并恢复原模式。
         return getColInfoInternal(connection, tableInfo);
     }
 
@@ -1276,8 +1276,9 @@ public final class Gbase8sDdlRepository implements DdlRepository {
      * @throws ClassNotFoundException
      */
     @Override
-    public String printTable(Connection connection,String tablename) throws SQLException, ClassNotFoundException {
-        return printTable(connection, tablename, false);
+    public String printTable(Connection connection,String tablename) throws Exception {
+        return Gbase8sSqlexeRepository.executeInGbaseModeEx(connection,
+                () -> printTable(connection, tablename, false));
     }
 
     @Override
@@ -1287,11 +1288,12 @@ public final class Gbase8sDdlRepository implements DdlRepository {
 
     /** 迁移用建表 DDL：不带索引和约束（索引/外键作为独立迁移对象，在全部表数据迁移完成后才创建）。 */
     @Override
-    public String printTableForMigration(Connection connection, String tablename) throws SQLException, ClassNotFoundException {
-        return printTable(connection, tablename, true);
+    public String printTableForMigration(Connection connection, String tablename) throws Exception {
+        return Gbase8sSqlexeRepository.executeInGbaseModeEx(connection,
+                () -> printTable(connection, tablename, true));
     }
 
-    private String printTable(Connection connection, String tablename, boolean skipIndexesAndConstraints) throws SQLException, ClassNotFoundException {
+    private String printTable(Connection connection, String tablename, boolean skipIndexesAndConstraints) throws Exception {
         String patternConstraint = "^[cur]\\d+_\\d+";              // u=unique,r=reference,c=check
         Table tableInfo = getTableInfo(connection,tablename);
         String sqlmode = tableInfo.getTableSqlMode();
@@ -1711,7 +1713,8 @@ public final class Gbase8sDdlRepository implements DdlRepository {
 
         ddl.append("\n");
         for (String triggerName : triggers) {
-            ddl.append("\n").append(new Gbase8sDdlRepository().printTrigger(connection, triggerName));
+            ddl.append("\n").append(new Gbase8sDdlRepository()
+                    .printTriggerInternal(connection, triggerName));
         }
     }
 
@@ -2140,7 +2143,12 @@ public final class Gbase8sDdlRepository implements DdlRepository {
      * @throws SQLException
      */
     @Override
-    public String printIndex(Connection connection, String indexname) throws SQLException {
+    public String printIndex(Connection connection, String indexname) throws Exception {
+        return Gbase8sSqlexeRepository.executeInGbaseModeEx(connection,
+                () -> printIndexInternal(connection, indexname));
+    }
+
+    private String printIndexInternal(Connection connection, String indexname) throws SQLException {
         // 入参是树展示名：MySQL 模式下内部名为 table$$idxname（列表按 $$ 截取显示，见 SQL_INDEXES），先解析回内部名
         indexname = resolveIndexName(connection, indexname);
         ArrayList<String> colNameList = getColNameListByIndexname(connection, indexname);
@@ -2241,7 +2249,12 @@ public final class Gbase8sDdlRepository implements DdlRepository {
      * @throws SQLException
      */
     @Override
-    public String printTrigger(Connection connection, String triggername) throws SQLException {
+    public String printTrigger(Connection connection, String triggername) throws Exception {
+        return Gbase8sSqlexeRepository.executeInGbaseModeEx(connection,
+                () -> printTriggerInternal(connection, triggername));
+    }
+
+    private String printTriggerInternal(Connection connection, String triggername) throws SQLException {
         Trigger triggerInfo = getTriggerInfo(connection, triggername);
         if (triggerInfo == null || triggerInfo.getName() == null){
             return "";
@@ -2313,7 +2326,12 @@ public final class Gbase8sDdlRepository implements DdlRepository {
      * @throws SQLException
      */
     @Override
-    public String printSequence(Connection connection, String sequencename) throws SQLException {
+    public String printSequence(Connection connection, String sequencename) throws Exception {
+        return Gbase8sSqlexeRepository.executeInGbaseModeEx(connection,
+                () -> printSequenceInternal(connection, sequencename));
+    }
+
+    private String printSequenceInternal(Connection connection, String sequencename) throws SQLException {
         Sequence sequenceInfo = getSequenceInfo(connection, sequencename);
         if (sequenceInfo == null || sequenceInfo.getName() == null){
             return "";
@@ -2404,7 +2422,12 @@ public final class Gbase8sDdlRepository implements DdlRepository {
      * @throws SQLException
      */
     @Override
-    public String printSynonym(Connection connection, String synonymname) throws SQLException {
+    public String printSynonym(Connection connection, String synonymname) throws Exception {
+        return Gbase8sSqlexeRepository.executeInGbaseModeEx(connection,
+                () -> printSynonymInternal(connection, synonymname));
+    }
+
+    private String printSynonymInternal(Connection connection, String synonymname) throws SQLException {
         Synonym synonymInfo = getSynonymInfo(connection, synonymname);
         if (synonymInfo == null || synonymInfo.getName() == null){
             return "";
@@ -2501,7 +2524,12 @@ public final class Gbase8sDdlRepository implements DdlRepository {
      * @throws SQLException
      */
     @Override
-    public String printView(Connection connection, String viewname) throws SQLException {
+    public String printView(Connection connection, String viewname) throws Exception {
+        return Gbase8sSqlexeRepository.executeInGbaseModeEx(connection,
+                () -> printViewInternal(connection, viewname));
+    }
+
+    private String printViewInternal(Connection connection, String viewname) throws SQLException {
         View viewInfo = getViewInfo(connection, viewname);
         if (viewInfo == null || viewInfo.getName() == null){
             return "";
@@ -2648,12 +2676,17 @@ public final class Gbase8sDdlRepository implements DdlRepository {
      * @throws SQLException
      */
     @Override
-    public String printFunction(Connection connection, String objectName) throws SQLException {
+    public String printFunction(Connection connection, String objectName) throws Exception {
         return printProcedure(connection, objectName);
     }
 
     @Override
-    public String printProcedure(Connection connection, String procdefine) throws SQLException {
+    public String printProcedure(Connection connection, String procdefine) throws Exception {
+        return Gbase8sSqlexeRepository.executeInGbaseModeEx(connection,
+                () -> printProcedureInternal(connection, procdefine));
+    }
+
+    private String printProcedureInternal(Connection connection, String procdefine) throws SQLException {
         ArrayList<Procedure> procedureArrayList = getProcInfo(connection, procdefine);
         int dbVersion = getDataBaseProductVersionNumber(connection);
         boolean displaySqlMode = displaySqlMode(dbVersion);
@@ -2694,6 +2727,11 @@ public final class Gbase8sDdlRepository implements DdlRepository {
 
     @Override
     public long countDatabaseExportItems(Connection connection, String databasename) throws SQLException {
+        return Gbase8sSqlexeRepository.executeInGbaseMode(connection,
+                () -> countDatabaseExportItemsInternal(connection, databasename));
+    }
+
+    private long countDatabaseExportItemsInternal(Connection connection, String databasename) throws SQLException {
         String preDatabase = getActiveDbname(connection);
         boolean switchedDatabase = !databasename.equals(preDatabase);
         Throwable pending = null;
@@ -2892,7 +2930,7 @@ public final class Gbase8sDdlRepository implements DdlRepository {
             if (displaysqlmode){
                 ddl.append("SET ENVIRONMENT SQLMODE 'Oracle';\n");
             }
-            ddl.append(printPackage(connection, packageName));
+            ddl.append(printPackageInternal(connection, packageName));
             ddl.append("\n");
             completed[0] = advanceDatabaseExportProgress(progressCallback, completed);
         }
@@ -4217,6 +4255,13 @@ public final class Gbase8sDdlRepository implements DdlRepository {
     public DatabaseDdlParts exportDatabaseDdlParts(Connection connection,
                                                    String databasename,
                                                    LongConsumer progressCallback) throws SQLException {
+        return Gbase8sSqlexeRepository.executeInGbaseMode(connection,
+                () -> exportDatabaseDdlPartsInternal(connection, databasename, progressCallback));
+    }
+
+    private DatabaseDdlParts exportDatabaseDdlPartsInternal(Connection connection,
+                                                             String databasename,
+                                                             LongConsumer progressCallback) throws SQLException {
         // 第一个 SQL（数据前）：表 → 视图 → 序列 → 同义词 → 函数 → 存储过程 → 包（类型暂未导出）
         // 第二个 SQL（数据后）：索引 → 外键 → 触发器
         StringBuilder preDataDdl = new StringBuilder();
@@ -4607,7 +4652,12 @@ public final class Gbase8sDdlRepository implements DdlRepository {
 
     //added by L3 20260124
     @Override
-    public String printPackage(Connection connection, String procname) throws SQLException {
+    public String printPackage(Connection connection, String procname) throws Exception {
+        return Gbase8sSqlexeRepository.executeInGbaseModeEx(connection,
+                () -> printPackageInternal(connection, procname));
+    }
+
+    private String printPackageInternal(Connection connection, String procname) throws SQLException {
         StringBuilder packageString = new StringBuilder();
         SqlRunner runner = new SqlRunner(connection, DEFAULT_QUERY_TIMEOUT_SECONDS);
 

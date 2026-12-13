@@ -8,10 +8,10 @@ import com.dbboys.ui.notification.NotificationUtil;
 import com.dbboys.app.AppState;
 import com.dbboys.ui.component.CustomUserTextField;
 import com.dbboys.infra.i18n.I18n;
-import com.dbboys.core.ConnectionService;
 import com.dbboys.ui.icon.IconFactory;
 import com.dbboys.ui.icon.IconPaths;
 import com.dbboys.model.Connect;
+import com.dbboys.service.migration.MigrationConnections;
 
 import javafx.application.Platform;
 import javafx.beans.binding.Bindings;
@@ -271,7 +271,7 @@ public class SqlExportManager {
                                              String sql,
                                              File file,
                                              BooleanSupplier cancelChecker) throws Exception {
-        try (Connection conn = com.dbboys.app.AppContext.get(ConnectionService.class).getConnectionWithSessionInit(sqlConnect);
+        try (Connection conn = MigrationConnections.create(sqlConnect);
              PreparedStatement ps = conn.prepareStatement(sql, ResultSet.TYPE_FORWARD_ONLY, ResultSet.CONCUR_READ_ONLY)) {
             throwIfExportCancelled(cancelChecker);
             try {
