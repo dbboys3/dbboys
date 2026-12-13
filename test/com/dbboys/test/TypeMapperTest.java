@@ -1018,6 +1018,26 @@ public class TypeMapperTest {
     }
 
     @Test
+    public void kingbaseOracleCanonicalTypesRenderForGbaseOracleTarget() {
+        Assert.assertEquals("VARCHAR2(64)",
+                TypeMapper.mapDefaultType("ORACLE", "ORACLE", "KINGBASE", "GBASE 8S",
+                        col("T_VARCHAR", "CHARACTER VARYING", 0, 64, 0), new ArrayList<>()),
+                "Kingbase character varying must render as VARCHAR2");
+        Assert.assertEquals("CHAR(10)",
+                TypeMapper.mapDefaultType("ORACLE", "ORACLE", "KINGBASE", "GBASE 8S",
+                        col("T_CHAR", "CHARACTER", 0, 10, 0), new ArrayList<>()),
+                "Kingbase character must render as CHAR");
+        Assert.assertEquals("NUMBER(10,2)",
+                TypeMapper.mapDefaultType("ORACLE", "ORACLE", "KINGBASE", "GBASE 8S",
+                        col("T_NUMBER", "NUMERIC", 0, 10, 2), new ArrayList<>()),
+                "Kingbase numeric must render as NUMBER");
+        Assert.assertEquals("BYTE",
+                TypeMapper.mapDefaultType("ORACLE", "ORACLE", "KINGBASE", "GBASE 8S",
+                        col("T_BLOB", "BYTEA", 0, 0, 0), new ArrayList<>()),
+                "Kingbase bytea must use GBase BYTE");
+    }
+
+    @Test
     public void oracleFloatPrecisionMapsForKingbaseOracle() {
         Assert.assertEquals("DOUBLE PRECISION",
                 TypeMapper.mapDefaultType("ORACLE", "ORACLE", "ORACLE", "KINGBASE",

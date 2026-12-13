@@ -19,9 +19,12 @@ public class KeywordsHighlightUtilTest {
                 "GENERATED", "ALWAYS", "STORED", "VIRTUAL", "AUTO_INCREMENT",
                 "CONFLICT", "DUPLICATE", "RETURNING", "PRAGMA", "EXCEPTION",
                 "SAVEPOINT", "EXPLAIN", "ANALYZE", "VACUUM", "DESCRIBE",
-                "WITHOUT"}) {
+                "WITHOUT", "TIME WITH TIME ZONE", "TIME WITHOUT TIME ZONE",
+                "WITH TIME ZONE", "WITHOUT TIME ZONE"}) {
             Assert.assertTrue(keywords.contains(keyword), "missing keyword: " + keyword);
         }
+        Assert.assertTrue(!keywords.contains("RAW"),
+                "RAW must be treated as a data type, not a keyword");
     }
 
     @Test
@@ -33,9 +36,13 @@ public class KeywordsHighlightUtilTest {
                 "UNIQUEIDENTIFIER", "TIMESTAMPTZ", "JSONB",
                 "CHARACTER VARYING", "DOUBLE PRECISION", "REAL",
                 "BINARY_FLOAT", "BINARY_DOUBLE", "FLOAT4", "FLOAT8",
-                "VARYING", "PRECISION", "TIME",
+                "VARYING", "PRECISION", "TIME", "RAW",
                 "STRING_AGG", "GROUP_CONCAT", "JSON_VALUE", "TIMESTAMPDIFF"}) {
             Assert.assertTrue(functions.contains(name), "missing type/function: " + name);
         }
+        Assert.assertTrue(!functions.contains("TIME WITH TIME ZONE")
+                        && !functions.contains("TIMESTAMP WITH TIME ZONE")
+                        && !functions.contains("TIMESTAMP WITH LOCAL TIME ZONE"),
+                "WITH/WITHOUT TIME ZONE must highlight TIME/TIMESTAMP separately");
     }
 }

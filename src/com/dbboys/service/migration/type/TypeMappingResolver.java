@@ -177,7 +177,9 @@ public final class TypeMappingResolver {
                 return original;
             }
         }
-        String renderType = physicalSourceType
+        boolean informixPhysicalSource = physicalSourceType
+                && TypeFamily.of(sourceProductDbType) == TypeFamily.INFORMIX;
+        String renderType = informixPhysicalSource
                 && TypeFamily.of(profile.targetMappingType()) == TypeFamily.ORACLE
                 && targetProductDbType != null && !targetProductDbType.isBlank()
                 ? targetProductDbType
@@ -199,7 +201,8 @@ public final class TypeMappingResolver {
                 && TypeFamily.of(sourceDbType) == TypeFamily.ORACLE
                 && sourceProductDbType != null && !sourceProductDbType.isBlank()
                 && TypeFamily.of(sourceProductDbType) != TypeFamily.ORACLE
-                && !isOracleTypeName(column.base());
+                && (TypeFamily.of(sourceProductDbType) == TypeFamily.POSTGRESQL
+                || !isOracleTypeName(column.base()));
     }
 
     private static boolean isOracleTypeName(String base) {

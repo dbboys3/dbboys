@@ -41,6 +41,10 @@ public final class KeywordsHighlightUtil {
     };
 
     private static final String[] SQL_KEYWORDS = {
+            // Multi-word keywords must be matched before their leading word.
+            "TIME WITH TIME ZONE", "TIME WITHOUT TIME ZONE",
+            "WITH TIME ZONE", "WITHOUT TIME ZONE",
+
             // DML/query
             "SELECT", "DISTINCT", "FROM", "WHERE", "GROUP", "BY", "HAVING", "ORDER", "ASC", "DESC",
             "LIMIT", "OFFSET", "SKIP", "FIRST", "ROWNUM", "ROWID",
@@ -57,7 +61,7 @@ public final class KeywordsHighlightUtil {
             "COLUMN", "CONSTRAINT", "PRIMARY", "KEY", "FOREIGN", "REFERENCES",
             "UNIQUE", "CHECK", "DEFAULT", "NOT", "NULL",
             "ENGINE", "CHARSET", "BTREE", "FRAGMENT", "EXPRESSION", "PARTITION", "PAGE",
-            "RAW", "STANDARD", "EXTERNAL", "TEMP", "TEMPORARY",
+            "STANDARD", "EXTERNAL", "TEMP", "TEMPORARY",
             "EXTENT", "SIZE", "NEXT", "DATAFILES", "SAMEAS", "CHANGE",
 
             // Control flow / procedural SQL
@@ -157,7 +161,7 @@ public final class KeywordsHighlightUtil {
             "INTEGER", "INTERVAL", "JSON", "LIST", "LVARCHAR", "MONEY", "MULTISET(SENDRECEIVE)",
             "NCHAR", "NUMBER", "NUMERIC", "NVARCHAR", "NVARCHAR2", "REFSERIAL8", "SERIAL",
             "SERIAL8", "SET(LVARCHAR)", "SMALLFLOAT", "SMALLINT", "STR_TO_DATE", "TEXT",
-            "TIMESTAMP", "TIMESTAMP WITH TIME ZONE", "TO_MULTI_BYTE", "TO_NCHAR", "TO_NUMBER",
+            "TIMESTAMP", "TO_MULTI_BYTE", "TO_NCHAR", "TO_NUMBER",
             "TO_SINGLE_BYTE", "TRY_CONVERT", "UUID", "SYS_GUID", "ROWREF",
             "VARCHAR", "VARCHAR2", "SYS_REFCURSOR",
 
@@ -173,13 +177,12 @@ public final class KeywordsHighlightUtil {
             "BINARY", "BIT", "BYTEA", "DATETIME2", "DATETIMEOFFSET", "GEOGRAPHY",
             "GEOMETRY", "IMAGE", "INET", "CIDR", "MACADDR", "NTEXT", "ROWVERSION",
             "SMALLDATETIME", "SMALLMONEY", "TIMESTAMPTZ", "TIMETZ", "TINYINT",
-            "UNIQUEIDENTIFIER", "VARBINARY", "XML", "JSONB", "OID",
+            "UNIQUEIDENTIFIER", "VARBINARY", "RAW", "XML", "JSONB", "OID",
             "CHARACTER", "CHARACTER VARYING", "CHAR VARYING",
             "NATIONAL CHAR", "NATIONAL CHARACTER",
             "NCHAR VARYING", "DOUBLE", "DOUBLE PRECISION", "REAL",
             "BINARY_FLOAT", "BINARY_DOUBLE", "FLOAT4", "FLOAT8",
             "VARYING", "PRECISION", "TIME",
-            "TIME WITH TIME ZONE", "TIMESTAMP WITH LOCAL TIME ZONE",
 
             // Additional common functions
             "ARRAY_AGG", "BOOL_AND", "BOOL_OR", "CHARINDEX", "CONCAT_WS", "CUME_DIST",

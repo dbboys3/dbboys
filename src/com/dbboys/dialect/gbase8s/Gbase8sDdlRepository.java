@@ -730,11 +730,12 @@ public final class Gbase8sDdlRepository implements DdlRepository {
             String colDef = trim(resultSet.getString("coldef"));
             columnsInfo.setColDefType(colDefType);
             if ("G".equalsIgnoreCase(colDefType)) {
+                colDef = normalizeNumericTrailingDot(colDef);
+            }
+            columnsInfo.setColDef(colDef);
+            if ("G".equalsIgnoreCase(colDefType)) {
                 columnsInfo.setGenerationExpression(colDef);
                 columnsInfo.setGenerationStorage("");
-                columnsInfo.setColDef("");
-            } else {
-                columnsInfo.setColDef(colDef);
             }
             columnsInfo.setIsAutoincrement((resultSet.getInt("isautoincrement") == 1));
             columnsInfo.setOnUpdateCurrentTimestamp(
@@ -939,7 +940,7 @@ public final class Gbase8sDdlRepository implements DdlRepository {
         List<CheckInfo> rows = runner.query(sql, List.of(tablename), resultSet -> {
             CheckInfo checkInfo = new CheckInfo();
             checkInfo.setConstrName(resultSet.getString("constrname"));
-            checkInfo.setCheckText(normalizeCheckText(
+            checkInfo.setCheckText(normalizeNumericTrailingDot(
                     trim(resultSet.getString("checkText"))));
             return checkInfo;
         });
@@ -959,8 +960,8 @@ public final class Gbase8sDdlRepository implements DdlRepository {
         return arrayList;
     }
 
-    /** GBase emits integer literals as "0." in some CHECK texts; drop only that trailing dot. */
-    static String normalizeCheckText(String text) {
+    /** GBase emits integer literals as "0." in CHECK/generation expressions; drop only that dot. */
+    static String normalizeNumericTrailingDot(String text) {
         if (text == null || text.isEmpty()) {
             return text;
         }
@@ -3129,9 +3130,14 @@ public final class Gbase8sDdlRepository implements DdlRepository {
                 columnsInfo.setColTypePS(resultSet.getInt("collength"), coltypename, dbversion); 
                 columnsInfo.setIsNullable((resultSet.getInt("isnullable") == 1));
                 columnsInfo.setIsPK(getIsPkColattr(resultSet.getInt("colattr")));
-                columnsInfo.setColDefType(resultSet.getString("coldeftype"));
+                String colDefType = resultSet.getString("coldeftype");
+                columnsInfo.setColDefType(colDefType);
                 // 可能存在多行默认值定义的情况，后续进行合并
-                columnsInfo.setColDef(trim(resultSet.getString("coldef")));
+                String colDef = trim(resultSet.getString("coldef"));
+                if ("G".equalsIgnoreCase(colDefType)) {
+                    colDef = normalizeNumericTrailingDot(colDef);
+                }
+                columnsInfo.setColDef(colDef);
                 columnsInfo.setIsAutoincrement((resultSet.getInt("isautoincrement") == 1));
                 columnsInfo.setOnUpdateCurrentTimestamp(
                         (resultSet.getInt("colattr") & 65536) == 65536);
@@ -3254,7 +3260,7 @@ public final class Gbase8sDdlRepository implements DdlRepository {
                 CheckInfo checkInfo = new CheckInfo();
                 checkInfo.setTableId(resultSet.getInt("tabid"));
                 checkInfo.setConstrName(resultSet.getString("constrname"));
-                checkInfo.setCheckText(normalizeCheckText(
+                checkInfo.setCheckText(normalizeNumericTrailingDot(
                         trim(resultSet.getString("checktext"))));
                 checkInfoList.add(checkInfo);
             }
