@@ -8,7 +8,9 @@ import java.math.BigInteger;
 import java.sql.Connection;
 import java.sql.SQLException;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -228,6 +230,22 @@ public abstract class PostgreSqlFamilyMetadataRepository implements MetadataRepo
               AND a.attnum > 0
               AND NOT a.attisdropped
             ORDER BY a.attnum
+            """;
+
+    private static final String SQL_GENERATED_COLUMNS = """
+            SELECT a.attname AS column_name,
+                   a.attgenerated AS generated_kind,
+                   COALESCE(pg_catalog.pg_get_expr(d.adbin, d.adrelid), '') AS generation_expression
+            FROM pg_catalog.pg_attribute a
+            JOIN pg_catalog.pg_class c ON c.oid = a.attrelid
+            JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
+            LEFT JOIN pg_catalog.pg_attrdef d ON d.adrelid = a.attrelid AND d.adnum = a.attnum
+            WHERE n.nspname = ?
+              AND c.relname = ?
+              AND c.relkind IN ('r', 'p')
+              AND a.attnum > 0
+              AND NOT a.attisdropped
+              AND a.attgenerated <> ''
             """;
 
     private static final Pattern TYPE_PRECISION_SCALE_PATTERN =
@@ -641,7 +659,8 @@ public abstract class PostgreSqlFamilyMetadataRepository implements MetadataRepo
             lookupTable = tableName.substring(dot + 1);
         }
         SqlRunner runner = new SqlRunner(conn, DEFAULT_QUERY_TIMEOUT_SECONDS);
-        return new ArrayList<>(runner.query(SQL_COLUMNS, List.of(lookupSchema, lookupTable), rs -> {
+        ArrayList<ColumnsInfo> columns = new ArrayList<>(runner.query(
+                SQL_COLUMNS, List.of(lookupSchema, lookupTable), rs -> {
             ColumnsInfo col = new ColumnsInfo();
             col.setColName(rs.getString("column_name"));
             String[] typeParts = splitTypePrecisionScale(rs.getString("data_type"));
@@ -654,6 +673,27 @@ public abstract class PostgreSqlFamilyMetadataRepository implements MetadataRepo
             col.setColDef(blankToEmpty(rs.getString("column_default")));
             return col;
         }));
+        try {
+            Map<String, String> expressions = new HashMap<>();
+            Map<String, String> storages = new HashMap<>();
+            runner.query(SQL_GENERATED_COLUMNS, List.of(lookupSchema, lookupTable), rs -> {
+                String name = rs.getString("column_name");
+                expressions.put(name, blankToEmpty(rs.getString("generation_expression")));
+                storages.put(name, "s".equalsIgnoreCase(rs.getString("generated_kind"))
+                        ? "STORED" : "");
+                return null;
+            });
+            for (ColumnsInfo column : columns) {
+                String expression = expressions.get(column.getColName());
+                if (expression != null && !expression.isBlank()) {
+                    column.setGenerationExpression(expression);
+                    column.setGenerationStorage(storages.getOrDefault(column.getColName(), ""));
+                }
+            }
+        } catch (SQLException ignored) {
+            // Older PostgreSQL-family products may not expose pg_attribute.attgenerated.
+        }
+        return columns;
     }
 
     /**

@@ -161,12 +161,16 @@ public final class SqlserverMetadataRepository implements MetadataRepository {
                    c.max_length, c.precision, c.scale,
                    c.is_nullable, c.is_identity, c.column_id,
                    dc.definition AS column_default,
+                   cc.definition AS computed_expression,
+                   cc.is_persisted AS computed_persisted,
                    COALESCE(CAST(ep.value AS nvarchar(max)), '') AS col_comment
             FROM sys.columns c
             JOIN sys.types ty ON ty.user_type_id = c.user_type_id
             JOIN sys.tables t ON t.object_id = c.object_id
             JOIN sys.schemas s ON s.schema_id = t.schema_id
             LEFT JOIN sys.default_constraints dc ON dc.object_id = c.default_object_id
+            LEFT JOIN sys.computed_columns cc
+              ON cc.object_id = c.object_id AND cc.column_id = c.column_id
             LEFT JOIN sys.extended_properties ep
               ON ep.major_id = c.object_id AND ep.minor_id = c.column_id AND ep.name = 'MS_Description'
             WHERE s.name = ?
@@ -603,6 +607,12 @@ public final class SqlserverMetadataRepository implements MetadataRepository {
             column.setIsNullable(rs.getBoolean("is_nullable"));
             column.setIsAutoincrement(rs.getBoolean("is_identity"));
             column.setColDef(rs.getString("column_default"));
+            String computedExpression = rs.getString("computed_expression");
+            if (computedExpression != null && !computedExpression.isBlank()) {
+                column.setGenerationExpression(computedExpression);
+                column.setGenerationStorage(rs.getBoolean("computed_persisted")
+                        ? "STORED" : "");
+            }
             column.setColComm(blank(rs.getString("col_comment")));
             column.setIsPK(pkColumns.contains(name));
             return column;

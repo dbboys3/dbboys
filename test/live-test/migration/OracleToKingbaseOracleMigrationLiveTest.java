@@ -97,6 +97,31 @@ public final class OracleToKingbaseOracleMigrationLiveTest {
 
     private static void verifyFullTable(Connection conn) throws SQLException {
         try (Statement statement = conn.createStatement();
+             ResultSet rs = statement.executeQuery("""
+                     select a.attname, a.attgenerated,
+                            pg_get_expr(d.adbin, d.adrelid) as generation_expression
+                     from pg_attribute a
+                     join pg_class c on c.oid = a.attrelid
+                     left join pg_attrdef d
+                       on d.adrelid = a.attrelid and d.adnum = a.attnum
+                     where upper(c.relname) = 'TEST_ALL_TYPE'
+                       and upper(a.attname) in ('T_SUM', 'T_UPPER_NAME')
+                       and a.attnum > 0
+                       and not a.attisdropped
+                     """)) {
+            int generatedColumns = 0;
+            while (rs.next()) {
+                String kind = rs.getString("attgenerated");
+                String expression = rs.getString("generation_expression");
+                checkValue(rs.getString("attname") + " generated", true,
+                        kind != null && !kind.isBlank());
+                checkValue(rs.getString("attname") + " expression", true,
+                        expression != null && !expression.isBlank());
+                generatedColumns++;
+            }
+            checkValue("generated column metadata", 2, generatedColumns);
+        }
+        try (Statement statement = conn.createStatement();
              ResultSet rs = statement.executeQuery("SELECT COUNT(*) FROM " + PARENT)) {
             checkValue("parent data migrated", rs.next() ? rs.getInt(1) : -1, 2);
         }

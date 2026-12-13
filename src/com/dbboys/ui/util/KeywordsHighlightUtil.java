@@ -117,7 +117,8 @@ public final class KeywordsHighlightUtil {
 
             // Admin/utility
             "EXPLAIN", "ANALYZE", "VACUUM", "SHOW", "DESCRIBE", "USE", "DELIMITER",
-            "COPY", "LOAD", "INFILE", "OUTFILE", "GO", "MAXRECURSION", "NOLOCK", "DUAL"
+            "COPY", "LOAD", "INFILE", "OUTFILE", "GO", "MAXRECURSION", "NOLOCK", "DUAL",
+            "WITHOUT"
     };
 
     private static final String[] SQL_FUNCTIONS = {
@@ -177,6 +178,7 @@ public final class KeywordsHighlightUtil {
             "NATIONAL CHAR", "NATIONAL CHARACTER",
             "NCHAR VARYING", "DOUBLE", "DOUBLE PRECISION", "REAL",
             "BINARY_FLOAT", "BINARY_DOUBLE", "FLOAT4", "FLOAT8",
+            "VARYING", "PRECISION", "TIME",
             "TIME WITH TIME ZONE", "TIMESTAMP WITH LOCAL TIME ZONE",
 
             // Additional common functions

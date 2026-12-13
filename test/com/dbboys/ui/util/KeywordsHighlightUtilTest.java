@@ -18,7 +18,8 @@ public class KeywordsHighlightUtilTest {
                 "PRECEDING", "FOLLOWING", "RECURSIVE", "MATERIALIZED",
                 "GENERATED", "ALWAYS", "STORED", "VIRTUAL", "AUTO_INCREMENT",
                 "CONFLICT", "DUPLICATE", "RETURNING", "PRAGMA", "EXCEPTION",
-                "SAVEPOINT", "EXPLAIN", "ANALYZE", "VACUUM", "DESCRIBE"}) {
+                "SAVEPOINT", "EXPLAIN", "ANALYZE", "VACUUM", "DESCRIBE",
+                "WITHOUT"}) {
             Assert.assertTrue(keywords.contains(keyword), "missing keyword: " + keyword);
         }
     }
@@ -32,6 +33,7 @@ public class KeywordsHighlightUtilTest {
                 "UNIQUEIDENTIFIER", "TIMESTAMPTZ", "JSONB",
                 "CHARACTER VARYING", "DOUBLE PRECISION", "REAL",
                 "BINARY_FLOAT", "BINARY_DOUBLE", "FLOAT4", "FLOAT8",
+                "VARYING", "PRECISION", "TIME",
                 "STRING_AGG", "GROUP_CONCAT", "JSON_VALUE", "TIMESTAMPDIFF"}) {
             Assert.assertTrue(functions.contains(name), "missing type/function: " + name);
         }
