@@ -32,7 +32,7 @@ public class TypeMappingResolverTest {
     }
 
     @Test
-    public void profileMappingsAndDisplayTypesAreReusable() {
+    public void profileMappingsAreReusable() {
         TypeProfileRegistry.registerDialect(new TypeMappingDialect() {
             @Override
             public String dbType() {
@@ -42,18 +42,13 @@ public class TypeMappingResolverTest {
             @Override
             public List<TypeProfile> typeProfiles() {
                 return List.of(TypeProfile.standard("TYPE TEST DB", "TESTMODE", "ORACLE")
-                        .withExactTypeMappings(Map.of("varchar2", "VARCHAR2"))
-                        .withDisplayTypes(List.of("NUMBER", "VARCHAR2")));
+                        .withExactTypeMappings(Map.of("varchar2", "VARCHAR2")));
             }
         });
 
-        TypeProfile profile = TypeProfileRegistry.resolve(
-                "TYPE TEST DB", "TESTMODE", "TYPE TEST DB", "TESTMODE");
+        TypeProfile profile = TypeProfileRegistry.resolve("TYPE TEST DB", "TESTMODE");
         Assert.assertEquals("VARCHAR2", profile.exactTypeMappings().get("VARCHAR2"),
                 "profile mapping keys must be normalized");
-        Assert.assertEquals(List.of("NUMBER", "VARCHAR2"),
-                TypeProfileRegistry.displayTypes("TYPE TEST DB", "TESTMODE"),
-                "display types must come from the profile");
     }
 
     @Test

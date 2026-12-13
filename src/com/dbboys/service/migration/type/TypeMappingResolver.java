@@ -132,8 +132,7 @@ public final class TypeMappingResolver {
             return pairOverride.get();
         }
 
-        TypeProfile profile = TypeProfileRegistry.resolve(
-                sourceProductDbType, sourceDbType, targetProductDbType, targetDbType);
+        TypeProfile profile = TypeProfileRegistry.resolve(targetProductDbType, targetDbType);
         String exact = profile.exactTypeMappings().get(sourceColumn.base());
         if (exact != null) {
             return exact;

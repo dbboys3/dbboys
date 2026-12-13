@@ -10,8 +10,7 @@ public class TypeProfileRegistryTest {
 
     @Test
     public void resolvesProductSpecificSqlModeProfiles() {
-        TypeProfile gbaseMysql = TypeProfileRegistry.resolve(
-                "ORACLE", "ORACLE", "GBASE 8S", "MYSQL");
+        TypeProfile gbaseMysql = TypeProfileRegistry.resolve("GBASE 8S", "MYSQL");
         Assert.assertEquals("GBASE8S_MYSQL", gbaseMysql.name(),
                 "GBase mysql mode must select its product profile");
         Assert.assertEquals("MYSQL", gbaseMysql.targetMappingType(),
@@ -19,8 +18,7 @@ public class TypeProfileRegistryTest {
         Assert.assertTrue(gbaseMysql.passthroughTypes().isEmpty(),
                 "GBase MySQL mode must not keep Oracle national or JSON types");
 
-        TypeProfile gbaseOracle = TypeProfileRegistry.resolve(
-                "ORACLE", "ORACLE", "GBASE 8S", "ORACLE");
+        TypeProfile gbaseOracle = TypeProfileRegistry.resolve("GBASE 8S", "ORACLE");
         Assert.assertEquals("GBASE8S_ORACLE", gbaseOracle.name(),
                 "GBase Oracle mode must select its product profile");
         Assert.assertEquals("ORACLE", gbaseOracle.targetMappingType(),
@@ -34,8 +32,7 @@ public class TypeProfileRegistryTest {
 
     @Test
     public void fallsBackToGenericModeProfile() {
-        TypeProfile oracle = TypeProfileRegistry.resolve(
-                "ORACLE", "ORACLE", "ORACLE", "ORACLE");
+        TypeProfile oracle = TypeProfileRegistry.resolve("ORACLE", "ORACLE");
         Assert.assertEquals("ORACLE", oracle.targetMappingType(),
                 "real Oracle target must use the generic Oracle profile");
         Assert.assertTrue(oracle.familyOverrides().isEmpty(),
@@ -43,21 +40,18 @@ public class TypeProfileRegistryTest {
         Assert.assertTrue(oracle.passthroughUnmappedOracleTypes(),
                 "generic Oracle profile keeps original Oracle types");
 
-        TypeProfile mysql = TypeProfileRegistry.resolve(
-                "CUSTOM", "CUSTOMMODE", "MYSQL", "MYSQL");
+        TypeProfile mysql = TypeProfileRegistry.resolve("MYSQL", "MYSQL");
         Assert.assertEquals("MYSQL", mysql.targetMappingType(),
                 "unknown products must fall back to the target mode profile");
 
-        TypeProfile custom = TypeProfileRegistry.resolve(
-                "CUSTOM", "CUSTOMMODE", "CUSTOM", "CUSTOMMODE");
+        TypeProfile custom = TypeProfileRegistry.resolve("CUSTOM", "CUSTOMMODE");
         Assert.assertEquals("CUSTOMMODE", custom.targetMappingType(),
                 "unknown modes must use a generic profile");
     }
 
     @Test
     public void kingbaseOracleModeUsesOracleOriginalTypes() {
-        TypeProfile profile = TypeProfileRegistry.resolve(
-                "ORACLE", "ORACLE", "KINGBASE", "ORACLE");
+        TypeProfile profile = TypeProfileRegistry.resolve("KINGBASE", "ORACLE");
         Assert.assertEquals("ORACLE", profile.targetMappingType(),
                 "Kingbase Oracle mode must keep Oracle target mapping type");
         Assert.assertTrue(profile.passthroughUnmappedOracleTypes(),

@@ -6,7 +6,6 @@ import com.dbboys.infra.i18n.I18n;
 import com.dbboys.model.ColumnsInfo;
 import com.dbboys.service.migration.MigrationConnectInfo;
 import com.dbboys.service.migration.type.TypeMapper;
-import com.dbboys.service.migration.type.TypeProfileRegistry;
 import com.dbboys.ui.component.CustomTableView;
 import com.dbboys.ui.component.CustomContextMenu;
 import com.dbboys.ui.component.CustomShortcutMenuItem;
@@ -38,7 +37,6 @@ import org.apache.logging.log4j.Logger;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
-import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -101,7 +99,7 @@ public class MigrationMappingDialogController {
         this.targetDbType = targetDbType;
         this.sourceProductDbType = blankTo(sourceProductDbType, sourceDbType);
         this.targetProductDbType = blankTo(targetProductDbType, targetDbType);
-        this.sourceTypes = columnTypes(sourceDbType, this.sourceProductDbType);
+        this.sourceTypes = sortedTypes(columnTypes(sourceDbType, this.sourceProductDbType));
         this.targetTypes = sortedTypes(columnTypes(targetDbType, this.targetProductDbType));
         this.mappingNotRequired = !MigrationConnectInfo.requiresTypeMapping(
                 sourceDbType, targetDbType)
@@ -420,15 +418,10 @@ public class MigrationMappingDialogController {
     }
 
     private static List<String> columnTypes(String mappingType, String productDbType) {
-        List<String> profileTypes = TypeProfileRegistry.displayTypes(
-                productDbType, mappingType);
-        if (!profileTypes.isEmpty()) {
-            return new ArrayList<>(profileTypes);
-        }
-        Set<String> types = new LinkedHashSet<>();
+        Map<String, String> types = new LinkedHashMap<>();
         addPlatformColumnTypes(types, mappingType);
         addPlatformColumnTypes(types, productDbType);
-        return new ArrayList<>(types);
+        return new ArrayList<>(types.values());
     }
 
     private static List<String> sortedTypes(List<String> types) {
@@ -437,7 +430,7 @@ public class MigrationMappingDialogController {
         return sorted;
     }
 
-    private static void addPlatformColumnTypes(Set<String> target, String platformType) {
+    private static void addPlatformColumnTypes(Map<String, String> target, String platformType) {
         if (platformType == null || platformType.isBlank()) {
             return;
         }
@@ -446,13 +439,17 @@ public class MigrationMappingDialogController {
             List<String> types = platform.getColumnTypes();
             if (types != null) {
                 for (String type : types) {
-                    if (type != null && !type.isBlank()) {
-                        target.add(type);
-                    }
+                    addColumnType(target, type);
                 }
             }
         } catch (Exception e) {
             log.debug("load column types failed for {}", platformType, e);
+        }
+    }
+
+    private static void addColumnType(Map<String, String> target, String type) {
+        if (type != null && !type.isBlank()) {
+            target.putIfAbsent(normalizeType(type), type);
         }
     }
 

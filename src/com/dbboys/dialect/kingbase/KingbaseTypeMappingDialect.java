@@ -20,8 +20,6 @@ public final class KingbaseTypeMappingDialect implements TypeMappingDialect {
                         .withExactTypeMappings(Map.of(
                                 "RAW", "BYTEA",
                                 "LONG RAW", "BYTEA",
-                                "BLOB", "BYTEA",
-                                "CLOB", "TEXT",
                                 "BINARY_FLOAT", "REAL",
                                 "BINARY_DOUBLE", "DOUBLE PRECISION"))
                         .withOraclePassthrough(),

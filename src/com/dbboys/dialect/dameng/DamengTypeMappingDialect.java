@@ -15,7 +15,8 @@ public final class DamengTypeMappingDialect implements TypeMappingDialect {
     @Override
     public List<TypeProfile> typeProfiles() {
         return List.of(
-                TypeProfile.oracleCompatible("DAMENG", "ORACLE", "ORACLE"),
+                TypeProfile.oracleCompatible("DAMENG", "ORACLE", "ORACLE")
+                        .withOraclePassthrough(),
                 TypeProfile.standard("DAMENG", "MYSQL", "MYSQL"),
                 TypeProfile.standard("DAMENG", "DAMENG", "DAMENG"));
     }

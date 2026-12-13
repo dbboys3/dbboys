@@ -6,17 +6,13 @@ import com.dbboys.dialect.gbase8s.Gbase8sTypeMappingDialect;
 import com.dbboys.dialect.kingbase.KingbaseTypeMappingDialect;
 import com.dbboys.dialect.opengauss.OpenGaussTypeMappingDialect;
 
-import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
 import java.util.concurrent.ConcurrentHashMap;
 
 /**
- * Resolves source and target type profiles by product and SQLMODE.
- *
- * <p>Resolution order is intentionally explicit: exact product/mode, wildcard
- * source product, wildcard target product, then the target mode fallback.</p>
+ * Resolves target type rules by product and SQLMODE.
  */
 public final class TypeProfileRegistry {
 
@@ -48,23 +44,11 @@ public final class TypeProfileRegistry {
     private TypeProfileRegistry() {
     }
 
-    public static TypeProfile resolve(String sourceProductDbType, String sourceMappingType,
-                                      String targetProductDbType, String targetMappingType) {
-        String sourceProduct = normalize(sourceProductDbType, sourceMappingType);
-        String sourceMode = normalize(sourceMappingType, sourceProductDbType);
+    public static TypeProfile resolve(String targetProductDbType, String targetMappingType) {
         String targetProduct = normalize(targetProductDbType, targetMappingType);
         String targetMode = normalize(targetMappingType, targetProductDbType);
 
-        TypeProfile profile = lookup(sourceProduct, sourceMode, targetProduct, targetMode);
-        if (profile == null) {
-            profile = lookup(ANY, sourceMode, targetProduct, targetMode);
-        }
-        if (profile == null) {
-            profile = lookup(sourceProduct, sourceMode, ANY, targetMode);
-        }
-        if (profile == null) {
-            profile = lookup(ANY, ANY, targetProduct, targetMode);
-        }
+        TypeProfile profile = lookup(ANY, ANY, targetProduct, targetMode);
         if (profile == null) {
             profile = lookup(ANY, ANY, ANY, targetMode);
         }
@@ -85,9 +69,7 @@ public final class TypeProfileRegistry {
         return Optional.ofNullable(TYPE_OVERRIDES.get(key));
     }
 
-    /**
-     * Registers one database's source and target SQLMODE profiles.
-     */
+    /** Registers one database's target SQLMODE profiles. */
     public static synchronized void registerDialect(TypeMappingDialect dialect) {
         if (dialect == null || dialect.dbType() == null || dialect.dbType().isBlank()) {
             return;
@@ -103,20 +85,6 @@ public final class TypeProfileRegistry {
                             override.targetProductDbType(), override.targetMode()),
                     override.targetType());
         }
-    }
-
-    /**
-     * Returns display types from the most specific profile, if it declares
-     * them. Callers may fall back to the platform's own candidate list.
-     */
-    public static List<String> displayTypes(String productDbType, String mappingType) {
-        String product = normalize(productDbType, mappingType);
-        String mode = normalize(mappingType, productDbType);
-        TypeProfile profile = lookup(ANY, ANY, product, mode);
-        if (profile == null) {
-            profile = lookup(ANY, ANY, ANY, mode);
-        }
-        return profile == null ? List.of() : profile.displayTypes();
     }
 
     private static void registerFallback(TypeProfile profile) {

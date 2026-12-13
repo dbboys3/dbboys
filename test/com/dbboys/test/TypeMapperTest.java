@@ -914,6 +914,8 @@ public class TypeMapperTest {
                 col("binary_float_value", "BINARY_FLOAT", 0, 0, 0),
                 col("float_value", "FLOAT", 0, 126, 0),
                 col("ts_value", "TIMESTAMP", 0, 0, 6),
+                col("payload", "BLOB", 0, 0, 0),
+                col("content", "CLOB", 0, 0, 0),
                 col("row_id", "ROWID", 0, 0, 0));
 
         String sql = TypeMapper.buildCreateTableScript(
@@ -928,7 +930,38 @@ public class TypeMapperTest {
                 "FLOAT precision must remain Oracle original");
         Assert.assertContains(sql, "TS_VALUE TIMESTAMP(6)",
                 "TIMESTAMP precision must remain Oracle original");
+        Assert.assertContains(sql, "PAYLOAD BLOB",
+                "BLOB must remain Oracle original in Kingbase Oracle mode");
+        Assert.assertContains(sql, "CONTENT CLOB",
+                "CLOB must remain Oracle original in Kingbase Oracle mode");
         Assert.assertContains(sql, "ROW_ID ROWID", "ROWID must remain Oracle original");
+        Assert.assertEquals("BLOB",
+                TypeMapper.mapDefaultTypeForMappingTable(
+                        "ORACLE", "ORACLE", "ORACLE", "KINGBASE",
+                        col("c", "BLOB", 0, 0, 0), new ArrayList<>()),
+                "Oracle -> Kingbase Oracle must not create a default BLOB mapping");
+        Assert.assertEquals("CLOB",
+                TypeMapper.mapDefaultTypeForMappingTable(
+                        "ORACLE", "ORACLE", "ORACLE", "KINGBASE",
+                        col("c", "CLOB", 0, 0, 0), new ArrayList<>()),
+                "Oracle -> Kingbase Oracle must not create a default CLOB mapping");
+    }
+
+    @Test
+    public void oracleToDamengOracleModeHasNoDefaultTypeChanges() {
+        List<String> types = List.of(
+                "NUMBER", "INTEGER", "DECIMAL", "NUMERIC", "FLOAT",
+                "BINARY_FLOAT", "BINARY_DOUBLE", "CHAR", "VARCHAR2",
+                "NCHAR", "NVARCHAR2", "DATE", "TIMESTAMP",
+                "TIMESTAMP WITH TIME ZONE", "INTERVAL DAY TO SECOND",
+                "RAW", "LONG", "LONG RAW", "CLOB", "NCLOB", "BLOB", "JSON");
+        for (String type : types) {
+            Assert.assertEquals(type,
+                    TypeMapper.mapDefaultTypeForMappingTable(
+                            "ORACLE", "ORACLE", "ORACLE", "DAMENG",
+                            col("c", type, 0, 0, 0), new ArrayList<>()),
+                    "Oracle -> Dameng Oracle must not change " + type);
+        }
     }
 
     @Test
