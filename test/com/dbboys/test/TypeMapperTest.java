@@ -1,6 +1,7 @@
 package com.dbboys.test;
 
 import com.dbboys.model.ColumnsInfo;
+import com.dbboys.model.TableConstraint;
 import com.dbboys.service.migration.type.TypeMapper;
 import com.dbboys.service.migration.type.TypeMapper.GenericType;
 
@@ -489,6 +490,63 @@ public class TypeMapperTest {
 
         Assert.assertContains(sql, "id INT NOT NULL", "null 映射列正常生成");
         Assert.assertContains(sql, "PRIMARY KEY (id)", "null 映射主键正常生成");
+    }
+
+    @Test
+    public void oracleConstraintsBecomeLowercaseBacktickedForMysql() {
+        ColumnsInfo id = col("ID", "NUMBER", 0, 10, 0);
+        ColumnsInfo code = col("CODE", "VARCHAR2", 0, 20, 0);
+        List<TableConstraint> constraints = List.of(
+                new TableConstraint("UK_T_CODE", List.of("CODE"), "UNIQUE (CODE)"),
+                new TableConstraint("CK_T_ID", List.of(),
+                        "CHECK (ID > 0 AND CODE IS NOT NULL)"),
+                new TableConstraint("CK_T_LENGTH", List.of(),
+                        "CHECK (LENGTH(CODE) > 0)"));
+
+        String sql = TypeMapper.buildCreateTableScript(
+                "ORACLE", "MYSQL", "T_EMP", List.of(id, code), null, null,
+                new ArrayList<>(), null, true, false, constraints,
+                "ORACLE", "MYSQL");
+
+        Assert.assertContains(sql, "UNIQUE (`code`)",
+                "UNIQUE column identifiers must be quoted");
+        Assert.assertContains(sql,
+                "CHECK (`id` > 0 AND `code` IS NOT NULL)",
+                "CHECK identifiers must be lower-case and backticked");
+        Assert.assertContains(sql, "LENGTH(`code`)",
+                "function names must not be quoted");
+        Assert.assertNotContains(sql, "CONSTRAINT `uk_t_code`",
+                "constraint names must not be emitted");
+    }
+
+    @Test
+    public void mysqlConstraintsNormalizeForOtherSourceProducts() {
+        ColumnsInfo code = col("CODE", "VARCHAR", 0, 20, 0);
+        List<TableConstraint> postgresConstraints = List.of(
+                new TableConstraint("UK_CODE", List.of("CODE"), "UNIQUE (CODE)"),
+                new TableConstraint("CK_CODE", List.of(),
+                        "CHECK (CODE IS NOT NULL)"));
+        String postgres = TypeMapper.buildCreateTableScript(
+                "POSTGRESQL", "MYSQL", "T_CODE", List.of(code), null, null,
+                new ArrayList<>(), null, true, false, postgresConstraints,
+                "POSTGRESQL", "MYSQL");
+        Assert.assertContains(postgres,
+                "UNIQUE (`code`)",
+                "PostgreSQL identifiers must be normalized for MySQL");
+        Assert.assertContains(postgres,
+                "CHECK (`code` IS NOT NULL)",
+                "PostgreSQL CHECK identifiers must be normalized for MySQL");
+
+        List<TableConstraint> sqlServerConstraints = List.of(
+                new TableConstraint("CK_CODE_SQLSERVER", List.of(),
+                        "CHECK ([CODE] IS NOT NULL)"));
+        String sqlServer = TypeMapper.buildCreateTableScript(
+                "SQLSERVER", "MYSQL", "T_CODE", List.of(code), null, null,
+                new ArrayList<>(), null, true, false, sqlServerConstraints,
+                "SQLSERVER", "MYSQL");
+        Assert.assertContains(sqlServer,
+                "CHECK (`code` IS NOT NULL)",
+                "SQL Server bracket identifiers must be normalized for MySQL");
     }
 
     // ------------------------------------------------------------------

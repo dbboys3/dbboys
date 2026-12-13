@@ -7,6 +7,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 
 /**
  * 跨数据库表结构迁移的类型映射器（best-effort 语义）。
@@ -39,6 +40,20 @@ public final class TypeMapper {
         CHAR, VARCHAR, TEXT, CLOB, DATE, TIME, DATETIME, TIMESTAMP,
         BINARY, BLOB, BOOLEAN, JSON, OTHER
     }
+
+    private static final Set<String> MYSQL_CONSTRAINT_KEYWORDS = Set.of(
+            "CHECK", "UNIQUE", "CONSTRAINT", "AND", "OR", "NOT", "IS", "NULL",
+            "TRUE", "FALSE", "IN", "BETWEEN", "LIKE", "REGEXP", "RLIKE",
+            "ESCAPE", "CASE", "WHEN", "THEN", "ELSE", "END", "CAST", "CONVERT",
+            "AS", "COLLATE", "DIV", "MOD", "XOR", "CURRENT_DATE", "CURRENT_TIME",
+            "CURRENT_TIMESTAMP", "LOCALTIME", "LOCALTIMESTAMP", "SYSDATE",
+            "SYSTIMESTAMP", "USER", "SESSION_USER", "SYSTEM_USER", "SELECT",
+            "FROM", "WHERE", "EXISTS", "CHAR", "VARCHAR", "BINARY", "VARBINARY",
+            "DECIMAL", "NUMERIC", "SIGNED", "UNSIGNED", "DATE", "TIME",
+            "DATETIME", "TIMESTAMP", "YEAR", "MONTH", "DAY", "HOUR", "MINUTE",
+            "SECOND", "INTERVAL", "JSON", "BOOL", "BOOLEAN", "REAL", "DOUBLE",
+            "FLOAT", "INT", "INTEGER", "BIGINT", "SMALLINT", "TINYINT", "TEXT",
+            "BLOB", "CLOB");
 
     private TypeMapper() {
     }
@@ -816,7 +831,8 @@ public final class TypeMapper {
 
         for (TableConstraint constraint : effectiveConstraints) {
             String definition = rewriteConstraintDefinitionForTarget(
-                    constraint.definition(), sourceDbType, targetDbType);
+                    constraint.definition(), sourceDbType, targetDbType,
+                    quoteMysqlIdentifiers);
             lines.add("  " + definition);
         }
 
@@ -878,17 +894,24 @@ public final class TypeMapper {
     }
 
     /**
-     * Oracle 系 CHECK 表达式中的双引号是标识符。目标为 MySQL/MySQL 模式时
-     * 转换为小写反引号；目标为 GBase 8s/Informix 时去掉双引号并保留原大小写。
+     * Constraint definitions for MySQL always use lower-case backticked
+     * identifiers, regardless of the source product. GBase 8s/Informix keep
+     * their existing double-quote removal behavior.
      */
     private static String rewriteConstraintDefinitionForTarget(
-            String definition, String sourceDbType, String targetDbType) {
+            String definition, String sourceDbType, String targetDbType,
+            boolean mysqlQuoteIdentifiers) {
         boolean mysqlTarget = is(targetDbType, "MYSQL");
         boolean gbaseTarget = isInformixFamily(targetDbType);
         if (definition == null || definition.isBlank()
-                || (!mysqlTarget && !gbaseTarget)
-                || (mysqlTarget && is(sourceDbType, "MYSQL"))
-                || (gbaseTarget && isInformixFamily(sourceDbType))) {
+                || (!mysqlTarget && !gbaseTarget)) {
+            return definition;
+        }
+        if (mysqlTarget) {
+            return mysqlQuoteIdentifiers
+                    ? rewriteMysqlConstraintDefinition(definition) : definition;
+        }
+        if (isInformixFamily(sourceDbType)) {
             return definition;
         }
         StringBuilder result = new StringBuilder(definition.length());
@@ -947,6 +970,152 @@ public final class TypeMapper {
             i++;
         }
         return result.toString();
+    }
+
+    /**
+     * Normalizes SQL identifiers inside a MySQL constraint definition:
+     * identifiers become lower-case backtick-quoted, while keywords, function
+     * names, literals and operators remain unchanged.
+     */
+    private static String rewriteMysqlConstraintDefinition(String definition) {
+        StringBuilder result = new StringBuilder(definition.length());
+        for (int i = 0; i < definition.length();) {
+            char ch = definition.charAt(i);
+            if (ch == '\'') {
+                int end = scanSqlQuoted(definition, i, '\'');
+                result.append(definition, i, end);
+                i = end;
+                continue;
+            }
+            if (ch == '-' && i + 1 < definition.length()
+                    && definition.charAt(i + 1) == '-') {
+                int end = definition.indexOf('\n', i + 2);
+                end = end < 0 ? definition.length() : end + 1;
+                result.append(definition, i, end);
+                i = end;
+                continue;
+            }
+            if (ch == '/' && i + 1 < definition.length()
+                    && definition.charAt(i + 1) == '*') {
+                int end = definition.indexOf("*/", i + 2);
+                end = end < 0 ? definition.length() : end + 2;
+                result.append(definition, i, end);
+                i = end;
+                continue;
+            }
+            if (ch == '"' || ch == '`') {
+                int end = scanSqlQuoted(definition, i, ch);
+                String identifier = definition.substring(
+                                i + 1, Math.max(i + 1, end - 1))
+                        .replace(ch == '"' ? "\"\"" : "``", String.valueOf(ch));
+                result.append(quoteMysqlName(identifier));
+                i = end;
+                continue;
+            }
+            if (ch == '[') {
+                int end = definition.indexOf(']', i + 1);
+                end = end < 0 ? definition.length() : end + 1;
+                String identifier = definition.substring(
+                                i + 1, Math.max(i + 1, end - 1))
+                        .replace("]]", "]");
+                result.append(quoteMysqlName(identifier));
+                i = end;
+                continue;
+            }
+            if (isSqlIdentifierStart(ch)) {
+                int end = scanSqlWord(definition, i);
+                String word = definition.substring(i, end);
+                int next = skipSqlWhitespace(definition, end);
+                if (word.length() == 1 && "NXBnxb".indexOf(word.charAt(0)) >= 0
+                        && next < definition.length() && definition.charAt(next) == '\'') {
+                    result.append(word);
+                    i = end;
+                    continue;
+                }
+                if (next < definition.length() && definition.charAt(next) == '(') {
+                    result.append(word);
+                    i = end;
+                    continue;
+                }
+                if (MYSQL_CONSTRAINT_KEYWORDS.contains(
+                        word.toUpperCase(Locale.ROOT))) {
+                    result.append(word);
+                    i = end;
+                    continue;
+                }
+                if (next < definition.length() && definition.charAt(next) == '.') {
+                    int cursor = next;
+                    StringBuilder path = new StringBuilder(word);
+                    while (cursor < definition.length()
+                            && definition.charAt(cursor) == '.') {
+                        int partStart = skipSqlWhitespace(definition, cursor + 1);
+                        if (partStart >= definition.length()
+                                || !isSqlIdentifierStart(definition.charAt(partStart))) {
+                            break;
+                        }
+                        int partEnd = scanSqlWord(definition, partStart);
+                        path.append('.').append(definition, partStart, partEnd);
+                        cursor = partEnd;
+                        int nextDot = skipSqlWhitespace(definition, cursor);
+                        if (nextDot < definition.length()
+                                && definition.charAt(nextDot) == '.') {
+                            cursor = nextDot;
+                            continue;
+                        }
+                        cursor = partEnd;
+                        break;
+                    }
+                    result.append(quoteMysqlName(path.toString()));
+                    i = cursor;
+                    continue;
+                }
+                result.append(quoteMysqlName(word));
+                i = end;
+                continue;
+            }
+            result.append(ch);
+            i++;
+        }
+        return result.toString();
+    }
+
+    private static int scanSqlQuoted(String text, int start, char quote) {
+        int i = start + 1;
+        while (i < text.length()) {
+            if (text.charAt(i) == quote) {
+                if (i + 1 < text.length() && text.charAt(i + 1) == quote) {
+                    i += 2;
+                    continue;
+                }
+                return i + 1;
+            }
+            i++;
+        }
+        return text.length();
+    }
+
+    private static boolean isSqlIdentifierStart(char ch) {
+        return Character.isLetter(ch) || ch == '_' || ch == '$';
+    }
+
+    private static int scanSqlWord(String text, int start) {
+        int i = start;
+        while (i < text.length()) {
+            char ch = text.charAt(i);
+            if (!Character.isLetterOrDigit(ch) && ch != '_' && ch != '$') {
+                break;
+            }
+            i++;
+        }
+        return i;
+    }
+
+    private static int skipSqlWhitespace(String text, int start) {
+        int i = start;
+        while (i < text.length() && Character.isWhitespace(text.charAt(i))) {
+            i++;
+        }
+        return i;
     }
 
     /** 建表定义中的约束顺序：PRIMARY KEY -> UNIQUE -> CHECK。 */
