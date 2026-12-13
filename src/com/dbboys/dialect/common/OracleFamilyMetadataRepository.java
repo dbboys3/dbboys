@@ -1642,7 +1642,7 @@ public abstract class OracleFamilyMetadataRepository implements MetadataReposito
         return dialectName();
     }
 
-    private String resolveOwner(Connection conn, String owner) throws SQLException {
+    protected String resolveOwner(Connection conn, String owner) throws SQLException {
         return owner == null || owner.isBlank() ? currentSchema(conn) : owner;
     }
 
@@ -1822,7 +1822,7 @@ public abstract class OracleFamilyMetadataRepository implements MetadataReposito
         return normalized.isEmpty() ? fallback : normalized;
     }
 
-    private QualifiedObjectName parseObjectName(String rawName) {
+    protected QualifiedObjectName parseObjectName(String rawName) {
         if (rawName == null) {
             return new QualifiedObjectName("", "");
         }
@@ -1864,6 +1864,6 @@ public abstract class OracleFamilyMetadataRepository implements MetadataReposito
         return quoted ? normalized : normalized.toUpperCase(Locale.ROOT);
     }
 
-    private record QualifiedObjectName(String owner, String objectName) {
+    protected record QualifiedObjectName(String owner, String objectName) {
     }
 }

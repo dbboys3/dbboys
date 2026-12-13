@@ -2,13 +2,18 @@ package com.dbboys.dialect.dameng;
 
 import com.dbboys.dialect.common.OracleFamilyMetadataRepository;
 import com.dbboys.infra.db.SqlRunner;
+import com.dbboys.model.ColumnsInfo;
 import com.dbboys.model.SysTable;
 import com.dbboys.model.Trigger;
 
 import java.sql.Connection;
+import java.sql.ResultSet;
 import java.sql.SQLException;
+import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 
 /**
  * Dameng metadata repository. All shared logic lives in {@link OracleFamilyMetadataRepository};
@@ -240,6 +245,62 @@ public final class DamengMetadataRepository extends OracleFamilyMetadataReposito
     @Override
     protected String dialectName() {
         return "DAMENG";
+    }
+
+    /**
+     * Dameng exposes generated columns through JDBC metadata only; ALL_TAB_COLS.VIRTUAL_COLUMN is null
+     * and SYSCOLUMNS stores the expression in DEFVAL without a type flag.
+     */
+    @Override
+    public ArrayList<ColumnsInfo> getColumns(Connection conn, String tableName) throws SQLException {
+        ArrayList<ColumnsInfo> columns = super.getColumns(conn, tableName);
+        if (columns.isEmpty()) {
+            return columns;
+        }
+        QualifiedObjectName objectName = parseObjectName(tableName);
+        String owner = resolveOwner(conn, objectName.owner());
+        Map<String, ColumnsInfo> byName = new HashMap<>();
+        for (ColumnsInfo column : columns) {
+            byName.put(column.getColName(), column);
+        }
+        Map<String, String> generatedExpressions = new HashMap<>();
+        try (ResultSet rs = conn.getMetaData().getColumns(
+                null, owner, objectName.objectName(), "%")) {
+            while (rs.next()) {
+                if (!"YES".equalsIgnoreCase(rs.getString("IS_GENERATEDCOLUMN"))) {
+                    continue;
+                }
+                ColumnsInfo column = byName.get(rs.getString("COLUMN_NAME"));
+                if (column == null) {
+                    continue;
+                }
+                String expression = column.getColDef();
+                if (expression == null || expression.isBlank()) {
+                    expression = rs.getString("COLUMN_DEF");
+                }
+                if (expression == null || expression.isBlank()) {
+                    continue;
+                }
+                generatedExpressions.put(column.getColName(), expression.trim());
+            }
+        } catch (SQLException ignored) {
+            // Older Dameng drivers do not expose IS_GENERATEDCOLUMN.
+        }
+        applyGeneratedColumns(columns, generatedExpressions);
+        return columns;
+    }
+
+    static void applyGeneratedColumns(List<ColumnsInfo> columns, Map<String, String> expressions) {
+        for (ColumnsInfo column : columns) {
+            String expression = expressions.get(column.getColName());
+            if (expression == null || expression.isBlank()) {
+                continue;
+            }
+            column.setGenerationExpression(expression);
+            column.setGenerationStorage("VIRTUAL");
+            column.setColDefType("");
+            column.setColDef("");
+        }
     }
 
     @Override

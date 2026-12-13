@@ -20,7 +20,8 @@ public final class Gbase8sTypeMappingDialect implements TypeMappingDialect {
                 TypeProfile.oracleCompatible("GBASE 8S", "ORACLE", "ORACLE")
                         .withExactTypeMappings(Map.of(
                                 "BINARY_FLOAT", "FLOAT",
-                                "BINARY_DOUBLE", "DOUBLE PRECISION"))
+                                "BINARY_DOUBLE", "DOUBLE PRECISION",
+                                "DOUBLE", "DOUBLE PRECISION"))
                         .withFamilyOverrides(Map.of(
                                 TypeMapper.GenericType.BLOB, "BYTE",
                                 TypeMapper.GenericType.CLOB, "TEXT",

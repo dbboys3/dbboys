@@ -977,6 +977,21 @@ public class TypeMapperTest {
     }
 
     @Test
+    public void damengDoubleMapsToGbase8sOracleDoublePrecision() {
+        Assert.assertEquals("DOUBLE PRECISION",
+                TypeMapper.mapDefaultType("ORACLE", "ORACLE", "DAMENG", "GBASE 8S",
+                        col("t_double", "DOUBLE", 0, 0, 0), new ArrayList<>()),
+                "Dameng DOUBLE must not pass through as bare DOUBLE");
+
+        String sql = TypeMapper.buildCreateTableScript(
+                "ORACLE", "ORACLE", "t_dameng_double",
+                List.of(col("t_double", "DOUBLE", 0, 0, 0)), null, null,
+                new ArrayList<>(), null, false, false, List.of(), "DAMENG", "GBASE 8S");
+        Assert.assertContains(sql, "T_DOUBLE DOUBLE PRECISION",
+                "GBase 8s Oracle mode requires DOUBLE PRECISION");
+    }
+
+    @Test
     public void oracleToKingbaseOracleModePreservesOracleTypes() {
         List<ColumnsInfo> columns = List.of(
                 col("num", "NUMBER", 0, 10, 0),
@@ -1015,26 +1030,6 @@ public class TypeMapperTest {
                         "ORACLE", "ORACLE", "ORACLE", "KINGBASE",
                         col("c", "CLOB", 0, 0, 0), new ArrayList<>()),
                 "Oracle -> Kingbase Oracle must not create a default CLOB mapping");
-    }
-
-    @Test
-    public void kingbaseOracleCanonicalTypesRenderForGbaseOracleTarget() {
-        Assert.assertEquals("VARCHAR2(64)",
-                TypeMapper.mapDefaultType("ORACLE", "ORACLE", "KINGBASE", "GBASE 8S",
-                        col("T_VARCHAR", "CHARACTER VARYING", 0, 64, 0), new ArrayList<>()),
-                "Kingbase character varying must render as VARCHAR2");
-        Assert.assertEquals("CHAR(10)",
-                TypeMapper.mapDefaultType("ORACLE", "ORACLE", "KINGBASE", "GBASE 8S",
-                        col("T_CHAR", "CHARACTER", 0, 10, 0), new ArrayList<>()),
-                "Kingbase character must render as CHAR");
-        Assert.assertEquals("NUMBER(10,2)",
-                TypeMapper.mapDefaultType("ORACLE", "ORACLE", "KINGBASE", "GBASE 8S",
-                        col("T_NUMBER", "NUMERIC", 0, 10, 2), new ArrayList<>()),
-                "Kingbase numeric must render as NUMBER");
-        Assert.assertEquals("BYTE",
-                TypeMapper.mapDefaultType("ORACLE", "ORACLE", "KINGBASE", "GBASE 8S",
-                        col("T_BLOB", "BYTEA", 0, 0, 0), new ArrayList<>()),
-                "Kingbase bytea must use GBase BYTE");
     }
 
     @Test

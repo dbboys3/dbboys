@@ -2,6 +2,7 @@ package com.dbboys.dialect.dameng;
 
 import com.dbboys.core.ChangeDatabaseFailureKind;
 import com.dbboys.core.ConnectionSupport;
+import com.dbboys.model.ColumnsInfo;
 import com.dbboys.model.Connect;
 import com.dbboys.test.Assert;
 import com.dbboys.test.Test;
@@ -9,6 +10,8 @@ import com.dbboys.test.Test;
 import org.json.JSONArray;
 
 import java.sql.SQLException;
+import java.util.List;
+import java.util.Map;
 
 /**
  * Dameng dialect connection behavior: DM JDBC URL with Oracle compatibility
@@ -133,5 +136,29 @@ public class DamengDialectTest {
         Assert.assertFalse(DamengMetadataRepository.isDamengTriggerDisabled("ENABLED"), "enabled");
         Assert.assertTrue(DamengMetadataRepository.isDamengTriggerDisabled("N"), "N disabled");
         Assert.assertTrue(DamengMetadataRepository.isDamengTriggerDisabled("DISABLED"), "disabled");
+    }
+
+    @Test
+    public void generatedColumnExpressionsDoNotChangeNormalDefaults() {
+        ColumnsInfo normal = new ColumnsInfo();
+        normal.setColName("T_INTEGER");
+        normal.setColDefType("DEFAULT");
+        normal.setColDef("1000");
+        ColumnsInfo generated = new ColumnsInfo();
+        generated.setColName("T_SUM");
+        generated.setColDefType("DEFAULT");
+        generated.setColDef("(T_INTEGER + 100)");
+
+        DamengMetadataRepository.applyGeneratedColumns(
+                List.of(normal, generated), Map.of("T_SUM", "(T_INTEGER + 100)"));
+
+        Assert.assertEquals("1000", normal.getColDef(), "normal default preserved");
+        Assert.assertEquals("DEFAULT", normal.getColDefType(), "normal default type preserved");
+        Assert.assertEquals("", normal.getGenerationExpression(), "normal column is not generated");
+        Assert.assertEquals("(T_INTEGER + 100)", generated.getGenerationExpression(),
+                "generated expression transferred");
+        Assert.assertEquals("VIRTUAL", generated.getGenerationStorage(), "Dameng virtual storage");
+        Assert.assertEquals("", generated.getColDef(), "generated expression is not a default");
+        Assert.assertEquals("", generated.getColDefType(), "generated expression is not a default");
     }
 }
