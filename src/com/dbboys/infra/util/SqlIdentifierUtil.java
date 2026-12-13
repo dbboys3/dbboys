@@ -15,10 +15,29 @@ public final class SqlIdentifierUtil {
     public static String qualifiedTable(Connect connect, String owner, String table) {
         String tableName = table == null ? "" : table.trim();
         String ownerName = owner == null ? "" : owner.trim();
+        if (isInformixFamilyProduct(connect)) {
+            // GBase 8s / Informix owner is not a schema; export runs inside the current database.
+            return quoteQualifiedPath(connect, lastIdentifierSegment(tableName));
+        }
         if (ownerName.isBlank()) {
             return quoteQualifiedPath(connect, tableName);
         }
         return quoteIdentifier(connect, ownerName) + "." + quoteIdentifier(connect, tableName);
+    }
+
+    private static boolean isInformixFamilyProduct(Connect connect) {
+        if (connect == null || connect.getDbtype() == null) {
+            return false;
+        }
+        String product = connect.getDbtype().trim();
+        return "GBASE 8S".equalsIgnoreCase(product)
+                || "INFORMIX".equalsIgnoreCase(product);
+    }
+
+    private static String lastIdentifierSegment(String name) {
+        String value = name == null ? "" : name.trim();
+        int cut = Math.max(value.lastIndexOf('.'), value.lastIndexOf(':'));
+        return cut >= 0 ? value.substring(cut + 1).trim() : value;
     }
 
     public static String quoteIdentifier(Connect connect, String identifier) {

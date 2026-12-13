@@ -84,4 +84,24 @@ public class SqlIdentifierUtilTest {
                 SqlIdentifierUtil.defaultTargetIdentifier("My_Table", "SQLITE", ""),
                 "SQLite keeps the name and its dialect adds quotes");
     }
+
+    @Test
+    public void gbaseExportUsesBareTableName() {
+        Assert.assertEquals("t",
+                SqlIdentifierUtil.qualifiedTable(connect("GBASE 8S", "sqlmode=mysql"),
+                        "gbasedbt", "t"),
+                "GBase 8s MySQL mode must not treat owner as schema");
+        Assert.assertEquals("t",
+                SqlIdentifierUtil.qualifiedTable(connect("GBASE 8S", "sqlmode=oracle"),
+                        "gbasedbt", "t"),
+                "GBase 8s Oracle mode must not treat owner as schema");
+        Assert.assertEquals("t",
+                SqlIdentifierUtil.qualifiedTable(connect("INFORMIX", ""),
+                        "informix", "t"),
+                "Informix export must not treat owner as schema");
+        Assert.assertEquals("t",
+                SqlIdentifierUtil.qualifiedTable(connect("GBASE 8S", "sqlmode=mysql"),
+                        "gbasedbt", "gbasedbt.t"),
+                "already qualified GBase table names must be reduced to the bare name");
+    }
 }
