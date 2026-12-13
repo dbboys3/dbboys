@@ -1,16 +1,14 @@
 package com.dbboys.test;
 
 import com.dbboys.model.ColumnsInfo;
-import com.dbboys.service.migration.TableMapping;
-import com.dbboys.service.migration.TypeMapper;
-import com.dbboys.service.migration.TypeMapper.GenericType;
+import com.dbboys.service.migration.type.TypeMapper;
+import com.dbboys.service.migration.type.TypeMapper.GenericType;
 
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
 import java.util.Map;
-import java.util.Set;
 
 /**
  * Tests for {@link TypeMapper}: 类型归一化、目标平台类型映射与建表脚本生成。
@@ -155,6 +153,128 @@ public class TypeMapperTest {
     }
 
     @Test
+    public void decimalScaleZeroIsPreservedAcrossTargets() {
+        ColumnsInfo amount = col("amount", "NUMBER", 0, 10, 0);
+        List<String> warnings = new ArrayList<>();
+
+        Assert.assertEquals("DECIMAL(10,0)",
+                TypeMapper.toTargetType("GBASE 8S", GenericType.DECIMAL, amount, warnings),
+                "GBase 8s must keep the explicit zero scale");
+        Assert.assertEquals("NUMBER(10,0)",
+                TypeMapper.toTargetType("ORACLE", GenericType.DECIMAL, amount, warnings),
+                "Oracle target must keep the explicit zero scale");
+        Assert.assertEquals("DECIMAL(10,0)",
+                TypeMapper.toTargetType("MYSQL", GenericType.DECIMAL, amount, warnings),
+                "MySQL target must keep the explicit zero scale");
+        Assert.assertEquals("NUMERIC(10,0)",
+                TypeMapper.toTargetType("POSTGRESQL", GenericType.DECIMAL, amount, warnings),
+                "PostgreSQL target must keep the explicit zero scale");
+        Assert.assertEquals("DECIMAL(10,0)",
+                TypeMapper.toTargetType("SQLSERVER", GenericType.DECIMAL, amount, warnings),
+                "SQL Server target must keep the explicit zero scale");
+        Assert.assertEquals("DECIMAL(10,0)",
+                TypeMapper.toTargetType("GENERAL JDBC", GenericType.DECIMAL, amount, warnings),
+                "ANSI fallback must keep the explicit zero scale");
+        Assert.assertEquals("BIGINT",
+                TypeMapper.mapDefaultType("ORACLE", "ORACLE", "ORACLE", "GBASE 8S",
+                        amount, warnings),
+                "GBase 8s Oracle mode must normalize NUMBER(10,0) to BIGINT");
+        Assert.assertEquals("BIGINT",
+                TypeMapper.mapDefaultType("ORACLE", "ORACLE", "ORACLE", "INFORMIX",
+                        amount, warnings),
+                "Informix must normalize NUMBER(10,0) to BIGINT");
+        Assert.assertEquals("SMALLINT",
+                TypeMapper.mapDefaultType("ORACLE", "ORACLE", "ORACLE", "GBASE 8S",
+                        col("c", "NUMBER", 0, 4, 0), warnings),
+                "NUMBER(4,0) must normalize to SMALLINT");
+        Assert.assertEquals("INTEGER",
+                TypeMapper.mapDefaultType("ORACLE", "ORACLE", "ORACLE", "GBASE 8S",
+                        col("c", "NUMBER", 0, 9, 0), warnings),
+                "NUMBER(9,0) must normalize to INTEGER");
+        Assert.assertEquals("DECIMAL(19,0)",
+                TypeMapper.mapDefaultType("ORACLE", "ORACLE", "ORACLE", "GBASE 8S",
+                        col("c", "NUMBER", 0, 19, 0), warnings),
+                "NUMBER(19,0) must fall back to DECIMAL(19,0)");
+
+        ColumnsInfo declaredDecimal = col("amount", "DECIMAL", 0, 10, 0);
+        Assert.assertEquals("DECIMAL(10,0)",
+                TypeMapper.mapDefaultType("MYSQL", "MYSQL", "MYSQL", "GBASE 8S",
+                        declaredDecimal, warnings),
+                "GBase 8s must append zero scale to DECIMAL(10)");
+        Assert.assertEquals("DECIMAL(10,0)",
+                TypeMapper.mapDefaultType("MYSQL", "INFORMIX", "MYSQL", "INFORMIX",
+                        declaredDecimal, warnings),
+                "Informix must append zero scale to DECIMAL(10)");
+        Assert.assertTrue(warnings.isEmpty(), "zero scale preservation should not warn");
+    }
+
+    @Test
+    public void oracleNumberWithoutScaleNormalizesToIntegersAcrossTargets() {
+        List<String> warnings = new ArrayList<>();
+        ColumnsInfo number4 = col("c", "NUMBER", 0, 4, 0);
+        ColumnsInfo number9 = col("c", "NUMBER", 0, 9, 0);
+        ColumnsInfo number10 = col("c", "NUMBER", 0, 10, 0);
+        ColumnsInfo number19 = col("c", "NUMBER", 0, 19, 0);
+
+        Assert.assertEquals("SMALLINT",
+                TypeMapper.mapDefaultType("ORACLE", "MYSQL", "ORACLE", "MYSQL",
+                        number4, warnings), "NUMBER(4,0) -> MySQL SMALLINT");
+        Assert.assertEquals("INT",
+                TypeMapper.mapDefaultType("ORACLE", "MYSQL", "ORACLE", "MYSQL",
+                        number9, warnings), "NUMBER(9,0) -> MySQL INT");
+        Assert.assertEquals("BIGINT",
+                TypeMapper.mapDefaultType("ORACLE", "MYSQL", "ORACLE", "MYSQL",
+                        number10, warnings), "NUMBER(10,0) -> MySQL BIGINT");
+        Assert.assertEquals("DECIMAL(19,0)",
+                TypeMapper.mapDefaultType("ORACLE", "MYSQL", "ORACLE", "MYSQL",
+                        number19, warnings), "NUMBER(19,0) -> MySQL DECIMAL(19,0)");
+
+        Assert.assertEquals("SMALLINT",
+                TypeMapper.mapDefaultType("ORACLE", "POSTGRESQL", "ORACLE", "POSTGRESQL",
+                        number4, warnings), "NUMBER(4,0) -> PostgreSQL SMALLINT");
+        Assert.assertEquals("INTEGER",
+                TypeMapper.mapDefaultType("ORACLE", "POSTGRESQL", "ORACLE", "POSTGRESQL",
+                        number9, warnings), "NUMBER(9,0) -> PostgreSQL INTEGER");
+        Assert.assertEquals("BIGINT",
+                TypeMapper.mapDefaultType("ORACLE", "POSTGRESQL", "ORACLE", "POSTGRESQL",
+                        number10, warnings), "NUMBER(10,0) -> PostgreSQL BIGINT");
+        Assert.assertEquals("NUMERIC(19,0)",
+                TypeMapper.mapDefaultType("ORACLE", "POSTGRESQL", "ORACLE", "POSTGRESQL",
+                        number19, warnings), "NUMBER(19,0) -> PostgreSQL NUMERIC(19,0)");
+
+        Assert.assertEquals("SMALLINT",
+                TypeMapper.mapDefaultType("ORACLE", "SQLSERVER", "ORACLE", "SQLSERVER",
+                        number4, warnings), "NUMBER(4,0) -> SQL Server SMALLINT");
+        Assert.assertEquals("INT",
+                TypeMapper.mapDefaultType("ORACLE", "SQLSERVER", "ORACLE", "SQLSERVER",
+                        number9, warnings), "NUMBER(9,0) -> SQL Server INT");
+        Assert.assertEquals("BIGINT",
+                TypeMapper.mapDefaultType("ORACLE", "SQLSERVER", "ORACLE", "SQLSERVER",
+                        number10, warnings), "NUMBER(10,0) -> SQL Server BIGINT");
+        Assert.assertEquals("DECIMAL(19,0)",
+                TypeMapper.mapDefaultType("ORACLE", "SQLSERVER", "ORACLE", "SQLSERVER",
+                        number19, warnings), "NUMBER(19,0) -> SQL Server DECIMAL(19,0)");
+
+        Assert.assertEquals("INTEGER",
+                TypeMapper.mapDefaultType("ORACLE", "SQLITE", "ORACLE", "SQLITE",
+                        number10, warnings), "NUMBER(10,0) -> SQLite INTEGER");
+        Assert.assertEquals("REAL",
+                TypeMapper.mapDefaultType("ORACLE", "SQLITE", "ORACLE", "SQLITE",
+                        number19, warnings), "NUMBER(19,0) -> SQLite REAL");
+
+        Assert.assertEquals("SMALLINT",
+                TypeMapper.mapDefaultType("ORACLE", "INFORMIX", "ORACLE", "INFORMIX",
+                        number4, warnings), "NUMBER(4,0) -> Informix SMALLINT");
+        Assert.assertEquals("INTEGER",
+                TypeMapper.mapDefaultType("ORACLE", "INFORMIX", "ORACLE", "INFORMIX",
+                        number9, warnings), "NUMBER(9,0) -> Informix INTEGER");
+        Assert.assertEquals("BIGINT",
+                TypeMapper.mapDefaultType("ORACLE", "INFORMIX", "ORACLE", "INFORMIX",
+                        number10, warnings), "NUMBER(10,0) -> Informix BIGINT");
+        Assert.assertTrue(warnings.isEmpty(), "integer normalization should not warn");
+    }
+
+    @Test
     public void mysqlToPostgresqlTargetTypes() {
         List<String> warnings = new ArrayList<>();
         Assert.assertEquals("SMALLINT",
@@ -243,7 +363,7 @@ public class TypeMapperTest {
         List<String> warnings = new ArrayList<>();
         String sql = TypeMapper.buildCreateTableScript("ORACLE", "MYSQL", "T_USER",
                 Arrays.asList(id, name), Collections.singletonList("USER_ID"), null,
-                warnings, null, null, true);
+                warnings, null, true);
 
         Assert.assertContains(sql, "CREATE TABLE `t_user` (", "MySQL 表名小写反引号");
         Assert.assertContains(sql, "`user_id` INT NOT NULL AUTO_INCREMENT", "列名小写反引号");
@@ -342,65 +462,19 @@ public class TypeMapperTest {
     }
 
     // ------------------------------------------------------------------
-    // buildCreateTableScript + TableMapping（自定义数据映射）
+    // buildCreateTableScript + task type overrides
     // ------------------------------------------------------------------
-
-    @Test
-    public void mappingExcludesColumnsAndPrimaryKey() {
-        ColumnsInfo id = col("id", "INT", 11, 0, 0);
-        id.setIsNullable(false);
-        ColumnsInfo name = col("name", "VARCHAR", 0, 100, 0);
-        ColumnsInfo secret = col("secret", "VARCHAR", 0, 50, 0);
-
-        List<String> warnings = new ArrayList<>();
-        TableMapping mapping = new TableMapping(Set.of("secret", "id"), Map.of());
-        String sql = TypeMapper.buildCreateTableScript("MYSQL", "MYSQL", "t_user",
-                Arrays.asList(id, name, secret), Collections.singletonList("id"), null,
-                warnings, mapping);
-
-        Assert.assertNotContains(sql, "secret", "排除列不生成");
-        Assert.assertNotContains(sql, "PRIMARY KEY", "主键列被排除后不生成 PRIMARY KEY");
-        Assert.assertContains(sql, "name VARCHAR(100)", "保留列正常生成");
-    }
-
-    @Test
-    public void mappingKeepsPrimaryKeyWhenOtherColumnExcluded() {
-        ColumnsInfo id = col("id", "INT", 11, 0, 0);
-        ColumnsInfo secret = col("secret", "VARCHAR", 0, 50, 0);
-
-        List<String> warnings = new ArrayList<>();
-        TableMapping mapping = new TableMapping(Set.of("secret"), Map.of());
-        String sql = TypeMapper.buildCreateTableScript("MYSQL", "MYSQL", "t_user",
-                Arrays.asList(id, secret), Collections.singletonList("id"), null,
-                warnings, mapping);
-
-        Assert.assertContains(sql, "PRIMARY KEY (id)", "主键列未被排除时保留 PRIMARY KEY");
-    }
 
     @Test
     public void mappingOverrideTypeUsedVerbatim() {
         ColumnsInfo amount = col("amount", "NUMBER", 0, 10, 2);
 
         List<String> warnings = new ArrayList<>();
-        TableMapping mapping = new TableMapping(Set.of(), Map.of("AMOUNT", "DECIMAL(19,4)"));
         String sql = TypeMapper.buildCreateTableScript("ORACLE", "MYSQL", "t_pay",
-                Collections.singletonList(amount), null, null, warnings, mapping);
+                Collections.singletonList(amount), null, null, warnings,
+                Map.of("NUMBER", "DECIMAL(19,4)"));
 
-        Assert.assertContains(sql, "amount DECIMAL(19,4)", "覆盖类型原样使用（列名大小写不敏感）");
-        assertWarningContains(warnings, "自定义目标类型", "覆盖应有中文说明 warning");
-    }
-
-    @Test
-    public void mappingAllColumnsExcludedThrows() {
-        TableMapping mapping = new TableMapping(Set.of("a", "b"), Map.of());
-        try {
-            TypeMapper.buildCreateTableScript("MYSQL", "MYSQL", "t",
-                    Arrays.asList(col("a", "INT", 0, 0, 0), col("b", "INT", 0, 0, 0)),
-                    null, null, new ArrayList<>(), mapping);
-            Assert.fail("全部列被排除应抛 IllegalArgumentException");
-        } catch (IllegalArgumentException e) {
-            Assert.assertContains(e.getMessage(), "all columns excluded", "异常消息");
-        }
+        Assert.assertContains(sql, "amount DECIMAL(19,4)", "global type override is used verbatim");
     }
 
     @Test
@@ -411,7 +485,7 @@ public class TypeMapperTest {
         List<String> warnings = new ArrayList<>();
         String sql = TypeMapper.buildCreateTableScript("MYSQL", "MYSQL", "t_u",
                 Collections.singletonList(id), Collections.singletonList("id"), null,
-                warnings, null);
+                warnings, (Map<String, String>) null);
 
         Assert.assertContains(sql, "id INT NOT NULL", "null 映射列正常生成");
         Assert.assertContains(sql, "PRIMARY KEY (id)", "null 映射主键正常生成");
@@ -541,6 +615,213 @@ public class TypeMapperTest {
         Assert.assertContains(sql, "COMMENT ON TABLE t_user IS '用户表'", "GBase 8S 表注释语句");
         Assert.assertContains(sql, "COMMENT ON COLUMN t_user.name IS '姓名'", "GBase 8S 列注释语句");
         Assert.assertNotContains(sql, "注释已跳过", "GBase 8S 不应跳过注释");
+    }
+
+    @Test
+    public void gbase8sMappingTableUsesEffectiveSqlModeRulesWithoutGbaseLengths() {
+        ColumnsInfo date = col("c", "DATE", 0, 0, 0);
+        ColumnsInfo blob = col("c", "BLOB", 0, 0, 0);
+        ColumnsInfo clob = col("c", "CLOB", 0, 0, 0);
+        ColumnsInfo fixed = col("c", "CHAR", 0, 0, 0);
+        ColumnsInfo variable = col("c", "VARCHAR2", 0, 0, 0);
+        ColumnsInfo nationalFixed = col("c", "NCHAR", 0, 10, 0);
+        ColumnsInfo nationalVariable = col("c", "NVARCHAR2", 0, 20, 0);
+        ColumnsInfo json = col("c", "JSON", 0, 0, 0);
+
+        Assert.assertEquals("DATETIME YEAR TO SECOND",
+                TypeMapper.mapDefaultTypeForMappingTable(
+                        "ORACLE", "ORACLE", "GBASE 8S", date, new ArrayList<>()),
+                "GBase Oracle mode table uses GBase Oracle rules");
+        Assert.assertEquals("BYTE",
+                TypeMapper.mapDefaultTypeForMappingTable(
+                        "ORACLE", "ORACLE", "GBASE 8S", blob, new ArrayList<>()),
+                "GBase Oracle mode table maps BLOB to BYTE");
+
+        Assert.assertEquals("DATETIME",
+                TypeMapper.mapDefaultTypeForMappingTable(
+                        "ORACLE", "MYSQL", "GBASE 8S", date, new ArrayList<>()),
+                "GBase mysql mode table uses Oracle -> MySQL date rule");
+        Assert.assertEquals("LONGBLOB",
+                TypeMapper.mapDefaultTypeForMappingTable(
+                        "ORACLE", "MYSQL", "GBASE 8S", blob, new ArrayList<>()),
+                "GBase mysql mode table uses Oracle -> MySQL BLOB rule");
+        Assert.assertEquals("LONGTEXT",
+                TypeMapper.mapDefaultTypeForMappingTable(
+                        "ORACLE", "MYSQL", "GBASE 8S", clob, new ArrayList<>()),
+                "GBase mysql mode table uses Oracle -> MySQL CLOB rule");
+        Assert.assertEquals("CHAR",
+                TypeMapper.mapDefaultTypeForMappingTable(
+                        "ORACLE", "MYSQL", "GBASE 8S", fixed, new ArrayList<>()),
+                "GBase mysql mode mapping table omits CHAR length");
+        Assert.assertEquals("VARCHAR",
+                TypeMapper.mapDefaultTypeForMappingTable(
+                        "ORACLE", "MYSQL", "GBASE 8S", variable, new ArrayList<>()),
+                "GBase mysql mode mapping table omits VARCHAR length");
+        Assert.assertEquals("NCHAR",
+                TypeMapper.mapDefaultTypeForMappingTable(
+                        "ORACLE", "MYSQL", "GBASE 8S", nationalFixed, new ArrayList<>()),
+                "NCHAR maps to NCHAR in Oracle -> MySQL rules");
+        Assert.assertEquals("NVARCHAR2",
+                TypeMapper.mapDefaultTypeForMappingTable(
+                        "ORACLE", "MYSQL", "GBASE 8S", nationalVariable, new ArrayList<>()),
+                "NVARCHAR2 maps to NVARCHAR2 in Oracle -> MySQL rules");
+        Assert.assertEquals("JSON",
+                TypeMapper.mapDefaultTypeForMappingTable(
+                        "ORACLE", "MYSQL", "GBASE 8S", json, new ArrayList<>()),
+                "JSON maps to JSON in GBase mysql mode");
+
+        Assert.assertEquals("CHAR",
+                TypeMapper.mapDefaultTypeForMappingTable(
+                        "ORACLE", "GBASE 8S", "GBASE 8S", fixed, new ArrayList<>()),
+                "GBase mode mapping table omits CHAR length");
+        Assert.assertEquals("VARCHAR",
+                TypeMapper.mapDefaultTypeForMappingTable(
+                        "ORACLE", "GBASE 8S", "GBASE 8S", variable, new ArrayList<>()),
+                "GBase mode mapping table omits VARCHAR length");
+        Assert.assertEquals("NCHAR",
+                TypeMapper.mapDefaultTypeForMappingTable(
+                        "ORACLE", "GBASE 8S", "GBASE 8S", nationalFixed, new ArrayList<>()),
+                "NCHAR maps to NCHAR in Oracle -> GBase rules");
+        Assert.assertEquals("NVARCHAR2",
+                TypeMapper.mapDefaultTypeForMappingTable(
+                        "ORACLE", "GBASE 8S", "GBASE 8S", nationalVariable, new ArrayList<>()),
+                "NVARCHAR2 maps to NVARCHAR2 in Oracle -> GBase rules");
+        Assert.assertEquals("JSON",
+                TypeMapper.mapDefaultTypeForMappingTable(
+                        "ORACLE", "GBASE 8S", "GBASE 8S", json, new ArrayList<>()),
+                "JSON maps to JSON in Oracle -> GBase rules");
+
+        String mysqlModeDdl = TypeMapper.buildCreateTableScript(
+                "ORACLE", "MYSQL", "t_mysql_mode",
+                List.of(col("created_at", "DATE", 0, 0, 0),
+                        col("payload", "BLOB", 0, 0, 0),
+                        col("content", "CLOB", 0, 0, 0),
+                        col("national_name", "NCHAR", 0, 10, 0),
+                        col("national_variable_name", "NVARCHAR2", 0, 20, 0),
+                        col("config", "JSON", 0, 0, 0)),
+                null, null, new ArrayList<>(), null,
+                false, false, List.of(), "GBASE 8S");
+        Assert.assertContains(mysqlModeDdl, "created_at DATETIME",
+                "GBase mysql mode DDL uses MySQL DATE rule");
+        Assert.assertContains(mysqlModeDdl, "payload LONGBLOB",
+                "GBase mysql mode DDL uses MySQL BLOB rule");
+        Assert.assertContains(mysqlModeDdl, "content LONGTEXT",
+                "GBase mysql mode DDL uses MySQL CLOB rule");
+        Assert.assertContains(mysqlModeDdl, "national_name NCHAR(10)",
+                "GBase mysql mode keeps NCHAR");
+        Assert.assertContains(mysqlModeDdl, "national_variable_name NVARCHAR2(20)",
+                "GBase mysql mode keeps NVARCHAR2");
+        Assert.assertContains(mysqlModeDdl, "config JSON",
+                "GBase mysql mode keeps JSON");
+
+        String gbaseModeDdl = TypeMapper.buildCreateTableScript(
+                "ORACLE", "GBASE 8S", "t_gbase_mode",
+                List.of(col("national_name", "NCHAR", 0, 10, 0),
+                        col("national_variable_name", "NVARCHAR2", 0, 20, 0),
+                        col("config", "JSON", 0, 0, 0)),
+                null, null, new ArrayList<>(), null,
+                false, false, List.of(), "GBASE 8S");
+        Assert.assertContains(gbaseModeDdl, "national_name NCHAR(10)",
+                "GBase mode keeps NCHAR");
+        Assert.assertContains(gbaseModeDdl, "national_variable_name NVARCHAR2(20)",
+                "GBase mode keeps NVARCHAR2");
+        Assert.assertContains(gbaseModeDdl, "config JSON",
+                "GBase mode keeps JSON");
+    }
+
+    @Test
+    public void oracleToGbase8sOracleModePreservesOtherOracleTypes() {
+        List<ColumnsInfo> columns = List.of(
+                col("num4", "NUMBER", 0, 4, 0),
+                col("amount", "NUMBER", 0, 18, 4),
+                col("name", "VARCHAR2", 0, 64, 0),
+                col("national_name", "NCHAR", 0, 10, 0),
+                col("national_variable_name", "NVARCHAR2", 0, 20, 0),
+                col("raw_value", "RAW", 32, 0, 0),
+                col("float_value", "FLOAT", 0, 126, 0),
+                col("binary_float_value", "BINARY_FLOAT", 0, 0, 0),
+                col("binary_double_value", "BINARY_DOUBLE", 0, 0, 0),
+                col("created_at", "DATE", 0, 0, 0),
+                col("ts_value", "TIMESTAMP", 0, 0, 6),
+                col("row_id", "ROWID", 0, 0, 0));
+
+        String sql = TypeMapper.buildCreateTableScript(
+                "ORACLE", "ORACLE", "t_oracle_passthrough", columns, null, null,
+                new ArrayList<>(), null, false, false, List.of(), "GBASE 8S");
+
+        Assert.assertContains(sql, "NUM4 SMALLINT",
+                "GBase 8s Oracle mode must normalize NUMBER(4) to SMALLINT");
+        Assert.assertContains(sql, "AMOUNT NUMBER(18,4)", "NUMBER scale must be preserved");
+        Assert.assertContains(sql, "NAME VARCHAR2(64)", "VARCHAR2 length must be preserved");
+        Assert.assertContains(sql, "NATIONAL_NAME NCHAR(10)", "NCHAR must map to itself");
+        Assert.assertContains(sql, "NATIONAL_VARIABLE_NAME NVARCHAR2(20)",
+                "NVARCHAR2 must use normal default mapping");
+        Assert.assertContains(sql, "RAW_VALUE RAW(32)", "RAW length must be preserved");
+        Assert.assertContains(sql, "FLOAT_VALUE FLOAT(126)", "FLOAT precision must be preserved");
+        Assert.assertContains(sql, "BINARY_FLOAT_VALUE FLOAT", "BINARY_FLOAT -> FLOAT");
+        Assert.assertContains(sql, "BINARY_DOUBLE_VALUE DOUBLE PRECISION",
+                "BINARY_DOUBLE -> DOUBLE PRECISION");
+        Assert.assertContains(sql, "CREATED_AT DATETIME YEAR TO SECOND",
+                "Oracle DATE -> DATETIME YEAR TO SECOND");
+        Assert.assertContains(sql, "TS_VALUE TIMESTAMP(6)", "TIMESTAMP precision must be preserved");
+        Assert.assertContains(sql, "ROW_ID ROWID", "unsupported metadata types pass through");
+    }
+
+    @Test
+    public void gbase8sMapsOracleDateToDatetimeInEverySqlMode() {
+        ColumnsInfo oracleDate = col("created_at", "DATE", 0, 0, 0);
+        Assert.assertEquals("DATETIME YEAR TO SECOND",
+                TypeMapper.mapDefaultType("ORACLE", "ORACLE", "GBASE 8S",
+                        oracleDate, new ArrayList<>()),
+                "GBase Oracle mode Oracle DATE -> DATETIME YEAR TO SECOND");
+        Assert.assertEquals("DATETIME YEAR TO SECOND",
+                TypeMapper.mapDefaultType("ORACLE", "GBASE 8S", "GBASE 8S",
+                        oracleDate, new ArrayList<>()),
+                "GBase mode Oracle DATE -> DATETIME YEAR TO SECOND");
+        Assert.assertEquals("DATE",
+                TypeMapper.mapDefaultType("ORACLE", "ORACLE", "ORACLE",
+                        oracleDate, new ArrayList<>()),
+                "Real Oracle target keeps Oracle DATE");
+        String oracleMode = TypeMapper.buildCreateTableScript(
+                "ORACLE", "ORACLE", "t_date", List.of(oracleDate), null, null,
+                new ArrayList<>(), null, false, false, List.of(), "GBASE 8S");
+        Assert.assertContains(oracleMode,
+                "CREATED_AT DATETIME YEAR TO SECOND",
+                "GBase Oracle mode table uses physical DATETIME YEAR TO SECOND");
+    }
+
+    @Test
+    public void gbase8sMapsLargeObjectsToByteAndTextInEverySqlMode() {
+        ColumnsInfo payload = col("payload", "BLOB", 0, 0, 0);
+        ColumnsInfo content = col("content", "CLOB", 0, 0, 0);
+        ColumnsInfo legacyContent = col("legacy_content", "LONG", 0, 0, 0);
+        ColumnsInfo legacyPayload = col("legacy_payload", "LONG RAW", 0, 0, 0);
+        List<ColumnsInfo> columns =
+                Arrays.asList(payload, content, legacyContent, legacyPayload);
+        List<String> warnings = new ArrayList<>();
+
+        String oracleMode = TypeMapper.buildCreateTableScript(
+                "ORACLE", "ORACLE", "t_lob", columns, null, null, warnings,
+                null, false, false, List.of(), "GBASE 8S");
+        Assert.assertContains(oracleMode, "PAYLOAD BYTE", "GBase Oracle mode BLOB -> BYTE");
+        Assert.assertContains(oracleMode, "CONTENT TEXT", "GBase Oracle mode CLOB -> TEXT");
+        Assert.assertContains(oracleMode, "LEGACY_CONTENT TEXT", "GBase Oracle mode LONG -> TEXT");
+        Assert.assertContains(oracleMode, "LEGACY_PAYLOAD BYTE",
+                "GBase Oracle mode LONG RAW -> BYTE");
+        Assert.assertNotContains(oracleMode, "PAYLOAD BLOB", "GBase must not use BLOB storage");
+        Assert.assertNotContains(oracleMode, "CONTENT CLOB", "GBase must not use CLOB storage");
+
+        String gbaseMode = TypeMapper.buildCreateTableScript(
+                "ORACLE", "GBASE 8S", "t_lob", columns, null, null, warnings,
+                null, false, false, List.of(), "GBASE 8S");
+        Assert.assertContains(gbaseMode, "payload BYTE", "GBase mode BLOB -> BYTE");
+        Assert.assertContains(gbaseMode, "content TEXT", "GBase mode CLOB -> TEXT");
+
+        String oracleTarget = TypeMapper.buildCreateTableScript(
+                "ORACLE", "ORACLE", "t_lob", columns, null, null, warnings,
+                null, false, false, List.of(), "ORACLE");
+        Assert.assertContains(oracleTarget, "PAYLOAD BLOB", "Oracle target keeps BLOB");
+        Assert.assertContains(oracleTarget, "CONTENT CLOB", "Oracle target keeps CLOB");
     }
 
     @Test

@@ -5,8 +5,8 @@ import com.dbboys.core.PlatformResolvers;
 import com.dbboys.infra.i18n.I18n;
 import com.dbboys.model.ColumnsInfo;
 import com.dbboys.service.migration.MigrationConnectInfo;
-import com.dbboys.service.migration.TableMapping;
-import com.dbboys.service.migration.TypeMapper;
+import com.dbboys.service.migration.type.TypeMapper;
+import com.dbboys.service.migration.type.TypeProfileRegistry;
 import com.dbboys.ui.component.CustomTableView;
 import com.dbboys.ui.dialog.AlertUtil;
 import javafx.beans.property.ReadOnlyObjectWrapper;
@@ -31,12 +31,10 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.Set;
 
 /**
  * 全局数据映射对话框：源类型基名 → 目标类型文本，对所有表生效，不再按表列出。
- * 编辑结果保存在任务 mappings 的 {@code "*"} 条目中，由
- * {@link TableMapping#globalTypeOverrides(Map)} 消费。
+ * 编辑结果保存为任务级“源类型 → 目标类型”映射。
  */
 public class MigrationMappingDialogController {
     private static final Logger log = LogManager.getLogger(MigrationMappingDialogController.class);
@@ -48,27 +46,41 @@ public class MigrationMappingDialogController {
     private String sourceDbType;
     // 目标 SQLMODE 或数据库类型
     private String targetDbType;
+    private String sourceProductDbType;
+    private String targetProductDbType;
     private final ObservableList<MappingRow> rows = FXCollections.observableArrayList();
     private List<String> sourceTypes = List.of();
     private List<String> targetTypes = List.of();
     private boolean mappingNotRequired;
-    private Map<String, TableMapping> result;
+    private Map<String, String> result;
 
     /**
      * 打开全局数据映射对话框。
-     * {@code initial} 中 {@code "*"} 条目的 typeOverrides 为源类型 → 目标类型。
+     * {@code initial} 为源类型 → 目标类型。
      * {@code sourceDbType} 为源连接数据库类型，用于字段类型映射；
      * {@code targetDbType} 为目标 SQLMODE 或目标连接数据库类型。
      */
-    public Map<String, TableMapping> showAndWait(Window owner, String taskName,
-                                                 String sourceDbType, String targetDbType,
-                                                 Map<String, TableMapping> initial) {
+    public Map<String, String> showAndWait(Window owner, String taskName,
+                                           String sourceDbType, String targetDbType,
+                                           Map<String, String> initial) {
+        return showAndWait(owner, taskName, sourceDbType, targetDbType,
+                sourceDbType, targetDbType, initial);
+    }
+
+    public Map<String, String> showAndWait(Window owner, String taskName,
+                                           String sourceDbType, String targetDbType,
+                                           String sourceProductDbType,
+                                           String targetProductDbType,
+                                           Map<String, String> initial) {
         this.sourceDbType = sourceDbType;
         this.targetDbType = targetDbType;
-        this.sourceTypes = columnTypes(sourceDbType);
-        this.targetTypes = columnTypes(targetDbType);
+        this.sourceProductDbType = blankTo(sourceProductDbType, sourceDbType);
+        this.targetProductDbType = blankTo(targetProductDbType, targetDbType);
+        this.sourceTypes = columnTypes(sourceDbType, this.sourceProductDbType);
+        this.targetTypes = columnTypes(targetDbType, this.targetProductDbType);
         this.mappingNotRequired = !MigrationConnectInfo.requiresTypeMapping(
-                sourceDbType, targetDbType);
+                sourceDbType, targetDbType)
+                && sameProduct(this.sourceProductDbType, this.targetProductDbType);
         this.result = null;
 
         VBox content = buildContent(initial == null ? Map.of() : initial);
@@ -111,7 +123,7 @@ public class MigrationMappingDialogController {
         return pickedType == okType ? result : null;
     }
 
-    private VBox buildContent(Map<String, TableMapping> initial) {
+    private VBox buildContent(Map<String, String> initial) {
         mappingTable = new CustomTableView<>();
         mappingTable.setItems(rows);
         mappingTable.setColumnResizePolicy(TableView.CONSTRAINED_RESIZE_POLICY);
@@ -163,18 +175,21 @@ public class MigrationMappingDialogController {
         mappingTable.setSortPolicy(param -> false);
         mappingTable.getColumns().forEach(column -> column.setReorderable(false));
         VBox.setVgrow(mappingTable, Priority.ALWAYS);
-        VBox content = new VBox(8, mappingTable);
+        Label ruleLabel = new Label((sourceDbType == null ? "" : sourceDbType)
+                + " -> " + (targetDbType == null ? "" : targetDbType));
+        ruleLabel.getStyleClass().add("mapping-rule-label");
+        VBox content = new VBox(8, ruleLabel, mappingTable);
 
         populateRows(initial);
         return content;
     }
 
-    private void populateRows(Map<String, TableMapping> initial) {
-        TableMapping global = initial.get(TableMapping.GLOBAL_TABLE_KEY);
-        Map<String, String> overrides = global == null ? Map.of() : global.typeOverrides();
-        boolean prefilled = !mappingNotRequired && !sourceTypes.isEmpty();
+    private void populateRows(Map<String, String> initial) {
+        Map<String, String> overrides = initial;
+        List<String> mappedSourceTypes = sourceTypes;
+        boolean prefilled = !mappingNotRequired && !mappedSourceTypes.isEmpty();
         if (prefilled) {
-            for (String sourceType : sourceTypes) {
+            for (String sourceType : mappedSourceTypes) {
                 String defaultTarget = defaultTargetType(sourceType);
                 String override = getIgnoreCase(overrides, sourceType);
                 addRow(sourceType, override != null ? override : defaultTarget, defaultTarget);
@@ -190,7 +205,7 @@ public class MigrationMappingDialogController {
             }
             boolean listed = false;
             if (prefilled) {
-                for (String sourceType : sourceTypes) {
+                for (String sourceType : mappedSourceTypes) {
                     if (savedType.equalsIgnoreCase(sourceType)) {
                         listed = true;
                         break;
@@ -250,7 +265,7 @@ public class MigrationMappingDialogController {
         });
     }
 
-    private Map<String, TableMapping> collectResult() {
+    private Map<String, String> collectResult() {
         Map<String, String> overrides = new LinkedHashMap<>();
         for (MappingRow row : rows) {
             String sourceType = row.sourceType.getValue();
@@ -263,23 +278,26 @@ public class MigrationMappingDialogController {
             }
             overrides.put(sourceType.trim(), targetType.trim());
         }
-        if (overrides.isEmpty()) {
-            return Map.of();
-        }
-        return Map.of(TableMapping.GLOBAL_TABLE_KEY,
-                new TableMapping(Set.of(), overrides));
+        return overrides;
     }
 
-    private static List<String> columnTypes(String dbtype) {
-        if (dbtype == null || dbtype.isBlank()) {
+    private static List<String> columnTypes(String mappingType, String productDbType) {
+        List<String> profileTypes = TypeProfileRegistry.displayTypes(
+                productDbType, mappingType);
+        if (!profileTypes.isEmpty()) {
+            return new ArrayList<>(profileTypes);
+        }
+        String platformType = mappingType == null || mappingType.isBlank()
+                ? productDbType : mappingType;
+        if (platformType == null || platformType.isBlank()) {
             return List.of();
         }
         try {
-            DatabasePlatform platform = PlatformResolvers.get().requirePlatform(dbtype);
+            DatabasePlatform platform = PlatformResolvers.get().requirePlatform(platformType);
             List<String> types = platform.getColumnTypes();
             return types == null ? List.of() : new ArrayList<>(types);
         } catch (Exception e) {
-            log.debug("load column types failed for {}", dbtype, e);
+            log.debug("load column types failed for {}", platformType, e);
             return List.of();
         }
     }
@@ -289,12 +307,24 @@ public class MigrationMappingDialogController {
             ColumnsInfo column = new ColumnsInfo();
             column.setColName("c");
             column.setColType(sourceType);
-            TypeMapper.GenericType generic = TypeMapper.normalize(sourceDbType, column);
-            return TypeMapper.toTargetType(targetDbType, generic, column, new ArrayList<>());
+            return TypeMapper.mapDefaultTypeForMappingTable(
+                    sourceDbType, targetDbType, sourceProductDbType, targetProductDbType,
+                    column, new ArrayList<>());
         } catch (Exception e) {
             log.debug("default target type failed for {}", sourceType, e);
             return "";
         }
+    }
+
+    private static String blankTo(String value, String fallback) {
+        return value == null || value.isBlank() ? fallback : value;
+    }
+
+    private static boolean sameProduct(String first, String second) {
+        if (first == null || first.isBlank() || second == null || second.isBlank()) {
+            return true;
+        }
+        return first.equalsIgnoreCase(second);
     }
 
     private static String getIgnoreCase(Map<String, String> map, String key) {

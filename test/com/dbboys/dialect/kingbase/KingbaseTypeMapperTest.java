@@ -1,8 +1,8 @@
 package com.dbboys.dialect.kingbase;
 
 import com.dbboys.model.ColumnsInfo;
-import com.dbboys.service.migration.TypeMapper;
-import com.dbboys.service.migration.TypeMapper.GenericType;
+import com.dbboys.service.migration.type.TypeMapper;
+import com.dbboys.service.migration.type.TypeMapper.GenericType;
 import com.dbboys.test.Assert;
 import com.dbboys.test.Test;
 

@@ -16,7 +16,6 @@ import com.dbboys.model.Schema;
 import com.dbboys.model.TreeData;
 import com.dbboys.service.BackgroundSqlService;
 import com.dbboys.service.migration.MigrationConnectInfo;
-import com.dbboys.service.migration.TableMapping;
 import com.dbboys.ui.dialog.AlertUtil;
 import com.dbboys.ui.dialog.CustomWindowFrameUtil;
 import com.dbboys.ui.icon.IconFactory;
@@ -135,8 +134,8 @@ public class MigrationDialogController {
 
     /** 各支持对象类型的选择状态（随源连接/平台重建）。 */
     private final List<TypeSelection> typeSelections = new ArrayList<>();
-    /** 自定义数据映射（表名→映射），编辑回显自 task，保存时写回。 */
-    private Map<String, TableMapping> mappings = new LinkedHashMap<>();
+    /** 任务级类型映射（源类型→目标类型），编辑回显自 task，保存时写回。 */
+    private Map<String, String> mappings = new LinkedHashMap<>();
 
     /** 正在编辑的任务；null 表示新建。 */
     private MigrationTask editingTask;
@@ -1978,8 +1977,9 @@ public class MigrationDialogController {
             String targetDbType = MigrationConnectInfo.resolveTargetMappingType(
                     target, targetDatabase, targetSchema);
             Platform.runLater(() -> {
-                Map<String, TableMapping> result = new MigrationMappingDialogController().showAndWait(
-                        dialogStage, taskName, sourceDbType, targetDbType, mappings);
+                Map<String, String> result = new MigrationMappingDialogController().showAndWait(
+                        dialogStage, taskName, sourceDbType, targetDbType,
+                        source.getDbtype(), target.getDbtype(), mappings);
                 if (result != null) {
                     mappings = result;
                 }

@@ -14,6 +14,7 @@ import com.dbboys.dialect.gbase8s.Gbase8sDialect;
 import com.dbboys.dialect.kingbase.KingbaseDialect;
 import com.dbboys.test.Assert;
 import com.dbboys.test.Test;
+import com.dbboys.service.migration.type.TypeMapper;
 
 /** GBase 8s SQLMODE prefixes must not hide the real index/sequence/trigger DDL. */
 public class SqlModeDdlMigrationTest {
@@ -324,7 +325,7 @@ public class SqlModeDdlMigrationTest {
         String tableSql = TypeMapper.buildCreateTableScript(
                 "GBASE 8S", "ORACLE", "test", java.util.List.of(id),
                 java.util.List.of("id"), null, new java.util.ArrayList<>(),
-                null, null, false, false);
+                null, false, false);
         Assert.assertContains(tableSql, "CREATE TABLE TEST", "GBase Oracle mode table");
         Assert.assertContains(tableSql, "PRIMARY KEY (ID)", "GBase Oracle mode primary key");
         Assert.assertNotContains(tableSql, "\"", "GBase Oracle mode adds no quotes");

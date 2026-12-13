@@ -341,13 +341,13 @@ public class MigrationTask extends TreeData {
     public StringProperty mappingsJsonProperty() { return mappingsJson; }
     public void setMappingsJson(String mappingsJson) { this.mappingsJson.set(mappingsJson); }
 
-    /** 解析后的自定义数据映射（表名→TableMapping；解析失败/为空返回空 Map）。 */
-    public java.util.Map<String, com.dbboys.service.migration.TableMapping> getMappings() {
-        return com.dbboys.service.migration.TableMapping.fromJson(mappingsJson.get());
+    /** 解析后的任务级类型映射（源类型→目标类型；解析失败返回空 Map）。 */
+    public java.util.Map<String, String> getMappings() {
+        return com.dbboys.service.migration.MigrationTypeMapping.fromJson(mappingsJson.get());
     }
 
-    public void setMappings(java.util.Map<String, com.dbboys.service.migration.TableMapping> mappings) {
-        setMappingsJson(com.dbboys.service.migration.TableMapping.toJson(mappings));
+    public void setMappings(java.util.Map<String, String> mappings) {
+        setMappingsJson(com.dbboys.service.migration.MigrationTypeMapping.toJson(mappings));
     }
 
     // --- info ---

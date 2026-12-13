@@ -6,7 +6,7 @@ import com.dbboys.model.ColumnsInfo;
 import com.dbboys.model.Connect;
 import com.dbboys.service.ddl.TableDdlConverter;
 import com.dbboys.service.migration.MigrationConnectInfo;
-import com.dbboys.service.migration.TypeMapper;
+import com.dbboys.service.migration.type.TypeMapper;
 
 import java.sql.Connection;
 import java.util.ArrayList;
@@ -66,7 +66,8 @@ public final class OracleRawToGbase8sMappingLiveTest {
                         gbaseOracle, gbaseOracle.getCatalog(), gbaseOracle.getSessionCatalog());
                 var converted = TableDdlConverter.convert(oracleConn, new OracleDialect(),
                         oracleConn.getSchema(), "ORACLE", targetType, "ORACLE", false,
-                        OracleFullTypeFixture.TABLE, OracleFullTypeFixture.TABLE + "_C", false);
+                        OracleFullTypeFixture.TABLE, OracleFullTypeFixture.TABLE + "_C", false,
+                        "GBASE 8S");
                 System.out.println("---- converted CREATE TABLE ----");
                 System.out.println(converted.script());
             } finally {

@@ -4,27 +4,27 @@ import com.dbboys.model.Connect;
 import com.dbboys.model.ColumnsInfo;
 import com.dbboys.test.Assert;
 import com.dbboys.test.Test;
+import com.dbboys.service.migration.type.TypeMapper;
 
 /**
- * Type-mapping decisions use the source database type and the target
- * SQLMODE/database type. Source SQLMODE must not affect the decision.
+ * Type-mapping decisions use the effective source and target SQLMODE/type.
  */
 public class MigrationConnectInfoTest {
 
     @Test
-    public void sourceMappingTypeIgnoresSourceSqlMode() {
+    public void sourceMappingTypeUsesSourceSqlMode() {
         Connect source = connect("GBASE 8S", "oracle");
 
-        Assert.assertEquals("GBASE 8S", MigrationConnectInfo.sourceMappingType(source),
-                "source mapping type must use dbtype only");
+        Assert.assertEquals("ORACLE", MigrationConnectInfo.sourceMappingType(source),
+                "source mapping type must use the effective SQLMODE");
         ColumnsInfo date = new ColumnsInfo();
         date.setColType("DATE");
-        Assert.assertEquals(TypeMapper.GenericType.DATE,
+        Assert.assertEquals(TypeMapper.GenericType.DATETIME,
                 TypeMapper.normalize(MigrationConnectInfo.sourceMappingType(source), date),
-                "field mapping must use source dbtype, not source SQLMODE");
-        Assert.assertTrue(MigrationConnectInfo.requiresTypeMapping(
+                "field mapping must use Oracle DATE semantics in Oracle mode");
+        Assert.assertFalse(MigrationConnectInfo.requiresTypeMapping(
                         MigrationConnectInfo.sourceMappingType(source), "ORACLE"),
-                "GBase 8s source still needs mapping when source SQLMODE is Oracle");
+                "Oracle-mode source and target use compatible mapping rules");
     }
 
     @Test
@@ -115,9 +115,9 @@ public class MigrationConnectInfoTest {
         Assert.assertTrue(MigrationConnectInfo.canReplayNativeTableDdl(
                         oracle, oracle, "ORACLE"),
                 "same actual Oracle database can replay native DDL");
-        Assert.assertFalse(MigrationConnectInfo.canReplayNativeTableDdl(
+        Assert.assertTrue(MigrationConnectInfo.canReplayNativeTableDdl(
                         gbase, gbase, "GBASE 8S"),
-                "GBase target must rebuild DDL from its target SQLMODE");
+                "same GBase product and SQLMODE may replay native table DDL");
         Assert.assertFalse(MigrationConnectInfo.canReplayNativeTableDdl(
                         kingbase, kingbase, "ORACLE"),
                 "same Kingbase product but different effective SQLMODE must use TypeMapper");
@@ -148,6 +148,15 @@ public class MigrationConnectInfoTest {
         Assert.assertTrue(MigrationConnectInfo.canReplayNativeObjectDdl(
                         source, target, "MYSQL", "MYSQL"),
                 "same SQLMODE may replay native sequence DDL");
+
+        Connect gbaseOracle = connect("GBASE 8S", "oracle");
+        Connect gbaseNative = connect("GBASE 8S", "gbase");
+        Assert.assertTrue(MigrationConnectInfo.canReplayNativeTableDdl(
+                        gbaseOracle, gbaseOracle, "ORACLE", "ORACLE"),
+                "same GBase 8s product and Oracle SQLMODE may replay native DDL");
+        Assert.assertFalse(MigrationConnectInfo.canReplayNativeTableDdl(
+                        gbaseOracle, gbaseNative, "GBASE 8S", "ORACLE"),
+                "different GBase 8s SQLMODEs must rebuild DDL and apply large-object mapping");
     }
 
     private static Connect connect(String dbType, String sqlMode) {

@@ -1,10 +1,9 @@
-package com.dbboys.service.migration;
+package com.dbboys.service.migration.type;
 
 import com.dbboys.model.ColumnsInfo;
 import com.dbboys.model.TableConstraint;
 
 import java.util.ArrayList;
-import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -26,6 +25,11 @@ import java.util.Map;
  * <p>注意：{@link #buildCreateTableScript} 不感知源平台（契约中没有源平台参数），
  * 其内部归一化按源平台未知处理（如 Oracle DATE 会按普通 DATE 处理）。
  * 若调用方需要精确的源平台语义，请自行先 normalize 再逐列 toTargetType。</p>
+ *
+ * <p>SQLMODE 的声明式规则位于 {@link TypeProfile}，
+ * 目标类型生成由 {@code TargetTypeRenderer} 按类型家族实现；
+ * 本类保留为建表脚本生成和旧调用入口，类型选择统一委托给
+ * {@link TypeMappingResolver}。</p>
  */
 public final class TypeMapper {
 
@@ -49,18 +53,17 @@ public final class TypeMapper {
 
     /** Oracle 系：ORACLE / DAMENG（NUMBER、VARCHAR2、DATE 含时间等语义一致）。 */
     private static boolean isOracleFamily(String dbType) {
-        return is(dbType, "ORACLE") || is(dbType, "DAMENG");
+        return TypeFamily.of(dbType) == TypeFamily.ORACLE;
     }
 
     /** PostgreSQL 系：POSTGRESQL / KINGBASE / GBASE 8C / OPENGAUSS（类型语义一致，均兼容 PG）。 */
     private static boolean isPostgresFamily(String dbType) {
-        return is(dbType, "POSTGRESQL") || is(dbType, "KINGBASE") || is(dbType, "GBASE 8C")
-                || is(dbType, "OPENGAUSS");
+        return TypeFamily.of(dbType) == TypeFamily.POSTGRESQL;
     }
 
     /** Informix 系：GBASE 8S / INFORMIX（LVARCHAR、DATETIME 限定词、BYTE/TEXT 一致）。 */
     private static boolean isInformixFamily(String dbType) {
-        return is(dbType, "GBASE 8S") || is(dbType, "INFORMIX");
+        return TypeFamily.of(dbType) == TypeFamily.INFORMIX;
     }
 
     // ------------------------------------------------------------------
@@ -76,183 +79,66 @@ public final class TypeMapper {
      * @param column       源列元数据
      */
     public static GenericType normalize(String sourceDbType, ColumnsInfo column) {
-        String raw = column == null ? null : column.getColType();
-        if (raw == null || raw.trim().isEmpty()) {
-            return GenericType.OTHER;
-        }
-        String t = raw.trim().toUpperCase(Locale.ROOT);
-        // 去掉 (n) / (p,s) 后缀
-        int paren = t.indexOf('(');
-        if (paren >= 0) {
-            t = t.substring(0, paren).trim();
-        }
-        // 去掉 MySQL 的 UNSIGNED / ZEROFILL 修饰
-        t = t.replace(" UNSIGNED", "").replace(" ZEROFILL", "").trim();
-
-        // 带限定词的类型先按前缀判断（如 DATETIME YEAR TO SECOND、TIMESTAMP WITH TIME ZONE）
-        if (t.startsWith("DATETIME")) {
-            return GenericType.DATETIME;
-        }
-        if (t.startsWith("TIMESTAMP")) {
-            return GenericType.TIMESTAMP;
-        }
-        if (t.startsWith("TIME")) {
-            return GenericType.TIME; // 含 TIME WITH TIME ZONE / TIMETZ
-        }
-        if (t.startsWith("INTERVAL")) {
-            return GenericType.OTHER;
-        }
-        // 多词类型名
-        if (t.equals("CHARACTER VARYING")) {
-            return GenericType.VARCHAR;
-        }
-        if (t.equals("DOUBLE PRECISION")) {
-            return GenericType.DOUBLE;
-        }
-
-        int p = column.getTypeP();
-        int s = column.getTypeS();
-
-        switch (t) {
-            // ---- 整型 ----
-            case "TINYINT":
-                return GenericType.TINYINT;
-            case "SMALLINT":
-            case "INT2":
-            case "YEAR":
-                return GenericType.SMALLINT;
-            case "INT":
-            case "INTEGER":
-            case "INT4":
-            case "MEDIUMINT":
-            case "SERIAL":
-                return GenericType.INTEGER;
-            case "BIGINT":
-            case "INT8":
-            case "BIGSERIAL":
-            case "SERIAL8":
-                return GenericType.BIGINT;
-            case "NUMBER":
-                // Oracle/Dameng NUMBER：按精度/小数位推断整数级别
-                if (s > 0) {
-                    return GenericType.DECIMAL;
-                }
-                if (p > 0 && p <= 4) {
-                    return GenericType.SMALLINT;
-                }
-                if (p > 0 && p <= 9) {
-                    return GenericType.INTEGER;
-                }
-                if (p > 0 && p <= 18) {
-                    return GenericType.BIGINT;
-                }
-                return GenericType.DECIMAL; // 更大或精度未知(0)时按 DECIMAL 兜底
-            case "DECIMAL":
-            case "NUMERIC":
-            case "MONEY":
-                return GenericType.DECIMAL;
-            // ---- 浮点 ----
-            case "REAL":
-            case "SMALLFLOAT":
-            case "FLOAT4":
-            case "BINARY_FLOAT":
-                return GenericType.FLOAT;
-            case "FLOAT":
-            case "DOUBLE":
-            case "FLOAT8":
-            case "BINARY_DOUBLE":
-                return GenericType.DOUBLE;
-            // ---- 字符 ----
-            case "CHAR":
-            case "NCHAR":
-            case "BPCHAR":
-            case "CHARACTER":
-                return GenericType.CHAR;
-            case "VARCHAR":
-            case "VARCHAR2":
-            case "NVARCHAR":
-            case "NVARCHAR2":
-            case "LVARCHAR":
-                return GenericType.VARCHAR;
-            case "TEXT": // 含 Informix TEXT
-            case "TINYTEXT":
-            case "MEDIUMTEXT":
-            case "LONGTEXT":
-                return GenericType.TEXT;
-            case "CLOB":
-            case "NCLOB":
-            case "LONG":
-                return GenericType.CLOB;
-            // ---- 日期时间 ----
-            case "DATE":
-                // Oracle/Dameng 的 DATE 含时分秒，归一为 DATETIME
-                return isOracleFamily(sourceDbType) ? GenericType.DATETIME : GenericType.DATE;
-            // ---- 二进制 ----
-            case "BINARY":
-            case "VARBINARY":
-            case "RAW":
-                return GenericType.BINARY;
-            case "BLOB":
-            case "BYTEA":
-            case "BFILE":
-            case "TINYBLOB":
-            case "MEDIUMBLOB":
-            case "LONGBLOB":
-            case "BYTE": // Informix BYTE 大对象
-                return GenericType.BLOB;
-            // ---- 布尔 ----
-            case "BIT":
-                // MySQL BIT(n) n>1 是位串而非布尔
-                if (is(sourceDbType, "MYSQL") && column.getColLength() > 1) {
-                    return GenericType.BINARY;
-                }
-                return GenericType.BOOLEAN;
-            case "BOOLEAN":
-            case "BOOL":
-                return GenericType.BOOLEAN;
-            // ---- JSON ----
-            case "JSON":
-            case "JSONB":
-                return GenericType.JSON;
-            default:
-                return GenericType.OTHER; // ENUM、SET、数组等
-        }
+        return TypeMappingResolver.normalize(sourceDbType, column);
     }
 
-    // ------------------------------------------------------------------
-    // toTargetType：GenericType -> 目标平台类型 DDL 片段
-    // ------------------------------------------------------------------
-
-    /** 取列名用于 warning 文案，空则返回占位符。 */
     private static String colName(ColumnsInfo column) {
         String name = column == null ? null : column.getColName();
         return (name == null || name.isEmpty()) ? "?" : name;
     }
 
-    /** Oracle 系之间保留 NCHAR/NVARCHAR2，避免归一化成普通 VARCHAR 后丢失国家字符集语义。 */
-    private static String preserveOracleNationalType(String sourceDbType, String targetDbType,
-                                                     ColumnsInfo column) {
-        if (column == null || !isOracleFamily(sourceDbType) || !isOracleFamily(targetDbType)) {
-            return null;
+    /**
+     * Calculates the automatic target type from source/target products and
+     * their effective SQLMODE profiles.
+     */
+    public static String mapDefaultType(String sourceDbType, String targetDbType,
+                                        String ignoredTargetProductDbType, ColumnsInfo column,
+                                        List<String> warnings) {
+        return mapDefaultType(sourceDbType, targetDbType, sourceDbType,
+                ignoredTargetProductDbType, column, warnings);
+    }
+
+    public static String mapDefaultType(String sourceDbType, String targetDbType,
+                                        String sourceProductDbType,
+                                        String targetProductDbType, ColumnsInfo column,
+                                        List<String> warnings) {
+        return TypeMappingResolver.mapDefaultType(sourceDbType, targetDbType,
+                sourceProductDbType, targetProductDbType, column, warnings);
+    }
+
+    /**
+     * Default used by the mapping table. GBase 8s mode mappings are type-level
+     * rules, so simple type lengths and precision are omitted from the display.
+     */
+    public static String mapDefaultTypeForMappingTable(String sourceDbType,
+                                                       String targetDbType,
+                                                       String ignoredTargetProductDbType,
+                                                       ColumnsInfo column,
+                                                       List<String> warnings) {
+        return mapDefaultTypeForMappingTable(sourceDbType, targetDbType, sourceDbType,
+                ignoredTargetProductDbType, column, warnings);
+    }
+
+    public static String mapDefaultTypeForMappingTable(String sourceDbType,
+                                                       String targetDbType,
+                                                       String sourceProductDbType,
+                                                       String targetProductDbType,
+                                                       ColumnsInfo column,
+                                                       List<String> warnings) {
+        String mapped = mapDefaultType(sourceDbType, targetDbType,
+                sourceProductDbType, targetProductDbType, column, warnings);
+        return withoutSimpleTypeParameters(mapped);
+    }
+
+    private static String withoutSimpleTypeParameters(String mappedType) {
+        if (mappedType == null || mappedType.startsWith("DATETIME ")
+                || mappedType.startsWith("INTERVAL ")) {
+            return mappedType;
         }
-        String raw = column.getColType();
-        if (raw == null || raw.isBlank()) {
-            return null;
-        }
-        String type = raw.trim().toUpperCase(Locale.ROOT);
-        int paren = type.indexOf('(');
-        if (paren >= 0) {
-            type = type.substring(0, paren).trim();
-        }
-        int length = charLen(column);
-        if ("NCHAR".equals(type)) {
-            return "NCHAR(" + (length > 0 ? length : 1) + ")";
-        }
-        if ("NVARCHAR".equals(type) || "NVARCHAR2".equals(type)
-                || "NCHAR VARYING".equals(type)) {
-            return "NVARCHAR2(" + (length > 0 ? length : 255) + ")";
-        }
-        return null;
+        int paren = mappedType.lastIndexOf('(');
+        return paren > 0 && mappedType.endsWith(")")
+                ? mappedType.substring(0, paren).trim()
+                : mappedType;
     }
 
     /** 列名归一化：去首尾空白与包围引号（" / `）后转小写，用于主键列与列清单的名字比对。 */
@@ -294,26 +180,7 @@ public final class TypeMapper {
 
     /** 源类型基名：大写、去 {@code (...)} 括号段、去 UNSIGNED/ZEROFILL/IDENTITY 等修饰词、trim。 */
     private static String baseTypeName(String colType) {
-        if (colType == null) {
-            return "";
-        }
-        String base = colType.trim().toUpperCase(Locale.ROOT);
-        int paren = base.indexOf('(');
-        if (paren >= 0) {
-            base = base.substring(0, paren).trim();
-        }
-        StringBuilder sb = new StringBuilder();
-        for (String word : base.split("\\s+")) {
-            if (word.equals("UNSIGNED") || word.equals("ZEROFILL")
-                    || word.equals("IDENTITY") || word.equals("AUTO_INCREMENT")) {
-                continue;
-            }
-            if (sb.length() > 0) {
-                sb.append(' ');
-            }
-            sb.append(word);
-        }
-        return sb.toString();
+        return ColumnType.baseName(colType);
     }
 
     /** Map 按键大小写不敏感取值。 */
@@ -332,8 +199,7 @@ public final class TypeMapper {
 
     /** 字符/二进制列的有效长度：优先 typeP，其次 colLength。 */
     private static int charLen(ColumnsInfo column) {
-        int p = column == null ? 0 : column.getTypeP();
-        return p > 0 ? p : (column == null ? 0 : column.getColLength());
+        return ColumnType.of(column).length();
     }
 
     /**
@@ -361,21 +227,21 @@ public final class TypeMapper {
      * 调整字符列长度并应用最大长度规则。超过最大长度且配置了替代类型时，
      * 返回列名到替代类型 DDL 的覆盖映射；替代类型可附加实际长度。
      */
-    public static Map<String, String> applyCharacterLengthChange(
+    public static void applyCharacterLengthChange(
             String sourceDbType, List<ColumnsInfo> columns, String change,
             String maxLength, String overflowType, boolean includeOverflowLength) {
-        return applyCharacterLengthChange(sourceDbType, columns, change,
+        applyCharacterLengthChange(sourceDbType, columns, change,
                 maxLength, overflowType, includeOverflowLength,
                 maxLength, overflowType, includeOverflowLength);
     }
 
-    public static Map<String, String> applyCharacterLengthChange(
+    public static void applyCharacterLengthChange(
             String sourceDbType, List<ColumnsInfo> columns, String change,
             String charMaxLength, String charOverflowType, boolean charIncludeLength,
             String varcharMaxLength, String varcharOverflowType,
             boolean varcharIncludeLength) {
         if (columns == null || columns.isEmpty()) {
-            return Map.of();
+            return;
         }
         String value = change == null ? "N/A" : change.trim().replace('×', '*').replace(" ", "");
         boolean adjustmentActive = !value.isBlank() && !"N/A".equalsIgnoreCase(value);
@@ -403,9 +269,8 @@ public final class TypeMapper {
         CharacterLengthRule varcharRule =
                 characterLengthRule(varcharMaxLength, varcharOverflowType, varcharIncludeLength);
         if (!adjustmentActive && charRule.maximum() <= 0 && varcharRule.maximum() <= 0) {
-            return Map.of();
+            return;
         }
-        Map<String, String> overrides = new LinkedHashMap<>();
         for (ColumnsInfo column : columns) {
             if (column == null) {
                 continue;
@@ -437,7 +302,7 @@ public final class TypeMapper {
             }
             if (rule.maximum() > 0 && adjusted > rule.maximum()) {
                 if (!rule.overflowType().isBlank()) {
-                    overrides.put(colName(column), rule.overflowType()
+                    column.setColType(rule.overflowType()
                             + (rule.includeLength() ? "(" + adjusted + ")" : ""));
                 } else {
                     adjusted = rule.maximum();
@@ -446,7 +311,6 @@ public final class TypeMapper {
             column.setTypeP(adjusted);
             column.setColLength(adjusted);
         }
-        return overrides;
     }
 
     private record CharacterLengthRule(int maximum, String overflowType, boolean includeLength) {}
@@ -480,400 +344,9 @@ public final class TypeMapper {
      */
     public static String toTargetType(String targetDbType, GenericType type, ColumnsInfo column,
             List<String> warnings) {
-        int n = charLen(column);
-        int p = column == null ? 0 : column.getTypeP();
-        int s = column == null ? 0 : column.getTypeS();
-        String col = colName(column);
-        String target = targetDbType == null ? "" : targetDbType.toUpperCase(Locale.ROOT);
-
-        if (isOracleFamily(targetDbType)) {
-            switch (type) {
-                case TINYINT:
-                    return "NUMBER(3)";
-                case SMALLINT:
-                    return "NUMBER(5)";
-                case INTEGER:
-                    return "NUMBER(10)";
-                case BIGINT:
-                    return "NUMBER(19)";
-                case DECIMAL:
-                    if (p > 0 && s > 0) {
-                        return "NUMBER(" + p + "," + s + ")";
-                    }
-                    if (p > 0) {
-                        return "NUMBER(" + p + ")";
-                    }
-                    return "NUMBER"; // 无精度时不限定
-                case FLOAT:
-                    return "FLOAT";
-                case DOUBLE:
-                    return "DOUBLE PRECISION";
-                case CHAR:
-                    return "CHAR(" + (n > 0 ? n : 1) + ")";
-                case VARCHAR:
-                    if (n <= 0) {
-                        return "VARCHAR2(255)";
-                    }
-                    if (n > 4000) {
-                        warnings.add("目标平台 " + target + " 不支持 VARCHAR 长度 " + n
-                                + "（>4000），列 " + col + " 已改为 CLOB");
-                        return "CLOB";
-                    }
-                    return "VARCHAR2(" + n + ")";
-                case TEXT:
-                case CLOB:
-                    return "CLOB";
-                case JSON:
-                    warnings.add("目标平台 " + target + " 无原生 JSON 类型，列 " + col + " 已改为 CLOB");
-                    return "CLOB";
-                case DATE:
-                    return "DATE";
-                case TIME:
-                    warnings.add("目标平台 " + target + " 无独立 TIME 类型，列 " + col
-                            + " 已改为 VARCHAR2(8)（HH24:MI:SS 文本）");
-                    return "VARCHAR2(8)";
-                case DATETIME:
-                    // Oracle DATE 含时分秒，可覆盖 DATETIME；带小数秒的源列也可改用 TIMESTAMP
-                    return "DATE";
-                case TIMESTAMP:
-                    return "TIMESTAMP";
-                case BINARY:
-                    if (n > 0 && n <= 2000) {
-                        return "RAW(" + n + ")";
-                    }
-                    warnings.add("目标平台 " + target + " 的 RAW 最长 2000 字节，列 " + col
-                            + " 已改为 BLOB");
-                    return "BLOB";
-                case BLOB:
-                    return "BLOB";
-                case BOOLEAN:
-                    warnings.add("目标平台 " + target + " 无原生布尔类型，列 " + col
-                            + " 已改为 NUMBER(1)（1/0）");
-                    return "NUMBER(1)";
-                default:
-                    warnings.add("列 " + col + " 的源类型无法映射到 " + target
-                            + "，已兜底为 VARCHAR2(255)");
-                    return "VARCHAR2(255)";
-            }
-        }
-
-        if (is(targetDbType, "MYSQL")) {
-            switch (type) {
-                case TINYINT:
-                    return "TINYINT";
-                case SMALLINT:
-                    return "SMALLINT";
-                case INTEGER:
-                    return "INT";
-                case BIGINT:
-                    return "BIGINT";
-                case DECIMAL:
-                    if (p > 0) {
-                        return "DECIMAL(" + p + "," + Math.max(s, 0) + ")";
-                    }
-                    return "DECIMAL";
-                case FLOAT:
-                    return "FLOAT";
-                case DOUBLE:
-                    return "DOUBLE";
-                case CHAR:
-                    return "CHAR(" + (n > 0 ? n : 1) + ")";
-                case VARCHAR:
-                    if (n <= 0) {
-                        return "VARCHAR(255)";
-                    }
-                    if (n > 16383) {
-                        warnings.add("目标平台 MYSQL 的 VARCHAR 长度 " + n
-                                + " 超限（>16383），列 " + col + " 已改为 TEXT");
-                        return "TEXT";
-                    }
-                    return "VARCHAR(" + n + ")";
-                case TEXT:
-                    return "TEXT";
-                case CLOB:
-                    return "LONGTEXT";
-                case DATE:
-                    return "DATE";
-                case TIME:
-                    return "TIME";
-                case DATETIME:
-                    return "DATETIME";
-                case TIMESTAMP:
-                    return "TIMESTAMP";
-                case BINARY:
-                    if (n <= 0) {
-                        return "VARBINARY(255)";
-                    }
-                    if (n > 65535) {
-                        warnings.add("目标平台 MYSQL 的 VARBINARY 长度 " + n
-                                + " 超限（>65535），列 " + col + " 已改为 BLOB");
-                        return "BLOB";
-                    }
-                    return "VARBINARY(" + n + ")";
-                case BLOB:
-                    return "LONGBLOB";
-                case BOOLEAN:
-                    return "TINYINT(1)";
-                case JSON:
-                    return "JSON";
-                default:
-                    warnings.add("列 " + col + " 的源类型无法映射到 MYSQL，已兜底为 VARCHAR(255)");
-                    return "VARCHAR(255)";
-            }
-        }
-
-        if (isPostgresFamily(targetDbType)) {
-            switch (type) {
-                case TINYINT: // PG 无 TINYINT，SMALLINT 完全覆盖其范围
-                case SMALLINT:
-                    return "SMALLINT";
-                case INTEGER:
-                    return "INTEGER";
-                case BIGINT:
-                    return "BIGINT";
-                case DECIMAL:
-                    if (p > 0) {
-                        return "NUMERIC(" + p + "," + Math.max(s, 0) + ")";
-                    }
-                    return "NUMERIC";
-                case FLOAT:
-                    return "REAL";
-                case DOUBLE:
-                    return "DOUBLE PRECISION";
-                case CHAR:
-                    return "CHAR(" + (n > 0 ? n : 1) + ")";
-                case VARCHAR:
-                    if (n <= 0 || n > 10485760) {
-                        return "TEXT"; // PG 的 TEXT 无长度限制，直接兼容
-                    }
-                    return "VARCHAR(" + n + ")";
-                case TEXT:
-                case CLOB:
-                    return "TEXT";
-                case DATE:
-                    return "DATE";
-                case TIME:
-                    return "TIME";
-                case DATETIME:
-                case TIMESTAMP:
-                    return "TIMESTAMP";
-                case BINARY:
-                case BLOB:
-                    return "BYTEA";
-                case BOOLEAN:
-                    return "BOOLEAN";
-                case JSON:
-                    return "JSON";
-                default:
-                    warnings.add("列 " + col + " 的源类型无法映射到 "
-                            + targetDbType.toUpperCase(Locale.ROOT) + "，已兜底为 TEXT");
-                    return "TEXT";
-            }
-        }
-
-        if (is(targetDbType, "SQLSERVER")) {
-            switch (type) {
-                case TINYINT:
-                    return "TINYINT";
-                case SMALLINT:
-                    return "SMALLINT";
-                case INTEGER:
-                    return "INT";
-                case BIGINT:
-                    return "BIGINT";
-                case DECIMAL:
-                    if (p > 0) {
-                        return "DECIMAL(" + p + "," + Math.max(s, 0) + ")";
-                    }
-                    warnings.add("目标平台 SQLSERVER 未提供 DECIMAL 精度，列 " + col
-                            + " 已使用 DECIMAL(38,10)");
-                    return "DECIMAL(38,10)";
-                case FLOAT:
-                    return "REAL";
-                case DOUBLE:
-                    return "FLOAT";
-                case CHAR:
-                    return n > 4000
-                            ? "NVARCHAR(MAX)"
-                            : "NCHAR(" + (n > 0 ? n : 1) + ")";
-                case VARCHAR:
-                    if (n <= 0) {
-                        return "NVARCHAR(255)";
-                    }
-                    return n > 4000 ? "NVARCHAR(MAX)" : "NVARCHAR(" + n + ")";
-                case TEXT:
-                case CLOB:
-                case JSON:
-                    return "NVARCHAR(MAX)";
-                case DATE:
-                    return "DATE";
-                case TIME:
-                    return "TIME";
-                case DATETIME:
-                case TIMESTAMP:
-                    return "DATETIME";
-                case BINARY:
-                    if (n <= 0) {
-                        return "VARBINARY(255)";
-                    }
-                    return n > 8000 ? "VARBINARY(MAX)" : "VARBINARY(" + n + ")";
-                case BLOB:
-                    return "VARBINARY(MAX)";
-                case BOOLEAN:
-                    return "BIT";
-                default:
-                    warnings.add("列 " + col + " 的源类型无法精确映射到 SQLSERVER，已兜底为 NVARCHAR(255)");
-                    return "NVARCHAR(255)";
-            }
-        }
-
-        if (isInformixFamily(targetDbType)) {
-            switch (type) {
-                case TINYINT: // Informix 系无 TINYINT
-                case SMALLINT:
-                    return "SMALLINT";
-                case INTEGER:
-                    return "INTEGER";
-                case BIGINT:
-                    return "BIGINT";
-                case DECIMAL:
-                    if (p > 0 && s > 0) {
-                        return "DECIMAL(" + p + "," + s + ")";
-                    }
-                    if (p > 0) {
-                        return "DECIMAL(" + p + ")";
-                    }
-                    return "DECIMAL";
-                case FLOAT:
-                    return "SMALLFLOAT";
-                case DOUBLE:
-                    return "FLOAT";
-                case CHAR:
-                    return "CHAR(" + (n > 0 ? n : 1) + ")";
-                case VARCHAR:
-                    if (n <= 0) {
-                        return "VARCHAR(255)";
-                    }
-                    if (n > 32739) {
-                        warnings.add("目标平台 " + target + " 的 LVARCHAR 长度 " + n
-                                + " 超限（>32739），列 " + col + " 已改为 TEXT");
-                        return "TEXT";
-                    }
-                    if (n > 255) {
-                        return "LVARCHAR(" + n + ")";
-                    }
-                    return "VARCHAR(" + n + ")";
-                case TEXT:
-                case CLOB:
-                    return "TEXT";
-                case DATE:
-                    return "DATE";
-                case TIME:
-                    warnings.add("目标平台 " + target + " 无独立 TIME 类型，列 " + col
-                            + " 已改为 DATETIME HOUR TO SECOND");
-                    return "DATETIME HOUR TO SECOND";
-                case DATETIME:
-                    return "DATETIME YEAR TO SECOND";
-                case TIMESTAMP:
-                    return "DATETIME YEAR TO FRACTION(3)";
-                case BINARY:
-                case BLOB:
-                    return "BYTE";
-                case BOOLEAN:
-                    return "BOOLEAN";
-                case JSON:
-                    warnings.add("目标平台 " + target + " 无原生 JSON 类型，列 " + col + " 已改为 TEXT");
-                    return "TEXT";
-                default:
-                    warnings.add("列 " + col + " 的源类型无法映射到 " + target
-                            + "，已兜底为 VARCHAR(255)");
-                    return "VARCHAR(255)";
-            }
-        }
-
-        if (is(targetDbType, "SQLITE")) {
-            // SQLite 采用动态类型，只按亲和性归并
-            switch (type) {
-                case TINYINT:
-                case SMALLINT:
-                case INTEGER:
-                case BIGINT:
-                    return "INTEGER";
-                case DECIMAL:
-                case FLOAT:
-                case DOUBLE:
-                    return "REAL";
-                case BINARY:
-                case BLOB:
-                    return "BLOB";
-                default:
-                    return "TEXT";
-            }
-        }
-
-        // GENERAL JDBC 或未知目标：ANSI 近似，不确定项加 warning
-        switch (type) {
-            case TINYINT:
-                warnings.add("目标平台 " + (target.isEmpty() ? "?" : target)
-                        + " 按 ANSI 近似映射，列 " + col + " 的 TINYINT 已改为 SMALLINT");
-                return "SMALLINT";
-            case SMALLINT:
-                return "SMALLINT";
-            case INTEGER:
-                return "INTEGER";
-            case BIGINT:
-                return "BIGINT";
-            case DECIMAL:
-                if (p > 0) {
-                    return "DECIMAL(" + p + "," + Math.max(s, 0) + ")";
-                }
-                return "DECIMAL";
-            case FLOAT:
-                return "FLOAT";
-            case DOUBLE:
-                return "DOUBLE PRECISION";
-            case CHAR:
-                return "CHAR(" + (n > 0 ? n : 1) + ")";
-            case VARCHAR:
-                return "VARCHAR(" + (n > 0 ? n : 255) + ")";
-            case TEXT:
-            case CLOB:
-                return "CLOB";
-            case DATE:
-                return "DATE";
-            case TIME:
-                return "TIME";
-            case DATETIME:
-                warnings.add("目标平台 " + (target.isEmpty() ? "?" : target)
-                        + " 按 ANSI 近似映射，列 " + col + " 的 DATETIME 已改为 TIMESTAMP");
-                return "TIMESTAMP";
-            case TIMESTAMP:
-                return "TIMESTAMP";
-            case BINARY:
-                warnings.add("目标平台 " + (target.isEmpty() ? "?" : target)
-                        + " 按 ANSI 近似映射，列 " + col + " 的二进制类型已改为 BLOB");
-                return "BLOB";
-            case BLOB:
-                return "BLOB";
-            case BOOLEAN:
-                warnings.add("目标平台 " + (target.isEmpty() ? "?" : target)
-                        + " 按 ANSI 近似映射，列 " + col + " 使用 BOOLEAN，具体支持取决于驱动");
-                return "BOOLEAN";
-            case JSON:
-                warnings.add("目标平台 " + (target.isEmpty() ? "?" : target)
-                        + " 按 ANSI 近似映射，列 " + col + " 的 JSON 已改为 CLOB");
-                return "CLOB";
-            default:
-                warnings.add("列 " + col + " 的源类型无法映射，已兜底为 VARCHAR(255)");
-                return "VARCHAR(255)";
-        }
+        return TypeMappingResolver.toTargetType(targetDbType, type, column, warnings);
     }
 
-    // ------------------------------------------------------------------
-    // buildCreateTableScript：生成目标方言建表脚本
-    // ------------------------------------------------------------------
-
-    /** 转义 SQL 字符串字面量中的单引号。 */
     private static String escapeQuotes(String text) {
         return text.replace("'", "''");
     }
@@ -1038,24 +511,11 @@ public final class TypeMapper {
     }
 
     /**
-     * 源平台感知 + 自定义数据映射版本：{@code mapping} 非空时，
-     * 排除列不生成（同时从主键剔除，主键变空则不生成 PRIMARY KEY）；
-     * 覆盖列的目标类型文本原样使用（跳过归一化/类型映射，并向 warnings 追加中文说明）。
-     * 排除后无任何列时抛 {@link IllegalArgumentException}（"all columns excluded"）。
-     *
-     * @param mapping 自定义数据映射，可为 null（等同无映射）
+     * 源平台感知的任务级类型映射版本。
      */
-    public static String buildCreateTableScript(String sourceDbType, String targetDbType,
-            String tableName, List<ColumnsInfo> columns, List<String> primaryKeyColumns,
-            String tableComment, List<String> warnings, TableMapping mapping) {
-        return buildCreateTableScript(sourceDbType, targetDbType, tableName, columns,
-                primaryKeyColumns, tableComment, warnings, mapping, null);
-    }
-
     /**
-     * 源平台感知 + 逐表映射 + 全局类型映射版本。逐列决定类型文本的优先级：
-     * per-table 覆盖（{@code mapping.overrideType}）&gt; 全局类型覆盖
-     * （{@code globalTypeOverrides}，按源类型基名大小写不敏感匹配）&gt; 默认归一化/映射。
+     * 源平台感知 + 任务级类型映射版本。类型文本优先级：
+     * 用户类型覆盖（按源类型基名大小写不敏感匹配）&gt; 默认归一化/映射。
      * 全局命中同样跳过归一化/类型映射（含 SERIAL 替换），warnings 追加
      * 「列 x 使用全局自定义目标类型 …」。
      *
@@ -1063,10 +523,10 @@ public final class TypeMapper {
      */
     public static String buildCreateTableScript(String sourceDbType, String targetDbType,
             String tableName, List<ColumnsInfo> columns, List<String> primaryKeyColumns,
-            String tableComment, List<String> warnings, TableMapping mapping,
+            String tableComment, List<String> warnings,
             Map<String, String> globalTypeOverrides) {
         return buildCreateTableScript(sourceDbType, targetDbType, tableName, columns,
-                primaryKeyColumns, tableComment, warnings, mapping, globalTypeOverrides, false);
+                primaryKeyColumns, tableComment, warnings, globalTypeOverrides, false);
     }
 
     /**
@@ -1076,33 +536,62 @@ public final class TypeMapper {
      */
     public static String buildCreateTableScript(String sourceDbType, String targetDbType,
             String tableName, List<ColumnsInfo> columns, List<String> primaryKeyColumns,
-            String tableComment, List<String> warnings, TableMapping mapping,
+            String tableComment, List<String> warnings,
             Map<String, String> globalTypeOverrides, boolean mysqlQuoteIdentifiers) {
         return buildCreateTableScript(sourceDbType, targetDbType, tableName, columns,
-                primaryKeyColumns, tableComment, warnings, mapping, globalTypeOverrides,
+                primaryKeyColumns, tableComment, warnings, globalTypeOverrides,
                 mysqlQuoteIdentifiers, is(targetDbType, "ORACLE"));
     }
 
     public static String buildCreateTableScript(String sourceDbType, String targetDbType,
             String tableName, List<ColumnsInfo> columns, List<String> primaryKeyColumns,
-            String tableComment, List<String> warnings, TableMapping mapping,
+            String tableComment, List<String> warnings,
             Map<String, String> globalTypeOverrides, boolean mysqlQuoteIdentifiers,
             boolean oracleQuoteIdentifiers) {
         return buildCreateTableScript(sourceDbType, targetDbType, tableName, columns,
-                primaryKeyColumns, tableComment, warnings, mapping, globalTypeOverrides,
+                primaryKeyColumns, tableComment, warnings, globalTypeOverrides,
                 mysqlQuoteIdentifiers, oracleQuoteIdentifiers, List.of());
     }
 
     public static String buildCreateTableScript(String sourceDbType, String targetDbType,
             String tableName, List<ColumnsInfo> columns, List<String> primaryKeyColumns,
-            String tableComment, List<String> warnings, TableMapping mapping,
+            String tableComment, List<String> warnings,
             Map<String, String> globalTypeOverrides, boolean mysqlQuoteIdentifiers,
             boolean oracleQuoteIdentifiers, List<TableConstraint> tableConstraints) {
         // 多语句用 ";\n" 分隔，整体以 ";" 结尾
+        return buildCreateTableScript(sourceDbType, targetDbType, tableName, columns,
+                primaryKeyColumns, tableComment, warnings, globalTypeOverrides,
+                mysqlQuoteIdentifiers, oracleQuoteIdentifiers, tableConstraints,
+                sourceDbType, targetDbType);
+    }
+
+    /**
+     * Product-aware version used when SQLMODE differs from the actual database product.
+     * GBase 8s stores large objects as BYTE/TEXT even when Oracle syntax is selected.
+     */
+    public static String buildCreateTableScript(String sourceDbType, String targetDbType,
+            String tableName, List<ColumnsInfo> columns, List<String> primaryKeyColumns,
+            String tableComment, List<String> warnings,
+            Map<String, String> globalTypeOverrides, boolean mysqlQuoteIdentifiers,
+            boolean oracleQuoteIdentifiers, List<TableConstraint> tableConstraints,
+            String targetProductDbType) {
+        return buildCreateTableScript(sourceDbType, targetDbType, tableName, columns,
+                primaryKeyColumns, tableComment, warnings, globalTypeOverrides,
+                mysqlQuoteIdentifiers, oracleQuoteIdentifiers, tableConstraints,
+                sourceDbType, targetProductDbType);
+    }
+
+    public static String buildCreateTableScript(String sourceDbType, String targetDbType,
+            String tableName, List<ColumnsInfo> columns, List<String> primaryKeyColumns,
+            String tableComment, List<String> warnings,
+            Map<String, String> globalTypeOverrides, boolean mysqlQuoteIdentifiers,
+            boolean oracleQuoteIdentifiers, List<TableConstraint> tableConstraints,
+            String sourceProductDbType, String targetProductDbType) {
         return String.join(";\n", buildStatements(sourceDbType, targetDbType, tableName, columns,
-                primaryKeyColumns, tableComment, warnings, mapping, globalTypeOverrides,
+                primaryKeyColumns, tableComment, warnings, globalTypeOverrides,
                 mysqlQuoteIdentifiers, oracleQuoteIdentifiers,
-                true, new ArrayList<>(), tableConstraints)) + ";";
+                true, new ArrayList<>(), tableConstraints,
+                sourceProductDbType, targetProductDbType)) + ";";
     }
 
     /**
@@ -1113,12 +602,33 @@ public final class TypeMapper {
      */
     public static DecomposedTableDdl buildCreateTableScriptDecomposed(String sourceDbType, String targetDbType,
             String tableName, List<ColumnsInfo> columns, List<String> primaryKeyColumns,
-            String tableComment, List<String> warnings, TableMapping mapping,
+            String tableComment, List<String> warnings,
             Map<String, String> globalTypeOverrides) {
+        return buildCreateTableScriptDecomposed(sourceDbType, targetDbType, tableName, columns,
+                primaryKeyColumns, tableComment, warnings, globalTypeOverrides,
+                sourceDbType, targetDbType);
+    }
+
+    public static DecomposedTableDdl buildCreateTableScriptDecomposed(String sourceDbType,
+            String targetDbType, String tableName, List<ColumnsInfo> columns,
+            List<String> primaryKeyColumns, String tableComment, List<String> warnings,
+            Map<String, String> globalTypeOverrides,
+            String targetProductDbType) {
+        return buildCreateTableScriptDecomposed(sourceDbType, targetDbType, tableName, columns,
+                primaryKeyColumns, tableComment, warnings, globalTypeOverrides,
+                sourceDbType, targetProductDbType);
+    }
+
+    public static DecomposedTableDdl buildCreateTableScriptDecomposed(String sourceDbType,
+            String targetDbType, String tableName, List<ColumnsInfo> columns,
+            List<String> primaryKeyColumns, String tableComment, List<String> warnings,
+            Map<String, String> globalTypeOverrides,
+            String sourceProductDbType, String targetProductDbType) {
         List<String> pkStatements = new ArrayList<>();
         List<String> statements = buildStatements(sourceDbType, targetDbType, tableName, columns,
-                primaryKeyColumns, tableComment, warnings, mapping, globalTypeOverrides,
-                false, is(targetDbType, "ORACLE"), false, pkStatements, List.of());
+                primaryKeyColumns, tableComment, warnings, globalTypeOverrides,
+                false, is(targetDbType, "ORACLE"), false, pkStatements, List.of(),
+                sourceProductDbType, targetProductDbType);
         String createTable = statements.get(0) + ";";
         List<String> constraintStatements = new ArrayList<>();
         for (String pk : pkStatements) {
@@ -1138,10 +648,11 @@ public final class TypeMapper {
 
     private static List<String> buildStatements(String sourceDbType, String targetDbType,
             String tableName, List<ColumnsInfo> columns, List<String> primaryKeyColumns,
-            String tableComment, List<String> warnings, TableMapping mapping,
+            String tableComment, List<String> warnings,
             Map<String, String> globalTypeOverrides, boolean mysqlQuoteIdentifiers,
             boolean oracleQuoteIdentifiers, boolean inlinePrimaryKey, List<String> pkOut,
-            List<TableConstraint> tableConstraints) {
+            List<TableConstraint> tableConstraints,
+            String sourceProductDbType, String targetProductDbType) {
         boolean mysql = is(targetDbType, "MYSQL");
         boolean pg = isPostgresFamily(targetDbType);
         boolean oracleFamily = isOracleFamily(targetDbType);
@@ -1156,29 +667,6 @@ public final class TypeMapper {
                 : quoteMysqlIdentifiers ? quoteMysqlName(tableName) : tableName;
         if (ansi && !is(targetDbType, "GENERAL JDBC")) {
             warnings.add("未知目标平台 " + targetDbType + "，按 ANSI 近似语法生成建表脚本");
-        }
-
-        // 应用列级排除；同时从主键列表剔除被排除的列
-        if (mapping != null && !mapping.isEmpty()) {
-            List<ColumnsInfo> kept = new ArrayList<>();
-            for (ColumnsInfo column : columns) {
-                if (!mapping.isExcluded(colName(column))) {
-                    kept.add(column);
-                }
-            }
-            if (kept.isEmpty()) {
-                throw new IllegalArgumentException("all columns excluded");
-            }
-            columns = kept;
-            if (primaryKeyColumns != null) {
-                List<String> keptPk = new ArrayList<>();
-                for (String pkColumn : primaryKeyColumns) {
-                    if (!mapping.isExcluded(pkColumn)) {
-                        keptPk.add(pkColumn);
-                    }
-                }
-                primaryKeyColumns = keptPk;
-            }
         }
 
         // 主键列防御性过滤：仅保留列清单中真实存在的列（大小写/引号不敏感），输出以列清单原名为准；
@@ -1210,11 +698,7 @@ public final class TypeMapper {
                         constraint.definition(), columns, primaryKeyColumns)) {
                     continue;
                 }
-                boolean excluded = mapping != null && mapping.isEmpty() == false
-                        && constraint.columns().stream().anyMatch(mapping::isExcluded);
-                if (!excluded) {
-                    effectiveConstraints.add(constraint);
-                }
+                effectiveConstraints.add(constraint);
             }
         }
         effectiveConstraints.sort(java.util.Comparator.comparingInt(
@@ -1229,19 +713,13 @@ public final class TypeMapper {
                     : quoteMysqlIdentifiers ? quoteMysqlName(col) : col;
             GenericType gt = normalize(sourceDbType, column);
             boolean auto = column.isIsAutoincrement();
-            String override = mapping == null ? null : mapping.overrideType(col);
-            String globalOverride = override == null || override.isBlank()
-                    ? globalOverrideFor(globalTypeOverrides, column.getColType())
-                    : null;
+            String globalOverride =
+                    globalOverrideFor(globalTypeOverrides, column.getColType());
 
             // 自增列的类型替换（PG / Informix 系用 SERIAL 系列类型表达自增）
             String typeSql;
             boolean autoHandledByType = false;
-            if (override != null && !override.isBlank()) {
-                // 逐表自定义目标类型：原样使用，跳过归一化/类型映射（含 SERIAL 替换）
-                typeSql = override.trim();
-                warnings.add("列 " + col + " 使用自定义目标类型 " + typeSql);
-            } else if (globalOverride != null) {
+            if (globalOverride != null) {
                 // 全局自定义目标类型：原样使用，跳过归一化/类型映射（含 SERIAL 替换）
                 typeSql = globalOverride;
                 warnings.add("列 " + col + " 使用全局自定义目标类型 " + typeSql);
@@ -1259,11 +737,8 @@ public final class TypeMapper {
                     typeSql = toTargetType(targetDbType, gt, column, warnings);
                 }
             } else {
-                String preservedOracleNationalType =
-                        preserveOracleNationalType(sourceDbType, targetDbType, column);
-                typeSql = preservedOracleNationalType != null
-                        ? preservedOracleNationalType
-                        : toTargetType(targetDbType, gt, column, warnings);
+                typeSql = mapDefaultType(sourceDbType, targetDbType,
+                        sourceProductDbType, targetProductDbType, column, warnings);
             }
             if (mysql && typeSql != null
                     && !typeSql.toUpperCase(Locale.ROOT).contains("UNSIGNED")

@@ -23,6 +23,7 @@ import com.dbboys.service.ddl.DdlNormalizer;
 import com.dbboys.service.ddl.DdlTextSupport;
 import com.dbboys.service.ddl.ForeignKeyDdlBuilder;
 import com.dbboys.service.ddl.ObjectDdlService;
+import com.dbboys.service.migration.type.TypeMapper;
 import javafx.concurrent.Task;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
@@ -93,7 +94,7 @@ public class TableMigrationService {
                                    List<MigrationObjectRef> objects,
                                    boolean migrateDdl, boolean migrateData, boolean overwrite,
                                    boolean truncateTable, int readThreadCount, int writeThreadCount,
-                                   java.util.Map<String, TableMapping> mappings,
+                                   java.util.Map<String, String> mappings,
                                    java.util.Map<String, String> targetTableNames,
                                    int commitBatchSize, String characterLengthChange,
                                    String characterMaxLength, String characterOverflowType,
@@ -126,7 +127,7 @@ public class TableMigrationService {
                                 List<MigrationObjectRef> objects,
                                 boolean migrateDdl, boolean migrateData, boolean overwrite,
                                 boolean truncateTable, int readThreadCount, int writeThreadCount,
-                                java.util.Map<String, TableMapping> mappings,
+                                java.util.Map<String, String> mappings,
                                 java.util.Map<String, String> targetTableNames,
                                 int commitBatchSize, String characterLengthChange,
                                 String characterMaxLength) {
@@ -143,7 +144,7 @@ public class TableMigrationService {
                                 List<MigrationObjectRef> objects,
                                 boolean migrateDdl, boolean migrateData, boolean overwrite,
                                 boolean truncateTable, int readThreadCount, int writeThreadCount,
-                                java.util.Map<String, TableMapping> mappings,
+                                java.util.Map<String, String> mappings,
                                 java.util.Map<String, String> targetTableNames,
                                 int commitBatchSize, String characterLengthChange) {
             this(source, target, targetDatabase, targetSchema, objects,
@@ -159,7 +160,7 @@ public class TableMigrationService {
                                 List<MigrationObjectRef> objects,
                                 boolean migrateDdl, boolean migrateData, boolean overwrite,
                                 boolean truncateTable, int readThreadCount, int writeThreadCount,
-                                java.util.Map<String, TableMapping> mappings,
+                                java.util.Map<String, String> mappings,
                                 java.util.Map<String, String> targetTableNames,
                                 int commitBatchSize) {
             this(source, target, targetDatabase, targetSchema, objects,
@@ -175,7 +176,7 @@ public class TableMigrationService {
                                 List<MigrationObjectRef> objects,
                                 boolean migrateDdl, boolean migrateData, boolean overwrite,
                                 boolean truncateTable, int readThreadCount, int writeThreadCount,
-                                java.util.Map<String, TableMapping> mappings,
+                                java.util.Map<String, String> mappings,
                                 java.util.Map<String, String> targetTableNames) {
             this(source, target, targetDatabase, targetSchema, objects,
                     migrateDdl, migrateData, overwrite, truncateTable,
@@ -204,7 +205,7 @@ public class TableMigrationService {
                                 List<MigrationObjectRef> objects,
                                 boolean migrateDdl, boolean migrateData, boolean overwrite,
                                 boolean truncateTable, int readThreadCount, int writeThreadCount,
-                                java.util.Map<String, TableMapping> mappings) {
+                                java.util.Map<String, String> mappings) {
             this(source, target, targetDatabase, targetSchema, objects,
                     migrateDdl, migrateData, overwrite, truncateTable, readThreadCount, writeThreadCount,
                     mappings, java.util.Map.of());
@@ -224,7 +225,7 @@ public class TableMigrationService {
                                 String targetDatabase, String targetSchema,
                                 List<MigrationObjectRef> objects,
                                 boolean migrateDdl, boolean migrateData, boolean overwrite,
-                                java.util.Map<String, TableMapping> mappings) {
+                                java.util.Map<String, String> mappings) {
             this(source, target, targetDatabase, targetSchema, objects,
                     migrateDdl, migrateData, overwrite, false, 1, 1, mappings);
         }
@@ -1582,13 +1583,9 @@ public class TableMigrationService {
         String objectName = object.name();
         // 自定义数据映射仅对 TABLE 生效；有映射时放弃原生 DDL，改走 TypeMapper 结构生成（同族也如此）
         boolean isTable = object.kind() == MigrationObjectRef.Kind.TABLE;
-        TableMapping mapping = isTable
-                ? TableMapping.forTable(ctx.request.mappings(), objectName)
-                : null;
         Map<String, String> globalTypes = isTable
-                ? TableMapping.globalTypeOverrides(ctx.request.mappings())
+                ? ctx.request.mappings()
                 : Map.of();
-        boolean applyMapping = mapping != null && !mapping.isEmpty();
         boolean applyGlobal = !globalTypes.isEmpty();
         boolean charOverflowConfigured = ctx.request.characterOverflowType() != null
                 && !"N/A".equalsIgnoreCase(ctx.request.characterOverflowType().trim());
@@ -1600,7 +1597,7 @@ public class TableMigrationService {
                 || charOverflowConfigured || varcharOverflowConfigured);
         String sourceMappingType = isTable ? sourceMappingType(ctx) : null;
         boolean useNativeTableDdl = object.kind() == MigrationObjectRef.Kind.TABLE
-                && !applyMapping && !applyGlobal && !applyCharacterLengthChange
+                && !applyGlobal && !applyCharacterLengthChange
                 && MigrationConnectInfo.canReplayNativeTableDdl(
                         ctx.request.source(), ctx.request.target(), ctx.targetMappingType,
                         ctx.sourceEffectiveType);
@@ -1649,17 +1646,10 @@ public class TableMigrationService {
             }
             return normalizeDdlForTarget(ctx, script);
         }
-        // 仅全局类型映射时不打 mapping_applied 日志（避免每张表刷屏）
-        if (applyMapping) {
-            log(ctx.listener, String.format(
-                    I18n.t("migration.log.mapping_applied",
-                            "Custom mapping applied for table %s, DDL generated from structure"),
-                    objectName));
-        }
         DdlRepository sourceDdlRepository = ctx.resolver.ddl(ws.sourceSessionConnect);
         logDdlFile(object, "SOURCE DDL",
                 sourceDdlRepository.printTableForMigration(ws.sourceConn, objectName));
-        // 字段类型映射只使用源库实际类型，SQLMODE 用于目标 DDL 语法转换
+        // 字段类型映射同时使用源/目标产品及各自有效 SQLMODE
         ArrayList<ColumnsInfo> columns = ctx.sourceMeta.getColumns(ws.sourceConn, objectName);
         List<TableConstraint> tableConstraints;
         try {
@@ -1668,22 +1658,12 @@ public class TableMigrationService {
             log.debug("Read table constraints failed for {}", objectName, e);
             tableConstraints = List.of();
         }
-        Map<String, String> overflowOverrides = TypeMapper.applyCharacterLengthChange(
+        TypeMapper.applyCharacterLengthChange(
                 sourceMappingType, columns, ctx.request.characterLengthChange(),
                 ctx.request.characterMaxLength(), ctx.request.characterOverflowType(),
                 ctx.request.characterOverflowIncludeLength(),
                 ctx.request.varcharMaxLength(), ctx.request.varcharOverflowType(),
                 ctx.request.varcharOverflowIncludeLength());
-        if (!overflowOverrides.isEmpty()) {
-            Map<String, String> combinedOverrides = new LinkedHashMap<>();
-            if (mapping != null) {
-                combinedOverrides.putAll(mapping.typeOverrides());
-            }
-            combinedOverrides.putAll(overflowOverrides);
-            mapping = new TableMapping(
-                    mapping == null ? Set.of() : mapping.excludedColumns(),
-                    combinedOverrides);
-        }
         List<String> primaryKeyColumns = ctx.sourceMeta.getPrimaryKeyColumns(ws.sourceConn, objectName);
         String tableComment = null;
         try {
@@ -1697,8 +1677,10 @@ public class TableMigrationService {
                 sourceMappingType,
                 ctx.targetMappingType == null ? ctx.request.target().getDbtype() : ctx.targetMappingType,
                 objectName, columns, primaryKeyColumns, tableComment, warnings,
-                mapping, globalTypes, "MYSQL".equalsIgnoreCase(targetTypeForDdl(ctx)),
-                oracleTargetUsesQuotes(ctx), tableConstraints);
+                globalTypes, "MYSQL".equalsIgnoreCase(targetTypeForDdl(ctx)),
+                oracleTargetUsesQuotes(ctx), tableConstraints,
+                ctx.request.source() == null ? null : ctx.request.source().getDbtype(),
+                ctx.request.target() == null ? null : ctx.request.target().getDbtype());
         for (String warning : warnings) {
             log(ctx.listener, String.format(
                     I18n.t("migration.log.type_fallback", "%s type fallback: %s"), object.displayName(), warning));
@@ -2143,19 +2125,6 @@ public class TableMigrationService {
             return null;
         }
         // 自定义数据映射：剔除排除列（绑值数组同步缩小）
-        TableMapping mapping = TableMapping.forTable(ctx.request.mappings(), tableName);
-        if (mapping != null && !mapping.isEmpty()) {
-            ArrayList<ColumnsInfo> kept = new ArrayList<>();
-            for (ColumnsInfo column : columns) {
-                if (!mapping.isExcluded(column.getColName())) {
-                    kept.add(column);
-                }
-            }
-            if (kept.isEmpty()) {
-                throw new IllegalArgumentException("all columns excluded");
-            }
-            columns = kept;
-        }
         columns.removeIf(column -> column.getGenerationExpression() != null
                 && !column.getGenerationExpression().isBlank());
         if (columns.isEmpty()) {

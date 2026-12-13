@@ -7,7 +7,7 @@ import com.dbboys.model.ColumnsInfo;
 import com.dbboys.model.ForeignKey;
 import com.dbboys.model.TableConstraint;
 import com.dbboys.service.migration.SqlModeDdlSupport;
-import com.dbboys.service.migration.TypeMapper;
+import com.dbboys.service.migration.type.TypeMapper;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 
@@ -46,6 +46,18 @@ public final class TableDdlConverter {
                                        boolean nativeReplay,
                                        String srcTable, String dstTable,
                                        boolean oracleQuoteIdentifiers) throws Exception {
+        return convert(sourceConn, sourcePlatform, sourceDbName, sourceMappingType,
+                targetType, sourceEffectiveType, nativeReplay, srcTable, dstTable,
+                oracleQuoteIdentifiers, targetType);
+    }
+
+    public static ConvertedDdl convert(Connection sourceConn, DatabasePlatform sourcePlatform,
+                                       String sourceDbName, String sourceMappingType,
+                                       String targetType, String sourceEffectiveType,
+                                       boolean nativeReplay,
+                                       String srcTable, String dstTable,
+                                       boolean oracleQuoteIdentifiers,
+                                       String targetProductDbType) throws Exception {
         List<String> triggerStatements = fetchTableTriggerDdl(
                 sourceConn, sourcePlatform, sourceDbName, srcTable);
         List<ForeignKey> sourceForeignKeys;
@@ -115,8 +127,9 @@ public final class TableDdlConverter {
         List<String> warnings = new ArrayList<>();
         String script = TypeMapper.buildCreateTableScript(
                 sourceMappingType, targetType, dstTable, columns, primaryKeyColumns, tableComment,
-                warnings, null, null, "MYSQL".equalsIgnoreCase(targetType),
-                oracleQuoteIdentifiers, tableConstraints);
+                warnings, null, "MYSQL".equalsIgnoreCase(targetType),
+                oracleQuoteIdentifiers, tableConstraints,
+                sourcePlatform.getDbType(), targetProductDbType);
         if (!warnings.isEmpty()) {
             // 类型回退说明作为注释行放在最前，确认执行时会被剔除
             StringBuilder sb = new StringBuilder();
