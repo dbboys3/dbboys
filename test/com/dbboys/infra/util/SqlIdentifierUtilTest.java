@@ -39,18 +39,18 @@ public class SqlIdentifierUtilTest {
         Assert.assertEquals("SCHEMA.TABLE",
                 SqlIdentifierUtil.quotePath("SCHEMA.TABLE", "GBASE 8S", "gbase"),
                 "GBase 8s native mode does not use identifier quotes");
-        Assert.assertEquals("`SCHEMA`.`TABLE`",
+        Assert.assertEquals("SCHEMA.TABLE",
                 SqlIdentifierUtil.quotePath("SCHEMA.TABLE", "GBASE 8S", "mysql"),
-                "GBase 8s MySQL mode uses backticks");
+                "GBase 8s MySQL mode does not use identifier quotes");
         Assert.assertEquals("ID",
                 SqlIdentifierUtil.quoteIdentifier("ID", "GBASE 8S", "oracle"),
                 "GBase 8s Oracle mode column does not use quotes");
         Assert.assertEquals("ID",
                 SqlIdentifierUtil.quoteIdentifier("ID", "GBASE 8S", "gbase"),
                 "GBase 8s native mode column does not use quotes");
-        Assert.assertEquals("`ID`",
+        Assert.assertEquals("ID",
                 SqlIdentifierUtil.quoteIdentifier("ID", "GBASE 8S", "mysql"),
-                "GBase 8s MySQL mode column uses backticks");
+                "GBase 8s MySQL mode column does not use quotes");
 
         Assert.assertEquals("\"SCHEMA\".\"TABLE\"",
                 SqlIdentifierUtil.quotePath("SCHEMA.TABLE", "KINGBASE", "oracle"),
@@ -74,9 +74,9 @@ public class SqlIdentifierUtilTest {
         Assert.assertEquals("MY_TABLE",
                 SqlIdentifierUtil.defaultTargetIdentifier("MY_TABLE", "GBASE 8S", "gbase"),
                 "GBase 8s native mode overwrite names stay unquoted");
-        Assert.assertEquals("`my_table`",
+        Assert.assertEquals("MY_TABLE",
                 SqlIdentifierUtil.defaultTargetIdentifier("MY_TABLE", "GBASE 8S", "mysql"),
-                "GBase 8s MySQL mode overwrite names use backticks");
+                "GBase 8s MySQL mode overwrite names stay unquoted");
         Assert.assertEquals("[MY_TABLE]",
                 SqlIdentifierUtil.defaultTargetIdentifier("MY_TABLE", "SQLSERVER", ""),
                 "SQL Server overwrite names use brackets");

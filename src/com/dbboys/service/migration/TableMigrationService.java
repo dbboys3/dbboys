@@ -1972,6 +1972,15 @@ public class TableMigrationService {
                 ctx.request.target(), targetTypeForDdl(ctx));
     }
 
+    /** GBase 8s / Informix SELECT/INSERT identifiers never use enclosure characters. */
+    private static boolean usesUnquotedTargetIdentifiers(MigrationContext ctx) {
+        String dbtype = ctx.request.target() == null ? null
+                : ctx.request.target().getDbtype();
+        return dbtype != null
+                && ("GBASE 8S".equalsIgnoreCase(dbtype.trim())
+                || "INFORMIX".equalsIgnoreCase(dbtype.trim()));
+    }
+
     private static String normalizeDdlForTarget(MigrationContext ctx, String ddl) {
         return DdlNormalizer.normalizeForTarget(ddl,
                 ctx.request.source() == null ? null : ctx.request.source().getDbtype(),
@@ -2162,9 +2171,12 @@ public class TableMigrationService {
         String targetType = targetTypeForDdl(ctx);
         boolean mysqlQuoteTarget = "MYSQL".equalsIgnoreCase(targetType);
         boolean oracleQuoteTarget = oracleTargetUsesQuotes(ctx);
-        String insertTableName = TypeMapper.targetIdentifier(
-                ctx.request.targetTableName(tableName), targetType,
-                mysqlQuoteTarget, oracleQuoteTarget);
+        boolean unquotedTarget = usesUnquotedTargetIdentifiers(ctx);
+        String insertTableName = unquotedTarget
+                ? ctx.request.targetTableName(tableName)
+                : TypeMapper.targetIdentifier(
+                        ctx.request.targetTableName(tableName), targetType,
+                        mysqlQuoteTarget, oracleQuoteTarget);
         StringBuilder sourceColumnList = new StringBuilder();
         StringBuilder insertColumnList = new StringBuilder();
         StringBuilder placeholders = new StringBuilder();
@@ -2178,8 +2190,11 @@ public class TableMigrationService {
             }
             sourceColumnList.append(quoteSourceIdentifier(
                     ctx.request.source(), sourceType, column.getColName()));
-            insertColumnList.append(TypeMapper.targetIdentifier(
-                    column.getColName(), targetType, mysqlQuoteTarget, oracleQuoteTarget));
+            insertColumnList.append(unquotedTarget
+                    ? column.getColName()
+                    : TypeMapper.targetIdentifier(
+                            column.getColName(), targetType,
+                            mysqlQuoteTarget, oracleQuoteTarget));
             placeholders.append('?');
         }
         String selectSql = "SELECT " + sourceColumnList + " FROM " + sourceTableName;

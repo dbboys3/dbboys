@@ -35,7 +35,7 @@ public final class SqlIdentifierUtil {
         }
         String product = dbType == null ? "" : dbType.trim().toUpperCase(Locale.ROOT);
         String mode = sqlMode == null ? "" : sqlMode.trim().toUpperCase(Locale.ROOT);
-        if ("INFORMIX".equals(product) || ("GBASE 8S".equals(product) && !mode.contains("MYSQL"))) {
+        if ("INFORMIX".equals(product) || "GBASE 8S".equals(product)) {
             return value;
         }
         List<String> quoted = new ArrayList<>();
@@ -52,13 +52,10 @@ public final class SqlIdentifierUtil {
             return value;
         }
         String product = dbType == null ? "" : dbType.trim().toUpperCase(Locale.ROOT);
-        String mode = sqlMode == null ? "" : sqlMode.trim().toUpperCase(Locale.ROOT);
-        if ("INFORMIX".equals(product)
-                || ("GBASE 8S".equals(product) && !mode.contains("MYSQL"))) {
+        if ("INFORMIX".equals(product) || "GBASE 8S".equals(product)) {
             return value;
         }
-        if ("MYSQL".equals(product)
-                || ("GBASE 8S".equals(product) && mode.contains("MYSQL"))) {
+        if ("MYSQL".equals(product)) {
             return "`" + value.replace("`", "``") + "`";
         }
         if ("SQLSERVER".equals(product)) {
@@ -97,18 +94,15 @@ public final class SqlIdentifierUtil {
             return value;
         }
         String product = dbType == null ? "" : dbType.trim().toUpperCase(Locale.ROOT);
-        String mode = sqlMode == null ? "" : sqlMode.trim().toUpperCase(Locale.ROOT);
         if ("SQLITE".equals(product)) {
             return value;
         }
-        boolean mysql = "MYSQL".equals(product)
-                || ("GBASE 8S".equals(product) && mode.contains("MYSQL"));
+        if ("INFORMIX".equals(product) || "GBASE 8S".equals(product)) {
+            return value;
+        }
+        boolean mysql = "MYSQL".equals(product);
         if (mysql) {
             return mapTargetParts(value, false, true, "`");
-        }
-        if ("INFORMIX".equals(product)
-                || ("GBASE 8S".equals(product) && !mode.contains("MYSQL"))) {
-            return value;
         }
         if ("POSTGRESQL".equals(product) || "KINGBASE".equals(product)
                 || "OPENGAUSS".equals(product) || "GBASE 8C".equals(product)) {
