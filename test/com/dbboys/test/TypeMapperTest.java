@@ -10,6 +10,7 @@ import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 /**
  * Tests for {@link TypeMapper}: 类型归一化、目标平台类型映射与建表脚本生成。
@@ -921,13 +922,62 @@ public class TypeMapperTest {
 
         Assert.assertContains(sql, "NUM NUMBER(10,0)", "NUMBER must remain Oracle original");
         Assert.assertContains(sql, "NAME VARCHAR2(64)", "VARCHAR2 must remain Oracle original");
-        Assert.assertContains(sql, "BINARY_FLOAT_VALUE BINARY_FLOAT",
-                "BINARY_FLOAT must remain Oracle original");
+        Assert.assertContains(sql, "BINARY_FLOAT_VALUE REAL",
+                "BINARY_FLOAT must use the Kingbase default mapping");
         Assert.assertContains(sql, "FLOAT_VALUE FLOAT(126)",
                 "FLOAT precision must remain Oracle original");
         Assert.assertContains(sql, "TS_VALUE TIMESTAMP(6)",
                 "TIMESTAMP precision must remain Oracle original");
         Assert.assertContains(sql, "ROW_ID ROWID", "ROWID must remain Oracle original");
+    }
+
+    @Test
+    public void kingbaseDropsVirtualStorageKeyword() {
+        ColumnsInfo generated = col("T_SUM", "NUMBER", 0, 19, 0);
+        generated.setGenerationExpression("T_INTEGER+100");
+        generated.setGenerationStorage("VIRTUAL");
+
+        String sql = TypeMapper.buildCreateTableScript(
+                "ORACLE", "ORACLE", "T_GENERATED", List.of(generated), null, null,
+                new ArrayList<>(), null, false, true, List.of(), "ORACLE", "KINGBASE");
+
+        Assert.assertContains(sql, "GENERATED ALWAYS AS (T_INTEGER+100)",
+                "Kingbase must keep the generated expression");
+        Assert.assertNotContains(sql, "VIRTUAL",
+                "Kingbase must not receive the Oracle VIRTUAL keyword");
+        Assert.assertNotContains(sql, "STORED",
+                "Kingbase must not replace VIRTUAL with STORED");
+    }
+
+    @Test
+    public void kingbaseOracleDefaultMappingAppliesWithoutUserOverrides() {
+        ColumnsInfo raw = col("RAW_VALUE", "RAW", 32, 0, 0);
+
+        String sql = TypeMapper.buildCreateTableScript(
+                "ORACLE", "ORACLE", "T_DEFAULT_MAPPING",
+                List.of(raw), null, null, new ArrayList<>(), Map.of(),
+                false, true, List.of(), "ORACLE", "KINGBASE");
+
+        Assert.assertContains(sql, "\"RAW_VALUE\" BYTEA",
+                "Kingbase Oracle default mapping must convert RAW to BYTEA");
+        Assert.assertNotContains(sql, "\"RAW_VALUE\" RAW",
+                "RAW must not leak when default mapping is active");
+    }
+
+    @Test
+    public void excludedSourceTypeKeepsSourceDeclaration() {
+        ColumnsInfo raw = col("RAW_VALUE", "RAW", 32, 0, 0);
+
+        String sql = TypeMapper.buildCreateTableScript(
+                "ORACLE", "ORACLE", "T_EXCLUDED_MAPPING",
+                List.of(raw), null, null, new ArrayList<>(), Map.of(),
+                false, true, List.of(), "ORACLE", "KINGBASE", false,
+                Set.of("RAW"));
+
+        Assert.assertContains(sql, "\"RAW_VALUE\" RAW(32)",
+                "an excluded mapping row must keep the source declaration");
+        Assert.assertNotContains(sql, "BYTEA",
+                "an excluded mapping row must not be default-converted");
     }
 
     @Test

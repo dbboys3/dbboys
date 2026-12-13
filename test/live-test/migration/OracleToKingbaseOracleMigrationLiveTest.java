@@ -42,6 +42,12 @@ public final class OracleToKingbaseOracleMigrationLiveTest {
         Connect source = new Connect(LiveTestConfig.savedConnection(sourceProfile));
         Connect target = new Connect(LiveTestConfig.savedConnection(targetProfile));
         target.setCatalog(targetDatabase);
+        // Kingbase live connection is shared with PG mode; this suite explicitly
+        // exercises Kingbase Oracle compatibility mode.
+        target.setSqlmode("sqlmode=oracle");
+        System.out.println("[INFO] source dbtype=" + source.getDbtype()
+                + ", target dbtype=" + target.getDbtype()
+                + ", target sqlmode=" + target.getSqlmode());
 
         try (Connection sourceConn = new ConnectionServiceImpl()
                 .getConnectionWithSessionInit(source)) {
@@ -68,7 +74,7 @@ public final class OracleToKingbaseOracleMigrationLiveTest {
                             List.of(
                                     sourceRef(source, MigrationObjectRef.Kind.TABLE, PARENT),
                                     sourceRef(source, MigrationObjectRef.Kind.TABLE, TABLE)),
-                            true, true, true, false, 1, 1, Map.of());
+                            true, true, true, false, 1, 1, defaultTypeMappings());
             TableMigrationService.MigrationSummary summary =
                     invokeExecuteMigration(new TableMigrationService(), request);
             for (TableMigrationService.ItemResult result : summary.results()) {
@@ -134,6 +140,17 @@ public final class OracleToKingbaseOracleMigrationLiveTest {
             properties.load(reader);
         }
         return properties;
+    }
+
+    /** Default Kingbase Oracle mode mappings for Oracle-only physical types. */
+    private static Map<String, String> defaultTypeMappings() {
+        return Map.of(
+                "RAW", "BYTEA",
+                "LONG RAW", "BYTEA",
+                "BLOB", "BYTEA",
+                "CLOB", "TEXT",
+                "BINARY_FLOAT", "REAL",
+                "BINARY_DOUBLE", "DOUBLE PRECISION");
     }
 
     private static List<Path> sourceSqlFiles(String value) {
@@ -227,6 +244,15 @@ public final class OracleToKingbaseOracleMigrationLiveTest {
     }
 
     private static void cleanup(Connection conn) {
+        dropQuietly(conn, "DROP VIEW TEST_VIEW");
+        dropQuietly(conn, "DROP SYNONYM TEST_SYN");
+        dropQuietly(conn, "DROP TRIGGER TEST_TRG");
+        dropQuietly(conn, "DROP FUNCTION TEST_FUNC");
+        dropQuietly(conn, "DROP PROCEDURE TEST_PROC");
+        dropQuietly(conn, "DROP PACKAGE TEST_PKG");
+        dropQuietly(conn, "DROP TYPE TEST_TYPE FORCE");
+        dropQuietly(conn, "DROP SEQUENCE TEST_SEQ");
+        dropQuietly(conn, "DROP TABLE TEST_LOG CASCADE CONSTRAINTS");
         OracleFullTypeFixture.cleanup(conn);
     }
 

@@ -620,11 +620,25 @@ public final class TypeMapper {
             boolean oracleQuoteIdentifiers, List<TableConstraint> tableConstraints,
             String sourceProductDbType, String targetProductDbType,
             boolean preserveSourceTypes) {
+        return buildCreateTableScript(sourceDbType, targetDbType, tableName, columns,
+                primaryKeyColumns, tableComment, warnings, globalTypeOverrides,
+                mysqlQuoteIdentifiers, oracleQuoteIdentifiers, tableConstraints,
+                sourceProductDbType, targetProductDbType, preserveSourceTypes, Set.of());
+    }
+
+    public static String buildCreateTableScript(String sourceDbType, String targetDbType,
+            String tableName, List<ColumnsInfo> columns, List<String> primaryKeyColumns,
+            String tableComment, List<String> warnings,
+            Map<String, String> globalTypeOverrides, boolean mysqlQuoteIdentifiers,
+            boolean oracleQuoteIdentifiers, List<TableConstraint> tableConstraints,
+            String sourceProductDbType, String targetProductDbType,
+            boolean preserveSourceTypes, Set<String> excludedSourceTypes) {
         return String.join(";\n", buildStatements(sourceDbType, targetDbType, tableName, columns,
                 primaryKeyColumns, tableComment, warnings, globalTypeOverrides,
                 mysqlQuoteIdentifiers, oracleQuoteIdentifiers,
                 true, new ArrayList<>(), tableConstraints,
-                sourceProductDbType, targetProductDbType, preserveSourceTypes)) + ";";
+                sourceProductDbType, targetProductDbType, preserveSourceTypes,
+                excludedSourceTypes)) + ";";
     }
 
     /**
@@ -661,7 +675,7 @@ public final class TypeMapper {
         List<String> statements = buildStatements(sourceDbType, targetDbType, tableName, columns,
                 primaryKeyColumns, tableComment, warnings, globalTypeOverrides,
                 false, is(targetDbType, "ORACLE"), false, pkStatements, List.of(),
-                sourceProductDbType, targetProductDbType, false);
+                sourceProductDbType, targetProductDbType, false, Set.of());
         String createTable = statements.get(0) + ";";
         List<String> constraintStatements = new ArrayList<>();
         for (String pk : pkStatements) {
@@ -686,9 +700,10 @@ public final class TypeMapper {
             boolean oracleQuoteIdentifiers, boolean inlinePrimaryKey, List<String> pkOut,
             List<TableConstraint> tableConstraints,
             String sourceProductDbType, String targetProductDbType,
-            boolean preserveSourceTypes) {
+            boolean preserveSourceTypes, Set<String> excludedSourceTypes) {
         boolean mysql = is(targetDbType, "MYSQL");
         boolean pg = isPostgresFamily(targetDbType);
+        boolean postgresProduct = isPostgresFamily(targetProductDbType);
         boolean oracleFamily = isOracleFamily(targetDbType);
         boolean informixFamily = isInformixFamily(targetDbType);
         boolean sqlite = is(targetDbType, "SQLITE");
@@ -757,7 +772,10 @@ public final class TypeMapper {
                     && globalTypeOverrides != null
                     && !globalTypeOverrides.isEmpty()
                     && globalOverride == null;
-            if (preserveSourceTypes || unmappedInWhitelist) {
+            boolean excludedSourceType = excludedSourceTypes != null
+                    && excludedSourceTypes.contains(
+                    ColumnType.baseName(column.getColType()));
+            if (preserveSourceTypes || excludedSourceType || unmappedInWhitelist) {
                 typeSql = sourceTypeDeclaration(column);
             } else if (globalOverride != null) {
                 // 全局自定义目标类型：原样使用，跳过归一化/类型映射（含 SERIAL 替换）
@@ -793,6 +811,9 @@ public final class TypeMapper {
             if (generated) {
                 line.append(" GENERATED ALWAYS AS (").append(generationExpression.trim()).append(")");
                 String storage = column.getGenerationStorage();
+                if ("VIRTUAL".equalsIgnoreCase(storage) && postgresProduct) {
+                    storage = "";
+                }
                 if ("STORED".equalsIgnoreCase(storage)
                         || "VIRTUAL".equalsIgnoreCase(storage)) {
                     line.append(' ').append(storage.toUpperCase(Locale.ROOT));

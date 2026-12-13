@@ -100,7 +100,9 @@ public class TableMigrationService {
                                    String characterMaxLength, String characterOverflowType,
                                    boolean characterOverflowIncludeLength,
                                    String varcharMaxLength, String varcharOverflowType,
-                                   boolean varcharOverflowIncludeLength) {
+                                   boolean varcharOverflowIncludeLength,
+                                   boolean skipTypeMapping,
+                                   java.util.Set<String> excludedMappingTypes) {
         /** 读/写线程数下限 1。 */
         public MigrationRequest {
             readThreadCount = Math.max(1, readThreadCount);
@@ -119,6 +121,8 @@ public class TableMigrationService {
             if (targetTableNames == null) {
                 targetTableNames = java.util.Map.of();
             }
+            excludedMappingTypes = excludedMappingTypes == null
+                    ? java.util.Set.of() : java.util.Set.copyOf(excludedMappingTypes);
         }
 
         /** 兼容旧调用：超长字符不替换类型、不附加长度。 */
@@ -135,7 +139,8 @@ public class TableMigrationService {
                     migrateDdl, migrateData, overwrite, truncateTable,
                     readThreadCount, writeThreadCount, mappings, targetTableNames,
                     commitBatchSize, characterLengthChange, characterMaxLength,
-                    "N/A", false, characterMaxLength, "N/A", false);
+                    "N/A", false, characterMaxLength, "N/A", false, false,
+                    java.util.Set.of());
         }
 
         /** 兼容旧调用：不设置字符类型最大长度。 */
@@ -151,7 +156,7 @@ public class TableMigrationService {
                     migrateDdl, migrateData, overwrite, truncateTable,
                     readThreadCount, writeThreadCount, mappings, targetTableNames,
                     commitBatchSize, characterLengthChange, "N/A", "N/A", false,
-                    "N/A", "N/A", false);
+                    "N/A", "N/A", false, false, java.util.Set.of());
         }
 
         /** 兼容旧调用：不调整字符类型长度。 */
@@ -167,7 +172,7 @@ public class TableMigrationService {
                     migrateDdl, migrateData, overwrite, truncateTable,
                     readThreadCount, writeThreadCount, mappings, targetTableNames,
                     commitBatchSize, "N/A", "N/A", "N/A", false,
-                    "N/A", "N/A", false);
+                    "N/A", "N/A", false, false, java.util.Set.of());
         }
 
         /** 兼容旧调用：默认每批提交 500 行。 */
@@ -182,7 +187,7 @@ public class TableMigrationService {
                     migrateDdl, migrateData, overwrite, truncateTable,
                     readThreadCount, writeThreadCount, mappings, targetTableNames,
                     500, "N/A", "N/A", "N/A", false,
-                    "N/A", "N/A", false);
+                    "N/A", "N/A", false, false, java.util.Set.of());
         }
 
         /** 数据插入使用的目标表名（默认与源表同名；仅改写 INSERT，DDL 建表脚本不改写）。 */
@@ -1595,7 +1600,7 @@ public class TableMigrationService {
                 && ((ctx.request.characterLengthChange() != null
                 && !"N/A".equalsIgnoreCase(ctx.request.characterLengthChange().trim()))
                 || charOverflowConfigured || varcharOverflowConfigured);
-        boolean preserveSourceTypes = isTable && globalTypes.isEmpty();
+        boolean preserveSourceTypes = isTable && ctx.request.skipTypeMapping();
         String sourceMappingType = isTable ? sourceMappingType(ctx) : null;
         boolean useNativeTableDdl = isTable && !applyGlobal && !applyCharacterLengthChange
                 && MigrationConnectInfo.canReplayNativeTableDdl(
@@ -1681,7 +1686,7 @@ public class TableMigrationService {
                 oracleTargetUsesQuotes(ctx), tableConstraints,
                 ctx.request.source() == null ? null : ctx.request.source().getDbtype(),
                 ctx.request.target() == null ? null : ctx.request.target().getDbtype(),
-                preserveSourceTypes);
+                preserveSourceTypes, ctx.request.excludedMappingTypes());
         for (String warning : warnings) {
             log(ctx.listener, String.format(
                     I18n.t("migration.log.type_fallback", "%s type fallback: %s"), object.displayName(), warning));

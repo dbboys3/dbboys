@@ -136,6 +136,12 @@ public class MigrationDialogController {
     private final List<TypeSelection> typeSelections = new ArrayList<>();
     /** 任务级类型映射（源类型→目标类型），编辑回显自 task，保存时写回。 */
     private Map<String, String> mappings = new LinkedHashMap<>();
+    /** 用户主动清空映射列表时，本次迁移保留源类型。 */
+    private boolean skipTypeMapping;
+    /** 用户从映射列表删除的源类型；这些类型保持源端声明。 */
+    private Set<String> excludedMappingTypes = new LinkedHashSet<>();
+    /** 当前映射列表对应的源/目标连接、数据库类型和 SQLMODE。 */
+    private String mappingScopeKey;
 
     /** 正在编辑的任务；null 表示新建。 */
     private MigrationTask editingTask;
@@ -210,6 +216,9 @@ public class MigrationDialogController {
         resultTask = null;
         startRequested = false;
         mappings = new LinkedHashMap<>();
+        skipTypeMapping = false;
+        excludedMappingTypes = new LinkedHashSet<>();
+        mappingScopeKey = null;
         picksScopeKey = null;
         sourceTaskSqlmode = taskOrNull == null ? "" : taskOrNull.getSourceSqlmode();
         targetTaskSqlmode = taskOrNull == null ? "" : taskOrNull.getTargetSqlmode();
@@ -504,6 +513,8 @@ public class MigrationDialogController {
                 invalidateObjectListState();
             }
             reloadSourceCatalogs();
+            refreshSourceDbTypeLabel();
+            refreshMappingScope();
         });
         sourceDbChoiceBox.getSelectionModel().selectedItemProperty().addListener((obs, o, n) -> {
             if (!applyingEcho) {
@@ -535,6 +546,8 @@ public class MigrationDialogController {
             }
             reloadTargetCatalogs();
             refreshMappingEditButton();
+            refreshTargetDbTypeLabel();
+            refreshMappingScope();
         });
         targetDbChoiceBox.getSelectionModel().selectedItemProperty().addListener((obs, o, n) -> {
             Connect target = targetChoiceBox.getValue();
@@ -544,13 +557,9 @@ public class MigrationDialogController {
             refreshTargetDbTypeLabel();
         });
         dataCheckBox.selectedProperty().addListener((obs, o, n) -> refreshMappingEditButton());
-        sourceChoiceBox.getSelectionModel().selectedItemProperty().addListener(
-                (obs, o, n) -> refreshSourceDbTypeLabel());
-        targetChoiceBox.getSelectionModel().selectedItemProperty().addListener(
-                (obs, o, n) -> refreshTargetDbTypeLabel());
-
         rebuildTypeRows(null);
         applyInitialState(connects);
+        rememberMappingScope();
         refreshMappingEditButton();
         wireDialogButtons(dialogPane);
         return dialogPane;
@@ -593,6 +602,9 @@ public class MigrationDialogController {
             echoTargetDatabase = editingTask.getTargetDatabase();
             echoTargetSchema = editingTask.getTargetSchema();
             mappings = new LinkedHashMap<>(editingTask.getMappings());
+            skipTypeMapping = editingTask.isSkipTypeMapping();
+            excludedMappingTypes = new LinkedHashSet<>(
+                    editingTask.getExcludedMappingTypes());
             ddlCheckBox.setSelected(editingTask.isMigrateDdl());
             dataCheckBox.setSelected(editingTask.isMigrateData());
             truncateCheckBox.setSelected(editingTask.isTruncateTable());
@@ -1455,6 +1467,8 @@ public class MigrationDialogController {
         varcharOverflowTypeField.setText("");
         varcharOverflowIncludeLengthCheckBox.setSelected(true);
         mappings = new LinkedHashMap<>();
+        skipTypeMapping = false;
+        excludedMappingTypes = new LinkedHashSet<>();
         refreshMappingEditButton();
     }
 
@@ -1977,11 +1991,17 @@ public class MigrationDialogController {
             String targetDbType = MigrationConnectInfo.resolveTargetMappingType(
                     target, targetDatabase, targetSchema);
             Platform.runLater(() -> {
-                Map<String, String> result = new MigrationMappingDialogController().showAndWait(
+                MigrationMappingDialogController dialogController =
+                        new MigrationMappingDialogController();
+                Map<String, String> result = dialogController.showAndWait(
                         dialogStage, taskName, sourceDbType, targetDbType,
-                        source.getDbtype(), target.getDbtype(), mappings);
+                        source.getDbtype(), target.getDbtype(), mappings,
+                        skipTypeMapping, excludedMappingTypes);
                 if (result != null) {
                     mappings = result;
+                    skipTypeMapping = dialogController.isClearedAll();
+                    excludedMappingTypes = new LinkedHashSet<>(
+                            dialogController.getExcludedTypes());
                 }
             });
         });
@@ -1996,6 +2016,46 @@ public class MigrationDialogController {
                 && targetChoiceBox != null && targetChoiceBox.getValue() != null;
         boolean tableSelected = tableCheckBox == null || tableCheckBox.isSelected();
         editMappingButton.setDisable(!enabled || !tableSelected);
+    }
+
+    private void rememberMappingScope() {
+        mappingScopeKey = currentMappingScopeKey();
+    }
+
+    /**
+     * Clears task-level mappings when the source/target product or effective
+     * SQLMODE changes. Database/schema changes only take effect through their
+     * resolved SQLMODE, so unchanged type scopes keep the user's mappings.
+     */
+    private void refreshMappingScope() {
+        if (applyingEcho) {
+            return;
+        }
+        String current = currentMappingScopeKey();
+        if (mappingScopeKey == null) {
+            mappingScopeKey = current;
+            return;
+        }
+        if (!mappingScopeKey.equals(current)) {
+            mappingScopeKey = current;
+            mappings = new LinkedHashMap<>();
+            skipTypeMapping = false;
+            excludedMappingTypes = new LinkedHashSet<>();
+        }
+    }
+
+    private String currentMappingScopeKey() {
+        return connectionScope(sourceChoiceBox) + "|" + sourceTaskSqlmode
+                + "|" + connectionScope(targetChoiceBox) + "|" + targetTaskSqlmode;
+    }
+
+    private static String connectionScope(ComboBox<Connect> choiceBox) {
+        Connect connect = choiceBox == null ? null : choiceBox.getValue();
+        if (connect == null) {
+            return "";
+        }
+        return connect.getId() + "|" + (connect.getDbtype() == null
+                ? "" : connect.getDbtype());
     }
 
     /** 源数据库类型显示：dbtype 即时上屏；支持 sqlmode 的平台后台探测后补齐显示（与目标端同口径）。 */
@@ -2025,6 +2085,7 @@ public class MigrationDialogController {
                 }
                 sourceTaskSqlmode = sqlMode == null ? "" : sqlMode;
                 sourceDbTypeValue.setText(text);
+                refreshMappingScope();
             });
         });
     }
@@ -2056,6 +2117,7 @@ public class MigrationDialogController {
                 }
                 targetTaskSqlmode = sqlMode == null ? "" : sqlMode;
                 targetDbTypeValue.setText(text);
+                refreshMappingScope();
             });
         });
     }
@@ -2399,6 +2461,8 @@ public class MigrationDialogController {
                 varcharOverflowIncludeLengthCheckBox.isSelected());
         task.setObjectRefs(collectObjectRefs());
         task.setMappings(mappings);
+        task.setSkipTypeMapping(skipTypeMapping);
+        task.setExcludedMappingTypes(excludedMappingTypes);
         Map<MigrationObjectRef.Kind, Integer> objectTotals =
                 new EnumMap<>(MigrationObjectRef.Kind.class);
         for (TypeSelection selection : typeSelections) {

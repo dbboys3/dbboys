@@ -8,6 +8,7 @@ import com.dbboys.service.migration.MigrationConnectInfo;
 import com.dbboys.service.migration.type.TypeMapper;
 import com.dbboys.service.migration.type.TypeProfileRegistry;
 import com.dbboys.ui.component.CustomTableView;
+import com.dbboys.ui.component.CustomContextMenu;
 import com.dbboys.ui.dialog.AlertUtil;
 import javafx.beans.property.ReadOnlyObjectWrapper;
 import javafx.event.ActionEvent;
@@ -17,20 +18,26 @@ import javafx.scene.control.Button;
 import javafx.scene.control.ButtonBar;
 import javafx.scene.control.ButtonType;
 import javafx.scene.control.ComboBox;
+import javafx.scene.control.ContextMenu;
 import javafx.scene.control.Label;
+import javafx.scene.control.MenuItem;
 import javafx.scene.control.TableCell;
 import javafx.scene.control.TableColumn;
 import javafx.scene.control.TableView;
+import javafx.scene.control.TextField;
 import javafx.scene.layout.Priority;
 import javafx.scene.layout.VBox;
+import javafx.scene.input.Clipboard;
 import javafx.stage.Window;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 /**
  * 全局数据映射对话框：源类型基名 → 目标类型文本，对所有表生效，不再按表列出。
@@ -52,6 +59,9 @@ public class MigrationMappingDialogController {
     private List<String> sourceTypes = List.of();
     private List<String> targetTypes = List.of();
     private boolean mappingNotRequired;
+    private boolean clearedAll;
+    private boolean initiallyCleared;
+    private Set<String> excludedTypes = new HashSet<>();
     private Map<String, String> result;
 
     /**
@@ -64,7 +74,7 @@ public class MigrationMappingDialogController {
                                            String sourceDbType, String targetDbType,
                                            Map<String, String> initial) {
         return showAndWait(owner, taskName, sourceDbType, targetDbType,
-                sourceDbType, targetDbType, initial);
+                sourceDbType, targetDbType, initial, false, Set.of());
     }
 
     public Map<String, String> showAndWait(Window owner, String taskName,
@@ -72,6 +82,17 @@ public class MigrationMappingDialogController {
                                            String sourceProductDbType,
                                            String targetProductDbType,
                                            Map<String, String> initial) {
+        return showAndWait(owner, taskName, sourceDbType, targetDbType,
+                sourceProductDbType, targetProductDbType, initial, false, Set.of());
+    }
+
+    public Map<String, String> showAndWait(Window owner, String taskName,
+                                           String sourceDbType, String targetDbType,
+                                           String sourceProductDbType,
+                                           String targetProductDbType,
+                                           Map<String, String> initial,
+                                           boolean initiallyCleared,
+                                           Set<String> initiallyExcludedTypes) {
         this.sourceDbType = sourceDbType;
         this.targetDbType = targetDbType;
         this.sourceProductDbType = blankTo(sourceProductDbType, sourceDbType);
@@ -81,6 +102,16 @@ public class MigrationMappingDialogController {
         this.mappingNotRequired = !MigrationConnectInfo.requiresTypeMapping(
                 sourceDbType, targetDbType)
                 && sameProduct(this.sourceProductDbType, this.targetProductDbType);
+        this.initiallyCleared = initiallyCleared;
+        this.clearedAll = initiallyCleared;
+        this.excludedTypes = new HashSet<>();
+        if (initiallyExcludedTypes != null) {
+            for (String type : initiallyExcludedTypes) {
+                if (type != null && !type.isBlank()) {
+                    this.excludedTypes.add(normalizeType(type));
+                }
+            }
+        }
         this.result = null;
 
         VBox content = buildContent(initial == null ? Map.of() : initial);
@@ -108,6 +139,7 @@ public class MigrationMappingDialogController {
         Button addButton = dialog.getButton(addType);
         addButton.getStyleClass().add("small");
         addButton.setOnAction(e -> {
+            clearedAll = false;
             addRow("", "", "");
             scrollToBottom();
         });
@@ -116,16 +148,30 @@ public class MigrationMappingDialogController {
         resetButton.setOnAction(e -> resetRows());
         Button clearButton = dialog.getButton(clearType);
         clearButton.getStyleClass().add("small");
-        clearButton.setOnAction(e -> rows.clear());
+        clearButton.setOnAction(e -> {
+            rows.clear();
+            clearedAll = true;
+        });
         Button okButton = dialog.getButton(okType);
         okButton.addEventFilter(ActionEvent.ACTION, e -> result = collectResult());
         ButtonType pickedType = dialog.showAndWait();
         return pickedType == okType ? result : null;
     }
 
+    /** True when the user explicitly removed every mapping row. */
+    public boolean isClearedAll() {
+        return clearedAll;
+    }
+
+    public Set<String> getExcludedTypes() {
+        return Set.copyOf(excludedTypes);
+    }
+
     private VBox buildContent(Map<String, String> initial) {
         mappingTable = new CustomTableView<>();
         mappingTable.setItems(rows);
+        // This table is a configuration form, not a result grid.
+        mappingTable.setContextMenu(null);
         mappingTable.setColumnResizePolicy(TableView.CONSTRAINED_RESIZE_POLICY);
         mappingTable.setPlaceholder(new Label(""));
 
@@ -185,11 +231,17 @@ public class MigrationMappingDialogController {
     }
 
     private void populateRows(Map<String, String> initial) {
+        if (initiallyCleared) {
+            return;
+        }
         Map<String, String> overrides = initial;
         List<String> mappedSourceTypes = sourceTypes;
         boolean prefilled = !mappingNotRequired && !mappedSourceTypes.isEmpty();
         if (prefilled) {
             for (String sourceType : mappedSourceTypes) {
+                if (isExcluded(sourceType)) {
+                    continue;
+                }
                 String defaultTarget = defaultTargetType(sourceType);
                 String override = getIgnoreCase(overrides, sourceType);
                 addRow(sourceType, override != null ? override : defaultTarget, defaultTarget);
@@ -227,7 +279,16 @@ public class MigrationMappingDialogController {
         row.targetType.setValue(targetType);
         row.removeButton = new Button("✕");
         row.removeButton.getStyleClass().add("small");
-        row.removeButton.setOnAction(e -> rows.remove(row));
+        row.removeButton.setOnAction(e -> {
+            String removedType = row.sourceType.getValue();
+            if (removedType != null && !removedType.isBlank()) {
+                excludedTypes.add(normalizeType(removedType));
+            }
+            rows.remove(row);
+            if (rows.isEmpty()) {
+                clearedAll = true;
+            }
+        });
         rows.add(row);
     }
 
@@ -236,11 +297,37 @@ public class MigrationMappingDialogController {
         combo.setEditable(true);
         combo.getStyleClass().add("mapping-type-combo");
         combo.setMaxWidth(Double.MAX_VALUE);
+        if (combo.getEditor() != null) {
+            ContextMenu contextMenu = createTextContextMenu(combo.getEditor());
+            combo.getEditor().setContextMenu(contextMenu);
+            combo.setContextMenu(contextMenu);
+        }
         return combo;
+    }
+
+    private static ContextMenu createTextContextMenu(TextField editor) {
+        MenuItem cut = new MenuItem(I18n.t("menu.cut", "剪切"));
+        cut.setOnAction(e -> editor.cut());
+        MenuItem copy = new MenuItem(I18n.t("menu.copy", "复制"));
+        copy.setOnAction(e -> editor.copy());
+        MenuItem paste = new MenuItem(I18n.t("menu.paste", "粘贴"));
+        paste.setOnAction(e -> editor.paste());
+
+        ContextMenu menu = new CustomContextMenu(cut, copy, paste);
+        menu.getStyleClass().add("mapping-type-context-menu");
+        menu.setOnShowing(e -> {
+            boolean hasSelection = editor.getSelection().getLength() > 0;
+            cut.setDisable(!hasSelection);
+            copy.setDisable(!hasSelection);
+            paste.setDisable(!Clipboard.getSystemClipboard().hasString());
+        });
+        return menu;
     }
 
     private void resetRows() {
         rows.clear();
+        clearedAll = false;
+        excludedTypes.clear();
         if (mappingNotRequired) {
             return;
         }
@@ -271,6 +358,9 @@ public class MigrationMappingDialogController {
             String sourceType = row.sourceType.getValue();
             String targetType = row.targetType.getValue();
             String defaultTarget = row.defaultTarget == null ? "" : row.defaultTarget.trim();
+            if (sourceType != null && !sourceType.isBlank()) {
+                excludedTypes.remove(normalizeType(sourceType));
+            }
             if (sourceType == null || sourceType.isBlank()
                     || targetType == null || targetType.isBlank()
                     || targetType.trim().equalsIgnoreCase(defaultTarget)) {
@@ -279,6 +369,14 @@ public class MigrationMappingDialogController {
             overrides.put(sourceType.trim(), targetType.trim());
         }
         return overrides;
+    }
+
+    private boolean isExcluded(String sourceType) {
+        return sourceType != null && excludedTypes.contains(normalizeType(sourceType));
+    }
+
+    private static String normalizeType(String type) {
+        return type == null ? "" : type.trim().toUpperCase(java.util.Locale.ROOT);
     }
 
     private static List<String> columnTypes(String mappingType, String productDbType) {

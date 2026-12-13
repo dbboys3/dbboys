@@ -62,6 +62,8 @@ public class TypeProfileRegistryTest {
                 "Kingbase Oracle mode must keep Oracle target mapping type");
         Assert.assertTrue(profile.passthroughUnmappedOracleTypes(),
                 "Kingbase Oracle mode must preserve unmapped Oracle types");
+        Assert.assertEquals("BYTEA", profile.exactTypeMappings().get("RAW"),
+                "Kingbase Oracle mode must map RAW to BYTEA");
     }
 
     @Test

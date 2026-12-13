@@ -65,6 +65,8 @@ public class MigrationTask extends TreeData {
     private final BooleanProperty varcharOverflowIncludeLength = new SimpleBooleanProperty(true);
     private final StringProperty objectsJson = new SimpleStringProperty("[]");
     private final StringProperty mappingsJson = new SimpleStringProperty("{}");
+    private final StringProperty excludedMappingTypesJson = new SimpleStringProperty("[]");
+    private final BooleanProperty skipTypeMapping = new SimpleBooleanProperty(false);
     private final StringProperty info = new SimpleStringProperty();
     // ---- 最近一次运行的结果（持久化在 t_migration_task 上） ----
     private final StringProperty lastStartTime = new SimpleStringProperty("");
@@ -225,6 +227,8 @@ public class MigrationTask extends TreeData {
         obj.put("varcharMaxLength", getVarcharMaxLength());
         obj.put("varcharOverflowType", getVarcharOverflowType());
         obj.put("varcharOverflowIncludeLength", isVarcharOverflowIncludeLength() ? 1 : 0);
+        obj.put("skipTypeMapping", isSkipTypeMapping() ? 1 : 0);
+        obj.put("excludedMappingTypes", getExcludedMappingTypesJson());
         obj.put("sourceSqlmode", getSourceSqlmode());
         obj.put("targetSqlmode", getTargetSqlmode());
         MigrationObjectRef first = firstObjectRef();
@@ -276,6 +280,8 @@ public class MigrationTask extends TreeData {
             setVarcharOverflowType(obj.optString("varcharOverflowType", legacyOverflow));
             setVarcharOverflowIncludeLength(
                     obj.optInt("varcharOverflowIncludeLength", legacyInclude ? 1 : 0) != 0);
+            setSkipTypeMapping(obj.optInt("skipTypeMapping", 0) != 0);
+            setExcludedMappingTypesJson(obj.optString("excludedMappingTypes", "[]"));
             setSourceSqlmode(obj.optString("sourceSqlmode", ""));
             setTargetSqlmode(obj.optString("targetSqlmode", ""));
             setSourceDatabase(obj.optString("sourceDatabase", ""));
@@ -348,6 +354,49 @@ public class MigrationTask extends TreeData {
 
     public void setMappings(java.util.Map<String, String> mappings) {
         setMappingsJson(com.dbboys.service.migration.MigrationTypeMapping.toJson(mappings));
+    }
+
+    public String getExcludedMappingTypesJson() { return excludedMappingTypesJson.get(); }
+    public void setExcludedMappingTypesJson(String json) {
+        excludedMappingTypesJson.set(json == null || json.isBlank() ? "[]" : json);
+    }
+
+    public java.util.Set<String> getExcludedMappingTypes() {
+        java.util.LinkedHashSet<String> result = new java.util.LinkedHashSet<>();
+        try {
+            org.json.JSONArray array = new org.json.JSONArray(getExcludedMappingTypesJson());
+            for (int i = 0; i < array.length(); i++) {
+                String value = array.optString(i, "");
+                if (!value.isBlank()) {
+                    result.add(value.trim());
+                }
+            }
+        } catch (Exception ignored) {
+            // Corrupt task data degrades to no exclusions.
+        }
+        return result;
+    }
+
+    public void setExcludedMappingTypes(java.util.Set<String> types) {
+        org.json.JSONArray array = new org.json.JSONArray();
+        if (types != null) {
+            for (String type : types) {
+                if (type != null && !type.isBlank()) {
+                    array.put(type.trim());
+                }
+            }
+        }
+        setExcludedMappingTypesJson(array.toString());
+    }
+
+    /**
+     * True only when the user explicitly cleared the type mapping list.
+     * Leaving the default mapping rows untouched keeps default type mapping.
+     */
+    public boolean isSkipTypeMapping() { return skipTypeMapping.get(); }
+    public BooleanProperty skipTypeMappingProperty() { return skipTypeMapping; }
+    public void setSkipTypeMapping(boolean skipTypeMapping) {
+        this.skipTypeMapping.set(skipTypeMapping);
     }
 
     // --- info ---
