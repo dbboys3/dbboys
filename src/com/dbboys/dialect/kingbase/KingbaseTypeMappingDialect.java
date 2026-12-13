@@ -15,7 +15,8 @@ public final class KingbaseTypeMappingDialect implements TypeMappingDialect {
     @Override
     public List<TypeProfile> typeProfiles() {
         return List.of(
-                TypeProfile.oracleCompatible("KINGBASE", "ORACLE", "ORACLE"),
+                TypeProfile.oracleCompatible("KINGBASE", "ORACLE", "ORACLE")
+                        .withOraclePassthrough(),
                 TypeProfile.standard("KINGBASE", "MYSQL", "MYSQL"),
                 TypeProfile.standard("KINGBASE", "KINGBASE", "KINGBASE"));
     }

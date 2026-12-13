@@ -549,6 +549,79 @@ public class TypeMapperTest {
                 "SQL Server bracket identifiers must be normalized for MySQL");
     }
 
+    @Test
+    public void oracleConstraintsUseQuotedIdentifiers() {
+        ColumnsInfo id = col("ID", "NUMBER", 0, 10, 0);
+        ColumnsInfo code = col("CODE", "VARCHAR2", 0, 20, 0);
+        List<TableConstraint> constraints = List.of(
+                new TableConstraint("UK_T_CODE", List.of("CODE"), "UNIQUE (CODE)"),
+                new TableConstraint("CK_T_ID", List.of(),
+                        "CHECK (ID > 0 AND CODE IS NOT NULL)"),
+                new TableConstraint("CK_T_LENGTH", List.of(),
+                        "CHECK (LENGTH(CODE) > 0)"));
+
+        String sql = TypeMapper.buildCreateTableScript(
+                "ORACLE", "ORACLE", "T_EMP", List.of(id, code), List.of("ID"), null,
+                new ArrayList<>(), null, false, true, constraints,
+                "ORACLE", "ORACLE");
+
+        Assert.assertContains(sql, "PRIMARY KEY (\"ID\")",
+                "primary key identifier must be quoted");
+        Assert.assertContains(sql, "UNIQUE (\"CODE\")",
+                "UNIQUE identifier must be quoted");
+        Assert.assertContains(sql,
+                "CHECK (\"ID\" > 0 AND \"CODE\" IS NOT NULL)",
+                "CHECK identifiers must be quoted");
+        Assert.assertContains(sql, "LENGTH(\"CODE\")",
+                "function names must not be quoted");
+    }
+
+    @Test
+    public void emptyMappingPreservesSourceTypesButBuildsTargetDdl() {
+        List<ColumnsInfo> columns = List.of(
+                col("num", "NUMBER", 0, 10, 0),
+                col("code", "VARCHAR2", 0, 64, 0),
+                col("created_at", "DATE", 0, 0, 0));
+
+        String sql = TypeMapper.buildCreateTableScript(
+                "ORACLE", "MYSQL", "t_source_types", columns, null, null,
+                new ArrayList<>(), null, true, false, List.of(),
+                "ORACLE", "MYSQL", true);
+
+        Assert.assertContains(sql, "`num` NUMBER(10,0)",
+                "empty mapping must preserve NUMBER source type");
+        Assert.assertContains(sql, "`code` VARCHAR2(64)",
+                "empty mapping must preserve VARCHAR2 source type");
+        Assert.assertContains(sql, "`created_at` DATE",
+                "empty mapping must preserve DATE source type");
+        Assert.assertNotContains(sql, "BIGINT",
+                "empty mapping must not apply default type conversion");
+        Assert.assertNotContains(sql, "`code` VARCHAR(64)",
+                "empty mapping must not convert VARCHAR2 to VARCHAR");
+    }
+
+    @Test
+    public void nonEmptyMappingOnlyConvertsListedSourceTypes() {
+        List<ColumnsInfo> columns = List.of(
+                col("num", "NUMBER", 0, 10, 0),
+                col("code", "VARCHAR2", 0, 64, 0),
+                col("created_at", "DATE", 0, 0, 0));
+
+        String sql = TypeMapper.buildCreateTableScript(
+                "ORACLE", "MYSQL", "t_whitelist", columns, null, null,
+                new ArrayList<>(), Map.of("varchar2", "VARCHAR(100)"),
+                true, false, List.of(), "ORACLE", "MYSQL");
+
+        Assert.assertContains(sql, "`code` VARCHAR(100)",
+                "listed source type must use the user mapping");
+        Assert.assertContains(sql, "`num` NUMBER(10,0)",
+                "unlisted NUMBER must preserve its source type");
+        Assert.assertContains(sql, "`created_at` DATE",
+                "unlisted DATE must preserve its source type");
+        Assert.assertNotContains(sql, "BIGINT",
+                "unlisted NUMBER must not use the default target mapping");
+    }
+
     // ------------------------------------------------------------------
     // 主键列防御性过滤（元数据异常时剔除不存在的列）
     // ------------------------------------------------------------------
@@ -830,6 +903,31 @@ public class TypeMapperTest {
                 "Oracle DATE -> DATETIME YEAR TO SECOND");
         Assert.assertContains(sql, "TS_VALUE TIMESTAMP(6)", "TIMESTAMP precision must be preserved");
         Assert.assertContains(sql, "ROW_ID ROWID", "unsupported metadata types pass through");
+    }
+
+    @Test
+    public void oracleToKingbaseOracleModePreservesOracleTypes() {
+        List<ColumnsInfo> columns = List.of(
+                col("num", "NUMBER", 0, 10, 0),
+                col("name", "VARCHAR2", 0, 64, 0),
+                col("binary_float_value", "BINARY_FLOAT", 0, 0, 0),
+                col("float_value", "FLOAT", 0, 126, 0),
+                col("ts_value", "TIMESTAMP", 0, 0, 6),
+                col("row_id", "ROWID", 0, 0, 0));
+
+        String sql = TypeMapper.buildCreateTableScript(
+                "ORACLE", "ORACLE", "t_kingbase_oracle", columns, null, null,
+                new ArrayList<>(), null, false, false, List.of(), "KINGBASE");
+
+        Assert.assertContains(sql, "NUM NUMBER(10,0)", "NUMBER must remain Oracle original");
+        Assert.assertContains(sql, "NAME VARCHAR2(64)", "VARCHAR2 must remain Oracle original");
+        Assert.assertContains(sql, "BINARY_FLOAT_VALUE BINARY_FLOAT",
+                "BINARY_FLOAT must remain Oracle original");
+        Assert.assertContains(sql, "FLOAT_VALUE FLOAT(126)",
+                "FLOAT precision must remain Oracle original");
+        Assert.assertContains(sql, "TS_VALUE TIMESTAMP(6)",
+                "TIMESTAMP precision must remain Oracle original");
+        Assert.assertContains(sql, "ROW_ID ROWID", "ROWID must remain Oracle original");
     }
 
     @Test

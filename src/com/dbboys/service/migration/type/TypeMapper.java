@@ -602,11 +602,29 @@ public final class TypeMapper {
             Map<String, String> globalTypeOverrides, boolean mysqlQuoteIdentifiers,
             boolean oracleQuoteIdentifiers, List<TableConstraint> tableConstraints,
             String sourceProductDbType, String targetProductDbType) {
+        return buildCreateTableScript(sourceDbType, targetDbType, tableName, columns,
+                primaryKeyColumns, tableComment, warnings, globalTypeOverrides,
+                mysqlQuoteIdentifiers, oracleQuoteIdentifiers, tableConstraints,
+                sourceProductDbType, targetProductDbType, false);
+    }
+
+    /**
+     * Same as the product-aware overload, but can preserve the source column
+     * type declarations while still generating target DDL syntax and
+     * constraints. Used when the migration mapping list is empty.
+     */
+    public static String buildCreateTableScript(String sourceDbType, String targetDbType,
+            String tableName, List<ColumnsInfo> columns, List<String> primaryKeyColumns,
+            String tableComment, List<String> warnings,
+            Map<String, String> globalTypeOverrides, boolean mysqlQuoteIdentifiers,
+            boolean oracleQuoteIdentifiers, List<TableConstraint> tableConstraints,
+            String sourceProductDbType, String targetProductDbType,
+            boolean preserveSourceTypes) {
         return String.join(";\n", buildStatements(sourceDbType, targetDbType, tableName, columns,
                 primaryKeyColumns, tableComment, warnings, globalTypeOverrides,
                 mysqlQuoteIdentifiers, oracleQuoteIdentifiers,
                 true, new ArrayList<>(), tableConstraints,
-                sourceProductDbType, targetProductDbType)) + ";";
+                sourceProductDbType, targetProductDbType, preserveSourceTypes)) + ";";
     }
 
     /**
@@ -643,7 +661,7 @@ public final class TypeMapper {
         List<String> statements = buildStatements(sourceDbType, targetDbType, tableName, columns,
                 primaryKeyColumns, tableComment, warnings, globalTypeOverrides,
                 false, is(targetDbType, "ORACLE"), false, pkStatements, List.of(),
-                sourceProductDbType, targetProductDbType);
+                sourceProductDbType, targetProductDbType, false);
         String createTable = statements.get(0) + ";";
         List<String> constraintStatements = new ArrayList<>();
         for (String pk : pkStatements) {
@@ -667,7 +685,8 @@ public final class TypeMapper {
             Map<String, String> globalTypeOverrides, boolean mysqlQuoteIdentifiers,
             boolean oracleQuoteIdentifiers, boolean inlinePrimaryKey, List<String> pkOut,
             List<TableConstraint> tableConstraints,
-            String sourceProductDbType, String targetProductDbType) {
+            String sourceProductDbType, String targetProductDbType,
+            boolean preserveSourceTypes) {
         boolean mysql = is(targetDbType, "MYSQL");
         boolean pg = isPostgresFamily(targetDbType);
         boolean oracleFamily = isOracleFamily(targetDbType);
@@ -734,7 +753,13 @@ public final class TypeMapper {
             // 自增列的类型替换（PG / Informix 系用 SERIAL 系列类型表达自增）
             String typeSql;
             boolean autoHandledByType = false;
-            if (globalOverride != null) {
+            boolean unmappedInWhitelist = !preserveSourceTypes
+                    && globalTypeOverrides != null
+                    && !globalTypeOverrides.isEmpty()
+                    && globalOverride == null;
+            if (preserveSourceTypes || unmappedInWhitelist) {
+                typeSql = sourceTypeDeclaration(column);
+            } else if (globalOverride != null) {
                 // 全局自定义目标类型：原样使用，跳过归一化/类型映射（含 SERIAL 替换）
                 typeSql = globalOverride;
                 warnings.add("列 " + col + " 使用全局自定义目标类型 " + typeSql);
@@ -832,7 +857,7 @@ public final class TypeMapper {
         for (TableConstraint constraint : effectiveConstraints) {
             String definition = rewriteConstraintDefinitionForTarget(
                     constraint.definition(), sourceDbType, targetDbType,
-                    quoteMysqlIdentifiers);
+                    quoteMysqlIdentifiers, quoteOracleIdentifiers);
             lines.add("  " + definition);
         }
 
@@ -884,6 +909,38 @@ public final class TypeMapper {
                 .contains("UNSIGNED");
     }
 
+    /**
+     * Reconstructs the source declaration when the user configured an empty
+     * mapping list. Type names stay unchanged; only metadata length/precision
+     * parameters are restored.
+     */
+    private static String sourceTypeDeclaration(ColumnsInfo column) {
+        if (column == null || column.getColType() == null
+                || column.getColType().isBlank()) {
+            return "";
+        }
+        String raw = column.getColType().trim();
+        if (raw.indexOf('(') >= 0) {
+            return raw;
+        }
+        ColumnType type = ColumnType.of(column);
+        int length = type.length();
+        int precision = type.precision();
+        int scale = type.scale();
+        return switch (type.base()) {
+            case "CHAR", "NCHAR", "VARCHAR", "VARCHAR2", "NVARCHAR", "NVARCHAR2",
+                    "LVARCHAR", "RAW", "BINARY", "VARBINARY" ->
+                    length > 0 ? raw + "(" + length + ")" : raw;
+            case "NUMBER", "DECIMAL", "NUMERIC" ->
+                    precision > 0
+                            ? raw + "(" + precision + "," + Math.max(scale, 0) + ")"
+                            : raw;
+            case "FLOAT" -> precision > 0 ? raw + "(" + precision + ")" : raw;
+            case "TIMESTAMP" -> scale > 0 ? raw + "(" + scale + ")" : raw;
+            default -> raw;
+        };
+    }
+
     /** 数据装载后补主键的 ALTER 语句：Informix 系需要 ADD CONSTRAINT 前缀，其余按标准 ADD PRIMARY KEY。 */
     private static String buildAddPrimaryKeySql(String targetDbType, String tableName, List<String> pkColumns) {
         String cols = String.join(", ", pkColumns);
@@ -900,16 +957,21 @@ public final class TypeMapper {
      */
     private static String rewriteConstraintDefinitionForTarget(
             String definition, String sourceDbType, String targetDbType,
-            boolean mysqlQuoteIdentifiers) {
+            boolean mysqlQuoteIdentifiers, boolean oracleQuoteIdentifiers) {
         boolean mysqlTarget = is(targetDbType, "MYSQL");
+        boolean oracleTarget = is(targetDbType, "ORACLE");
         boolean gbaseTarget = isInformixFamily(targetDbType);
         if (definition == null || definition.isBlank()
-                || (!mysqlTarget && !gbaseTarget)) {
+                || (!mysqlTarget && !oracleTarget && !gbaseTarget)) {
             return definition;
         }
         if (mysqlTarget) {
             return mysqlQuoteIdentifiers
-                    ? rewriteMysqlConstraintDefinition(definition) : definition;
+                    ? rewriteConstraintIdentifiers(definition, true) : definition;
+        }
+        if (oracleTarget) {
+            return oracleQuoteIdentifiers
+                    ? rewriteConstraintIdentifiers(definition, false) : definition;
         }
         if (isInformixFamily(sourceDbType)) {
             return definition;
@@ -973,11 +1035,11 @@ public final class TypeMapper {
     }
 
     /**
-     * Normalizes SQL identifiers inside a MySQL constraint definition:
-     * identifiers become lower-case backtick-quoted, while keywords, function
-     * names, literals and operators remain unchanged.
+     * Normalizes SQL identifiers inside a constraint definition. MySQL uses
+     * lower-case backticks; Oracle-compatible targets use upper-case double
+     * quotes. Keywords, function names, literals and operators stay unchanged.
      */
-    private static String rewriteMysqlConstraintDefinition(String definition) {
+    private static String rewriteConstraintIdentifiers(String definition, boolean mysql) {
         StringBuilder result = new StringBuilder(definition.length());
         for (int i = 0; i < definition.length();) {
             char ch = definition.charAt(i);
@@ -1008,7 +1070,7 @@ public final class TypeMapper {
                 String identifier = definition.substring(
                                 i + 1, Math.max(i + 1, end - 1))
                         .replace(ch == '"' ? "\"\"" : "``", String.valueOf(ch));
-                result.append(quoteMysqlName(identifier));
+                result.append(quoteConstraintIdentifier(identifier, mysql));
                 i = end;
                 continue;
             }
@@ -1018,7 +1080,7 @@ public final class TypeMapper {
                 String identifier = definition.substring(
                                 i + 1, Math.max(i + 1, end - 1))
                         .replace("]]", "]");
-                result.append(quoteMysqlName(identifier));
+                result.append(quoteConstraintIdentifier(identifier, mysql));
                 i = end;
                 continue;
             }
@@ -1065,11 +1127,11 @@ public final class TypeMapper {
                         cursor = partEnd;
                         break;
                     }
-                    result.append(quoteMysqlName(path.toString()));
+                    result.append(quoteConstraintIdentifier(path.toString(), mysql));
                     i = cursor;
                     continue;
                 }
-                result.append(quoteMysqlName(word));
+                result.append(quoteConstraintIdentifier(word, mysql));
                 i = end;
                 continue;
             }
@@ -1077,6 +1139,10 @@ public final class TypeMapper {
             i++;
         }
         return result.toString();
+    }
+
+    private static String quoteConstraintIdentifier(String identifier, boolean mysql) {
+        return mysql ? quoteMysqlName(identifier) : quoteOracleName(identifier);
     }
 
     private static int scanSqlQuoted(String text, int start, char quote) {

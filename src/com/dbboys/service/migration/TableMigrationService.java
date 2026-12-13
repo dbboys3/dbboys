@@ -1581,7 +1581,7 @@ public class TableMigrationService {
 
     private String buildDdlScript(MigrationContext ctx, WorkerSession ws, MigrationObjectRef object) throws Exception {
         String objectName = object.name();
-        // 自定义数据映射仅对 TABLE 生效；有映射时放弃原生 DDL，改走 TypeMapper 结构生成（同族也如此）
+        // 用户映射列表为空时不改变列类型，但仍走 TypeMapper 生成目标结构/约束/语法。
         boolean isTable = object.kind() == MigrationObjectRef.Kind.TABLE;
         Map<String, String> globalTypes = isTable
                 ? ctx.request.mappings()
@@ -1595,9 +1595,9 @@ public class TableMigrationService {
                 && ((ctx.request.characterLengthChange() != null
                 && !"N/A".equalsIgnoreCase(ctx.request.characterLengthChange().trim()))
                 || charOverflowConfigured || varcharOverflowConfigured);
+        boolean preserveSourceTypes = isTable && globalTypes.isEmpty();
         String sourceMappingType = isTable ? sourceMappingType(ctx) : null;
-        boolean useNativeTableDdl = object.kind() == MigrationObjectRef.Kind.TABLE
-                && !applyGlobal && !applyCharacterLengthChange
+        boolean useNativeTableDdl = isTable && !applyGlobal && !applyCharacterLengthChange
                 && MigrationConnectInfo.canReplayNativeTableDdl(
                         ctx.request.source(), ctx.request.target(), ctx.targetMappingType,
                         ctx.sourceEffectiveType);
@@ -1680,7 +1680,8 @@ public class TableMigrationService {
                 globalTypes, "MYSQL".equalsIgnoreCase(targetTypeForDdl(ctx)),
                 oracleTargetUsesQuotes(ctx), tableConstraints,
                 ctx.request.source() == null ? null : ctx.request.source().getDbtype(),
-                ctx.request.target() == null ? null : ctx.request.target().getDbtype());
+                ctx.request.target() == null ? null : ctx.request.target().getDbtype(),
+                preserveSourceTypes);
         for (String warning : warnings) {
             log(ctx.listener, String.format(
                     I18n.t("migration.log.type_fallback", "%s type fallback: %s"), object.displayName(), warning));

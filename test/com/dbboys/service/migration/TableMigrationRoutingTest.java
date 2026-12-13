@@ -108,4 +108,5 @@ public class TableMigrationRoutingTest {
                 TableMigrationService.writerCountFor(0, true, 0, 8),
                 "no work units means no writers");
     }
+
 }

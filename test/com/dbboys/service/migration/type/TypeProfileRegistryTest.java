@@ -55,6 +55,16 @@ public class TypeProfileRegistryTest {
     }
 
     @Test
+    public void kingbaseOracleModeUsesOracleOriginalTypes() {
+        TypeProfile profile = TypeProfileRegistry.resolve(
+                "ORACLE", "ORACLE", "KINGBASE", "ORACLE");
+        Assert.assertEquals("ORACLE", profile.targetMappingType(),
+                "Kingbase Oracle mode must keep Oracle target mapping type");
+        Assert.assertTrue(profile.passthroughUnmappedOracleTypes(),
+                "Kingbase Oracle mode must preserve unmapped Oracle types");
+    }
+
+    @Test
     public void dialectCanDeclareExactCrossProductOverride() {
         TypeProfileRegistry.registerDialect(new TypeMappingDialect() {
             @Override
