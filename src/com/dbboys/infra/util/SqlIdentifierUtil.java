@@ -45,13 +45,18 @@ public final class SqlIdentifierUtil {
         return String.join(".", quoted);
     }
 
-    private static String quoteIdentifier(String identifier, String dbType, String sqlMode) {
+    /** Quotes one identifier using the supplied product/mode rules. */
+    public static String quoteIdentifier(String identifier, String dbType, String sqlMode) {
         String value = identifier == null ? "" : identifier.trim();
         if (value.isEmpty() || alreadyQuoted(value)) {
             return value;
         }
         String product = dbType == null ? "" : dbType.trim().toUpperCase(Locale.ROOT);
         String mode = sqlMode == null ? "" : sqlMode.trim().toUpperCase(Locale.ROOT);
+        if ("INFORMIX".equals(product)
+                || ("GBASE 8S".equals(product) && !mode.contains("MYSQL"))) {
+            return value;
+        }
         if ("MYSQL".equals(product)
                 || ("GBASE 8S".equals(product) && mode.contains("MYSQL"))) {
             return "`" + value.replace("`", "``") + "`";
@@ -78,6 +83,87 @@ public final class SqlIdentifierUtil {
             }
         }
         return String.join(".", quoted);
+    }
+
+    /**
+     * Identifier used when addressing an existing target object (DROP/TRUNCATE).
+     * Applies the target product's default case and quote style so it matches
+     * how DDL-created objects are actually stored.
+     */
+    public static String defaultTargetIdentifier(String qualifiedName,
+                                                 String dbType, String sqlMode) {
+        String value = qualifiedName == null ? "" : qualifiedName.trim();
+        if (value.isBlank()) {
+            return value;
+        }
+        String product = dbType == null ? "" : dbType.trim().toUpperCase(Locale.ROOT);
+        String mode = sqlMode == null ? "" : sqlMode.trim().toUpperCase(Locale.ROOT);
+        if ("SQLITE".equals(product)) {
+            return value;
+        }
+        boolean mysql = "MYSQL".equals(product)
+                || ("GBASE 8S".equals(product) && mode.contains("MYSQL"));
+        if (mysql) {
+            return mapTargetParts(value, false, true, "`");
+        }
+        if ("INFORMIX".equals(product)
+                || ("GBASE 8S".equals(product) && !mode.contains("MYSQL"))) {
+            return value;
+        }
+        if ("POSTGRESQL".equals(product) || "KINGBASE".equals(product)
+                || "OPENGAUSS".equals(product) || "GBASE 8C".equals(product)) {
+            return mapTargetParts(value, false, true, "\"");
+        }
+        if ("ORACLE".equals(product) || "DAMENG".equals(product)
+                || "DB2".equals(product)) {
+            return mapTargetParts(value, true, false, "\"");
+        }
+        if ("SQLSERVER".equals(product)) {
+            return mapTargetParts(value, false, false, "[");
+        }
+        return mapTargetParts(value, false, false, "\"");
+    }
+
+    private static String mapTargetParts(String qualifiedName, boolean upperCase,
+                                         boolean lowerCase, String quote) {
+        List<String> parts = splitQualifiedName(qualifiedName);
+        List<String> mapped = new ArrayList<>(parts.size());
+        for (String part : parts) {
+            String value = unquotePart(part);
+            if (value.isEmpty()) {
+                continue;
+            }
+            if (upperCase) {
+                value = value.toUpperCase(Locale.ROOT);
+            } else if (lowerCase) {
+                value = value.toLowerCase(Locale.ROOT);
+            }
+            if ("[".equals(quote)) {
+                mapped.add("[" + value.replace("]", "]]") + "]");
+            } else {
+                mapped.add(quote + value.replace(quote, quote + quote) + quote);
+            }
+        }
+        return String.join(".", mapped);
+    }
+
+    private static String unquotePart(String part) {
+        String value = part == null ? "" : part.trim();
+        if (value.length() < 2) {
+            return value;
+        }
+        char first = value.charAt(0);
+        char last = value.charAt(value.length() - 1);
+        if (first == '"' && last == '"') {
+            return value.substring(1, value.length() - 1).replace("\"\"", "\"");
+        }
+        if (first == '`' && last == '`') {
+            return value.substring(1, value.length() - 1).replace("``", "`");
+        }
+        if (first == '[' && last == ']') {
+            return value.substring(1, value.length() - 1).replace("]]", "]");
+        }
+        return value;
     }
 
     private static String quoteQualifiedPath(Connect connect, String name) {

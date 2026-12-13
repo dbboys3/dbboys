@@ -926,8 +926,8 @@ public class TypeMapperTest {
         Assert.assertContains(sql, "NAME VARCHAR2(64)", "VARCHAR2 must remain Oracle original");
         Assert.assertContains(sql, "BINARY_FLOAT_VALUE REAL",
                 "BINARY_FLOAT must use the Kingbase default mapping");
-        Assert.assertContains(sql, "FLOAT_VALUE FLOAT(126)",
-                "FLOAT precision must remain Oracle original");
+        Assert.assertContains(sql, "FLOAT_VALUE DOUBLE PRECISION",
+                "Oracle FLOAT(126) must become DOUBLE PRECISION on Kingbase");
         Assert.assertContains(sql, "TS_VALUE TIMESTAMP(6)",
                 "TIMESTAMP precision must remain Oracle original");
         Assert.assertContains(sql, "PAYLOAD BLOB",
@@ -945,6 +945,22 @@ public class TypeMapperTest {
                         "ORACLE", "ORACLE", "ORACLE", "KINGBASE",
                         col("c", "CLOB", 0, 0, 0), new ArrayList<>()),
                 "Oracle -> Kingbase Oracle must not create a default CLOB mapping");
+    }
+
+    @Test
+    public void oracleFloatPrecisionMapsForKingbaseOracle() {
+        Assert.assertEquals("DOUBLE PRECISION",
+                TypeMapper.mapDefaultType("ORACLE", "ORACLE", "ORACLE", "KINGBASE",
+                        col("c", "FLOAT", 0, 126, 0), new ArrayList<>()),
+                "Oracle FLOAT(126) must not be emitted to Kingbase");
+        Assert.assertEquals("REAL",
+                TypeMapper.mapDefaultType("ORACLE", "ORACLE", "ORACLE", "KINGBASE",
+                        col("c", "FLOAT", 0, 10, 0), new ArrayList<>()),
+                "small Oracle FLOAT precision maps to REAL on Kingbase");
+        Assert.assertEquals("FLOAT(126)",
+                TypeMapper.mapDefaultType("ORACLE", "ORACLE", "ORACLE", "ORACLE",
+                        col("c", "FLOAT", 0, 126, 0), new ArrayList<>()),
+                "real Oracle target keeps FLOAT(126)");
     }
 
     @Test

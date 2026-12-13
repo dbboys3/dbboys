@@ -1077,9 +1077,11 @@ public class TableMigrationService {
         }
         boolean recreated = request.overwrite() && request.migrateDdl();
         if (request.migrateData() && !recreated && request.truncateTable()) {
-            truncateSql = ctx.targetPlatform.truncateTableSql(ctx.request.target(), objectName);
+            String targetTableName = targetDefaultName(ctx, objectName);
+            truncateSql = ctx.targetPlatform.truncateTableSql(
+                    ctx.request.target(), targetTableName);
             if (truncateSql == null || truncateSql.isBlank()) {
-                truncateSql = "DELETE FROM " + objectName;
+                truncateSql = "DELETE FROM " + targetTableName;
             }
         }
         return new TableDdlPlan(dropSql, createScript, truncateSql);
@@ -1762,7 +1764,9 @@ public class TableMigrationService {
                 return null;
             }
             return DdlTextSupport.withoutDropIfExists(ctx.targetPlatform.dropTriggerSql(
-                    ctx.request.target(), object.name(), tableName));
+                    ctx.request.target(),
+                    targetDefaultName(ctx, object.name()),
+                    targetDefaultName(ctx, tableName)));
         }
         if (object.kind() == MigrationObjectRef.Kind.INDEX) {
             String tableName = object.parent();
@@ -1770,7 +1774,9 @@ public class TableMigrationService {
                 return null;
             }
             return DdlTextSupport.withoutDropIfExists(ctx.targetPlatform.dropIndexSql(
-                    ctx.request.target(), object.name(), tableName));
+                    ctx.request.target(),
+                    targetDefaultName(ctx, object.name()),
+                    targetDefaultName(ctx, tableName)));
         }
         if (object.kind() == MigrationObjectRef.Kind.FOREIGN_KEY) {
             String tableName = object.parent();
@@ -1779,12 +1785,23 @@ public class TableMigrationService {
             }
             // MySQL 系外键删除用 DROP FOREIGN KEY，其余按标准 DROP CONSTRAINT（跨族尽力而为）
             boolean mysqlFamily = ddlFamilyOf(ctx.resolver, ctx.request.target()) == DdlFamily.MYSQL;
-            return DdlTextSupport.withoutDropIfExists("ALTER TABLE " + tableName
+            return DdlTextSupport.withoutDropIfExists("ALTER TABLE "
+                    + targetDefaultName(ctx, tableName)
                     + (mysqlFamily ? " DROP FOREIGN KEY " : " DROP CONSTRAINT ") + object.name());
         }
         return DdlTextSupport.withoutDropIfExists(
                 ctx.targetPlatform.dropObjectSql(
-                        ctx.request.target(), dropObjectType(object.kind()), object.name()));
+                        ctx.request.target(), dropObjectType(object.kind()),
+                        targetDefaultName(ctx, object.name())));
+    }
+
+    /** Existing target objects use the target product's default case and quote style. */
+    private static String targetDefaultName(MigrationContext ctx, String name) {
+        if (ctx.request.target() == null || name == null || name.isBlank()) {
+            return name;
+        }
+        return SqlIdentifierUtil.defaultTargetIdentifier(
+                name, ctx.request.target().getDbtype(), targetTypeForDdl(ctx));
     }
 
     /**
@@ -2141,7 +2158,7 @@ public class TableMigrationService {
         TypeMapper.GenericType[] types = new TypeMapper.GenericType[columnCount];
         // 字段类型转换以源端 sqlmode 有效类型为准
         String sourceType = sourceMappingType(ctx);
-        String sourceTableName = quoteSourceTable(ctx.request.source(), tableName);
+        String sourceTableName = quoteSourceTable(ctx.request.source(), sourceType, tableName);
         String targetType = targetTypeForDdl(ctx);
         boolean mysqlQuoteTarget = "MYSQL".equalsIgnoreCase(targetType);
         boolean oracleQuoteTarget = oracleTargetUsesQuotes(ctx);
@@ -2159,7 +2176,8 @@ public class TableMigrationService {
                 insertColumnList.append(", ");
                 placeholders.append(", ");
             }
-            sourceColumnList.append(quoteSourceIdentifier(ctx.request.source(), column.getColName()));
+            sourceColumnList.append(quoteSourceIdentifier(
+                    ctx.request.source(), sourceType, column.getColName()));
             insertColumnList.append(TypeMapper.targetIdentifier(
                     column.getColName(), targetType, mysqlQuoteTarget, oracleQuoteTarget));
             placeholders.append('?');
@@ -2639,19 +2657,22 @@ public class TableMigrationService {
     }
 
     /** Source-side query identifier quoting follows the source product/mode rules. */
-    private static String quoteSourceTable(Connect source, String tableName) {
+    private static String quoteSourceTable(Connect source, String sourceMappingType,
+                                           String tableName) {
         if (source == null || tableName == null || tableName.isBlank()) {
             return tableName;
         }
         return SqlIdentifierUtil.quotePath(
-                tableName, source.getDbtype(), source.getSqlmode());
+                tableName, source.getDbtype(), sourceMappingType);
     }
 
-    private static String quoteSourceIdentifier(Connect source, String identifier) {
+    private static String quoteSourceIdentifier(Connect source, String sourceMappingType,
+                                                String identifier) {
         if (source == null || identifier == null || identifier.isBlank()) {
             return identifier;
         }
-        return SqlIdentifierUtil.quoteIdentifier(source, identifier);
+        return SqlIdentifierUtil.quoteIdentifier(
+                identifier, source.getDbtype(), sourceMappingType);
     }
 
     /** 源表行数统计（含自定义 WHERE 过滤）；仅供明细展示，驱动不支持超时设置则忽略。 */

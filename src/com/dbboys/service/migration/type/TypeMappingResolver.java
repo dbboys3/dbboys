@@ -144,6 +144,12 @@ public final class TypeMappingResolver {
             return informixDecimal;
         }
 
+        String postgresOracleFloat = postgresOracleFloat(
+                sourceColumn, sourceDbType, targetProductDbType, targetDbType);
+        if (postgresOracleFloat != null) {
+            return postgresOracleFloat;
+        }
+
         TypeMapper.GenericType genericType =
                 normalize(TypeFamily.of(sourceDbType), sourceColumn);
         if (TypeFamily.of(sourceDbType) == TypeFamily.ORACLE
@@ -229,6 +235,24 @@ public final class TypeMappingResolver {
             return null;
         }
         return "DECIMAL(" + column.precision() + ",0)";
+    }
+
+    /**
+     * Oracle FLOAT(p) uses binary precision 1..126. PostgreSQL-family Oracle
+     * compatibility targets only accept FLOAT(p) up to 53, so larger or
+     * unspecified precision must use DOUBLE PRECISION.
+     */
+    private static String postgresOracleFloat(ColumnType column, String sourceDbType,
+                                              String targetProductDbType,
+                                              String targetMappingType) {
+        if (TypeFamily.of(sourceDbType) != TypeFamily.ORACLE
+                || TypeFamily.of(targetProductDbType) != TypeFamily.POSTGRESQL
+                || TypeFamily.of(targetMappingType) != TypeFamily.ORACLE
+                || !"FLOAT".equals(column.base())) {
+            return null;
+        }
+        int precision = column.precision();
+        return precision > 0 && precision <= 24 ? "REAL" : "DOUBLE PRECISION";
     }
 
     public static String toTargetType(String targetDbType,
