@@ -362,6 +362,23 @@ public final class TypeMapper {
         return TypeMappingResolver.toTargetType(targetDbType, type, column, warnings);
     }
 
+    /**
+     * Identifier text for a migration/paste INSERT. It must match the target
+     * table DDL: MySQL uses lower-case backticks, real Oracle uses upper-case
+     * double quotes, and other targets keep DDL's unquoted form.
+     */
+    public static String targetIdentifier(String name, String targetDbType,
+                                          boolean mysqlQuoteIdentifiers,
+                                          boolean oracleQuoteIdentifiers) {
+        if (is(targetDbType, "MYSQL") && mysqlQuoteIdentifiers) {
+            return quoteMysqlName(name);
+        }
+        if (is(targetDbType, "ORACLE") && oracleQuoteIdentifiers) {
+            return quoteOracleName(name);
+        }
+        return name;
+    }
+
     private static String escapeQuotes(String text) {
         return text.replace("'", "''");
     }

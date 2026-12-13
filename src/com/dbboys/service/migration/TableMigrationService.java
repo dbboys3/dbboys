@@ -9,6 +9,7 @@ import com.dbboys.core.PlatformResolvers;
 import com.dbboys.core.SqlParser;
 import com.dbboys.core.SqlParserSelector;
 import com.dbboys.infra.i18n.I18n;
+import com.dbboys.infra.util.SqlIdentifierUtil;
 import com.dbboys.infra.util.SqlParserUtil;
 import com.dbboys.model.BackgroundSqlTask;
 import com.dbboys.model.ColumnsInfo;
@@ -2140,19 +2141,30 @@ public class TableMigrationService {
         TypeMapper.GenericType[] types = new TypeMapper.GenericType[columnCount];
         // 字段类型转换以源端 sqlmode 有效类型为准
         String sourceType = sourceMappingType(ctx);
-        StringBuilder columnList = new StringBuilder();
+        String sourceTableName = quoteSourceTable(ctx.request.source(), tableName);
+        String targetType = targetTypeForDdl(ctx);
+        boolean mysqlQuoteTarget = "MYSQL".equalsIgnoreCase(targetType);
+        boolean oracleQuoteTarget = oracleTargetUsesQuotes(ctx);
+        String insertTableName = TypeMapper.targetIdentifier(
+                ctx.request.targetTableName(tableName), targetType,
+                mysqlQuoteTarget, oracleQuoteTarget);
+        StringBuilder sourceColumnList = new StringBuilder();
+        StringBuilder insertColumnList = new StringBuilder();
         StringBuilder placeholders = new StringBuilder();
         for (int i = 0; i < columnCount; i++) {
             ColumnsInfo column = columns.get(i);
             types[i] = TypeMapper.normalize(sourceType, column);
             if (i > 0) {
-                columnList.append(", ");
+                sourceColumnList.append(", ");
+                insertColumnList.append(", ");
                 placeholders.append(", ");
             }
-            columnList.append(column.getColName());
+            sourceColumnList.append(quoteSourceIdentifier(ctx.request.source(), column.getColName()));
+            insertColumnList.append(TypeMapper.targetIdentifier(
+                    column.getColName(), targetType, mysqlQuoteTarget, oracleQuoteTarget));
             placeholders.append('?');
         }
-        String selectSql = "SELECT " + columnList + " FROM " + tableName;
+        String selectSql = "SELECT " + sourceColumnList + " FROM " + sourceTableName;
         // 自定义 WHERE 条件过滤（仅数据复制；用户可带或不带 WHERE 关键字）
         String whereSql = "";
         String whereClause = table.where();
@@ -2163,13 +2175,14 @@ public class TableMigrationService {
                     : " WHERE " + clause;
             selectSql += whereSql;
         }
-        String insertSql = "INSERT INTO " + ctx.request.targetTableName(tableName) + " (" + columnList + ") VALUES (" + placeholders + ")";
+        String insertSql = "INSERT INTO " + insertTableName
+                + " (" + insertColumnList + ") VALUES (" + placeholders + ")";
 
         // 源表行数（含 WHERE 过滤）：供明细 tab"行数"列展示；统计失败按未知 -1，不影响迁移
         long totalRows = -1;
         long countStartedNanos = System.nanoTime();
         try {
-            totalRows = querySourceRowCount(ws.sourceConn, tableName, whereSql);
+            totalRows = querySourceRowCount(ws.sourceConn, sourceTableName, whereSql);
         } catch (Exception e) {
             log.trace("count source rows failed for {}", tableName, e);
         }
@@ -2623,6 +2636,22 @@ public class TableMigrationService {
         FailureSide getSide() {
             return side;
         }
+    }
+
+    /** Source-side query identifier quoting follows the source product/mode rules. */
+    private static String quoteSourceTable(Connect source, String tableName) {
+        if (source == null || tableName == null || tableName.isBlank()) {
+            return tableName;
+        }
+        return SqlIdentifierUtil.quotePath(
+                tableName, source.getDbtype(), source.getSqlmode());
+    }
+
+    private static String quoteSourceIdentifier(Connect source, String identifier) {
+        if (source == null || identifier == null || identifier.isBlank()) {
+            return identifier;
+        }
+        return SqlIdentifierUtil.quoteIdentifier(source, identifier);
     }
 
     /** 源表行数统计（含自定义 WHERE 过滤）；仅供明细展示，驱动不支持超时设置则忽略。 */

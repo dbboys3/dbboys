@@ -965,6 +965,22 @@ public class TypeMapperTest {
     }
 
     @Test
+    public void migrationInsertIdentifiersMatchTargetDdlRules() {
+        Assert.assertEquals("`my_col`",
+                TypeMapper.targetIdentifier("My_Col", "MYSQL", true, false),
+                "MySQL target INSERT identifiers are lower-case backticks");
+        Assert.assertEquals("\"MY_COL\"",
+                TypeMapper.targetIdentifier("my_col", "ORACLE", false, true),
+                "real Oracle target INSERT identifiers are upper-case double quotes");
+        Assert.assertEquals("My_Col",
+                TypeMapper.targetIdentifier("My_Col", "ORACLE", false, false),
+                "Oracle compatibility targets keep unquoted DDL form");
+        Assert.assertEquals("My_Col",
+                TypeMapper.targetIdentifier("My_Col", "KINGBASE", false, false),
+                "other targets keep unquoted DDL form");
+    }
+
+    @Test
     public void gbase8sSourceDatetimeMapsToKingbaseTimestamp() {
         ColumnsInfo dateTime = col("created_at", "DATETIME YEAR TO SECOND", 0, 0, 0);
         ColumnsInfo fraction = col("created_at", "DATETIME YEAR TO FRACTION(5)", 0, 0, 0);

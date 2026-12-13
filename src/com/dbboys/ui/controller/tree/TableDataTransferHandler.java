@@ -46,6 +46,7 @@ public class TableDataTransferHandler {
         private final File file;
         private final String sql;
         private final long totalRowsHint;
+        private final String sqlInsertTableName;
 
         TableDataExportRequest(String tableName,
                                String databaseName,
@@ -53,12 +54,23 @@ public class TableDataTransferHandler {
                                File file,
                                String sql,
                                long totalRowsHint) {
+            this(tableName, databaseName, connect, file, sql, totalRowsHint, tableName);
+        }
+
+        TableDataExportRequest(String tableName,
+                               String databaseName,
+                               Connect connect,
+                               File file,
+                               String sql,
+                               long totalRowsHint,
+                               String sqlInsertTableName) {
             this.tableName = tableName;
             this.databaseName = databaseName;
             this.connect = connect;
             this.file = file;
             this.sql = sql;
             this.totalRowsHint = totalRowsHint;
+            this.sqlInsertTableName = sqlInsertTableName;
         }
     }
 
@@ -137,8 +149,9 @@ public class TableDataTransferHandler {
                 file.delete();
             }
 
-            String exportSql = "select * from " + SqlIdentifierUtil.qualifiedTable(
+            String exportTable = SqlIdentifierUtil.qualifiedTable(
                     connect, table.getTableOwner(), table.getName());
+            String exportSql = "select * from " + exportTable;
             SqlExportManager.addSqlExportTask(
                     connect,
                     exportSql,
@@ -146,7 +159,7 @@ public class TableDataTransferHandler {
                     format.name().toLowerCase(),
                     true,
                     table.getNrows(),
-                    table.getName()
+                    exportTable
             );
             return;
         }
@@ -174,14 +187,16 @@ public class TableDataTransferHandler {
             }
             String databaseName = connect == null ? "" : connect.getEffectiveCatalog();
             File file = new File(dir, table.getName() + extension);
+            String exportTable = SqlIdentifierUtil.qualifiedTable(
+                    connect, table.getTableOwner(), table.getName());
             exportRequests.add(new TableDataExportRequest(
                     table.getName(),
                     databaseName,
                     new Connect(connect),
                     file,
-                    "select * from " + SqlIdentifierUtil.qualifiedTable(
-                            connect, table.getTableOwner(), table.getName()),
-                    table.getNrows()
+                    "select * from " + exportTable,
+                    table.getNrows(),
+                    exportTable
             ));
         }
         if (exportRequests.isEmpty()) {
@@ -303,7 +318,7 @@ public class TableDataTransferHandler {
                                         request.totalRowsHint,
                                         null,
                                         cancelChecker,
-                                        request.tableName
+                                        request.sqlInsertTableName
                                 );
                                 if (!exported) {
                                     deleteFileQuietly(request.file);

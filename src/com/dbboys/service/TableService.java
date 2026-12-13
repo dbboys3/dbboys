@@ -7,6 +7,7 @@ import com.dbboys.core.MetaObjectService.DdlFetcher;
 import com.dbboys.app.AppErrorHandler;
 import com.dbboys.infra.db.LocalDbRepository;
 import com.dbboys.infra.i18n.I18n;
+import com.dbboys.infra.util.SqlIdentifierUtil;
 import com.dbboys.service.BackgroundSqlService;
 import com.dbboys.model.*;
 import javafx.concurrent.Task;
@@ -398,7 +399,8 @@ public class TableService implements MetaObjectService {
             }
             CsvImportSchema schema = buildCsvImportSchema(tableName, tableColumns, headerRow);
             return executeStreamingImport(connect, database, backSqlTask, (conn, noLogDatabase) -> {
-                try (PreparedStatement preparedStatement = conn.prepareStatement(buildInsertSql(tableName, schema.targetColumns))) {
+                try (PreparedStatement preparedStatement = conn.prepareStatement(
+                        buildInsertSql(connect, tableName, schema.targetColumns))) {
                     backSqlTask.setStmt(preparedStatement);
                     int importedRowCount = 0;
                     int batchCount = 0;
@@ -484,7 +486,8 @@ public class TableService implements MetaObjectService {
                 PreparedStatement preparedStatement = null;
                 try {
                     List<ColumnsInfo> activeColumns = initialColumns;
-                    preparedStatement = conn.prepareStatement(buildInsertSql(tableName, activeColumns));
+                    preparedStatement = conn.prepareStatement(
+                            buildInsertSql(connect, tableName, activeColumns));
                     backSqlTask.setStmt(preparedStatement);
                     int importedRowCount = 0;
                     int batchCount = 0;
@@ -503,7 +506,8 @@ public class TableService implements MetaObjectService {
                             }
                             activeColumns = new ArrayList<>(resolveMatchedImportColumns(tableColumns, sourceColumns));
                             closeStatementQuietly(activeStatement);
-                            preparedStatement = conn.prepareStatement(buildInsertSql(tableName, activeColumns));
+                            preparedStatement = conn.prepareStatement(
+                                    buildInsertSql(connect, tableName, activeColumns));
                             backSqlTask.setStmt(preparedStatement);
                             activeStatement = preparedStatement;
                         }
@@ -539,7 +543,8 @@ public class TableService implements MetaObjectService {
                             }
                             activeColumns = new ArrayList<>(resolveMatchedImportColumns(tableColumns, sourceColumns));
                             closeStatementQuietly(activeStatement);
-                            preparedStatement = conn.prepareStatement(buildInsertSql(tableName, activeColumns));
+                            preparedStatement = conn.prepareStatement(
+                                    buildInsertSql(connect, tableName, activeColumns));
                             backSqlTask.setStmt(preparedStatement);
                             activeStatement = preparedStatement;
                         }
@@ -1001,14 +1006,17 @@ public class TableService implements MetaObjectService {
         }
     }
 
-    private String buildInsertSql(String tableName, List<ColumnsInfo> targetColumns) {
+    private String buildInsertSql(Connect connect, String tableName,
+                                  List<ColumnsInfo> targetColumns) {
         List<String> columnNames = new ArrayList<>();
         List<String> placeholders = new ArrayList<>();
         for (ColumnsInfo column : targetColumns) {
-            columnNames.add(column.getColName());
+            columnNames.add(SqlIdentifierUtil.quoteIdentifier(connect, column.getColName()));
             placeholders.add("?");
         }
-        return "insert into " + tableName + "(" + String.join(",", columnNames) + ") values(" +
+        String quotedTable = SqlIdentifierUtil.quotePath(
+                tableName, connect.getDbtype(), connect.getSqlmode());
+        return "insert into " + quotedTable + "(" + String.join(",", columnNames) + ") values(" +
                 String.join(",", placeholders) + ")";
     }
 
