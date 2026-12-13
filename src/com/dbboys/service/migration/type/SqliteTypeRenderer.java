@@ -9,8 +9,10 @@ final class SqliteTypeRenderer implements TargetTypeRenderer {
                          String targetName, List<String> warnings) {
         return switch (type) {
             case TINYINT, SMALLINT, INTEGER, BIGINT -> "INTEGER";
-            case DECIMAL, FLOAT, DOUBLE -> "REAL";
+            case DECIMAL -> "NUMERIC";
+            case FLOAT, DOUBLE -> "REAL";
             case BINARY, BLOB -> "BLOB";
+            case BOOLEAN -> "INTEGER";
             default -> "TEXT";
         };
     }

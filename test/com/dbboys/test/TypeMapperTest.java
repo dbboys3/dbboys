@@ -260,9 +260,9 @@ public class TypeMapperTest {
         Assert.assertEquals("INTEGER",
                 TypeMapper.mapDefaultType("ORACLE", "SQLITE", "ORACLE", "SQLITE",
                         number10, warnings), "NUMBER(10,0) -> SQLite INTEGER");
-        Assert.assertEquals("REAL",
+        Assert.assertEquals("NUMERIC",
                 TypeMapper.mapDefaultType("ORACLE", "SQLITE", "ORACLE", "SQLITE",
-                        number19, warnings), "NUMBER(19,0) -> SQLite REAL");
+                        number19, warnings), "NUMBER(19,0) -> SQLite NUMERIC");
 
         Assert.assertEquals("SMALLINT",
                 TypeMapper.mapDefaultType("ORACLE", "INFORMIX", "ORACLE", "INFORMIX",
@@ -444,6 +444,18 @@ public class TypeMapperTest {
         assertWarningContains(warnings, "自增", "SQLite 自增应有 warning");
         assertWarningContains(warnings, "注释", "SQLite 注释应有 warning");
         assertWarningContains(warnings, "默认值", "复杂默认值应有 warning");
+    }
+
+    @Test
+    public void sqliteAndMysqlTemporalBooleanDefaultsAreSafe() {
+        Assert.assertEquals("INTEGER",
+                TypeMapper.toTargetType("SQLITE", GenericType.BOOLEAN,
+                        col("flag", "BOOLEAN", 0, 0, 0), new ArrayList<>()),
+                "SQLite BOOLEAN should use INTEGER affinity");
+        Assert.assertEquals("DATETIME",
+                TypeMapper.toTargetType("MYSQL", GenericType.TIMESTAMP,
+                        col("ts", "TIMESTAMP", 0, 0, 0), new ArrayList<>()),
+                "MySQL TIMESTAMP should use DATETIME to avoid the 2038 range");
     }
 
     @Test
@@ -662,9 +674,10 @@ public class TypeMapperTest {
     @Test
     public void oracleToSqlserverTargetTypes() {
         List<String> warnings = new ArrayList<>();
-        Assert.assertEquals("TINYINT",
+        Assert.assertEquals("SMALLINT",
                 TypeMapper.toTargetType("SQLSERVER", GenericType.TINYINT,
-                        col("c", "NUMBER", 0, 3, 0), warnings), "TINYINT");
+                        col("c", "NUMBER", 0, 3, 0), warnings),
+                "TINYINT must use SMALLINT to avoid SQL Server unsigned range");
         Assert.assertEquals("INT",
                 TypeMapper.toTargetType("SQLSERVER", GenericType.INTEGER,
                         col("c", "NUMBER", 0, 9, 0), warnings), "INTEGER->INT");
@@ -680,9 +693,10 @@ public class TypeMapperTest {
         Assert.assertEquals("NVARCHAR(MAX)",
                 TypeMapper.toTargetType("SQLSERVER", GenericType.CLOB,
                         col("c", "CLOB", 0, 0, 0), warnings), "CLOB->NVARCHAR(MAX)");
-        Assert.assertEquals("DATETIME",
+        Assert.assertEquals("DATETIME2",
                 TypeMapper.toTargetType("SQLSERVER", GenericType.TIMESTAMP,
-                        col("c", "TIMESTAMP", 0, 0, 0), warnings), "TIMESTAMP->DATETIME");
+                        col("c", "TIMESTAMP", 0, 0, 0), warnings),
+                "TIMESTAMP->DATETIME2");
         Assert.assertEquals("VARBINARY(MAX)",
                 TypeMapper.toTargetType("SQLSERVER", GenericType.BLOB,
                         col("c", "BLOB", 0, 0, 0), warnings), "BLOB->VARBINARY(MAX)");
@@ -699,6 +713,62 @@ public class TypeMapperTest {
                 TypeMapper.toTargetType("SQLSERVER", GenericType.DECIMAL,
                         col("money", "NUMBER", 0, 0, 0), warnings), "无精度 DECIMAL 兜底");
         assertWarningContains(warnings, "DECIMAL(38,10)", "无精度 DECIMAL 应有 warning");
+    }
+
+    @Test
+    public void decimalPrecisionIsCappedPerTarget() {
+        ColumnsInfo wide = col("amount", "DECIMAL", 0, 100, 40);
+        List<String> sqlserverWarnings = new ArrayList<>();
+        Assert.assertEquals("DECIMAL(38,38)",
+                TypeMapper.toTargetType("SQLSERVER", GenericType.DECIMAL,
+                        wide, sqlserverWarnings), "SQL Server DECIMAL cap");
+        assertWarningContains(sqlserverWarnings, "超限", "SQL Server cap warning");
+
+        List<String> mysqlWarnings = new ArrayList<>();
+        Assert.assertEquals("DECIMAL(65,30)",
+                TypeMapper.toTargetType("MYSQL", GenericType.DECIMAL,
+                        wide, mysqlWarnings), "MySQL DECIMAL cap");
+        assertWarningContains(mysqlWarnings, "超限", "MySQL cap warning");
+
+        List<String> oracleWarnings = new ArrayList<>();
+        Assert.assertEquals("NUMBER(38,40)",
+                TypeMapper.toTargetType("ORACLE", GenericType.DECIMAL,
+                        col("amount", "DECIMAL", 0, 100, 40), oracleWarnings),
+                "Oracle NUMBER precision cap");
+        assertWarningContains(oracleWarnings, "超限", "Oracle cap warning");
+
+        List<String> informixWarnings = new ArrayList<>();
+        Assert.assertEquals("DECIMAL(32,32)",
+                TypeMapper.toTargetType("INFORMIX", GenericType.DECIMAL,
+                        wide, informixWarnings), "Informix DECIMAL cap");
+        assertWarningContains(informixWarnings, "超限", "Informix cap warning");
+
+        List<String> gbaseWarnings = new ArrayList<>();
+        Assert.assertEquals("DECIMAL(100,30)",
+                TypeMapper.toTargetType("GBASE 8S", GenericType.DECIMAL,
+                        wide, gbaseWarnings), "GBase 8s scale cap is 30");
+        assertWarningContains(gbaseWarnings, "超限", "GBase 8s scale warning");
+
+        List<String> gbaseOverflowWarnings = new ArrayList<>();
+        Assert.assertEquals("DECIMAL(126,30)",
+                TypeMapper.toTargetType("GBASE 8S", GenericType.DECIMAL,
+                        col("amount", "DECIMAL", 0, 200, 150), gbaseOverflowWarnings),
+                "GBase 8s DECIMAL cap");
+        assertWarningContains(gbaseOverflowWarnings, "超限", "GBase 8s cap warning");
+
+        Assert.assertEquals("DECIMAL(100,20)",
+                TypeMapper.toTargetType("GBASE 8S", GenericType.DECIMAL,
+                        col("amount", "DECIMAL", 0, 100, 20), new ArrayList<>()),
+                "GBase 8s valid DECIMAL(100,20) must stay unchanged");
+
+        Assert.assertEquals("DECIMAL(100,30)",
+                TypeMapper.mapDefaultType("MYSQL", "MYSQL", "MYSQL", "GBASE 8S",
+                        col("amount", "DECIMAL", 0, 100, 40), new ArrayList<>()),
+                "GBase 8s MySQL mode caps DECIMAL scale at 30");
+        Assert.assertEquals("DECIMAL(100,30)",
+                TypeMapper.mapDefaultType("MYSQL", "GBASE 8S", "MYSQL", "GBASE 8S",
+                        col("amount", "DECIMAL", 0, 100, 40), new ArrayList<>()),
+                "GBase 8s native mode caps DECIMAL scale at 30");
     }
 
     @Test

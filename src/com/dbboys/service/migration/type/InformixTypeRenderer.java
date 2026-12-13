@@ -20,7 +20,17 @@ final class InformixTypeRenderer implements TargetTypeRenderer {
             case BIGINT -> "BIGINT";
             case DECIMAL -> {
                 if (precision > 0) {
-                    yield "DECIMAL(" + precision + "," + Math.max(scale, 0) + ")";
+                    int maxPrecision = "GBASE 8S".equals(target) ? 126 : 32;
+                    int effectivePrecision = Math.min(precision, maxPrecision);
+                    int maxScale = "GBASE 8S".equals(target) ? 30 : effectivePrecision;
+                    int effectiveScale = Math.min(Math.max(scale, 0),
+                            Math.min(maxScale, effectivePrecision));
+                    if (effectivePrecision != precision || effectiveScale != Math.max(scale, 0)) {
+                        warnings.add("目标平台 " + target + " 的 DECIMAL 精度/小数位超限，列 " + name
+                                + " 已改为 DECIMAL(" + effectivePrecision + ","
+                                + effectiveScale + ")");
+                    }
+                    yield "DECIMAL(" + effectivePrecision + "," + effectiveScale + ")";
                 }
                 yield "DECIMAL";
             }

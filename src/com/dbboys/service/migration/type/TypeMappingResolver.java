@@ -152,6 +152,11 @@ public final class TypeMappingResolver {
 
         TypeMapper.GenericType genericType =
                 normalize(TypeFamily.of(sourceDbType), sourceColumn);
+        String gbaseDecimal = gbase8sDecimal(
+                sourceColumn, genericType, sourceDbType, targetProductDbType, effectiveWarnings);
+        if (gbaseDecimal != null) {
+            return gbaseDecimal;
+        }
         if (TypeFamily.of(sourceDbType) == TypeFamily.ORACLE
                 && profile.passthroughTypes().contains(sourceColumn.base())) {
             String sameType = oracleSameType(sourceColumn);
@@ -253,6 +258,37 @@ public final class TypeMappingResolver {
         }
         int precision = column.precision();
         return precision > 0 && precision <= 24 ? "REAL" : "DOUBLE PRECISION";
+    }
+
+    /**
+     * GBase 8s physically supports DECIMAL up to precision 126 in every SQLMODE.
+     * Oracle NUMBER keeps Oracle passthrough semantics.
+     */
+    private static String gbase8sDecimal(ColumnType column,
+                                         TypeMapper.GenericType genericType,
+                                         String sourceDbType,
+                                         String targetProductDbType,
+                                         List<String> warnings) {
+        if (genericType != TypeMapper.GenericType.DECIMAL
+                || targetProductDbType == null
+                || !"GBASE 8S".equalsIgnoreCase(targetProductDbType.trim())
+                || TypeFamily.of(sourceDbType) == TypeFamily.ORACLE) {
+            return null;
+        }
+        int precision = column.precision();
+        if (precision <= 0) {
+            return "DECIMAL";
+        }
+        int effectivePrecision = Math.min(precision, 126);
+        int effectiveScale = Math.min(Math.max(column.scale(), 0),
+                Math.min(30, effectivePrecision));
+        if (effectivePrecision != precision
+                || effectiveScale != Math.max(column.scale(), 0)) {
+            warnings.add("目标平台 GBASE 8S 的 DECIMAL 精度/小数位超限，列 " + column.name()
+                    + " 已改为 DECIMAL(" + effectivePrecision + ","
+                    + effectiveScale + ")");
+        }
+        return "DECIMAL(" + effectivePrecision + "," + effectiveScale + ")";
     }
 
     public static String toTargetType(String targetDbType,

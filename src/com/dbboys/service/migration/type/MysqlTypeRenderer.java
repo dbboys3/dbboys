@@ -17,9 +17,20 @@ final class MysqlTypeRenderer implements TargetTypeRenderer {
             case SMALLINT -> "SMALLINT";
             case INTEGER -> "INT";
             case BIGINT -> "BIGINT";
-            case DECIMAL -> precision > 0
-                    ? "DECIMAL(" + precision + "," + Math.max(scale, 0) + ")"
-                    : "DECIMAL";
+            case DECIMAL -> {
+                if (precision <= 0) {
+                    yield "DECIMAL";
+                }
+                int effectivePrecision = Math.min(precision, 65);
+                int effectiveScale = Math.min(Math.max(scale, 0),
+                        Math.min(30, effectivePrecision));
+                if (effectivePrecision != precision || effectiveScale != Math.max(scale, 0)) {
+                    warnings.add("目标平台 MYSQL 的 DECIMAL 精度/小数位超限，列 " + name
+                            + " 已改为 DECIMAL(" + effectivePrecision + ","
+                            + effectiveScale + ")");
+                }
+                yield "DECIMAL(" + effectivePrecision + "," + effectiveScale + ")";
+            }
             case FLOAT -> "FLOAT";
             case DOUBLE -> "DOUBLE";
             case CHAR -> "CHAR(" + (length > 0 ? length : 1) + ")";
@@ -39,7 +50,7 @@ final class MysqlTypeRenderer implements TargetTypeRenderer {
             case DATE -> "DATE";
             case TIME -> "TIME";
             case DATETIME -> "DATETIME";
-            case TIMESTAMP -> "TIMESTAMP";
+            case TIMESTAMP -> "DATETIME";
             case BINARY -> {
                 if (length <= 0) {
                     yield "VARBINARY(255)";

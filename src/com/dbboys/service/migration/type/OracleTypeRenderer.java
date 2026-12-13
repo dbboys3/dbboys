@@ -21,7 +21,14 @@ final class OracleTypeRenderer implements TargetTypeRenderer {
             case BIGINT -> "NUMBER(19)";
             case DECIMAL -> {
                 if (precision > 0) {
-                    yield "NUMBER(" + precision + "," + Math.max(scale, 0) + ")";
+                    int effectivePrecision = Math.min(precision, 38);
+                    int effectiveScale = Math.min(Math.max(scale, 0), 127);
+                    if (effectivePrecision != precision || effectiveScale != Math.max(scale, 0)) {
+                        warnings.add("目标平台 " + target + " 的 NUMBER 精度/小数位超限，列 " + name
+                                + " 已改为 NUMBER(" + effectivePrecision + ","
+                                + effectiveScale + ")");
+                    }
+                    yield "NUMBER(" + effectivePrecision + "," + effectiveScale + ")";
                 }
                 yield "NUMBER";
             }

@@ -79,7 +79,45 @@ public final class KeywordsHighlightUtil {
 
             // Object state/statistics
             "ENABLED", "DISABLED", "STATISTICS", "LOW", "MEDIUM", "HIGH", "FORCE",
-            "REPLACE", "TO", "AS", "COMMENT", "AFTER", "BEFORE"
+            "REPLACE", "TO", "AS", "COMMENT", "AFTER", "BEFORE",
+
+            // Window/fetch/advanced query
+            "TOP", "LATERAL", "APPLY", "PIVOT", "UNPIVOT", "FETCH", "ROWS", "ONLY",
+            "NULLS", "LAST", "PERCENT", "TIES", "SAMPLE", "TABLESAMPLE",
+            "ROLLUP", "CUBE", "GROUPING", "SETS", "FILTER", "WITHIN",
+            "OVER", "WINDOW", "RANGE", "PRECEDING", "FOLLOWING",
+            "RECURSIVE", "MATERIALIZED", "CONNECT", "PRIOR", "START", "LEVEL",
+            "SIBLINGS",
+
+            // Predicates / conflict handling
+            "ILIKE", "SIMILAR", "ESCAPE", "REGEXP", "RLIKE",
+            "CONFLICT", "DUPLICATE", "NOTHING", "DO", "UPSERT",
+
+            // DDL details
+            "ADD", "MODIFY", "CASCADE", "RESTRICT", "ACTION",
+            "AUTO_INCREMENT", "IDENTITY", "GENERATED", "ALWAYS", "STORED", "VIRTUAL",
+            "COLLATE", "BODY", "OR", "EDITIONABLE", "NONEDITIONABLE", "NOCOPY",
+            "TABLESPACE", "LOGGING", "NOLOGGING", "COMPRESS", "UNCOMPRESS",
+            "ORGANIZATION", "CLUSTER", "CLUSTERED", "NONCLUSTERED", "INCLUDE",
+            "OF", "INSTEAD", "ENABLE", "DISABLE", "VALIDATE", "NOVALIDATE",
+            "DEFERRABLE", "INITIALLY", "DEFERRED", "CASCADED", "LOCAL", "OPTION",
+            "ZONE",
+
+            // Procedural/cursor/exception
+            "DECLARE", "CURSOR", "OPEN", "CLOSE", "DEALLOCATE", "HANDLER",
+            "SIGNAL", "RESIGNAL", "RAISE", "EXCEPTION", "OTHERS", "ELSIF",
+            "GOTO", "EXIT", "CONTINUE", "REVERSE", "BULK", "COLLECT", "PRAGMA",
+            "AUTONOMOUS_TRANSACTION", "REFERENCING", "OLD", "NEW", "EACH",
+            "RETURNS", "RETURNING",
+
+            // Transaction/locking
+            "SAVEPOINT", "RELEASE", "ISOLATION", "READ", "WRITE", "COMMITTED",
+            "UNCOMMITTED", "REPEATABLE", "SERIALIZABLE", "WAIT", "NOWAIT",
+            "SKIP", "LOCKED", "SHARE", "EXCLUSIVE",
+
+            // Admin/utility
+            "EXPLAIN", "ANALYZE", "VACUUM", "SHOW", "DESCRIBE", "USE", "DELIMITER",
+            "COPY", "LOAD", "INFILE", "OUTFILE", "GO", "MAXRECURSION", "NOLOCK", "DUAL"
     };
 
     private static final String[] SQL_FUNCTIONS = {
@@ -128,7 +166,21 @@ public final class KeywordsHighlightUtil {
 
             // Session/system/bitwise
             "CURRENT_USER", "DATABASE", "HOSTNAME", "SESSION_USER", "SYSTEM_USER", "USER",
-            "BITAND", "BITOR", "BITXOR"
+            "BITAND", "BITOR", "BITXOR",
+
+            // Additional common type names
+            "BINARY", "BIT", "BYTEA", "DATETIME2", "DATETIMEOFFSET", "GEOGRAPHY",
+            "GEOMETRY", "IMAGE", "INET", "CIDR", "MACADDR", "NTEXT", "ROWVERSION",
+            "SMALLDATETIME", "SMALLMONEY", "TIMESTAMPTZ", "TIMETZ", "TINYINT",
+            "UNIQUEIDENTIFIER", "VARBINARY", "XML", "JSONB", "OID",
+
+            // Additional common functions
+            "ARRAY_AGG", "BOOL_AND", "BOOL_OR", "CHARINDEX", "CONCAT_WS", "CUME_DIST",
+            "DATE_PART", "DATALENGTH", "FORMAT", "GROUP_CONCAT", "JSON_ARRAY",
+            "JSON_EXTRACT", "JSON_OBJECT", "JSON_QUERY", "JSON_TABLE", "JSON_VALUE",
+            "LEN", "PERCENT_RANK", "SPLIT_PART", "STRING_AGG", "STRING_SPLIT",
+            "STRFTIME", "STUFF", "TIMESTAMPADD", "TIMESTAMPDIFF", "TO_CLOB",
+            "TO_TIMESTAMP", "TRY_CAST"
     };
 
     private static final Pattern INSTANCE_INFO_PATTERN = buildInstanceInfoPattern();

@@ -13,13 +13,20 @@ final class SqlserverTypeRenderer implements TargetTypeRenderer {
         String name = column.name();
 
         return switch (type) {
-            case TINYINT -> "TINYINT";
+            case TINYINT -> "SMALLINT";
             case SMALLINT -> "SMALLINT";
             case INTEGER -> "INT";
             case BIGINT -> "BIGINT";
             case DECIMAL -> {
                 if (precision > 0) {
-                    yield "DECIMAL(" + precision + "," + Math.max(scale, 0) + ")";
+                    int effectivePrecision = Math.min(precision, 38);
+                    int effectiveScale = Math.min(Math.max(scale, 0), effectivePrecision);
+                    if (effectivePrecision != precision || effectiveScale != Math.max(scale, 0)) {
+                        warnings.add("目标平台 SQLSERVER 的 DECIMAL 精度/小数位超限，列 " + name
+                                + " 已改为 DECIMAL(" + effectivePrecision + ","
+                                + effectiveScale + ")");
+                    }
+                    yield "DECIMAL(" + effectivePrecision + "," + effectiveScale + ")";
                 }
                 warnings.add("目标平台 SQLSERVER 未提供 DECIMAL 精度，列 " + name
                         + " 已使用 DECIMAL(38,10)");
@@ -38,7 +45,7 @@ final class SqlserverTypeRenderer implements TargetTypeRenderer {
             case TEXT, CLOB, JSON -> "NVARCHAR(MAX)";
             case DATE -> "DATE";
             case TIME -> "TIME";
-            case DATETIME, TIMESTAMP -> "DATETIME";
+            case DATETIME, TIMESTAMP -> "DATETIME2";
             case BINARY -> {
                 if (length <= 0) {
                     yield "VARBINARY(255)";
