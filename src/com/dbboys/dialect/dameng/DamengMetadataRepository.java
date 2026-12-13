@@ -257,6 +257,7 @@ public final class DamengMetadataRepository extends OracleFamilyMetadataReposito
         if (columns.isEmpty()) {
             return columns;
         }
+        applyNumericPrecision(columns);
         QualifiedObjectName objectName = parseObjectName(tableName);
         String owner = resolveOwner(conn, objectName.owner());
         Map<String, ColumnsInfo> byName = new HashMap<>();
@@ -300,6 +301,25 @@ public final class DamengMetadataRepository extends OracleFamilyMetadataReposito
             column.setGenerationStorage("VIRTUAL");
             column.setColDefType("");
             column.setColDef("");
+        }
+    }
+
+    /**
+     * Dameng reports DATA_PRECISION as null for NUMBER and stores an explicit
+     * precision in DATA_LENGTH instead. A bare NUMBER has DATA_LENGTH 0.
+     */
+    static void applyNumericPrecision(List<ColumnsInfo> columns) {
+        for (ColumnsInfo column : columns) {
+            if (column.getTypeP() > 0 || column.getColLength() <= 0) {
+                continue;
+            }
+            String type = column.getColType() == null
+                    ? "" : column.getColType().trim().toUpperCase(Locale.ROOT);
+            if (type.startsWith("NUMBER")
+                    || type.startsWith("DECIMAL")
+                    || type.startsWith("NUMERIC")) {
+                column.setTypeP(column.getColLength());
+            }
         }
     }
 

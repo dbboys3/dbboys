@@ -161,4 +161,31 @@ public class DamengDialectTest {
         Assert.assertEquals("", generated.getColDef(), "generated expression is not a default");
         Assert.assertEquals("", generated.getColDefType(), "generated expression is not a default");
     }
+
+    @Test
+    public void numberPrecisionFallsBackToDataLength() {
+        ColumnsInfo number = new ColumnsInfo();
+        number.setColName("ID");
+        number.setColType("NUMBER");
+        number.setColLength(19);
+        ColumnsInfo bareNumber = new ColumnsInfo();
+        bareNumber.setColName("AMOUNT");
+        bareNumber.setColType("NUMBER");
+        bareNumber.setColLength(0);
+        ColumnsInfo decimal = new ColumnsInfo();
+        decimal.setColName("PRICE");
+        decimal.setColType("DECIMAL");
+        decimal.setColLength(7);
+        decimal.setTypeP(7);
+
+        DamengMetadataRepository.applyNumericPrecision(
+                List.of(number, bareNumber, decimal));
+
+        Assert.assertEquals(19, number.getTypeP(),
+                "Number precision comes from Dameng DATA_LENGTH");
+        Assert.assertEquals(0, bareNumber.getTypeP(),
+                "Bare NUMBER keeps no explicit precision");
+        Assert.assertEquals(7, decimal.getTypeP(),
+                "Existing precision is preserved");
+    }
 }
