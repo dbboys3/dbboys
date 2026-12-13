@@ -25,12 +25,19 @@ public final class MigrationConnections {
      * GBase 8S 不执行 sessionInit（不强制切换到 gbase 模式）。
      */
     public static Connection createSource(Connect connect) throws Exception {
-        return create(connect);
+        return create(connect, true);
     }
 
     /** 建迁移用连接（两层模型不 init；模式类平台按 sessionCatalog 做方言会话初始化）。 */
     public static Connection create(Connect connect) throws Exception {
-        Connection conn = BackgroundSqlService.getConnectionService().createConnection(connect);
+        return create(connect, false);
+    }
+
+    private static Connection create(Connect connect, boolean ignoreTrimTrailingSpaces) throws Exception {
+        Connection conn = ignoreTrimTrailingSpaces
+                ? BackgroundSqlService.getConnectionService()
+                .createConnectionWithoutTrimTrailingSpaces(connect)
+                : BackgroundSqlService.getConnectionService().createConnection(connect);
         try {
             DatabasePlatform platform = PlatformResolvers.get().requirePlatform(connect);
             boolean schemaModel = platform.catalogModel() != DatabasePlatform.CatalogModel.DATABASE;

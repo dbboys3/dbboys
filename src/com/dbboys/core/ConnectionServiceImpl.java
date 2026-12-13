@@ -108,7 +108,17 @@ public class ConnectionServiceImpl implements ConnectionService {
                 user, host, sshPort, password, keyPath, passphrase, authType);
     }
 
+    @Override
     public Connection createConnection(Connect connect) throws Exception {
+        return createConnection(connect, false);
+    }
+
+    @Override
+    public Connection createConnectionWithoutTrimTrailingSpaces(Connect connect) throws Exception {
+        return createConnection(connect, true);
+    }
+
+    private Connection createConnection(Connect connect, boolean ignoreTrimTrailingSpaces) throws Exception {
         SshTunnel tunnel = null;
         String originalIp = null;
         String originalPort = null;
@@ -131,7 +141,7 @@ public class ConnectionServiceImpl implements ConnectionService {
             DatabasePlatform dialect = platformResolver.requirePlatform(connect);
             ConnectionSupport.ConnectionParams params = dialect.connection().getConnectionParams(connect);
             Driver driver = getOrLoadDriver(params.getDriverClassName(), params.getJarFilePath(), params.getExtraJarPaths());
-            Properties info = buildConnectionProperties(connect, false);
+            Properties info = buildConnectionProperties(connect, ignoreTrimTrailingSpaces);
             dialect.connection().customizeConnectionProperties(connect, info);
             Connection conn = driver.connect(params.getUrl(), info);
             if (conn == null) {
@@ -158,7 +168,7 @@ public class ConnectionServiceImpl implements ConnectionService {
         }
     }
 
-    private static Properties buildConnectionProperties(Connect connect, boolean ignoreTrimTrailingSpaces) {
+    static Properties buildConnectionProperties(Connect connect, boolean ignoreTrimTrailingSpaces) {
         Properties info = new Properties();
         info.setProperty("user", connect.getUsername());
         info.setProperty("password", connect.getPassword());

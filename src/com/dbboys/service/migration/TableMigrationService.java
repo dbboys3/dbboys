@@ -2581,7 +2581,7 @@ public class TableMigrationService {
     /** 迁移对象清单展开使用轻量源连接；GBase 8s 不执行 sessionInit。 */
     static Connection openSessionInitSourceConnection(Connect connect) {
         try {
-            Connection conn = MigrationConnections.create(connect);
+            Connection conn = MigrationConnections.createSource(connect);
             if (conn == null) {
                 throw new SQLException("cannot open source connection");
             }

@@ -14,6 +14,14 @@ public interface ConnectionService {
     Connection createConnection(Connect connect) throws Exception;
 
     /**
+     * 仅创建 JDBC 连接，并忽略 GBase 8s/Informix 的 IFX_TRIMTRAILINGSPACES，
+     * 用于迁移、粘贴、导出等需要保留源端 CHAR 尾随空格的只读连接。
+     */
+    default Connection createConnectionWithoutTrimTrailingSpaces(Connect connect) throws Exception {
+        return createConnection(connect);
+    }
+
+    /**
      * 建连并在方言支持时做会话初始化；与具体数据库品牌无关。
      */
     Connection getConnectionWithSessionInit(Connect connect) throws Exception;

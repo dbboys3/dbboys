@@ -350,7 +350,7 @@ public final class TableCopyPasteHandler {
             boolean oracleCompatibilityMode = MigrationConnectInfo.isOracleCompatibilityMode(
                     targetSession, pasteTargetType);
             // 三个阶段（原DDL/转换/索引）共享同一个源连接：省去重复建连，字典查询也能吃到同一会话的预热
-            try (Connection sourceConn = MigrationConnections.create(src)) {
+            try (Connection sourceConn = MigrationConnections.createSource(src)) {
                 if (isTable) {
                     originalDdl = fetchOriginalDdl(sourceConn, src, name);
                     String targetName = resolveTargetTableName(targetSession, targetSchema, name);
