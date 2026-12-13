@@ -30,6 +30,7 @@ import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 
 import java.sql.Connection;
+import java.sql.ParameterMetaData;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.SQLException;
@@ -1374,10 +1375,16 @@ public class TableMigrationService {
                                 stmtCache.put(pipe, ps);
                             }
                             ctx.backSqlTask.setStmt(ps);
+                            boolean[] rawHexParameters = pipe.rawHexParameters;
+                            if (rawHexParameters == null) {
+                                rawHexParameters = rawParameterTypes(ps, pipe.types.length);
+                                pipe.rawHexParameters = rawHexParameters;
+                            }
                             for (Object[] row : batch.rows) {
                                 checkCancelled(ctx.backSqlTask);
                                 for (int i = 0; i < row.length; i++) {
-                                    bindObject(ps, i + 1, row[i], pipe.types[i]);
+                                    bindObject(ps, i + 1, row[i], pipe.types[i],
+                                            rawHexParameters[i]);
                                 }
                                 ps.addBatch();
                             }
@@ -2355,7 +2362,8 @@ public class TableMigrationService {
 
     /** 绑定物化值：null 按列类型族绑定具体 JDBC 类型（Oracle 拒绝 setNull(Types.OTHER)，报 ORA-17004），
      *  其余按运行时类型绑定（与 readValue 的物化类型一一对应）。 */
-    private static void bindObject(PreparedStatement ps, int index, Object value, TypeMapper.GenericType type) throws SQLException {
+    private static void bindObject(PreparedStatement ps, int index, Object value,
+                                   TypeMapper.GenericType type, boolean rawHex) throws SQLException {
         if (value == null) {
             ps.setNull(index, sqlTypeForNull(type));
         } else if (value instanceof java.math.BigDecimal decimal) {
@@ -2363,12 +2371,46 @@ public class TableMigrationService {
         } else if (value instanceof Double doubleValue) {
             ps.setDouble(index, doubleValue);
         } else if (value instanceof byte[] bytes) {
-            ps.setBytes(index, bytes);
+            if (rawHex) {
+                ps.setString(index, toHex(bytes));
+            } else {
+                ps.setBytes(index, bytes);
+            }
         } else if (value instanceof Timestamp timestamp) {
             ps.setTimestamp(index, timestamp);
         } else {
             ps.setString(index, String.valueOf(value));
         }
+    }
+
+    private static boolean[] rawParameterTypes(PreparedStatement ps, int count) {
+        boolean[] result = new boolean[count];
+        try {
+            ParameterMetaData meta = ps.getParameterMetaData();
+            for (int i = 0; i < count; i++) {
+                result[i] = isRawParameterType(meta.getParameterTypeName(i + 1));
+            }
+        } catch (Exception ignored) {
+            // Drivers without parameter metadata keep the normal setBytes binding.
+        }
+        return result;
+    }
+
+    static boolean isRawParameterType(String typeName) {
+        if (typeName == null) {
+            return false;
+        }
+        String normalized = typeName.trim().toUpperCase(Locale.ROOT);
+        return normalized.equals("RAW") || normalized.startsWith("RAW(");
+    }
+
+    static String toHex(byte[] bytes) {
+        StringBuilder sb = new StringBuilder(bytes.length * 2);
+        for (byte b : bytes) {
+            sb.append(Character.forDigit((b >> 4) & 0xF, 16))
+                    .append(Character.forDigit(b & 0xF, 16));
+        }
+        return sb.toString().toUpperCase(Locale.ROOT);
     }
 
     /** null 绑定时使用的 JDBC 类型：按列类型族给出具体类型（Oracle 不接受 Types.OTHER）。 */
@@ -2782,6 +2824,7 @@ public class TableMigrationService {
         final String selectSql;
         final String insertSql;
         final TypeMapper.GenericType[] types;
+        volatile boolean[] rawHexParameters;
         final long totalRows;
         final AtomicLong copied = new AtomicLong();
         final AtomicInteger pending = new AtomicInteger();
