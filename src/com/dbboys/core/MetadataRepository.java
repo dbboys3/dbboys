@@ -61,6 +61,14 @@ public interface MetadataRepository {
 
     List<Table> getUserTables(Connection conn, String databaseName) throws SQLException;
 
+    /**
+     * 异步对象详情阶段使用的表列表。默认沿用方言完整列表；
+     * Oracle 列表本身已是零值轻量投影，因此会单独覆盖为批量统计查询。
+     */
+    default List<Table> getUserTableDetails(Connection conn, String databaseName) throws SQLException {
+        return getUserTables(conn, databaseName);
+    }
+
     Table getTable(Connection conn, String databaseName, String tableName) throws SQLException;
 
     String getTableComment(Connection conn, String tableName) throws SQLException;

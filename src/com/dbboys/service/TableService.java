@@ -69,7 +69,7 @@ public class TableService implements MetaObjectService {
         ObjectList objectList = new ObjectList();
         List<Table> result = new ArrayList<>();
         objectList.setItems(result);
-        result.addAll(repo.getUserTables(conn, databaseName));
+        result.addAll(repo.getUserTableDetails(conn, databaseName));
         return objectList;
     }
 

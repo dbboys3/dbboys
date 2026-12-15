@@ -291,6 +291,7 @@ public class TreeDataLoader {
                             appendReferenceChildren(treeItem, kind, loadedReferences);
                         });
                         loadObjectFolderDescription(treeItem, kind, service);
+                        loadObjectEnhancements(treeItem, service);
                     });
         }else if(treeItem.getValue() instanceof DBPackage){
             TreeNavigator.getMetaConnect(treeItem).executeSqlTask(
@@ -740,6 +741,46 @@ public class TreeDataLoader {
                 });
             } catch (Exception ignored) {
                 // 描述是渐进增强信息，不能覆盖或清空已经加载的列表。
+            }
+        });
+    }
+
+    /**
+     * 名称列表先显示；行数、大小、创建时间、注释等对象级详情独立异步补全。
+     * 替换 TreeItem 的 value 而不是重建节点，保持展开状态和选择不变。
+     */
+    private static void loadObjectEnhancements(TreeItem<TreeData> treeItem,
+                                               MetaObjectService service) {
+        AppExecutor.runAsync(() -> {
+            try {
+                ObjectList full = withMetadataTimeout(() -> service.loadObjects(
+                        TreeNavigator.getMetaConnect(treeItem),
+                        TreeNavigator.getCurrentDatabase(treeItem)));
+                if (full == null || full.getItems() == null || full.getItems().isEmpty()) {
+                    return;
+                }
+                java.util.Map<String, TreeData> byName = new java.util.HashMap<>();
+                for (Object value : full.getItems()) {
+                    if (value instanceof TreeData data
+                            && data.getName() != null && !data.getName().isBlank()) {
+                        byName.put(data.getName().toLowerCase(java.util.Locale.ROOT), data);
+                    }
+                }
+                Platform.runLater(() -> {
+                    for (TreeItem<TreeData> child : treeItem.getChildren()) {
+                        TreeData current = child.getValue();
+                        if (current == null || current.getName() == null) {
+                            continue;
+                        }
+                        TreeData detailed = byName.get(
+                                current.getName().toLowerCase(java.util.Locale.ROOT));
+                        if (detailed != null) {
+                            child.setValue(detailed);
+                        }
+                    }
+                });
+            } catch (Exception ignored) {
+                // 对象名称和文件夹描述已经可用，详情失败不回滚列表。
             }
         });
     }

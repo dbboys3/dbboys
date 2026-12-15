@@ -250,6 +250,58 @@ public abstract class OracleFamilyMetadataRepository implements MetadataReposito
             order by t.table_name
             """;
 
+    private static final String SQL_USER_TABLES_DETAILED = """
+            select
+                t.owner,
+                t.table_name,
+                to_char(o.created, 'YYYY-MM-DD HH24:MI:SS') as created_time,
+                nvl(tc.comments, '') as table_comment,
+                nvl(t.num_rows, 0) as num_rows,
+                nvl(t.blocks, 0) as blocks,
+                nvl(t.logging, 'YES') as logging,
+                nvl(s.bytes, 0) as size_bytes
+            from all_tables t
+            join all_objects o
+              on o.owner = t.owner
+             and o.object_name = t.table_name
+             and o.object_type = 'TABLE'
+            left join all_tab_comments tc
+              on tc.owner = t.owner
+             and tc.table_name = t.table_name
+            left join (
+                select segment_name, sum(bytes) as bytes
+                from all_segments
+                where owner = ?
+                  and (segment_type like 'TABLE%%' or segment_type = 'NESTED TABLE')
+                group by segment_name
+            ) s
+              on s.segment_name = t.table_name
+            where t.owner = ?
+            order by t.table_name
+            """;
+
+    private static final String SQL_USER_TABLES_DETAILED_BLOCK_SIZE = """
+            select
+                t.owner,
+                t.table_name,
+                to_char(o.created, 'YYYY-MM-DD HH24:MI:SS') as created_time,
+                nvl(tc.comments, '') as table_comment,
+                nvl(t.num_rows, 0) as num_rows,
+                nvl(t.blocks, 0) as blocks,
+                nvl(t.logging, 'YES') as logging,
+                (nvl(t.blocks, 0) * 8192) as size_bytes
+            from all_tables t
+            join all_objects o
+              on o.owner = t.owner
+             and o.object_name = t.table_name
+             and o.object_type = 'TABLE'
+            left join all_tab_comments tc
+              on tc.owner = t.owner
+             and tc.table_name = t.table_name
+            where t.owner = ?
+            order by t.table_name
+            """;
+
     private static final String SQL_TABLE_DETAIL = """
             select
                 t.owner,
@@ -1148,6 +1200,40 @@ public abstract class OracleFamilyMetadataRepository implements MetadataReposito
             }
             return runner.query(filterOracleMaintained(conn, SQL_USER_TABLES_MINIMAL_FALLBACK, "TABLE", "t.owner", "t.table_name"), List.of(owner), rs -> mapTable(rs, owner, false));
         }
+    }
+
+    @Override
+    public List<Table> getUserTableDetails(Connection conn, String databaseName) throws SQLException {
+        SqlRunner runner = runner(conn);
+        String owner = resolveBrowsedSchemaOwner(conn, databaseName);
+        boolean filterMaintained = supportsOracleMaintainedFilter(conn);
+        String detailedSql = filterMaintained
+                ? injectFilter(SQL_USER_TABLES_DETAILED,
+                " and o.oracle_maintained = 'N'")
+                : SQL_USER_TABLES_DETAILED;
+        try {
+            return runner.query(detailedSql, List.of(owner, owner),
+                    rs -> mapTable(rs, owner, true));
+        } catch (SQLException e) {
+            if (!isOra942ObjectNotExists(e)) {
+                throw e;
+            }
+        }
+        String estimateSql = filterMaintained
+                ? injectFilter(SQL_USER_TABLES_DETAILED_BLOCK_SIZE,
+                " and o.oracle_maintained = 'N'")
+                : SQL_USER_TABLES_DETAILED_BLOCK_SIZE;
+        try {
+            return runner.query(estimateSql, List.of(owner),
+                    rs -> mapTable(rs, owner, true));
+        } catch (SQLException e) {
+            if (!isOra942ObjectNotExists(e)) {
+                throw e;
+            }
+        }
+        String fallback = filterOracleMaintained(conn, SQL_USER_TABLES_MINIMAL_FALLBACK,
+                "TABLE", "t.owner", "t.table_name");
+        return runner.query(fallback, List.of(owner), rs -> mapTable(rs, owner, true));
     }
 
     @Override
