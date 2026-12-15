@@ -9,6 +9,7 @@ import com.dbboys.model.Database;
 import com.dbboys.model.Function;
 import com.dbboys.model.ForeignKey;
 import com.dbboys.model.Index;
+import com.dbboys.model.MetadataObjectRef;
 import com.dbboys.model.Queue;
 import com.dbboys.model.Schema;
 import com.dbboys.model.Type;
@@ -39,7 +40,7 @@ import java.util.Map;
  * Dialect differences are isolated behind the hook methods below; everything else is verbatim shared.
  */
 public abstract class OracleFamilyMetadataRepository implements MetadataRepository {
-    private static final int DEFAULT_QUERY_TIMEOUT_SECONDS = 300;
+    private static final int DEFAULT_QUERY_TIMEOUT_SECONDS = 30;
     private static final String ZERO_SIZE = "0B";
     private static final int FLAGS = 16384;
     private static final int PROC_FLAGS = 4;
@@ -455,6 +456,15 @@ public abstract class OracleFamilyMetadataRepository implements MetadataReposito
               and c.constraint_type = 'R'
               and c.status = 'ENABLED'
             order by c.constraint_name, cc.position
+            """;
+
+    private static final String SQL_FOREIGN_KEY_REFERENCES_BY_OWNER = """
+            select c.constraint_name,
+                   c.table_name
+            from all_constraints c
+            where c.owner = ?
+              and c.constraint_type = 'R'
+            order by c.table_name, c.constraint_name
             """;
 
     /** 单表索引清单（粘贴建表用）：只查宿主表的索引，避免全模式 all_ind_columns 聚合。 */
@@ -1183,6 +1193,17 @@ public abstract class OracleFamilyMetadataRepository implements MetadataReposito
     public List<ForeignKey> getForeignKeys(Connection conn, String databaseName) throws SQLException {
         String owner = resolveBrowsedSchemaOwner(conn, databaseName);
         return readForeignKeys(conn, filterOracleMaintained(conn, SQL_FOREIGN_KEYS_BY_OWNER, "TABLE", "c.owner", "c.table_name"), List.of(owner));
+    }
+
+    @Override
+    public List<MetadataObjectRef> getForeignKeyReferences(Connection conn, String databaseName)
+            throws SQLException {
+        String owner = resolveBrowsedSchemaOwner(conn, databaseName);
+        String sql = filterOracleMaintained(conn, SQL_FOREIGN_KEY_REFERENCES_BY_OWNER,
+                "TABLE", "c.owner", "c.table_name");
+        return runner(conn).query(sql, List.of(owner), rs -> new MetadataObjectRef(
+                rs.getString("constraint_name"),
+                rs.getString("table_name") == null ? "" : rs.getString("table_name").trim()));
     }
 
     private List<ForeignKey> readForeignKeys(Connection conn, String sql, List<Object> params)

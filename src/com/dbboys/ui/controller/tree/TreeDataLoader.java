@@ -8,6 +8,7 @@ import com.dbboys.core.SqlParserSelector;
 import com.dbboys.dialect.common.OracleFamilySqlParser;
 import com.dbboys.core.DatabasePlatformResolver;
 import com.dbboys.infra.i18n.I18n;
+import com.dbboys.infra.db.MetadataLoadTimeout;
 import com.dbboys.core.MetaObjectService;
 import com.dbboys.ui.notification.NotificationUtil;
 import com.dbboys.app.AppContext;
@@ -126,9 +127,11 @@ public class TreeDataLoader {
                           final List<CatalogNode> databases = new ArrayList<>();
                           try {
                               Connect connect = TreeNavigator.getMetaConnect(treeItem);
-                              databases.addAll(resolvePlatformResolver().metadata(connect).getMetadataDatabases(connect.getConn()));
-                          } catch (SQLException e) {
-                              if (SqlErrorUtil.isDisconnectError(e)) {
+                              databases.addAll(withMetadataTimeout(() ->
+                                      resolvePlatformResolver().metadata(connect)
+                                              .getMetadataDatabases(connect.getConn())));
+                          } catch (Exception e) {
+                              if (e instanceof SQLException se && SqlErrorUtil.isDisconnectError(se)) {
                                   TreeNavigator.connectionDisconnected(treeItem);
                               } else {
                                   AppErrorHandler.handle(e);
@@ -157,9 +160,11 @@ public class TreeDataLoader {
                     () -> {
                           final List<User> users = new ArrayList<>();
                           try {
-                              users.addAll(TreeViewUtil.userService.getUsers(TreeNavigator.getMetaConnect(treeItem), TreeNavigator.getMetaConnect(treeItem).getConn()));
-                          } catch (SQLException e) {
-                              if (SqlErrorUtil.isDisconnectError(e)) {
+                              Connect metaConnect = TreeNavigator.getMetaConnect(treeItem);
+                              users.addAll(withMetadataTimeout(() ->
+                                      TreeViewUtil.userService.getUsers(metaConnect, metaConnect.getConn())));
+                          } catch (Exception e) {
+                              if (e instanceof SQLException se && SqlErrorUtil.isDisconnectError(se)) {
                                   TreeNavigator.connectionDisconnected(treeItem);
                               } else {
                                   AppErrorHandler.handle(e);
@@ -205,9 +210,13 @@ public class TreeDataLoader {
         } else if (isObjectFolder(treeItem, ObjectFolderKind.SYSTEM_TABLE_VIEW)) {
             TreeNavigator.getMetaConnect(treeItem).executeSqlTask(
                     () -> {
-                        ObjectList objectList;
+                        List<MetadataObjectRef> references;
                         try {
-                            objectList = TreeViewUtil.tableService.loadSystemTables(TreeNavigator.getMetaConnect(treeItem), TreeNavigator.getCurrentDatabase(treeItem));
+                            Connect metaConnect = TreeNavigator.getMetaConnect(treeItem);
+                            CatalogNode database = TreeNavigator.getCurrentDatabase(treeItem);
+                            references = withMetadataTimeout(() ->
+                                    TreeViewUtil.tableService.loadSystemTableReferences(
+                                            metaConnect, database));
                         } catch (Exception e) {
                             if (e instanceof SQLException se && SqlErrorUtil.isDisconnectError(se)) {
                                 TreeNavigator.connectionDisconnected(treeItem);
@@ -220,34 +229,36 @@ public class TreeDataLoader {
                             }
                             return;
                         }
-                        if(objectList.getInfo()!=null&&!objectList.getItems().isEmpty()) {
-                            Platform.runLater(() -> {
-                                ((ObjectFolder) treeItem.getValue()).setDescription((String)objectList.getInfo());
-                                treeItem.getChildren().clear();
-                                List<SysTable> systables = objectList.getItems();
-                                for (SysTable tabname : systables) {
-                                    TreeItem<TreeData> item = TreeViewBuilder.createLeafTreeItem(tabname);
-                                    treeItem.getChildren().add(item);
-                                }
-                            });
-                        }else{
-                            Platform.runLater(() -> {
-                                treeItem.getChildren().clear();
+                        List<MetadataObjectRef> loadedReferences =
+                                references == null ? List.of() : references;
+                        Platform.runLater(() -> {
+                            treeItem.getChildren().clear();
+                            if (loadedReferences.isEmpty()) {
                                 treeItem.setExpanded(false);
-                            });
-                        }
+                                return;
+                            }
+                            for (MetadataObjectRef reference : loadedReferences) {
+                                SysTable table = new SysTable(reference.name());
+                                table.setTableTypeCode(reference.parent());
+                                treeItem.getChildren().add(TreeViewBuilder.createLeafTreeItem(table));
+                            }
+                        });
+                        loadSystemTableFolderDescription(treeItem);
                     });
         }else if (isLoadableObjectFolder(treeItem)) {
             TreeNavigator.getMetaConnect(treeItem).executeSqlTask(
                     () -> {
-                        ObjectList objectList;
                         ObjectFolderKind kind = getObjectFolderKind(treeItem);
                         MetaObjectService service = getMetaObjectService(kind);
                         if (service == null) {
                             return;
                         }
+                        List<MetadataObjectRef> references;
                         try {
-                            objectList = service.loadObjects(TreeNavigator.getMetaConnect(treeItem), TreeNavigator.getCurrentDatabase(treeItem));
+                            references = withMetadataTimeout(() ->
+                                    service.loadObjectReferences(
+                                            TreeNavigator.getMetaConnect(treeItem),
+                                            TreeNavigator.getCurrentDatabase(treeItem)));
                         } catch (Exception e) {
                             if (e instanceof SQLException se && SqlErrorUtil.isDisconnectError(se)) {
                                 TreeNavigator.connectionDisconnected(treeItem);
@@ -260,18 +271,16 @@ public class TreeDataLoader {
                             }
                             return;
                         }
-                        if (objectList.getInfo() != null ) {
-                            Platform.runLater(() -> {
-                                ((ObjectFolder) treeItem.getValue()).setDescription((String) objectList.getInfo());
-                                treeItem.getChildren().clear();
-                                appendObjectFolderChildren(treeItem, kind, objectList);
-                            });
-                        } else {
-                            Platform.runLater(() -> {
-                                treeItem.getChildren().clear();
+                        List<MetadataObjectRef> loadedReferences = references == null ? List.of() : references;
+                        Platform.runLater(() -> {
+                            treeItem.getChildren().clear();
+                            if (loadedReferences.isEmpty()) {
                                 treeItem.setExpanded(false);
-                            });
-                        }
+                                return;
+                            }
+                            appendReferenceChildren(treeItem, kind, loadedReferences);
+                        });
+                        loadObjectFolderDescription(treeItem, kind, service);
                     });
         }else if(treeItem.getValue() instanceof DBPackage){
             TreeNavigator.getMetaConnect(treeItem).executeSqlTask(
@@ -438,6 +447,66 @@ public class TreeDataLoader {
         }
     }
 
+    private static void appendReferenceChildren(TreeItem<TreeData> treeItem,
+                                                ObjectFolderKind kind,
+                                                List<MetadataObjectRef> references) {
+        for (MetadataObjectRef reference : references) {
+            if (reference == null || reference.name() == null || reference.name().isBlank()) {
+                continue;
+            }
+            TreeData item = switch (kind) {
+                case TABLES -> new Table(reference.name());
+                case VIEWS -> new View(reference.name());
+                case INDEXES -> {
+                    Index index = new Index(reference.name());
+                    index.setTabname(reference.parent());
+                    yield index;
+                }
+                case SEQUENCES -> new Sequence(reference.name());
+                case SYNONYMS -> new Synonym(reference.name());
+                case TRIGGERS -> {
+                    Trigger trigger = new Trigger(reference.name());
+                    trigger.setTableName(reference.parent());
+                    yield trigger;
+                }
+                case FUNCTIONS -> new Function(reference.name());
+                case PROCEDURES -> new Procedure(reference.name());
+                case PACKAGES -> new DBPackage(reference.name());
+                case TYPES -> new Type(reference.name());
+                case QUEUES -> new Queue(reference.name());
+                case JOBS -> new SchedulerJob(reference.name());
+                case RECYCLE_BIN -> new RecycleBinObject(reference.name());
+                default -> null;
+            };
+            if (item == null) {
+                continue;
+            }
+            TreeItem<TreeData> child = item instanceof DBPackage
+                    ? TreeViewBuilder.createTreeItem(item)
+                    : TreeViewBuilder.createLeafTreeItem(item);
+            treeItem.getChildren().add(child);
+        }
+    }
+
+    private static MetadataObjectKind toMetadataObjectKind(ObjectFolderKind kind) {
+        return switch (kind) {
+            case TABLES -> MetadataObjectKind.TABLE;
+            case VIEWS -> MetadataObjectKind.VIEW;
+            case INDEXES -> MetadataObjectKind.INDEX;
+            case SEQUENCES -> MetadataObjectKind.SEQUENCE;
+            case SYNONYMS -> MetadataObjectKind.SYNONYM;
+            case TRIGGERS -> MetadataObjectKind.TRIGGER;
+            case FUNCTIONS -> MetadataObjectKind.FUNCTION;
+            case PROCEDURES -> MetadataObjectKind.PROCEDURE;
+            case PACKAGES -> MetadataObjectKind.PACKAGE;
+            case TYPES -> MetadataObjectKind.TYPE;
+            case QUEUES -> MetadataObjectKind.QUEUE;
+            case JOBS -> MetadataObjectKind.JOB;
+            case RECYCLE_BIN -> MetadataObjectKind.RECYCLE_BIN;
+            default -> null;
+        };
+    }
+
     public static ObjectFolder createObjectFolder(ObjectFolderKind kind, DatabasePlatform platform) {
         ObjectFolder objectFolder = createObjectFolder(kind);
         if (kind == ObjectFolderKind.SYSTEM_TABLE_VIEW && platform != null) {
@@ -563,7 +632,8 @@ public class TreeDataLoader {
     private static void loadSchemaChildren(Connect metaConnect, TreeItem<TreeData> treeItem, CatalogNode catalogValue) {
         final List<Schema> schemas = new ArrayList<>();
         try {
-            for (Schema s : TreeViewUtil.databaseService.getSchemas(metaConnect, catalogValue)) {
+            for (Schema s : withMetadataTimeout(() ->
+                    TreeViewUtil.databaseService.getSchemas(metaConnect, catalogValue))) {
                 s.setParentDb(catalogValue.getName());
                 schemas.add(s);
             }
@@ -590,7 +660,8 @@ public class TreeDataLoader {
         ObjectList objectList;
         try {
             CatalogNode database = TreeNavigator.getCurrentDatabase(treeItem);
-            objectList = TreeViewUtil.databaseService.loadObjects(metaConnect, database);
+            objectList = withMetadataTimeout(
+                    () -> TreeViewUtil.databaseService.loadObjects(metaConnect, database));
         } catch (Exception e) {
             if (e instanceof SQLException se && SqlErrorUtil.isDisconnectError(se)) {
                 TreeNavigator.connectionDisconnected(treeItem);
@@ -685,6 +756,7 @@ public class TreeDataLoader {
                         objectFolder.setDescription(items.get(i++).toString());
                         treeItem.getChildren().add(TreeViewBuilder.createTreeItem(objectFolder));
                     }
+                    loadDatabaseFolderDescriptions(metaConnect, treeItem);
                 });
             }
         } else {
@@ -693,5 +765,110 @@ public class TreeDataLoader {
                 treeItem.setExpanded(false);
             });
         }
+    }
+
+    /**
+     * 对象清单已经显示后再加载文件夹描述。详情失败或超时只保留未补全状态，
+     * 不回滚已经显示的对象列表。
+     */
+    private static void loadObjectFolderDescription(TreeItem<TreeData> treeItem,
+                                                    ObjectFolderKind kind,
+                                                    MetaObjectService service) {
+        TreeNavigator.getMetaConnect(treeItem).executeSqlTask(() -> {
+            try {
+                ObjectList details = withMetadataTimeout(() -> service.loadObjectDetails(
+                        TreeNavigator.getMetaConnect(treeItem),
+                        TreeNavigator.getCurrentDatabase(treeItem)));
+                if (details == null) {
+                    return;
+                }
+                String description = details.getInfo() == null ? null : String.valueOf(details.getInfo());
+                Platform.runLater(() -> {
+                    if (treeItem.getValue() instanceof ObjectFolder folder) {
+                        if (description != null) {
+                            folder.setDescription(description);
+                        }
+                    }
+                    if (details.getItems() != null && !details.getItems().isEmpty()) {
+                        treeItem.getChildren().clear();
+                        appendObjectFolderChildren(treeItem, kind, details);
+                    }
+                });
+            } catch (Exception ignored) {
+                // 描述是渐进增强信息，不能覆盖或清空已经加载的列表。
+            }
+        });
+    }
+
+    private static void loadSystemTableFolderDescription(TreeItem<TreeData> treeItem) {
+        TreeNavigator.getMetaConnect(treeItem).executeSqlTask(() -> {
+            try {
+                ObjectList details = withMetadataTimeout(() ->
+                        TreeViewUtil.tableService.loadSystemTables(
+                                TreeNavigator.getMetaConnect(treeItem),
+                                TreeNavigator.getCurrentDatabase(treeItem)));
+                if (details == null) {
+                    return;
+                }
+                String description = details.getInfo() == null
+                        ? null : String.valueOf(details.getInfo());
+                Platform.runLater(() -> {
+                    if (description != null && treeItem.getValue() instanceof ObjectFolder folder) {
+                        folder.setDescription(description);
+                    }
+                    if (details.getItems() != null && !details.getItems().isEmpty()) {
+                        treeItem.getChildren().clear();
+                        for (Object item : details.getItems()) {
+                            if (item instanceof TreeData data) {
+                                treeItem.getChildren().add(TreeViewBuilder.createLeafTreeItem(data));
+                            }
+                        }
+                    }
+                });
+            } catch (Exception ignored) {
+                // 列表已经可用，系统对象详情加载失败不影响树展示。
+            }
+        });
+    }
+
+    private static void loadDatabaseFolderDescriptions(Connect metaConnect, TreeItem<TreeData> treeItem) {
+        TreeNavigator.getMetaConnect(treeItem).executeSqlTask(() -> {
+            try {
+                ObjectList details = withMetadataTimeout(() ->
+                        TreeViewUtil.databaseService.loadObjectDetails(
+                                metaConnect, TreeNavigator.getCurrentDatabase(treeItem)));
+                List items = details == null ? null : details.getItems();
+                if (items == null || items.isEmpty()) {
+                    return;
+                }
+                List<String> descriptions = new ArrayList<>();
+                for (Object item : items) {
+                    descriptions.add(item == null ? "" : item.toString());
+                }
+                Platform.runLater(() -> {
+                    int index = 0;
+                    for (TreeItem<TreeData> child : treeItem.getChildren()) {
+                        if (!(child.getValue() instanceof ObjectFolder folder)
+                                || index >= descriptions.size()) {
+                            continue;
+                        }
+                        folder.setDescription(descriptions.get(index++));
+                    }
+                });
+            } catch (Exception ignored) {
+                // 数据库库/模式节点和各文件夹名称已经可见，描述超时无需阻塞树。
+            }
+        });
+    }
+
+    private static <T> T withMetadataTimeout(MetadataWork<T> work) throws Exception {
+        try (MetadataLoadTimeout ignored = MetadataLoadTimeout.start()) {
+            return work.run();
+        }
+    }
+
+    @FunctionalInterface
+    private interface MetadataWork<T> {
+        T run() throws Exception;
     }
 }

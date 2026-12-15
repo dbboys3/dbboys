@@ -10,6 +10,7 @@ import com.dbboys.model.Connect;
 import com.dbboys.model.DBPackage;
 import com.dbboys.model.Database;
 import com.dbboys.model.ObjectList;
+import com.dbboys.model.MetadataObjectKind;
 
 import java.sql.Connection;
 import java.sql.SQLException;
@@ -27,7 +28,23 @@ public class PackageService implements MetaObjectService {
         this.platformResolver = platformResolver;
     }
 
+    @Override
+    public MetadataObjectKind metadataKind() {
+        return MetadataObjectKind.PACKAGE;
+    }
+
+    @Override
     public ObjectList loadObjects(Connect connect, Connection conn, String databaseName) throws SQLException {
+        var repo = platformResolver.metadata(connect);
+        ObjectList objectList = new ObjectList();
+        List<DBPackage> result = new ArrayList<>();
+        objectList.setItems(result);
+        result.addAll(repo.getPackages(conn, databaseName));
+        return objectList;
+    }
+
+    @Override
+    public ObjectList loadObjectDetails(Connect connect, Connection conn, String databaseName) throws SQLException {
         var repo = platformResolver.metadata(connect);
         ObjectList objectList = new ObjectList();
         List<DBPackage> result = new ArrayList<>();

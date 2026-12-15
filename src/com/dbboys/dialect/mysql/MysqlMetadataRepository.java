@@ -206,6 +206,23 @@ public final class MysqlMetadataRepository implements MetadataRepository {
     }
 
     @Override
+    public List<MetadataObjectRef> getForeignKeyReferences(Connection conn, String databaseName)
+            throws SQLException {
+        String db = currentDatabase(conn, databaseName);
+        String sql = """
+                SELECT constraint_name, table_name
+                FROM information_schema.table_constraints
+                WHERE constraint_schema = ?
+                  AND constraint_type = 'FOREIGN KEY'
+                ORDER BY table_name, constraint_name
+                """;
+        return new SqlRunner(conn, 30).query(sql, List.of(db),
+                rs -> new MetadataObjectRef(
+                        rs.getString("constraint_name"),
+                        rs.getString("table_name")));
+    }
+
+    @Override
     public Table getTable(Connection conn, String databaseName, String tableName) throws SQLException {
         String db = currentDatabase(conn, databaseName);
         String sql = """

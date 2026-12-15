@@ -428,7 +428,65 @@ public class DatabaseService implements MetaObjectService {
         return sessionConnect;
     }
 
+    /**
+     * 数据库节点只需要解析库/模式并返回固定数量的文件夹槽位。
+     * 数量和大小由 {@link #loadObjectDetails(Connect, Connection, String)} 单独加载。
+     */
+    @Override
     public ObjectList loadObjects(Connect connect, Connection conn, String databaseName) throws SQLException {
+        var repo = platformResolver.metadata(connect);
+        var platform = platformResolver.requirePlatform(connect);
+        ObjectList objectList = new ObjectList();
+        objectList.setSuccess(false);
+
+        CatalogNode database = repo.getDatabaseInfo(conn, databaseName);
+        objectList.setInfo(database);
+        if (database == null) {
+            return objectList;
+        }
+
+        List<String> slots = new ArrayList<>();
+        if (platform.supportsSystemTablesFolder()) {
+            slots.add("");
+        }
+        slots.add(""); // tables
+        slots.add(""); // views
+        slots.add(""); // indexes
+        if (platform.supportsSequencesFolder()) {
+            slots.add("");
+        }
+        if (platform.supportsSynonymsFolder()) {
+            slots.add("");
+        }
+        slots.add(""); // triggers
+        if (platform.supportsFunctionsFolder()) {
+            slots.add("");
+        }
+        if (platform.supportsProceduresFolder()) {
+            slots.add("");
+        }
+        if (platform.supportsPackages()) {
+            slots.add("");
+        }
+        if (platform.supportsObjectTypesFolder()) {
+            slots.add("");
+        }
+        if (platform.supportsObjectQueuesFolder()) {
+            slots.add("");
+        }
+        if (platform.supportsSchedulerJobsFolder()) {
+            slots.add("");
+        }
+        if (platform.supportsRecycleBinFolder()) {
+            slots.add("");
+        }
+        objectList.setItems(slots);
+        objectList.setSuccess(true);
+        return objectList;
+    }
+
+    @Override
+    public ObjectList loadObjectDetails(Connect connect, Connection conn, String databaseName) throws SQLException {
         var repo = platformResolver.metadata(connect);
         ObjectList objectList = new ObjectList();
         List<String> result = new ArrayList<>();

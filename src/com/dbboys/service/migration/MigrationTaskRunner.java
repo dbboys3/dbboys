@@ -7,6 +7,7 @@ import com.dbboys.core.PlatformResolvers;
 import com.dbboys.infra.db.LocalDbRepository;
 import com.dbboys.infra.i18n.I18n;
 import com.dbboys.model.Connect;
+import com.dbboys.model.MetadataObjectRef;
 import com.dbboys.model.MigrationObjectRef;
 import com.dbboys.model.MigrationRunItem;
 import com.dbboys.model.MigrationTask;
@@ -536,8 +537,8 @@ public final class MigrationTaskRunner {
                         MigrationObjectRef.Kind.INDEX);
             }
             if (all || kind == MigrationObjectRef.Kind.FOREIGN_KEY) {
-                addObjectsWithParent(result, meta.getForeignKeys(conn, dbName), catalog, schema,
-                        MigrationObjectRef.Kind.FOREIGN_KEY);
+                addReferences(result, meta.getForeignKeyReferences(conn, dbName),
+                        catalog, schema, MigrationObjectRef.Kind.FOREIGN_KEY);
             }
         }
         return result;
@@ -578,6 +579,22 @@ public final class MigrationTaskRunner {
                 parent = trigger.getTableName();
             }
             out.add(new MigrationObjectRef(catalog, schema, kind, object.getName(), null, parent));
+        }
+    }
+
+    private static void addReferences(List<MigrationObjectRef> out,
+                                      List<MetadataObjectRef> references,
+                                      String catalog, String schema,
+                                      MigrationObjectRef.Kind kind) {
+        if (references == null) {
+            return;
+        }
+        for (MetadataObjectRef reference : references) {
+            if (reference != null && reference.name() != null && !reference.name().isBlank()) {
+                out.add(new MigrationObjectRef(
+                        catalog, schema, kind, reference.name(), null,
+                        reference.parent() == null ? "" : reference.parent()));
+            }
         }
     }
 

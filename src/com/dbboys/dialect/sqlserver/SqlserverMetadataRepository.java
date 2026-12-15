@@ -581,6 +581,24 @@ public final class SqlserverMetadataRepository implements MetadataRepository {
     }
 
     @Override
+    public List<MetadataObjectRef> getForeignKeyReferences(Connection conn, String databaseName)
+            throws SQLException {
+        String sql = """
+                SELECT fk.name, parent_table.name
+                FROM sys.foreign_keys fk
+                JOIN sys.tables parent_table
+                  ON parent_table.object_id = fk.parent_object_id
+                JOIN sys.schemas parent_schema
+                  ON parent_schema.schema_id = parent_table.schema_id
+                WHERE parent_schema.name = ?
+                  AND parent_table.is_ms_shipped = 0
+                ORDER BY parent_table.name, fk.name
+                """;
+        return runner(conn).query(sql, List.of(schemaName(databaseName)),
+                rs -> new MetadataObjectRef(rs.getString(1), rs.getString(2)));
+    }
+
+    @Override
     public String getTableComment(Connection conn, String tableName) throws SQLException {
         SqlRunner runner = runner(conn);
         String[] parts = splitQualified(tableName, currentSchema(conn));

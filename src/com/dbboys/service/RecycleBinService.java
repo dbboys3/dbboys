@@ -4,6 +4,7 @@ import com.dbboys.core.DatabasePlatformResolver;
 import com.dbboys.core.MetaObjectService;
 import com.dbboys.model.Connect;
 import com.dbboys.model.ObjectList;
+import com.dbboys.model.MetadataObjectKind;
 import com.dbboys.model.RecycleBinObject;
 
 import java.sql.Connection;
@@ -21,6 +22,11 @@ public class RecycleBinService implements MetaObjectService {
 
     public RecycleBinService(DatabasePlatformResolver platformResolver) {
         this.platformResolver = platformResolver;
+    }
+
+    @Override
+    public MetadataObjectKind metadataKind() {
+        return MetadataObjectKind.RECYCLE_BIN;
     }
 
     @Override

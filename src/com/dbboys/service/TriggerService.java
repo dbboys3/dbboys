@@ -7,6 +7,7 @@ import com.dbboys.app.AppErrorHandler;
 import com.dbboys.model.CatalogNode;
 import com.dbboys.model.Connect;
 import com.dbboys.model.ObjectList;
+import com.dbboys.model.MetadataObjectKind;
 import com.dbboys.model.Trigger;
 import javafx.concurrent.Task;
 
@@ -27,11 +28,27 @@ public class TriggerService implements MetaObjectService {
         this.platformResolver = platformResolver;
     }
 
+    @Override
+    public MetadataObjectKind metadataKind() {
+        return MetadataObjectKind.TRIGGER;
+    }
+
     public Trigger getTrigger(Connect connect, CatalogNode database,String objectName) throws Exception {
         return withMetaSession(connect, database, conn -> platformResolver.metadata(connect).getTrigger(conn, database.getName(), objectName));
     }
 
+    @Override
     public ObjectList loadObjects(Connect connect, Connection conn, String databaseName) throws SQLException {
+        var repo = platformResolver.metadata(connect);
+        ObjectList objectList = new ObjectList();
+        List<Trigger> result = new ArrayList<>();
+        objectList.setItems(result);
+        result.addAll(repo.getTriggers(conn, databaseName));
+        return objectList;
+    }
+
+    @Override
+    public ObjectList loadObjectDetails(Connect connect, Connection conn, String databaseName) throws SQLException {
         var repo = platformResolver.metadata(connect);
         ObjectList objectList = new ObjectList();
         List<Trigger> result = new ArrayList<>();

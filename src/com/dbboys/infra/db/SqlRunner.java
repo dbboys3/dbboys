@@ -18,7 +18,11 @@ public class SqlRunner {
 
     public <T> List<T> query(String sql, List<Object> params, RowMapper<T> mapper) throws SQLException {
         try (PreparedStatement ps = conn.prepareStatement(sql)) {
-            ps.setQueryTimeout(timeoutSeconds);
+            MetadataLoadTimeout metadataTimeout = MetadataLoadTimeout.current();
+            if (metadataTimeout != null) {
+                metadataTimeout.track(ps);
+            }
+            ps.setQueryTimeout(effectiveTimeoutSeconds(timeoutSeconds));
             bind(ps, params);
             try (ResultSet rs = ps.executeQuery()) {
                 List<T> list = new ArrayList<>();
@@ -32,7 +36,11 @@ public class SqlRunner {
 
     public <T> T queryOne(String sql, List<Object> params, RowMapper<T> mapper) throws SQLException {
         try (PreparedStatement ps = conn.prepareStatement(sql)) {
-            ps.setQueryTimeout(timeoutSeconds);
+            MetadataLoadTimeout metadataTimeout = MetadataLoadTimeout.current();
+            if (metadataTimeout != null) {
+                metadataTimeout.track(ps);
+            }
+            ps.setQueryTimeout(effectiveTimeoutSeconds(timeoutSeconds));
             bind(ps, params);
             try (ResultSet rs = ps.executeQuery()) {
                 if (!rs.next()) {
@@ -45,7 +53,11 @@ public class SqlRunner {
 
     public int update(String sql, List<Object> params) throws SQLException {
         try (PreparedStatement ps = conn.prepareStatement(sql)) {
-            ps.setQueryTimeout(timeoutSeconds);
+            MetadataLoadTimeout metadataTimeout = MetadataLoadTimeout.current();
+            if (metadataTimeout != null) {
+                metadataTimeout.track(ps);
+            }
+            ps.setQueryTimeout(effectiveTimeoutSeconds(timeoutSeconds));
             bind(ps, params);
             return ps.executeUpdate();
         }
@@ -53,7 +65,11 @@ public class SqlRunner {
 
     public boolean execute(String sql, List<Object> params) throws SQLException {
         try (PreparedStatement ps = conn.prepareStatement(sql)) {
-            ps.setQueryTimeout(timeoutSeconds);
+            MetadataLoadTimeout metadataTimeout = MetadataLoadTimeout.current();
+            if (metadataTimeout != null) {
+                metadataTimeout.track(ps);
+            }
+            ps.setQueryTimeout(effectiveTimeoutSeconds(timeoutSeconds));
             bind(ps, params);
             return ps.execute();
         }
@@ -66,6 +82,15 @@ public class SqlRunner {
         for (int i = 0; i < params.size(); i++) {
             ps.setObject(i + 1, params.get(i));
         }
+    }
+
+    private static int effectiveTimeoutSeconds(int configuredSeconds) {
+        if (MetadataLoadTimeout.current() == null) {
+            return configuredSeconds;
+        }
+        return configuredSeconds <= 0
+                ? MetadataLoadTimeout.TIMEOUT_SECONDS
+                : Math.min(configuredSeconds, MetadataLoadTimeout.TIMEOUT_SECONDS);
     }
 
     @FunctionalInterface

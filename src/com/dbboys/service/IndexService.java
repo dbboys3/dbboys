@@ -7,6 +7,7 @@ import com.dbboys.app.AppErrorHandler;
 import com.dbboys.model.CatalogNode;
 import com.dbboys.model.Connect;
 import com.dbboys.model.Index;
+import com.dbboys.model.MetadataObjectKind;
 import com.dbboys.model.ObjectList;
 import javafx.concurrent.Task;
 
@@ -27,6 +28,11 @@ public class IndexService implements MetaObjectService {
         this.platformResolver = platformResolver;
     }
 
+    @Override
+    public MetadataObjectKind metadataKind() {
+        return MetadataObjectKind.INDEX;
+    }
+
     public Index getIndex(Connect connect, CatalogNode database,String objectName) throws Exception {
         return withMetaSession(connect, database, conn -> platformResolver.metadata(connect).getIndex(conn, database.getName(), objectName));
     }
@@ -34,7 +40,18 @@ public class IndexService implements MetaObjectService {
     public DdlFetcher ddlFetcher() {
         return (connect, conn, objectName) -> platformResolver.ddl(connect).printIndex(conn, objectName);
     }
+    @Override
     public ObjectList loadObjects(Connect connect, Connection conn, String databaseName) throws SQLException {
+        var repo = platformResolver.metadata(connect);
+        ObjectList objectList = new ObjectList();
+        List<Index> result = new ArrayList<>();
+        objectList.setItems(result);
+        result.addAll(repo.getIndexes(conn, databaseName));
+        return objectList;
+    }
+
+    @Override
+    public ObjectList loadObjectDetails(Connect connect, Connection conn, String databaseName) throws SQLException {
         var repo = platformResolver.metadata(connect);
         ObjectList objectList = new ObjectList();
         List<Index> result = new ArrayList<>();

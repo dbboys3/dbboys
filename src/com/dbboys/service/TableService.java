@@ -58,7 +58,23 @@ public class TableService implements MetaObjectService {
         this.platformResolver = platformResolver;
     }
 
+    @Override
+    public MetadataObjectKind metadataKind() {
+        return MetadataObjectKind.TABLE;
+    }
+
+    @Override
     public ObjectList loadObjects(Connect connect, Connection conn, String databaseName) throws SQLException {
+        var repo = platformResolver.metadata(connect);
+        ObjectList objectList = new ObjectList();
+        List<Table> result = new ArrayList<>();
+        objectList.setItems(result);
+        result.addAll(repo.getUserTables(conn, databaseName));
+        return objectList;
+    }
+
+    @Override
+    public ObjectList loadObjectDetails(Connect connect, Connection conn, String databaseName) throws SQLException {
         var repo = platformResolver.metadata(connect);
         ObjectList objectList = new ObjectList();
         List<Table> result = new ArrayList<>();
@@ -98,6 +114,13 @@ public class TableService implements MetaObjectService {
 
     public ObjectList loadSystemTables(Connect connect, CatalogNode database) throws Exception {
         return withMetaSession(connect, database, conn -> buildSystemTables(connect, conn, database.getName()));
+    }
+
+    public List<MetadataObjectRef> loadSystemTableReferences(Connect connect, CatalogNode database)
+            throws Exception {
+        return withMetaSession(connect, database, conn ->
+                platformResolver.metadata(connect).getObjectReferences(
+                        conn, database.getName(), MetadataObjectKind.SYSTEM_TABLE));
     }
 
     private ObjectList buildSystemTables(Connect connect, Connection conn, String databaseName) throws SQLException {

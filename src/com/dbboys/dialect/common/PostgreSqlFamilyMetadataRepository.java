@@ -609,6 +609,31 @@ public abstract class PostgreSqlFamilyMetadataRepository implements MetadataRepo
     }
 
     @Override
+    public List<MetadataObjectRef> getForeignKeyReferences(Connection conn, String databaseName)
+            throws SQLException {
+        String sql = """
+                SELECT con.conname,
+                       rel.relname
+                FROM pg_catalog.pg_constraint con
+                JOIN pg_catalog.pg_class rel
+                  ON rel.oid = con.conrelid
+                JOIN pg_catalog.pg_namespace ns
+                  ON ns.oid = rel.relnamespace
+                WHERE con.contype = 'f'
+                  AND ns.nspname = ?
+                ORDER BY rel.relname, con.conname
+                """;
+        return new SqlRunner(conn, DEFAULT_QUERY_TIMEOUT_SECONDS)
+                .query(sql, List.of(databaseName == null ? "" : databaseName.trim()),
+                        rs -> new MetadataObjectRef(
+                                rs.getString("conname"),
+                                rs.getString("relname")))
+                .stream()
+                .filter(ref -> ref.name() != null && !ref.name().isBlank())
+                .toList();
+    }
+
+    @Override
     public Table getTable(Connection conn, String databaseName, String tableName) throws SQLException {
         SqlRunner runner = new SqlRunner(conn, DEFAULT_QUERY_TIMEOUT_SECONDS);
         return runner.queryOne(SQL_USER_TABLE_DETAIL, List.of(databaseName, tableName), rs -> {

@@ -208,6 +208,100 @@ public interface MetadataRepository {
         return List.of();
     }
 
+    /**
+     * 列表加载的统一入口：只保留对象名和定位所需的父对象名。
+     * 方言可以覆盖本方法并把投影下推到系统目录查询；默认适配器
+     * 保证所有方言都不会把描述、大小和提示字段带入 UI 列表模型。
+     */
+    default List<MetadataObjectRef> getObjectReferences(Connection conn,
+                                                        String databaseName,
+                                                        MetadataObjectKind kind) throws SQLException {
+        if (kind == null) {
+            return List.of();
+        }
+        if (kind == MetadataObjectKind.SYSTEM_TABLE) {
+            return references(getSystemTables(conn, databaseName),
+                    object -> new MetadataObjectRef(object.getName(), object.getTableTypeCode()));
+        }
+        if (kind == MetadataObjectKind.TABLE) {
+            List<MetadataObjectRef> jdbcTables = jdbcTableReferences(conn, databaseName, "TABLE");
+            if (!jdbcTables.isEmpty()) {
+                return jdbcTables;
+            }
+            return references(getUserTables(conn, databaseName),
+                    object -> new MetadataObjectRef(object.getName()));
+        }
+        if (kind == MetadataObjectKind.VIEW) {
+            List<MetadataObjectRef> jdbcViews = jdbcTableReferences(conn, databaseName, "VIEW");
+            if (!jdbcViews.isEmpty()) {
+                return jdbcViews;
+            }
+            return references(getViews(conn, databaseName),
+                    object -> new MetadataObjectRef(object.getName()));
+        }
+        if (kind == MetadataObjectKind.SEQUENCE) {
+            return references(getSequences(conn, databaseName), object -> new MetadataObjectRef(object.getName()));
+        }
+        if (kind == MetadataObjectKind.SYNONYM) {
+            return references(getSynonyms(conn, databaseName), object -> new MetadataObjectRef(object.getName()));
+        }
+        if (kind == MetadataObjectKind.TRIGGER) {
+            return references(getTriggers(conn, databaseName),
+                    object -> new MetadataObjectRef(object.getName(), object.getTableName()));
+        }
+        if (kind == MetadataObjectKind.FUNCTION) {
+            return references(getFunctions(conn, databaseName, hasSysProcTypeColumn(conn)),
+                    object -> new MetadataObjectRef(object.getName()));
+        }
+        if (kind == MetadataObjectKind.PROCEDURE) {
+            return references(getProcedures(conn, databaseName, hasSysProcTypeColumn(conn)),
+                    object -> new MetadataObjectRef(object.getName()));
+        }
+        if (kind == MetadataObjectKind.PACKAGE) {
+            return references(getPackages(conn, databaseName), object -> new MetadataObjectRef(object.getName()));
+        }
+        if (kind == MetadataObjectKind.TYPE) {
+            return references(getObjectTypes(conn, databaseName), object -> new MetadataObjectRef(object.getName()));
+        }
+        if (kind == MetadataObjectKind.INDEX) {
+            return references(getIndexes(conn, databaseName),
+                    object -> new MetadataObjectRef(object.getName(), indexParent(object)));
+        }
+        if (kind == MetadataObjectKind.FOREIGN_KEY) {
+            return getForeignKeyReferences(conn, databaseName);
+        }
+        if (kind == MetadataObjectKind.QUEUE) {
+            return references(getQueues(conn, databaseName), object -> new MetadataObjectRef(object.getName()));
+        }
+        if (kind == MetadataObjectKind.JOB) {
+            return toReferences(getSchedulerJobNames(conn, databaseName));
+        }
+        if (kind == MetadataObjectKind.RECYCLE_BIN) {
+            return toReferences(getRecycleBinDisplayNames(conn));
+        }
+        return List.of();
+    }
+
+    /**
+     * 迁移外键选择列表。默认实现仅用于没有系统目录适配器的通用 JDBC 方言；
+     * 内置方言应覆盖为一条目录查询，禁止按表逐个调用 getImportedKeys。
+     */
+    default List<MetadataObjectRef> getForeignKeyReferences(Connection conn, String databaseName)
+            throws SQLException {
+        List<MetadataObjectRef> result = new ArrayList<>();
+        for (MetadataObjectRef table : getObjectReferences(
+                conn, databaseName, MetadataObjectKind.TABLE)) {
+            for (ForeignKey foreignKey : getTableForeignKeys(conn, table.name())) {
+                if (foreignKey != null && foreignKey.getName() != null
+                        && !foreignKey.getName().isBlank()) {
+                    result.add(new MetadataObjectRef(
+                            foreignKey.getName(), foreignKey.getTableName()));
+                }
+            }
+        }
+        return result;
+    }
+
     List<String> getStorageSpacesForCreateDatabase(Connection conn) throws SQLException;
 
     void changeDatabase(Connection conn, String databaseName) throws SQLException;
@@ -462,6 +556,109 @@ public interface MetadataRepository {
         }
         candidates.add(null);
         return new ArrayList<>(candidates);
+    }
+
+    private static String indexParent(Index index) {
+        if (index == null) {
+            return "";
+        }
+        String parent = index.getTableName();
+        return parent == null || parent.isBlank() ? index.getTabname() : parent;
+    }
+
+    /**
+     * JDBC 标准目录只返回名称，不加载大小、注释或行数。优先尝试当前
+     * catalog+目标 schema；MySQL 这类两层模型由 schema=null 的候选命中。
+     */
+    private static List<MetadataObjectRef> jdbcTableReferences(Connection conn,
+                                                               String databaseName,
+                                                               String... types) {
+        if (conn == null) {
+            return List.of();
+        }
+        try {
+            DatabaseMetaData metadata = conn.getMetaData();
+            String currentCatalog = conn.getCatalog();
+            String currentSchema = conn.getSchema();
+            List<String> catalogs = distinctNonBlank(currentCatalog, databaseName);
+            List<String> schemas = distinctNonBlank(databaseName, currentSchema);
+            List<String[]> candidates = new ArrayList<>();
+            for (String catalog : catalogs) {
+                for (String schema : schemas) {
+                    candidates.add(new String[]{catalog, schema});
+                }
+            }
+            if (currentCatalog != null && !currentCatalog.isBlank()) {
+                candidates.add(new String[]{currentCatalog, null});
+            }
+            if (databaseName != null && !databaseName.isBlank()) {
+                candidates.add(new String[]{databaseName, null});
+            }
+
+            for (String[] candidate : candidates) {
+                LinkedHashMap<String, MetadataObjectRef> result = new LinkedHashMap<>();
+                try (ResultSet rs = metadata.getTables(
+                        candidate[0], candidate[1], "%", types)) {
+                    while (rs.next()) {
+                        String name = blankToEmpty(rs.getString("TABLE_NAME"));
+                        if (!name.isBlank()) {
+                            result.putIfAbsent(name, new MetadataObjectRef(name));
+                        }
+                    }
+                }
+                if (!result.isEmpty()) {
+                    return new ArrayList<>(result.values());
+                }
+            }
+        } catch (Exception ignored) {
+            // 驱动不支持或需要方言级过滤时回退到仓库原有列表查询。
+        }
+        return List.of();
+    }
+
+    private static List<String> distinctNonBlank(String... values) {
+        LinkedHashSet<String> result = new LinkedHashSet<>();
+        if (values != null) {
+            for (String value : values) {
+                if (value != null && !value.isBlank()) {
+                    result.add(value.trim());
+                }
+            }
+        }
+        return new ArrayList<>(result);
+    }
+
+    private static String blankToEmpty(String value) {
+        return value == null ? "" : value.trim();
+    }
+
+    private static <T extends TreeData> List<MetadataObjectRef> references(
+            List<T> objects,
+            java.util.function.Function<T, MetadataObjectRef> mapper) {
+        List<MetadataObjectRef> result = new ArrayList<>();
+        if (objects == null) {
+            return result;
+        }
+        for (T object : objects) {
+            if (object == null || object.getName() == null || object.getName().isBlank()) {
+                continue;
+            }
+            result.add(mapper.apply(object));
+        }
+        return result;
+    }
+
+    private static List<MetadataObjectRef> toReferences(List<String> names) {
+        List<MetadataObjectRef> result = new ArrayList<>();
+        if (names == null) {
+            return result;
+        }
+        for (String name : names) {
+            if (name != null && !name.isBlank()) {
+                result.add(new MetadataObjectRef(name));
+            }
+        }
+        return result;
     }
 
     private static QualifiedName parseQualifiedName(String tableName) {

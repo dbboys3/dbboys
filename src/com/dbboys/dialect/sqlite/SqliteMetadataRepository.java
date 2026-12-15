@@ -8,9 +8,15 @@ import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Statement;
 import java.util.ArrayList;
+import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 public final class SqliteMetadataRepository implements MetadataRepository {
+    private static final Pattern SQLITE_NAMED_FOREIGN_KEY = Pattern.compile(
+            "(?is)\\bCONSTRAINT\\s+(\"(?:[^\"]|\"\")+\"|`[^`]+`|\\[[^]]+]|[^\\s,(]+)"
+                    + "\\s+FOREIGN\\s+KEY\\s*\\(");
 
     @Override public List<User> getUsers(Connection conn) { return List.of(); }
 
@@ -76,6 +82,52 @@ public final class SqliteMetadataRepository implements MetadataRepository {
             } catch (SQLException ignored) { tables.get(i).setNrows(-1); }
         }
         return tables;
+    }
+
+    @Override
+    public List<MetadataObjectRef> getForeignKeyReferences(Connection conn, String databaseName)
+            throws SQLException {
+        LinkedHashSet<MetadataObjectRef> result = new LinkedHashSet<>();
+        String sql = """
+                SELECT name, sql
+                FROM sqlite_master
+                WHERE type = 'table'
+                  AND name NOT LIKE 'sqlite_%'
+                  AND sql LIKE '%FOREIGN KEY%'
+                ORDER BY name
+                """;
+        try (Statement stmt = conn.createStatement();
+             ResultSet rs = stmt.executeQuery(sql)) {
+            while (rs.next()) {
+                String tableName = rs.getString("name");
+                String ddl = rs.getString("sql");
+                if (tableName == null || ddl == null) {
+                    continue;
+                }
+                Matcher matcher = SQLITE_NAMED_FOREIGN_KEY.matcher(ddl);
+                while (matcher.find()) {
+                    String name = unquoteSqliteIdentifier(matcher.group(1));
+                    if (!name.isBlank()) {
+                        result.add(new MetadataObjectRef(name, tableName));
+                    }
+                }
+            }
+        }
+        return new ArrayList<>(result);
+    }
+
+    private static String unquoteSqliteIdentifier(String value) {
+        String identifier = value == null ? "" : value.trim();
+        if (identifier.length() >= 2) {
+            char first = identifier.charAt(0);
+            char last = identifier.charAt(identifier.length() - 1);
+            if ((first == '"' && last == '"')
+                    || (first == '`' && last == '`')
+                    || (first == '[' && last == ']')) {
+                identifier = identifier.substring(1, identifier.length() - 1);
+            }
+        }
+        return identifier.replace("\"\"", "\"").replace("``", "`").trim();
     }
 
     @Override public Table getTable(Connection conn, String databaseName, String tableName) {

@@ -4,10 +4,16 @@ import com.dbboys.infra.i18n.I18n;
 import com.dbboys.service.BackgroundSqlService;
 import com.dbboys.ui.util.ReadOnlyGuard;
 import com.dbboys.infra.db.LocalDbRepository;
+import com.dbboys.infra.db.MetadataLoadTimeout;
 import com.dbboys.model.BackgroundSqlTask;
 import com.dbboys.model.CatalogNode;
 import com.dbboys.model.Connect;
+import com.dbboys.model.ForeignKey;
+import com.dbboys.model.Index;
+import com.dbboys.model.MetadataObjectRef;
+import com.dbboys.model.MetadataObjectKind;
 import com.dbboys.model.ObjectList;
+import com.dbboys.model.Trigger;
 import com.dbboys.model.UpdateResult;
 import javafx.concurrent.Task;
 
@@ -33,6 +39,14 @@ public interface MetaObjectService {
 
     ObjectList loadObjects(Connect connect, Connection conn, String databaseName) throws Exception;
 
+    /**
+     * 列表展示需要的描述和提示字段。默认实现兼容尚未拆分详情查询的服务；
+     * 新实现应避免在这里重新读取对象清单。
+     */
+    default ObjectList loadObjectDetails(Connect connect, Connection conn, String databaseName) throws Exception {
+        return loadObjects(connect, conn, databaseName);
+    }
+
     default ConnectionService connectionService() {
         return Holder.get();
     }
@@ -40,7 +54,8 @@ public interface MetaObjectService {
     default <T> T withMetaSession(Connect connect,
                                   CatalogNode database,
                                   ConnectionService.SqlWork<T> work) throws Exception {
-        return connectionService().withMetaSession(connect, database, work);
+        return connectionService().withMetaSession(connect, database,
+                conn -> work.apply(MetadataLoadTimeout.manageStatements(conn)));
     }
 
     default String getDDL(Connect connect, CatalogNode database, String objectName) throws Exception {
@@ -69,6 +84,56 @@ public interface MetaObjectService {
 
     default ObjectList loadObjects(Connect connect, CatalogNode database) throws Exception {
         return withMetaSession(connect, database, conn -> loadObjects(connect, conn, database.getName()));
+    }
+
+    default ObjectList loadObjectDetails(Connect connect, CatalogNode database) throws Exception {
+        return withMetaSession(connect, database,
+                conn -> loadObjectDetails(connect, conn, database.getName()));
+    }
+
+    /** 主树列表阶段只保留对象名和父对象名，并使用服务原有的会话切换逻辑。 */
+    default List<MetadataObjectRef> loadObjectReferences(Connect connect, Connection conn,
+                                                         String databaseName) throws Exception {
+        MetadataObjectKind kind = metadataKind();
+        if (kind != null) {
+            return DatabasePlatformResolver.getInstance()
+                    .metadata(connect)
+                    .getObjectReferences(conn, databaseName, kind);
+        }
+        ObjectList list = loadObjects(connect, conn, databaseName);
+        List<MetadataObjectRef> result = new ArrayList<>();
+        if (list == null || list.getItems() == null) {
+            return result;
+        }
+        for (Object value : list.getItems()) {
+            if (!(value instanceof com.dbboys.model.TreeData object)
+                    || object.getName() == null || object.getName().isBlank()) {
+                continue;
+            }
+            String parent = "";
+            if (object instanceof Index index) {
+                parent = index.getTableName();
+                if (parent == null || parent.isBlank()) {
+                    parent = index.getTabname();
+                }
+            } else if (object instanceof ForeignKey foreignKey) {
+                parent = foreignKey.getTableName();
+            } else if (object instanceof Trigger trigger) {
+                parent = trigger.getTableName();
+            }
+            result.add(new MetadataObjectRef(object.getName(), parent == null ? "" : parent));
+        }
+        return result;
+    }
+
+    /** 对象服务对应的轻量列表类型；非对象列表服务返回 null。 */
+    default MetadataObjectKind metadataKind() {
+        return null;
+    }
+
+    default List<MetadataObjectRef> loadObjectReferences(Connect connect, CatalogNode database) throws Exception {
+        return withMetaSession(connect, database,
+                conn -> loadObjectReferences(connect, conn, database.getName()));
     }
 
     default void renameObject(Connect connect, String sql, Runnable onSucceededUi) {

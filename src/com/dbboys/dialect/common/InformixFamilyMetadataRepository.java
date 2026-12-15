@@ -879,6 +879,27 @@ public abstract class InformixFamilyMetadataRepository implements com.dbboys.cor
      * 列名由 indexkeys 的 1 基列序号解码（与 DDL 打印的 getIdxCols 同一编码）。
      */
     @Override
+    public List<MetadataObjectRef> getForeignKeyReferences(Connection conn, String databaseName)
+            throws SQLException {
+        String sql = """
+                SELECT fk_c.constrname, fk_t.tabname
+                FROM sysconstraints fk_c, systables fk_t, sysobjstate obj
+                WHERE fk_c.tabid = fk_t.tabid
+                  AND fk_c.constrname = obj.name
+                  AND obj.objtype = 'C'
+                  AND fk_c.constrtype = 'R'
+                ORDER BY fk_t.tabname, fk_c.constrname
+                """;
+        return new SqlRunner(conn, DEFAULT_QUERY_TIMEOUT_SECONDS)
+                .query(sql, null, rs -> new MetadataObjectRef(
+                        normalizeForeignKeyName(rs.getString("constrname")),
+                        rs.getString("tabname") == null ? "" : rs.getString("tabname").trim()))
+                .stream()
+                .filter(ref -> ref.name() != null && !ref.name().isBlank())
+                .toList();
+    }
+
+    @Override
     public List<ForeignKey> getTableForeignKeys(Connection conn, String tableName) throws SQLException {
         if (conn == null || tableName == null || tableName.isBlank()) {
             return List.of();

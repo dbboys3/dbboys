@@ -6,11 +6,14 @@ import com.dbboys.core.DatabasePlatform;
 import com.dbboys.core.MetadataRepository;
 import com.dbboys.core.PlatformResolvers;
 import com.dbboys.infra.db.LocalDbRepository;
+import com.dbboys.infra.db.MetadataLoadTimeout;
 import com.dbboys.infra.i18n.I18n;
 import com.dbboys.infra.util.ConnectionPropertyUtil;
 import com.dbboys.ui.icon.DatabaseConnectionIcons;
 import com.dbboys.model.Connect;
 import com.dbboys.model.Database;
+import com.dbboys.model.MetadataObjectKind;
+import com.dbboys.model.MetadataObjectRef;
 import com.dbboys.model.MigrationObjectRef;
 import com.dbboys.model.MigrationTask;
 import com.dbboys.model.Schema;
@@ -959,7 +962,9 @@ public class MigrationDialogController {
         sourceCatalogFuture = AppExecutor.submit(() -> {
             List<String> names = new ArrayList<>();
             Map<String, String> databaseLocales = new LinkedHashMap<>();
-            try (Connection conn = BackgroundSqlService.getConnectionService().getConnectionWithSessionInit(new Connect(source))) {
+            try (MetadataLoadTimeout timeout = MetadataLoadTimeout.start();
+                 Connection conn = BackgroundSqlService.getConnectionService().getConnectionWithSessionInit(new Connect(source))) {
+                timeout.bind(conn);
                 sourceCatalogConnection.set(conn);
                 if (generation != sourceCatalogGeneration) {
                     return;
@@ -1026,7 +1031,9 @@ public class MigrationDialogController {
                 sessionConnect.setCatalog(dbName);
                 sessionConnect.setSessionCatalog("");
                 applySourceDatabaseLocale(sessionConnect, dbName);
-                try (Connection conn = BackgroundSqlService.getConnectionService().getConnectionWithSessionInit(sessionConnect)) {
+                try (MetadataLoadTimeout timeout = MetadataLoadTimeout.start();
+                     Connection conn = BackgroundSqlService.getConnectionService().getConnectionWithSessionInit(sessionConnect)) {
+                    timeout.bind(conn);
                     sourceSchemaConnection.set(conn);
                     if (generation != sourceSchemaGeneration) {
                         return;
@@ -1173,7 +1180,9 @@ public class MigrationDialogController {
         targetCatalogFuture = AppExecutor.submit(() -> {
             try {
                 List<String> names = new ArrayList<>();
-                try (Connection conn = BackgroundSqlService.getConnectionService().getConnectionWithSessionInit(new Connect(target))) {
+                try (MetadataLoadTimeout timeout = MetadataLoadTimeout.start();
+                     Connection conn = BackgroundSqlService.getConnectionService().getConnectionWithSessionInit(new Connect(target))) {
+                    timeout.bind(conn);
                     if (generation != targetCatalogGeneration) {
                         return;
                     }
@@ -1231,7 +1240,9 @@ public class MigrationDialogController {
                     Connect sessionConnect = new Connect(target);
                     sessionConnect.setCatalog(dbName);
                     sessionConnect.setSessionCatalog("");
-                    try (Connection conn = BackgroundSqlService.getConnectionService().getConnectionWithSessionInit(sessionConnect)) {
+                    try (MetadataLoadTimeout timeout = MetadataLoadTimeout.start();
+                         Connection conn = BackgroundSqlService.getConnectionService().getConnectionWithSessionInit(sessionConnect)) {
+                        timeout.bind(conn);
                         if (generation != targetSchemaGeneration) {
                             return;
                         }
@@ -1575,15 +1586,18 @@ public class MigrationDialogController {
                 Connect sessionConnect = buildSessionConnect(
                         source, catalog, schema, databaseLocale);
                 String dbName = schema != null && !schema.isBlank() ? schema : catalog;
-                try (Connection conn = BackgroundSqlService.getConnectionService().getConnectionWithSessionInit(sessionConnect)) {
+                try (MetadataLoadTimeout timeout = MetadataLoadTimeout.start();
+                     Connection conn = BackgroundSqlService.getConnectionService().getConnectionWithSessionInit(sessionConnect)) {
+                    timeout.bind(conn);
                     sourceObjectListConnection.set(conn);
                     if (generation != objectListLoadGeneration) {
                         return;
                     }
                     MetadataRepository meta = PlatformResolvers.get().metadata(sessionConnect);
                     for (MigrationObjectRef.Kind kind : kinds) {
+                        timeout.check();
                         List<MigrationObjectRef> refs = toObjectRefs(
-                                fetchObjects(meta, conn, dbName, kind),
+                                fetchObjectReferences(meta, conn, dbName, kind),
                                 catalog, schema, kind);
                         loaded.put(kind, refs);
                     }
@@ -1631,27 +1645,20 @@ public class MigrationDialogController {
         selection.loadingIcon.setManaged(loading);
     }
 
-    private static List<MigrationObjectRef> toObjectRefs(List<? extends TreeData> objects,
+    private static List<MigrationObjectRef> toObjectRefs(List<MetadataObjectRef> objects,
                                                          String catalog, String schema,
                                                          MigrationObjectRef.Kind kind) {
         List<MigrationObjectRef> refs = new ArrayList<>();
         if (objects == null) {
             return refs;
         }
-        for (TreeData object : objects) {
-            if (object == null || object.getName() == null || object.getName().isBlank()) {
+        for (MetadataObjectRef object : objects) {
+            if (object == null || object.name() == null || object.name().isBlank()) {
                 continue;
             }
-            String parent = "";
-            if (object instanceof com.dbboys.model.Index index) {
-                parent = index.getTableName();
-            } else if (object instanceof com.dbboys.model.ForeignKey foreignKey) {
-                parent = foreignKey.getTableName();
-            } else if (object instanceof com.dbboys.model.Trigger trigger) {
-                parent = trigger.getTableName();
-            }
             refs.add(new MigrationObjectRef(
-                    catalog, schema, kind, object.getName(), null, parent));
+                    catalog, schema, kind, object.name(), null,
+                    object.parent() == null ? "" : object.parent()));
         }
         return refs;
     }
@@ -2204,26 +2211,15 @@ public class MigrationDialogController {
                 databaseLocale.trim());
     }
 
-    private static List<? extends TreeData> fetchObjects(MetadataRepository meta, Connection conn,
-                                                         String dbName,
-                                                         MigrationObjectRef.Kind kind) throws Exception {
-        boolean filterProcedureType = (kind == MigrationObjectRef.Kind.FUNCTION
-                || kind == MigrationObjectRef.Kind.PROCEDURE)
-                && meta.hasSysProcTypeColumn(conn);
-        return switch (kind) {
-            case TABLE -> meta.getUserTables(conn, dbName);
-            case VIEW -> meta.getViews(conn, dbName);
-            case SEQUENCE -> meta.getSequences(conn, dbName);
-            case SYNONYM -> meta.getSynonyms(conn, dbName);
-            case TRIGGER -> meta.getTriggers(conn, dbName);
-            case FUNCTION -> meta.getFunctions(conn, dbName, filterProcedureType);
-            case PROCEDURE -> meta.getProcedures(conn, dbName, filterProcedureType);
-            case PACKAGE -> meta.getPackages(conn, dbName);
-            case TYPE -> meta.getObjectTypes(conn, dbName);
-            case INDEX -> meta.getIndexes(conn, dbName);
-            case FOREIGN_KEY -> meta.getForeignKeys(conn, dbName);
-            case ALL -> List.of();
-        };
+    private static List<MetadataObjectRef> fetchObjectReferences(MetadataRepository meta,
+                                                                  Connection conn,
+                                                                  String dbName,
+                                                                  MigrationObjectRef.Kind kind) throws Exception {
+        if (kind == null || kind == MigrationObjectRef.Kind.ALL) {
+            return List.of();
+        }
+        return meta.getObjectReferences(
+                conn, dbName, MetadataObjectKind.valueOf(kind.name()));
     }
 
     /** 后台线程用：列出指定范围下某类型的全部对象名。 */
@@ -2233,14 +2229,16 @@ public class MigrationDialogController {
         Connect sessionConnect = buildSessionConnect(
                 source, catalog, schema, databaseLocale);
         String dbName = schema != null && !schema.isBlank() ? schema : catalog;
-        try (Connection conn = BackgroundSqlService.getConnectionService().getConnectionWithSessionInit(sessionConnect)) {
-            List<? extends TreeData> objects = fetchObjects(
+        try (MetadataLoadTimeout timeout = MetadataLoadTimeout.start();
+             Connection conn = BackgroundSqlService.getConnectionService().getConnectionWithSessionInit(sessionConnect)) {
+            timeout.bind(conn);
+            List<MetadataObjectRef> objects = fetchObjectReferences(
                     PlatformResolvers.get().metadata(sessionConnect), conn, dbName, kind);
             List<String> names = new ArrayList<>();
             if (objects != null) {
-                for (TreeData object : objects) {
-                    if (object != null && object.getName() != null && !object.getName().isBlank()) {
-                        names.add(object.getName());
+                for (MetadataObjectRef object : objects) {
+                    if (object != null && object.name() != null && !object.name().isBlank()) {
+                        names.add(object.name());
                     }
                 }
             }
@@ -2256,21 +2254,20 @@ public class MigrationDialogController {
         Connect sessionConnect = buildSessionConnect(
                 source, catalog, schema, databaseLocale);
         String dbName = schema != null && !schema.isBlank() ? schema : catalog;
-        try (Connection conn = BackgroundSqlService.getConnectionService().getConnectionWithSessionInit(sessionConnect)) {
-            List<? extends TreeData> objects = fetchObjects(
+        try (MetadataLoadTimeout timeout = MetadataLoadTimeout.start();
+             Connection conn = BackgroundSqlService.getConnectionService().getConnectionWithSessionInit(sessionConnect)) {
+            timeout.bind(conn);
+            List<MetadataObjectRef> objects = fetchObjectReferences(
                     PlatformResolvers.get().metadata(sessionConnect), conn, dbName, kind);
             java.util.Map<String, String> parents = new LinkedHashMap<>();
             if (objects != null) {
-                for (TreeData object : objects) {
-                    if (object == null || object.getName() == null || object.getName().isBlank()) {
+                for (MetadataObjectRef object : objects) {
+                    if (object == null || object.name() == null || object.name().isBlank()) {
                         continue;
                     }
-                    if (object instanceof com.dbboys.model.Index index) {
-                        parents.put(object.getName(), index.getTableName());
-                    } else if (object instanceof com.dbboys.model.ForeignKey foreignKey) {
-                        parents.put(object.getName(), foreignKey.getTableName());
-                    } else if (object instanceof com.dbboys.model.Trigger trigger) {
-                        parents.put(object.getName(), trigger.getTableName());
+                    if (isParentedKind(kind)) {
+                        parents.put(object.name(),
+                                object.parent() == null ? "" : object.parent());
                     }
                 }
             }

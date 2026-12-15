@@ -409,6 +409,22 @@ public final class Db2MetadataRepository implements MetadataRepository {
     }
 
     @Override
+    public List<MetadataObjectRef> getForeignKeyReferences(Connection conn, String databaseName)
+            throws SQLException {
+        String sql = """
+                SELECT CONSTNAME, TABNAME
+                FROM SYSCAT.TABCONST
+                WHERE TABSCHEMA = ?
+                  AND CONSTTYPE = 'F'
+                ORDER BY TABNAME, CONSTNAME
+                """;
+        return runner(conn).query(sql, List.of(schemaName(databaseName)),
+                rs -> new MetadataObjectRef(
+                        rs.getString("CONSTNAME").trim(),
+                        rs.getString("TABNAME").trim()));
+    }
+
+    @Override
     public String getTableComment(Connection conn, String tableName) throws SQLException {
         SqlRunner runner = runner(conn);
         String[] parts = splitQualified(tableName, currentSchema(conn));

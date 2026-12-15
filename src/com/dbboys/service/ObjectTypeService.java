@@ -6,6 +6,7 @@ import com.dbboys.core.MetaObjectService.DdlFetcher;
 import com.dbboys.model.Connect;
 import com.dbboys.model.Type;
 import com.dbboys.model.ObjectList;
+import com.dbboys.model.MetadataObjectKind;
 
 import java.sql.Connection;
 import java.sql.SQLException;
@@ -24,7 +25,22 @@ public class ObjectTypeService implements MetaObjectService {
     }
 
     @Override
+    public MetadataObjectKind metadataKind() {
+        return MetadataObjectKind.TYPE;
+    }
+
+    @Override
     public ObjectList loadObjects(Connect connect, Connection conn, String databaseName) throws SQLException {
+        var repo = platformResolver.metadata(connect);
+        ObjectList objectList = new ObjectList();
+        List<Type> result = new ArrayList<>();
+        objectList.setItems(result);
+        result.addAll(repo.getObjectTypes(conn, databaseName));
+        return objectList;
+    }
+
+    @Override
+    public ObjectList loadObjectDetails(Connect connect, Connection conn, String databaseName) throws SQLException {
         var repo = platformResolver.metadata(connect);
         ObjectList objectList = new ObjectList();
         List<Type> result = new ArrayList<>();
