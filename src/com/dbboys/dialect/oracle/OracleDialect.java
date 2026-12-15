@@ -365,7 +365,27 @@ public final class OracleDialect implements DatabasePlatform, ConnectionSupport,
         String database = connect.getCatalog() != null ? connect.getCatalog() : "ORCL";
         String url = "jdbc:oracle:thin:@//" + host + ":" + port + "/" + database;
         String jarFilePath = "file:extlib/" + DB_TYPE + "/" + (connect.getDriver() != null && !connect.getDriver().isEmpty() ? connect.getDriver() : "ojdbc8.jar");
-        return new ConnectionParams(url, DRIVER_CLASS, jarFilePath);
+        return new ConnectionParams(url, DRIVER_CLASS, jarFilePath, findI18nJars());
+    }
+
+    /** ORA-17056: 连接 ZHS16GBK 等非 AL32UTF8 库时驱动需要 orai18n.jar 做字符集转换。 */
+    private static List<String> findI18nJars() {
+        java.nio.file.Path dir = java.nio.file.Path.of("extlib", DB_TYPE);
+        if (!java.nio.file.Files.isDirectory(dir)) {
+            return List.of();
+        }
+        try (java.util.stream.Stream<java.nio.file.Path> stream = java.nio.file.Files.list(dir)) {
+            return stream
+                    .filter(p -> {
+                        String name = p.getFileName().toString().toLowerCase(java.util.Locale.ROOT);
+                        return name.startsWith("orai18n") && name.endsWith(".jar");
+                    })
+                    .sorted()
+                    .map(p -> p.toUri().toString())
+                    .collect(Collectors.toList());
+        } catch (java.io.IOException e) {
+            return List.of();
+        }
     }
 
     @Override
