@@ -14,11 +14,23 @@ public final class MigrationLocalDbTimingLiveTest {
     }
 
     public static void main(String[] args) throws Exception {
-        if (args.length != 1) {
+        if (args.length < 1 || args.length > 2) {
             throw new IllegalArgumentException("database path is required");
         }
         Class.forName("org.sqlite.JDBC");
         try (Connection conn = DriverManager.getConnection("jdbc:sqlite:" + args[0])) {
+            try (Statement statement = conn.createStatement();
+                 ResultSet rs = statement.executeQuery("PRAGMA journal_mode")) {
+                if (rs.next()) {
+                    System.out.println("SQLite journal_mode=" + rs.getString(1));
+                }
+            }
+            try (Statement statement = conn.createStatement();
+                 ResultSet rs = statement.executeQuery("PRAGMA synchronous")) {
+                if (rs.next()) {
+                    System.out.println("SQLite synchronous=" + rs.getInt(1));
+                }
+            }
             int total;
             int taskCount;
             try (Statement statement = conn.createStatement();
@@ -100,6 +112,38 @@ public final class MigrationLocalDbTimingLiveTest {
             conn.setAutoCommit(true);
             System.out.printf("Replace in one transaction: delete=%.1f ms, insert=%.1f ms%n",
                     deleteMs, insertMs);
+
+            int autoCommitRows = args.length > 1 ? Integer.parseInt(args[1]) : 100;
+            start = System.nanoTime();
+            try (PreparedStatement ps = conn.prepareStatement(sql)) {
+                for (int i = 0; i < autoCommitRows; i++) {
+                    ps.setInt(1, Integer.MAX_VALUE);
+                    ps.setString(2, "TABLE");
+                    ps.setString(3, "AUTOCOMMIT_" + i);
+                    ps.setString(4, "PENDING");
+                    ps.setString(5, null);
+                    ps.setString(6, null);
+                    ps.setLong(7, -1);
+                    ps.setLong(8, -1);
+                    ps.setLong(9, -1);
+                    ps.setLong(10, -1);
+                    ps.setDouble(11, -1);
+                    ps.setString(12, null);
+                    ps.setString(13, null);
+                    ps.setString(14, null);
+                    ps.setString(15, "{}");
+                    ps.addBatch();
+                }
+                ps.executeBatch();
+            }
+            double autoCommitMs = elapsed(start);
+            System.out.printf("Auto-commit insert: %,d rows in %.1f ms (%.2f ms/row)%n",
+                    autoCommitRows, autoCommitMs, autoCommitMs / autoCommitRows);
+            try (PreparedStatement delete = conn.prepareStatement(
+                    "DELETE FROM t_migration_task_run_item WHERE c_task_id=?")) {
+                delete.setInt(1, Integer.MAX_VALUE);
+                delete.executeUpdate();
+            }
         }
     }
 

@@ -2309,14 +2309,20 @@ public class MainController {
     /** SQLite 迁移明细写入放到 IO 线程，保存后立即释放 JavaFX 线程。 */
     private void persistNewMigrationTaskAsync(com.dbboys.model.MigrationTask task,
                                               boolean startAfterSave) {
-        AppExecutor.runAsync(() -> {
-            boolean saved = com.dbboys.infra.db.LocalDbRepository.createMigrationTask(task);
+        List<com.dbboys.model.MigrationObjectRef> preview =
+                task.getSavePreviewObjects() == null
+                        ? List.of()
+                        : List.copyOf(task.getSavePreviewObjects());
+        com.dbboys.model.MigrationTask persistTask = task.copyForPersistence();
+        com.dbboys.infra.db.LocalDbRepository.submitMigrationWrite(() -> {
+            boolean saved = com.dbboys.infra.db.LocalDbRepository.createMigrationTask(persistTask);
             Platform.runLater(() -> {
                 if (!saved) {
                     AlertUtil.CustomAlert(I18n.t("common.error", "Error"),
                             I18n.t("migration.error.save_failed", "Failed to save migration task"));
                     return;
                 }
+                task.setId(persistTask.getId());
                 addMigrationTaskToTree(task);
                 if (startAfterSave) {
                     com.dbboys.service.migration.MigrationTaskRunner.start(task);
@@ -2329,29 +2335,31 @@ public class MainController {
                                                   boolean startAfterSave,
                                                   boolean refreshMainTree) {
         List<com.dbboys.model.MigrationObjectRef> savedPreview =
-                task.getPendingDetailObjects() == null
+                task.getSavePreviewObjects() == null
                         ? List.of()
-                        : List.copyOf(task.getPendingDetailObjects());
+                        : List.copyOf(task.getSavePreviewObjects());
+        com.dbboys.model.MigrationTask persistTask = task.copyForPersistence();
         boolean previewReady = !savedPreview.isEmpty();
         if (previewReady) {
             long previewStarted = System.nanoTime();
-            com.dbboys.service.migration.MigrationTaskRunner.resetRunStateUi(task);
+            com.dbboys.service.migration.MigrationTaskRunner.resetRunStateUi(task, false);
             com.dbboys.ui.util.TabpaneUtil.refreshMigrationTaskTabIfOpen(
                     task.getId(), savedPreview);
             log.info("Migration preview refreshed: taskId={}, rows={}, elapsedMs={}",
                     task.getId(), savedPreview.size(), elapsedMillis(previewStarted));
         }
-        AppExecutor.runAsync(() -> {
+        com.dbboys.infra.db.LocalDbRepository.submitMigrationWrite(() -> {
             long saveStarted = System.nanoTime();
             log.info("Migration task save started: taskId={}, rows={}, thread={}",
-                    task.getId(), savedPreview.size(), Thread.currentThread().getName());
-            boolean saved = com.dbboys.infra.db.LocalDbRepository.updateMigrationTask(task);
+                    persistTask.getId(), savedPreview.size(), Thread.currentThread().getName());
+            boolean saved = com.dbboys.infra.db.LocalDbRepository.updateMigrationTask(persistTask);
             if (saved && previewReady) {
+                com.dbboys.infra.db.LocalDbRepository.deleteMigrationTaskRunItemsByTask(persistTask.getId());
                 com.dbboys.infra.db.LocalDbRepository.updateMigrationTaskRunInfo(
-                        task.getId(), "", "", task.getRunCountsJson());
+                        persistTask.getId(), "", "", persistTask.getRunCountsJson());
             }
             log.info("Migration task save finished: taskId={}, saved={}, elapsedMs={}",
-                    task.getId(), saved, elapsedMillis(saveStarted));
+                    persistTask.getId(), saved, elapsedMillis(saveStarted));
             Platform.runLater(() -> {
                 if (!saved) {
                     AlertUtil.CustomAlert(I18n.t("common.error", "Error"),

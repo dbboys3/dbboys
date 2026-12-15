@@ -6,6 +6,7 @@ import com.dbboys.core.MetadataRepository;
 import com.dbboys.core.PlatformResolvers;
 import com.dbboys.infra.db.LocalDbRepository;
 import com.dbboys.infra.i18n.I18n;
+import com.dbboys.infra.util.ConnectionPropertyUtil;
 import com.dbboys.model.Connect;
 import com.dbboys.model.MetadataObjectRef;
 import com.dbboys.model.MigrationObjectRef;
@@ -68,11 +69,47 @@ public final class MigrationTaskRunner {
             notifyStartHandled(onStartHandled);
             return;
         }
-        long connectLookupStartedNanos = System.nanoTime();
-        List<Connect> connects = LocalDbRepository.getConnectLeafs();
+        List<Connect> cachedConnects = LocalDbRepository.getCachedConnectLeafs();
+        if (Platform.isFxApplicationThread() && !cachedConnects.isEmpty()
+                && savedLocalesReady(task, cachedConnects)) {
+            log.info("Migration start using cached connections: taskId={}, connects={}",
+                    task.getId(), cachedConnects.size());
+            startWithConnections(task, List.copyOf(cachedConnects),
+                    task.getSourceDbLocale(), task.getTargetDbLocale(),
+                    onStartHandled, requestStartedNanos, 0);
+            return;
+        }
+        AppExecutor.runAsync(() -> {
+            long connectLookupStartedNanos = System.nanoTime();
+            List<Connect> connects = cachedConnects.isEmpty()
+                    ? LocalDbRepository.getConnectLeafs()
+                    : List.copyOf(cachedConnects);
+            long connectLookupMs = elapsedMillis(connectLookupStartedNanos);
+            log.info("Migration start connections loaded: taskId={}, connects={}, elapsedMs={}",
+                    task.getId(), connects.size(), connectLookupMs);
+            String sourceDbLocale = resolveDbLocale(task, connects, true);
+            String targetDbLocale = resolveDbLocale(task, connects, false);
+            Platform.runLater(() -> startWithConnections(
+                    task, connects, sourceDbLocale, targetDbLocale, onStartHandled,
+                    requestStartedNanos, connectLookupMs));
+        });
+    }
+
+    private static void startWithConnections(MigrationTask task,
+                                             List<Connect> connects,
+                                             String sourceDbLocale,
+                                             String targetDbLocale,
+                                             Runnable onStartHandled,
+                                             long requestStartedNanos,
+                                             long connectLookupMs) {
+        if (sourceDbLocale != null && !sourceDbLocale.isBlank()) {
+            task.setSourceDbLocale(sourceDbLocale);
+        }
+        if (targetDbLocale != null && !targetDbLocale.isBlank()) {
+            task.setTargetDbLocale(targetDbLocale);
+        }
         Connect source = findConnect(connects, task.getSourceId());
         Connect target = findConnect(connects, task.getTargetId());
-        long connectLookupMs = elapsedMillis(connectLookupStartedNanos);
         if (source == null || target == null) {
             log.info("Migration start rejected: taskId={}, sourceFound={}, targetFound={}, "
                             + "connectLookupMs={}, elapsedMs={}",
@@ -98,17 +135,22 @@ public final class MigrationTaskRunner {
                 task.getId(), source.getName(), target.getName(), refs.size(),
                 connectLookupMs, elapsedMillis(requestStartedNanos));
         // 通配展开放在线程池线程（要查源库元数据），完成后回 FX 线程提交
-        if (task.getRunItems().isEmpty()) {
-            restoreLatestRunItems(task);
-        }
         List<MigrationObjectRef> listedObjects = objectRefsFromRunItems(task);
+        if (listedObjects != null && !objectsMatchTaskScope(task, listedObjects)) {
+            log.warn("Discard stale migration preview: taskId={}, taskScope={}, previewFirst={}",
+                    task.getId(), sourceScope(task),
+                    listedObjects.isEmpty() ? null : sourceScope(listedObjects));
+            task.getRunItems().clear();
+            listedObjects = null;
+        }
         if (listedObjects != null) {
+            final List<MigrationObjectRef> reusableObjects = listedObjects;
             log.info("Migration reusing run item objects: taskId={}, objects={}, elapsedMs={}",
-                    task.getId(), listedObjects.size(), elapsedMillis(requestStartedNanos));
+                    task.getId(), reusableObjects.size(), elapsedMillis(requestStartedNanos));
             Platform.runLater(() -> {
                 try {
-                    ensureSourceScope(task, listedObjects);
-                    submit(task, source, target, listedObjects);
+                    ensureSourceScope(task, reusableObjects);
+                    submit(task, source, target, reusableObjects);
                 } finally {
                     notifyStartHandled(onStartHandled);
                     log.info("Migration start handled from run items: taskId={}, elapsedMs={}",
@@ -167,6 +209,8 @@ public final class MigrationTaskRunner {
         if (task == null) {
             return;
         }
+        log.info("Migration stop requested: taskId={}, thread={}",
+                task.getId(), Thread.currentThread().getName());
         javafx.concurrent.Task<?> runningTask = task.getRunningTask();
         if (runningTask != null) {
             runningTask.cancel();
@@ -330,6 +374,37 @@ public final class MigrationTaskRunner {
             }
         }
         return new SourceScope(nullToEmpty(catalog), nullToEmpty(schema));
+    }
+
+    private static SourceScope sourceScope(List<MigrationObjectRef> refs) {
+        if (refs == null) {
+            return new SourceScope("", "");
+        }
+        for (MigrationObjectRef ref : refs) {
+            if (ref != null) {
+                return new SourceScope(
+                        nullToEmpty(ref.catalog()), nullToEmpty(ref.schema()));
+            }
+        }
+        return new SourceScope("", "");
+    }
+
+    private static boolean objectsMatchTaskScope(MigrationTask task,
+                                                 List<MigrationObjectRef> objects) {
+        SourceScope expected = sourceScope(task);
+        if (expected.catalog().isBlank() && expected.schema().isBlank()) {
+            return false;
+        }
+        for (MigrationObjectRef ref : objects) {
+            if (ref == null) {
+                continue;
+            }
+            if (!expected.catalog().equalsIgnoreCase(nullToEmpty(ref.catalog()))
+                    || !expected.schema().equalsIgnoreCase(nullToEmpty(ref.schema()))) {
+                return false;
+            }
+        }
+        return !objects.isEmpty();
     }
 
     private static String encodeObjectInfo(MigrationObjectRef ref) {
@@ -619,8 +694,12 @@ public final class MigrationTaskRunner {
         }
         Connect sourceSession = new Connect(source);
         sourceSession.setSqlmode(task.getSourceSqlmode());
+        applyDatabaseLocale(sourceSession, task.getSourceDbLocale());
         Connect targetSession = new Connect(target);
         targetSession.setSqlmode(task.getTargetSqlmode());
+        applyDatabaseLocale(targetSession, task.getTargetDbLocale());
+        log.info("Migration session locales prepared: taskId={}, sourceLocale={}, targetLocale={}",
+                task.getId(), task.getSourceDbLocale(), task.getTargetDbLocale());
         TableMigrationService.MigrationRequest request = new TableMigrationService.MigrationRequest(
                 sourceSession, targetSession,
                 task.getTargetDatabase(), task.getTargetSchema(),
@@ -702,6 +781,9 @@ public final class MigrationTaskRunner {
             persistRun(task, startTimeHolder[0]);
         });
         migrationTask.setOnCancelled(event -> {
+            long cancelUiStarted = System.nanoTime();
+            log.info("Migration cancellation callback started: taskId={}, items={}",
+                    task.getId(), task.getRunItems().size());
             task.setRunState(MigrationTask.RunState.IDLE);
             task.setLastRunResult(MigrationTask.RunResult.CANCELLED);
             // 停止后没完成的对象（待执行/运行中）置为已取消
@@ -710,6 +792,8 @@ public final class MigrationTaskRunner {
                     I18n.t("migration.notify.failed", "Migration task %s failed: %s"),
                     task.getName(), I18n.t("migration.log.cancelled", "Migration cancelled")));
             persistRun(task, startTimeHolder[0]);
+            log.info("Migration cancellation UI handled: taskId={}, elapsedMs={}",
+                    task.getId(), elapsedMillis(cancelUiStarted));
         });
         migrationTask.setOnFailed(event -> {
             Throwable ex = migrationTask.getException();
@@ -731,6 +815,84 @@ public final class MigrationTaskRunner {
             persistRun(task, startTimeHolder[0]);
         });
         BackgroundSqlService.backSqlExecutor.submit(migrationTask);
+    }
+
+    private static void applyDatabaseLocale(Connect connect, String databaseLocale) {
+        if (connect == null || databaseLocale == null || databaseLocale.isBlank()) {
+            return;
+        }
+        ConnectionPropertyUtil.applySupportedConnectionProperty(
+                BackgroundSqlService.getConnectionService(),
+                PlatformResolvers.get(),
+                connect,
+                "DB_LOCALE",
+                databaseLocale.trim());
+    }
+
+    /**
+     * 旧任务未保存目标库 locale 时，在后台使用目标连接的登录默认会话读取
+     * 目录中的 DB_LOCALE；真正迁移动用连接仍会在建立前应用该值。
+     */
+    private static boolean savedLocalesReady(MigrationTask task, List<Connect> connects) {
+        Connect source = findConnect(connects, task.getSourceId());
+        Connect target = findConnect(connects, task.getTargetId());
+        return (source == null || !requiresDatabaseLocale(source)
+                    || (task.getSourceDbLocale() != null && !task.getSourceDbLocale().isBlank()))
+                && (target == null || !requiresDatabaseLocale(target)
+                    || (task.getTargetDbLocale() != null && !task.getTargetDbLocale().isBlank()));
+    }
+
+    private static boolean requiresDatabaseLocale(Connect connect) {
+        String type = connect == null || connect.getDbtype() == null
+                ? "" : connect.getDbtype().toUpperCase(java.util.Locale.ROOT);
+        return type.contains("GBASE 8S") || type.contains("INFORMIX");
+    }
+
+    private static String resolveDbLocale(MigrationTask task, List<Connect> connects,
+                                          boolean sourceSide) {
+        if (task == null) {
+            return "";
+        }
+        String saved = sourceSide ? task.getSourceDbLocale() : task.getTargetDbLocale();
+        if (saved != null && !saved.isBlank()) {
+            return saved.trim();
+        }
+        Connect connect = findConnect(connects,
+                sourceSide ? task.getSourceId() : task.getTargetId());
+        if (connect == null) {
+            return "";
+        }
+        String databaseName = "";
+        try {
+            DatabasePlatform.CatalogModel model =
+                    PlatformResolvers.get().requirePlatform(connect).catalogModel();
+            databaseName = model == DatabasePlatform.CatalogModel.SCHEMA
+                    ? (sourceSide ? task.getSourceSchema() : task.getTargetSchema())
+                    : (sourceSide ? task.getSourceDatabase() : task.getTargetDatabase());
+            if (databaseName == null || databaseName.isBlank()) {
+                return "";
+            }
+            try (Connection conn = BackgroundSqlService.getConnectionService()
+                    .getConnectionWithSessionInit(new Connect(connect))) {
+                for (com.dbboys.model.Database database
+                        : PlatformResolvers.get().metadata(connect).getDatabases(conn)) {
+                    if (databaseName.equalsIgnoreCase(database.getName())
+                            && database.getDbLocale() != null
+                            && !database.getDbLocale().isBlank()) {
+                        String locale = database.getDbLocale().trim();
+                        log.info("Resolved {} database locale: taskId={}, database={}, locale={}",
+                                sourceSide ? "source" : "target",
+                                task.getId(), databaseName, locale);
+                        return locale;
+                    }
+                }
+            }
+        } catch (Exception e) {
+            log.warn("Resolve {} database locale failed: taskId={}, database={}",
+                    sourceSide ? "source" : "target",
+                    task.getId(), databaseName, e);
+        }
+        return "";
     }
 
     private static long countRunItems(MigrationTask task, MigrationRunItem.Status status) {
@@ -787,14 +949,12 @@ public final class MigrationTaskRunner {
         String countsJson = MigrationTask.preserveObjectTotals(
                 MigrationTask.encodeRunCounts(counts), task.getRunCountsJson());
         String endTime = RUN_TIME_FORMAT.format(System.currentTimeMillis());
-        LocalDbRepository.updateMigrationTaskRunInfo(task.getId(), startTime, endTime, countsJson);
         // 同步任务对象上的最近结果字段
         task.setLastStartTime(startTime);
         task.setLastEndTime(endTime);
         task.setRunCountsJson(countsJson);
 
         // 逐对象明细整批替换（重启后明细 tab 可恢复上次执行状态）
-        LocalDbRepository.deleteMigrationTaskRunItemsByTask(task.getId());
         List<MigrationTaskRunItem> runItems = new ArrayList<>(task.getRunItems().size());
         for (MigrationRunItem item : task.getRunItems()) {
             MigrationTaskRunItem record = new MigrationTaskRunItem();
@@ -818,7 +978,18 @@ public final class MigrationTaskRunner {
             record.setChecksum(item.getChecksum() == null ? "" : item.getChecksum());
             runItems.add(record);
         }
-        LocalDbRepository.createMigrationTaskRunItems(runItems);
+        final int taskId = task.getId();
+        AppExecutor.runAsync(() -> {
+            long started = System.nanoTime();
+            log.info("Migration run persistence started: taskId={}, rows={}, thread={}",
+                    taskId, runItems.size(), Thread.currentThread().getName());
+            LocalDbRepository.updateMigrationTaskRunInfo(
+                    taskId, startTime, endTime, countsJson);
+            LocalDbRepository.deleteMigrationTaskRunItemsByTask(taskId);
+            LocalDbRepository.createMigrationTaskRunItems(runItems);
+            log.info("Migration run persistence finished: taskId={}, rows={}, elapsedMs={}",
+                    taskId, runItems.size(), elapsedMillis(started));
+        });
     }
 
     /** 任务定义变更后重置运行状态：树/详情展示与新建任务一致（未开始、无运行记录）。 */
@@ -833,6 +1004,10 @@ public final class MigrationTaskRunner {
 
     /** 仅更新 FX 可见状态；SQLite 的 run-info 写入可由保存线程单独完成。 */
     public static void resetRunStateUi(MigrationTask task) {
+        resetRunStateUi(task, true);
+    }
+
+    public static void resetRunStateUi(MigrationTask task, boolean clearRunItems) {
         if (task == null) {
             return;
         }
@@ -842,7 +1017,9 @@ public final class MigrationTaskRunner {
         task.setLastEndTime("");
         String objectTotals = MigrationTask.objectTotalsOnly(task.getRunCountsJson());
         task.setRunCountsJson(objectTotals);
-        task.getRunItems().clear();
+        if (clearRunItems) {
+            task.getRunItems().clear();
+        }
     }
 
     // ==================================================================

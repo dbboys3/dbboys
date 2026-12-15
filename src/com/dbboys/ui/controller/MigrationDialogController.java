@@ -192,11 +192,13 @@ public class MigrationDialogController {
     private final AtomicReference<Connection> sourceObjectListConnection = new AtomicReference<>();
     /** GBase 8s 等按库保存 DB_LOCALE；切换库时必须同步更新会话属性。 */
     private final Map<String, String> sourceDatabaseLocales = new LinkedHashMap<>();
+    private final Map<String, String> targetDatabaseLocales = new LinkedHashMap<>();
     /** 编辑任务打开时只恢复本地总数；用户变更源范围或点击刷新按钮时才获取对象列表。 */
     private boolean manualCountRefreshOnly;
     /** 索引/外键/触发器按宿主表过滤的加载代数与当前范围缓存。 */
     private int parentSelectionGeneration;
     private String parentSelectionScopeKey;
+    private String initialDetailScopeKey;
     private boolean suppressParentSelectionSync;
     private final Map<MigrationObjectRef.Kind, Map<String, String>> parentObjectCache =
             new EnumMap<>(MigrationObjectRef.Kind.class);
@@ -223,6 +225,8 @@ public class MigrationDialogController {
         objectListCatalog = null;
         objectListSchema = null;
         editingTask = taskOrNull;
+        initialDetailScopeKey = taskOrNull == null
+                ? null : taskSourceScopeKey(taskOrNull);
         resultTask = null;
         startRequested = false;
         mappings = new LinkedHashMap<>();
@@ -1169,6 +1173,7 @@ public class MigrationDialogController {
     private void reloadTargetCatalogs() {
         cancelTargetCatalogLoad();
         cancelTargetSchemaLoad();
+        targetDatabaseLocales.clear();
         targetConnectionFailureShown = false;
         refreshTargetConnectionState();
         int generation = targetCatalogGeneration;
@@ -1211,6 +1216,7 @@ public class MigrationDialogController {
         targetCatalogFuture = AppExecutor.submit(() -> {
             try {
                 List<String> names = new ArrayList<>();
+                Map<String, String> databaseLocales = new LinkedHashMap<>();
                 try (MetadataLoadTimeout timeout = MetadataLoadTimeout.start();
                      Connection conn = BackgroundSqlService.getConnectionService().getConnectionWithSessionInit(new Connect(target))) {
                     timeout.bind(conn);
@@ -1220,6 +1226,9 @@ public class MigrationDialogController {
                     MetadataRepository meta = PlatformResolvers.get().metadata(target);
                     for (Database db : meta.getDatabases(conn)) {
                         names.add(db.getName());
+                        if (db.getDbLocale() != null && !db.getDbLocale().isBlank()) {
+                            databaseLocales.put(db.getName(), db.getDbLocale().trim());
+                        }
                     }
                 } catch (Exception e) {
                     if (generation == targetCatalogGeneration) {
@@ -1234,6 +1243,8 @@ public class MigrationDialogController {
                             || targetChoiceBox.getValue() != target) {
                         return;
                     }
+                    targetDatabaseLocales.clear();
+                    targetDatabaseLocales.putAll(databaseLocales);
                     if (showDb) {
                         setDataState(targetDbChoiceBox, names, preferredDb);
                     } else if (showSchema) {
@@ -2532,9 +2543,27 @@ public class MigrationDialogController {
         task.setTargetSqlmode(targetSqlMode);
         task.setSourceDatabase(currentSourceCatalog());
         task.setSourceSchema(currentSourceSchema());
-        task.setPendingDetailObjects(collectPendingDetailObjects());
+        String sourceLocaleName = sourceDbChoiceBox.getValue();
+        if (sourceLocaleName == null || sourceLocaleName.isBlank()) {
+            sourceLocaleName = sourceSchemaChoiceBox.getValue();
+        }
+        String sourceLocale = sourceLocaleName == null
+                ? null : sourceDatabaseLocales.get(sourceLocaleName);
+        if (sourceLocale != null && !sourceLocale.isBlank()) {
+            task.setSourceDbLocale(sourceLocale);
+        }
+        task.setSavePreviewObjects(collectSavePreviewObjects());
         task.setTargetDatabase(targetDbChoiceBox.getValue());
         task.setTargetSchema(targetSchemaChoiceBox.getValue());
+        String targetLocaleName = targetDbChoiceBox.getValue();
+        if (targetLocaleName == null || targetLocaleName.isBlank()) {
+            targetLocaleName = targetSchemaChoiceBox.getValue();
+        }
+        String targetLocale = targetLocaleName == null
+                ? null : targetDatabaseLocales.get(targetLocaleName);
+        if (targetLocale != null && !targetLocale.isBlank()) {
+            task.setTargetDbLocale(targetLocale);
+        }
         task.setMigrateDdl(ddlCheckBox.isSelected());
         task.setMigrateData(dataCheckBox.isSelected());
         task.setTruncateTable(truncateCheckBox.isSelected());
@@ -2569,7 +2598,7 @@ public class MigrationDialogController {
     }
 
     /** 按当前勾选范围生成迁移详情；未刷新列表时以 SQLite 已有明细作为候选对象。 */
-    private List<MigrationObjectRef> collectPendingDetailObjects() {
+    private List<MigrationObjectRef> collectSavePreviewObjects() {
         List<MigrationObjectRef> candidates = currentDetailCandidates();
         List<MigrationObjectRef> details = new ArrayList<>();
         Set<String> added = new java.util.HashSet<>();
@@ -2612,8 +2641,31 @@ public class MigrationDialogController {
             }
             return all;
         }
+        if (initialDetailScopeKey == null
+                || !initialDetailScopeKey.equals(scopeKey(
+                currentSourceCatalog(), currentSourceSchema()))) {
+            return List.of();
+        }
         List<MigrationObjectRef> persisted = persistedDetailObjects();
         return persisted == null ? List.of() : persisted;
+    }
+
+    private static String taskSourceScopeKey(MigrationTask task) {
+        if (task == null) {
+            return null;
+        }
+        String catalog = blankToNull(task.getSourceDatabase());
+        String schema = blankToNull(task.getSourceSchema());
+        if (catalog == null) {
+            for (MigrationObjectRef ref : task.getObjectRefs()) {
+                if (ref != null) {
+                    catalog = firstNonBlank(catalog, ref.catalog());
+                    schema = firstNonBlank(schema, ref.schema());
+                    break;
+                }
+            }
+        }
+        return scopeKey(catalog, schema);
     }
 
     private static void addDetailIfAbsent(List<MigrationObjectRef> details,

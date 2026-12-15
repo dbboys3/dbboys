@@ -93,6 +93,7 @@ public class CustomMigrationTaskTab extends CustomTab {
     private final BooleanProperty startPending = new SimpleBooleanProperty(false);
     private final BooleanProperty editOpening = new SimpleBooleanProperty(false);
     private volatile List<Connect> connectSnapshot = List.of();
+    private boolean progressRefreshScheduled;
     private final ImageView detailLoadingIcon = IconFactory.loadingImageView(0.8);
     private final Label detailLoadingLabel = new Label();
     private final HBox detailLoadingIndicator = new HBox(6, detailLoadingIcon, detailLoadingLabel);
@@ -240,7 +241,7 @@ public class CustomMigrationTaskTab extends CustomTab {
 
     /** 单行状态变化 → 刷新进度/计数；随 runItems 增删挂接/摘除。 */
     private final ChangeListener<MigrationRunItem.Status> rowStatusListener =
-            (obs, oldStatus, newStatus) -> refreshProgress();
+            (obs, oldStatus, newStatus) -> scheduleProgressRefresh();
     private final ListChangeListener<MigrationRunItem> runItemsListener = change -> {
         while (change.next()) {
             for (MigrationRunItem removed : change.getRemoved()) {
@@ -250,7 +251,7 @@ public class CustomMigrationTaskTab extends CustomTab {
                 added.statusProperty().addListener(rowStatusListener);
             }
         }
-        refreshProgress();
+        scheduleProgressRefresh();
     };
 
     public CustomMigrationTaskTab(MigrationTask task) {
@@ -468,28 +469,30 @@ public class CustomMigrationTaskTab extends CustomTab {
         }
         // 编辑框在同一任务对象上原地修改，直接落库；运行状态重置为与新建任务一致
         List<MigrationObjectRef> pendingPreview =
-                result.getPendingDetailObjects() == null
+                result.getSavePreviewObjects() == null
                         ? List.of()
-                        : List.copyOf(result.getPendingDetailObjects());
+                        : List.copyOf(result.getSavePreviewObjects());
         boolean previewReady = !pendingPreview.isEmpty();
+        MigrationTask persistTask = result.copyForPersistence();
         if (previewReady) {
             long previewStarted = System.nanoTime();
-            MigrationTaskRunner.resetRunStateUi(task);
+            MigrationTaskRunner.resetRunStateUi(task, false);
             refreshAfterEdit(pendingPreview);
             log.info("Migration tab preview refreshed: taskId={}, rows={}, elapsedMs={}",
                     task.getId(), pendingPreview.size(), elapsedMillis(previewStarted));
         }
-        AppExecutor.runAsync(() -> {
+        LocalDbRepository.submitMigrationWrite(() -> {
             long saveStarted = System.nanoTime();
             log.info("Migration task save started: taskId={}, rows={}, thread={}",
-                    result.getId(), pendingPreview.size(), Thread.currentThread().getName());
-            boolean saved = LocalDbRepository.updateMigrationTask(result);
+                    persistTask.getId(), pendingPreview.size(), Thread.currentThread().getName());
+            boolean saved = LocalDbRepository.updateMigrationTask(persistTask);
             if (saved && previewReady) {
+                LocalDbRepository.deleteMigrationTaskRunItemsByTask(persistTask.getId());
                 LocalDbRepository.updateMigrationTaskRunInfo(
-                        result.getId(), "", "", result.getRunCountsJson());
+                        persistTask.getId(), "", "", persistTask.getRunCountsJson());
             }
             log.info("Migration task save finished: taskId={}, saved={}, elapsedMs={}",
-                    result.getId(), saved, elapsedMillis(saveStarted));
+                    persistTask.getId(), saved, elapsedMillis(saveStarted));
             Platform.runLater(() -> {
                 if (!saved) {
                     AlertUtil.CustomAlert(I18n.t("common.error", "Error"),
@@ -518,10 +521,10 @@ public class CustomMigrationTaskTab extends CustomTab {
         }
         routeLabel.setText(buildRouteText());
         refreshTypeLabel();
-        task.getRunItems().clear();
         if (savedPreview != null && !savedPreview.isEmpty()) {
             MigrationTaskRunner.showPendingPreview(task, savedPreview);
         } else {
+            task.getRunItems().clear();
             MigrationTaskRunner.restoreLatestRunItems(task);
         }
         detailLoadingIndicator.setVisible(false);
@@ -920,6 +923,18 @@ public class CustomMigrationTaskTab extends CustomTab {
     // ==================================================================
     // 进度/计数刷新
     // ==================================================================
+
+    /** 批量取消/失败会产生数千次状态事件，合并到下一轮 FX 只计算一次。 */
+    private void scheduleProgressRefresh() {
+        if (progressRefreshScheduled) {
+            return;
+        }
+        progressRefreshScheduled = true;
+        Platform.runLater(() -> {
+            progressRefreshScheduled = false;
+            refreshProgress();
+        });
+    }
 
     private void refreshProgress() {
         ObservableList<MigrationRunItem> items = task.getRunItems();

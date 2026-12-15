@@ -18,11 +18,20 @@ import java.io.File;
 import java.sql.*;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
 import java.util.concurrent.locks.ReentrantLock;
 
 public  class LocalDbRepository {
     private static final Logger log = LogManager.getLogger(LocalDbRepository.class);
     private static final ReentrantLock SQLITE_LOCK = new ReentrantLock(true);
+    private static final ExecutorService MIGRATION_WRITE_EXECUTOR =
+            Executors.newSingleThreadExecutor(runnable -> {
+                Thread thread = new Thread(runnable, "dbboys-migration-save");
+                thread.setDaemon(true);
+                return thread;
+            });
     private static volatile List<Connect> connectLeafCache = List.of();
 
     private static <T> T withSqliteLock(java.util.function.Supplier<T> action) {
@@ -38,6 +47,10 @@ public  class LocalDbRepository {
         } finally {
             SQLITE_LOCK.unlock();
         }
+    }
+
+    public static Future<?> submitMigrationWrite(Runnable action) {
+        return MIGRATION_WRITE_EXECUTOR.submit(action);
     }
 
     /** @deprecated Use {@link com.dbboys.infra.db.LocalDbConnection#get()} */
@@ -1108,7 +1121,7 @@ public  class LocalDbRepository {
             try (ResultSet keys = ps.getGeneratedKeys()) {
                 if (keys.next()) task.setId(keys.getInt(1));
             }
-            return replaceMigrationTaskDetails(task);
+            return true;
         } catch (Exception e) {
             log.error("Failed to create migration task", e);
             return false;
@@ -1135,7 +1148,7 @@ public  class LocalDbRepository {
             ps.setString(10, task.getInfo());
             ps.setInt(11, task.getId());
             ps.executeUpdate();
-            return replaceMigrationTaskDetails(task);
+            return true;
         } catch (Exception e) {
             log.error("Failed to update migration task", e);
             return false;
@@ -1219,45 +1232,6 @@ public  class LocalDbRepository {
 
     // ---- MIGRATION TASK RUN ITEM（逐对象明细，每次运行整批替换） ----
     /** 保存任务时先删除原详情行，再按当前设置完整重写。 */
-    public static boolean replaceMigrationTaskDetails(MigrationTask task) {
-        if (task == null || task.getId() <= 0 || !task.isReplaceDetailsOnSave()) {
-            return true;
-        }
-        if (!deleteMigrationTaskRunItemsByTask(task.getId())) {
-            return false;
-        }
-        List<MigrationTaskRunItem> rows = new ArrayList<>();
-        for (MigrationObjectRef ref : task.getPendingDetailObjects()) {
-            if (ref == null || ref.name() == null || ref.name().isBlank()) {
-                continue;
-            }
-            MigrationTaskRunItem row = new MigrationTaskRunItem();
-            row.setTaskId(task.getId());
-            row.setKind(ref.kind().name());
-            row.setName(ref.name());
-            row.setStatus("PENDING");
-            row.setSourceRows(-1);
-            row.setTargetRows(-1);
-            row.setSpeed(-1);
-            row.setElapsed(-1);
-            row.setProgress(-1);
-            org.json.JSONObject info = new org.json.JSONObject();
-            if (ref.parent() != null && !ref.parent().isBlank()) {
-                info.put("parent", ref.parent());
-            }
-            if (ref.where() != null && !ref.where().isBlank()) {
-                info.put("where", ref.where());
-            }
-            row.setInfo(info.toString());
-            rows.add(row);
-        }
-        boolean replaced = createMigrationTaskRunItems(rows);
-        if (replaced) {
-            task.clearReplaceDetailsOnSave();
-        }
-        return replaced;
-    }
-
     public static boolean createMigrationTaskRunItems(List<MigrationTaskRunItem> items) {
         return withSqliteLock(() -> createMigrationTaskRunItemsLocked(items));
     }
@@ -1270,30 +1244,54 @@ public  class LocalDbRepository {
                 + "c_start_time, c_end_time, c_source_rows, c_target_rows, c_speed, c_elapsed, c_progress, "
                 + "c_error, c_error_sql, c_checksum, c_info) "
                 + "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)";
-        try (PreparedStatement ps = conn.prepareStatement(sql)) {
-            for (MigrationTaskRunItem item : items) {
-                ps.setInt(1, item.getTaskId());
-                ps.setString(2, item.getKind());
-                ps.setString(3, item.getName());
-                ps.setString(4, item.getStatus());
-                ps.setString(5, item.getStartTime());
-                ps.setString(6, item.getEndTime());
-                ps.setLong(7, item.getSourceRows());
-                ps.setLong(8, item.getTargetRows());
-                ps.setLong(9, item.getSpeed());
-                ps.setLong(10, item.getElapsed());
-                ps.setDouble(11, item.getProgress());
-                ps.setString(12, item.getError());
-                ps.setString(13, item.getErrorSql());
-                ps.setString(14, item.getChecksum());
-                ps.setString(15, item.getInfo());
-                ps.addBatch();
+        boolean restoreAutoCommit = false;
+        try {
+            restoreAutoCommit = conn.getAutoCommit();
+            if (restoreAutoCommit) {
+                conn.setAutoCommit(false);
             }
-            ps.executeBatch();
+            try (PreparedStatement ps = conn.prepareStatement(sql)) {
+                for (MigrationTaskRunItem item : items) {
+                    ps.setInt(1, item.getTaskId());
+                    ps.setString(2, item.getKind());
+                    ps.setString(3, item.getName());
+                    ps.setString(4, item.getStatus());
+                    ps.setString(5, item.getStartTime());
+                    ps.setString(6, item.getEndTime());
+                    ps.setLong(7, item.getSourceRows());
+                    ps.setLong(8, item.getTargetRows());
+                    ps.setLong(9, item.getSpeed());
+                    ps.setLong(10, item.getElapsed());
+                    ps.setDouble(11, item.getProgress());
+                    ps.setString(12, item.getError());
+                    ps.setString(13, item.getErrorSql());
+                    ps.setString(14, item.getChecksum());
+                    ps.setString(15, item.getInfo());
+                    ps.addBatch();
+                }
+                ps.executeBatch();
+            }
+            if (restoreAutoCommit) {
+                conn.commit();
+            }
             return true;
         } catch (Exception e) {
+            try {
+                if (restoreAutoCommit && !conn.getAutoCommit()) {
+                    conn.rollback();
+                }
+            } catch (Exception ignored) {
+            }
             log.error("Failed to create migration task run items", e);
             return false;
+        } finally {
+            if (restoreAutoCommit) {
+                try {
+                    conn.setAutoCommit(true);
+                } catch (Exception e) {
+                    log.warn("Restore SQLite auto-commit failed", e);
+                }
+            }
         }
     }
 

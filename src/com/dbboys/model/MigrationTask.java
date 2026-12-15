@@ -47,8 +47,12 @@ public class MigrationTask extends TreeData {
     private final StringProperty targetSqlmode = new SimpleStringProperty("");
     private final StringProperty sourceDatabase = new SimpleStringProperty("");
     private final StringProperty sourceSchema = new SimpleStringProperty("");
+    /** 源库保存的 DB_LOCALE；迁移源连接建立前必须应用。 */
+    private final StringProperty sourceDbLocale = new SimpleStringProperty("");
     private final StringProperty targetDatabase = new SimpleStringProperty();
     private final StringProperty targetSchema = new SimpleStringProperty();
+    /** 目标库保存的 DB_LOCALE；连接建立前必须应用，不能连上后再切库。 */
+    private final StringProperty targetDbLocale = new SimpleStringProperty("");
     private final BooleanProperty migrateDdl = new SimpleBooleanProperty(true);
     private final BooleanProperty migrateData = new SimpleBooleanProperty(true);
     private final BooleanProperty overwrite = new SimpleBooleanProperty(true);
@@ -82,13 +86,53 @@ public class MigrationTask extends TreeData {
             javafx.collections.FXCollections.observableArrayList();
     private transient javafx.concurrent.Task<?> runningTask;
     /** 保存任务时写入迁移明细的对象；仅在当前保存调用链中传递，不额外持久化快照。 */
-    private transient List<MigrationObjectRef> pendingDetailObjects;
-    private transient boolean replaceDetailsOnSave;
+    /** 保存后供详情页立即刷新的内存预览；不写入 SQLite。 */
+    private transient List<MigrationObjectRef> savePreviewObjects;
 
     public MigrationTask() {}
 
     public MigrationTask(String name) {
         super(name);
+    }
+
+    /** 保存到 SQLite 的不可变任务定义快照，避免后台写入与下一次编辑并发修改。 */
+    public MigrationTask copyForPersistence() {
+        MigrationTask copy = new MigrationTask(getName());
+        copy.setId(getId());
+        copy.setParentId(getParentId());
+        copy.setSourceId(getSourceId());
+        copy.setTargetId(getTargetId());
+        copy.setSourceSqlmode(getSourceSqlmode());
+        copy.setTargetSqlmode(getTargetSqlmode());
+        copy.setSourceDatabase(getSourceDatabase());
+        copy.setSourceSchema(getSourceSchema());
+        copy.setSourceDbLocale(getSourceDbLocale());
+        copy.setTargetDatabase(getTargetDatabase());
+        copy.setTargetSchema(getTargetSchema());
+        copy.setTargetDbLocale(getTargetDbLocale());
+        copy.setMigrateDdl(isMigrateDdl());
+        copy.setMigrateData(isMigrateData());
+        copy.setOverwrite(isOverwrite());
+        copy.setTruncateTable(isTruncateTable());
+        copy.setReadThreadCount(getReadThreadCount());
+        copy.setWriteThreadCount(getWriteThreadCount());
+        copy.setCommitBatchSize(getCommitBatchSize());
+        copy.setCharacterLengthChange(getCharacterLengthChange());
+        copy.setCharMaxLength(getCharMaxLength());
+        copy.setCharOverflowType(getCharOverflowType());
+        copy.setCharOverflowIncludeLength(isCharOverflowIncludeLength());
+        copy.setVarcharMaxLength(getVarcharMaxLength());
+        copy.setVarcharOverflowType(getVarcharOverflowType());
+        copy.setVarcharOverflowIncludeLength(isVarcharOverflowIncludeLength());
+        copy.setSkipTypeMapping(isSkipTypeMapping());
+        copy.setExcludedMappingTypesJson(getExcludedMappingTypesJson());
+        copy.setObjectsJson(getObjectsJson());
+        copy.setMappingsJson(getMappingsJson());
+        copy.setInfo(getInfo());
+        copy.setLastStartTime(getLastStartTime());
+        copy.setLastEndTime(getLastEndTime());
+        copy.setRunCountsJson(getRunCountsJson());
+        return copy;
     }
 
     // --- id ---
@@ -136,6 +180,12 @@ public class MigrationTask extends TreeData {
         this.sourceSchema.set(sourceSchema == null ? "" : sourceSchema);
     }
 
+    public String getSourceDbLocale() { return sourceDbLocale.get(); }
+    public StringProperty sourceDbLocaleProperty() { return sourceDbLocale; }
+    public void setSourceDbLocale(String sourceDbLocale) {
+        this.sourceDbLocale.set(sourceDbLocale == null ? "" : sourceDbLocale.trim());
+    }
+
     // --- targetDatabase ---
     public String getTargetDatabase() { return targetDatabase.get(); }
     public StringProperty targetDatabaseProperty() { return targetDatabase; }
@@ -145,6 +195,12 @@ public class MigrationTask extends TreeData {
     public String getTargetSchema() { return targetSchema.get(); }
     public StringProperty targetSchemaProperty() { return targetSchema; }
     public void setTargetSchema(String targetSchema) { this.targetSchema.set(targetSchema); }
+
+    public String getTargetDbLocale() { return targetDbLocale.get(); }
+    public StringProperty targetDbLocaleProperty() { return targetDbLocale; }
+    public void setTargetDbLocale(String targetDbLocale) {
+        this.targetDbLocale.set(targetDbLocale == null ? "" : targetDbLocale.trim());
+    }
 
     // --- migrateDdl ---
     public boolean isMigrateDdl() { return migrateDdl.get(); }
@@ -230,7 +286,9 @@ public class MigrationTask extends TreeData {
         obj.put("skipTypeMapping", isSkipTypeMapping() ? 1 : 0);
         obj.put("excludedMappingTypes", getExcludedMappingTypesJson());
         obj.put("sourceSqlmode", getSourceSqlmode());
+        obj.put("sourceDbLocale", getSourceDbLocale());
         obj.put("targetSqlmode", getTargetSqlmode());
+        obj.put("targetDbLocale", getTargetDbLocale());
         MigrationObjectRef first = firstObjectRef();
         obj.put("sourceDatabase", !getSourceDatabase().isBlank()
                 ? getSourceDatabase() : first == null ? "" : nullToEmpty(first.catalog()));
@@ -283,7 +341,9 @@ public class MigrationTask extends TreeData {
             setSkipTypeMapping(obj.optInt("skipTypeMapping", 0) != 0);
             setExcludedMappingTypesJson(obj.optString("excludedMappingTypes", "[]"));
             setSourceSqlmode(obj.optString("sourceSqlmode", ""));
+            setSourceDbLocale(obj.optString("sourceDbLocale", ""));
             setTargetSqlmode(obj.optString("targetSqlmode", ""));
+            setTargetDbLocale(obj.optString("targetDbLocale", ""));
             setSourceDatabase(obj.optString("sourceDatabase", ""));
             setSourceSchema(obj.optString("sourceSchema", ""));
             if (!obj.has("readThreads") && !obj.has("writeThreads") && obj.has("threads")) {
@@ -310,23 +370,13 @@ public class MigrationTask extends TreeData {
         setObjectsJson(MigrationObjectRef.toJsonArray(refs));
     }
 
-    public List<MigrationObjectRef> getPendingDetailObjects() {
-        return pendingDetailObjects;
+    public List<MigrationObjectRef> getSavePreviewObjects() {
+        return savePreviewObjects;
     }
 
-    public void setPendingDetailObjects(List<MigrationObjectRef> pendingDetailObjects) {
-        this.pendingDetailObjects = pendingDetailObjects == null
-                ? null : new java.util.ArrayList<>(pendingDetailObjects);
-        this.replaceDetailsOnSave = true;
-    }
-
-    public boolean isReplaceDetailsOnSave() {
-        return replaceDetailsOnSave;
-    }
-
-    public void clearReplaceDetailsOnSave() {
-        replaceDetailsOnSave = false;
-        pendingDetailObjects = null;
+    public void setSavePreviewObjects(List<MigrationObjectRef> previewObjects) {
+        this.savePreviewObjects = previewObjects == null
+                ? null : List.copyOf(previewObjects);
     }
 
     private MigrationObjectRef firstObjectRef() {
