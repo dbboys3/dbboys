@@ -55,7 +55,6 @@ public class TriggerService implements MetaObjectService {
         objectList.setItems(result);
         int count = repo.getTriggerCount(conn, databaseName);
         objectList.setInfo(count + "个");
-        result.addAll(repo.getTriggers(conn, databaseName));
         return objectList;
     }
     @Override

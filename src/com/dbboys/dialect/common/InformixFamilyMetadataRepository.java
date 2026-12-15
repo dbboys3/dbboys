@@ -651,6 +651,32 @@ public abstract class InformixFamilyMetadataRepository implements MetadataReposi
                     .filter(ref -> ref.name() != null && !ref.name().isBlank())
                     .toList();
         }
+        if (kind == MetadataObjectKind.VIEW) {
+            return simpleTableReferences(conn, "V");
+        }
+        if (kind == MetadataObjectKind.SEQUENCE) {
+            return simpleTableReferences(conn, "Q");
+        }
+        if (kind == MetadataObjectKind.SYNONYM) {
+            return new SqlRunner(conn, DEFAULT_QUERY_TIMEOUT_SECONDS).query("""
+                    SELECT trim(tabname)
+                    FROM systables
+                    WHERE tabid > (
+                              SELECT tabid FROM systables WHERE tabname = ' VERSION'
+                          )
+                      AND tabtype IN ('P', 'S')
+                    ORDER BY tabname
+                    """, null, rs -> new MetadataObjectRef(rs.getString(1)));
+        }
+        if (kind == MetadataObjectKind.TRIGGER) {
+            return new SqlRunner(conn, DEFAULT_QUERY_TIMEOUT_SECONDS).query("""
+                    SELECT trim(trigname), trim(tabname)
+                    FROM systriggers t
+                    JOIN systables st ON st.tabid = t.tabid
+                    ORDER BY trigname
+                    """, null, rs -> new MetadataObjectRef(
+                    rs.getString(1), rs.getString(2)));
+        }
         if (kind != MetadataObjectKind.INDEX) {
             return MetadataRepository.super.getObjectReferences(conn, databaseName, kind);
         }
@@ -676,6 +702,19 @@ public abstract class InformixFamilyMetadataRepository implements MetadataReposi
                 .stream()
                 .filter(ref -> ref.name() != null && !ref.name().isBlank())
                 .toList();
+    }
+
+    private List<MetadataObjectRef> simpleTableReferences(Connection conn,
+                                                          String tableType) throws SQLException {
+        return new SqlRunner(conn, DEFAULT_QUERY_TIMEOUT_SECONDS).query("""
+                SELECT trim(tabname)
+                FROM systables
+                WHERE tabid > (
+                          SELECT tabid FROM systables WHERE tabname = ' VERSION'
+                      )
+                  AND tabtype = ?
+                ORDER BY tabname
+                """, List.of(tableType), rs -> new MetadataObjectRef(rs.getString(1)));
     }
 
     private static String displayIndexName(String rawName) {

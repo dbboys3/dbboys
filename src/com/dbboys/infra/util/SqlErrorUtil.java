@@ -33,6 +33,9 @@ public final class SqlErrorUtil {
         if (e == null) {
             return false;
         }
+        if ("HYT00".equalsIgnoreCase(e.getSQLState())) {
+            return false;
+        }
         int errorCode = e.getErrorCode();
         if (errorCode == -79716 || errorCode == -79730) {
             return true;

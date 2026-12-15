@@ -58,6 +58,13 @@ public interface MetaObjectService {
                 conn -> work.apply(MetadataLoadTimeout.manageStatements(conn)));
     }
 
+    default <T> T withDedicatedMetaSession(Connect connect,
+                                           CatalogNode database,
+                                           ConnectionService.SqlWork<T> work) throws Exception {
+        return connectionService().withDedicatedMetaSession(connect, database,
+                conn -> work.apply(MetadataLoadTimeout.manageStatements(conn)));
+    }
+
     default String getDDL(Connect connect, CatalogNode database, String objectName) throws Exception {
         return withMetaSession(connect, database,
                 conn -> ddlFetcher().fetch(connect, conn, qualifyDdlObjectName(connect, database, objectName)));
@@ -83,11 +90,12 @@ public interface MetaObjectService {
     }
 
     default ObjectList loadObjects(Connect connect, CatalogNode database) throws Exception {
-        return withMetaSession(connect, database, conn -> loadObjects(connect, conn, database.getName()));
+        return withDedicatedMetaSession(connect, database,
+                conn -> loadObjects(connect, conn, database.getName()));
     }
 
     default ObjectList loadObjectDetails(Connect connect, CatalogNode database) throws Exception {
-        return withMetaSession(connect, database,
+        return withDedicatedMetaSession(connect, database,
                 conn -> loadObjectDetails(connect, conn, database.getName()));
     }
 
@@ -132,7 +140,7 @@ public interface MetaObjectService {
     }
 
     default List<MetadataObjectRef> loadObjectReferences(Connect connect, CatalogNode database) throws Exception {
-        return withMetaSession(connect, database,
+        return withDedicatedMetaSession(connect, database,
                 conn -> loadObjectReferences(connect, conn, database.getName()));
     }
 

@@ -353,6 +353,33 @@ public final class MysqlMetadataRepository implements MetadataRepository {
     }
 
     @Override
+    public List<MetadataObjectRef> getObjectReferences(Connection conn, String databaseName,
+                                                        MetadataObjectKind kind) throws SQLException {
+        if (kind != MetadataObjectKind.INDEX) {
+            return MetadataRepository.super.getObjectReferences(conn, databaseName, kind);
+        }
+        String db = currentDatabase(conn, databaseName);
+        String sql = """
+                SELECT DISTINCT s.index_name, s.table_name
+                FROM information_schema.statistics s
+                WHERE s.table_schema = ?
+                  AND s.index_name <> 'PRIMARY'
+                  AND NOT EXISTS (
+                      SELECT 1
+                      FROM information_schema.table_constraints tc
+                      WHERE tc.constraint_schema = s.table_schema
+                        AND tc.table_name = s.table_name
+                        AND tc.constraint_name = s.index_name
+                        AND tc.constraint_type = 'FOREIGN KEY'
+                  )
+                ORDER BY s.table_name, s.index_name
+                """;
+        return new SqlRunner(conn, 30).query(sql, List.of(db),
+                rs -> new MetadataObjectRef(
+                        rs.getString("index_name"), rs.getString("table_name")));
+    }
+
+    @Override
     public int getIndexCount(Connection conn) throws SQLException {
         String sql = "select count(*) from (" + INDEX_ROWS_SQL + ") index_rows";
         try (PreparedStatement ps = conn.prepareStatement(sql)) {

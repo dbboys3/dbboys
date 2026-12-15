@@ -50,7 +50,6 @@ public class FunctionService implements MetaObjectService {
         boolean filterType = repo.hasSysProcTypeColumn(conn);
         int count = repo.getFunctionCount(conn, filterType, databaseName);
         objectList.setInfo(count + "个");
-        result.addAll(repo.getFunctions(conn, databaseName, filterType));
         return objectList;
     }
     @Override

@@ -59,6 +59,10 @@ public interface ConnectionService {
 
     <T> T withMetaSession(Connect connect, CatalogNode database, SqlWork<T> action) throws Exception;
 
+    /** 元数据列表/详情专用连接，不复用主元数据连接，超时后可直接销毁。 */
+    <T> T withDedicatedMetaSession(Connect connect, CatalogNode database,
+                                   SqlWork<T> action) throws Exception;
+
     /** Disconnect and remove a cached SSH session so the next connection re-authenticates. */
     void invalidateSshSession(Connect connect);
 

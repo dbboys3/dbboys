@@ -63,7 +63,6 @@ public class IndexService implements MetaObjectService {
             info = info + "/" + size;
         }
         objectList.setInfo(info);
-        result.addAll(repo.getIndexes(conn, databaseName));
         return objectList;
     }
 

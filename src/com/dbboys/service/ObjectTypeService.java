@@ -47,7 +47,6 @@ public class ObjectTypeService implements MetaObjectService {
         objectList.setItems(result);
         int count = repo.getObjectTypeCount(conn, databaseName);
         objectList.setInfo(count + "个");
-        result.addAll(repo.getObjectTypes(conn, databaseName));
         return objectList;
     }
 

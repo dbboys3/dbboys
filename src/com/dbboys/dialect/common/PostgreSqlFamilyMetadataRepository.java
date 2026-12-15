@@ -275,6 +275,32 @@ public abstract class PostgreSqlFamilyMetadataRepository implements MetadataRepo
             ORDER BY ic.relname
             """;
 
+    private static final String SQL_INDEX_REFERENCES = """
+            SELECT ic.relname AS indexname,
+                   c.relname AS tablename
+            FROM pg_catalog.pg_index i
+            JOIN pg_catalog.pg_class c ON c.oid = i.indrelid
+            JOIN pg_catalog.pg_class ic ON ic.oid = i.indexrelid
+            JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
+            WHERE n.nspname = ?
+              AND NOT EXISTS (
+                  SELECT 1
+                  FROM pg_catalog.pg_constraint con
+                  WHERE con.conindid = i.indexrelid
+                    AND con.contype IN ('p', 'u')
+              )
+            ORDER BY ic.relname
+            """;
+
+    private static final String SQL_SEQUENCE_REFERENCES = """
+            SELECT c.relname AS sequencename
+            FROM pg_catalog.pg_class c
+            JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
+            WHERE n.nspname = ?
+              AND c.relkind = 'S'
+            ORDER BY c.relname
+            """;
+
     private static final String SQL_INDEX_COUNT = """
             SELECT COUNT(*)
             FROM pg_catalog.pg_index i
@@ -740,6 +766,25 @@ public abstract class PostgreSqlFamilyMetadataRepository implements MetadataRepo
             index.setTotalsize(rs.getString("index_size"));
             return index;
         });
+    }
+
+    @Override
+    public List<MetadataObjectRef> getObjectReferences(Connection conn, String databaseName,
+                                                        MetadataObjectKind kind) throws SQLException {
+        if (kind == MetadataObjectKind.SEQUENCE) {
+            return new SqlRunner(conn, DEFAULT_QUERY_TIMEOUT_SECONDS)
+                    .query(SQL_SEQUENCE_REFERENCES,
+                            List.of(databaseName == null ? "" : databaseName.trim()),
+                            rs -> new MetadataObjectRef(rs.getString("sequencename")));
+        }
+        if (kind != MetadataObjectKind.INDEX) {
+            return MetadataRepository.super.getObjectReferences(conn, databaseName, kind);
+        }
+        return new SqlRunner(conn, DEFAULT_QUERY_TIMEOUT_SECONDS)
+                .query(SQL_INDEX_REFERENCES,
+                        List.of(databaseName == null ? "" : databaseName.trim()),
+                        rs -> new MetadataObjectRef(
+                                rs.getString("indexname"), rs.getString("tablename")));
     }
 
     @Override

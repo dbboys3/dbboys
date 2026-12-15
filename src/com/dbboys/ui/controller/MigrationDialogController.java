@@ -999,7 +999,6 @@ public class MigrationDialogController {
             Map<String, String> databaseLocales = new LinkedHashMap<>();
             try (MetadataLoadTimeout timeout = MetadataLoadTimeout.start();
                  Connection conn = BackgroundSqlService.getConnectionService().getConnectionWithSessionInit(new Connect(source))) {
-                timeout.bind(conn);
                 sourceCatalogConnection.set(conn);
                 if (generation != sourceCatalogGeneration) {
                     return;
@@ -1068,7 +1067,6 @@ public class MigrationDialogController {
                 applySourceDatabaseLocale(sessionConnect, dbName);
                 try (MetadataLoadTimeout timeout = MetadataLoadTimeout.start();
                      Connection conn = BackgroundSqlService.getConnectionService().getConnectionWithSessionInit(sessionConnect)) {
-                    timeout.bind(conn);
                     sourceSchemaConnection.set(conn);
                     if (generation != sourceSchemaGeneration) {
                         return;
@@ -1219,7 +1217,6 @@ public class MigrationDialogController {
                 Map<String, String> databaseLocales = new LinkedHashMap<>();
                 try (MetadataLoadTimeout timeout = MetadataLoadTimeout.start();
                      Connection conn = BackgroundSqlService.getConnectionService().getConnectionWithSessionInit(new Connect(target))) {
-                    timeout.bind(conn);
                     if (generation != targetCatalogGeneration) {
                         return;
                     }
@@ -1284,7 +1281,6 @@ public class MigrationDialogController {
                     sessionConnect.setSessionCatalog("");
                     try (MetadataLoadTimeout timeout = MetadataLoadTimeout.start();
                          Connection conn = BackgroundSqlService.getConnectionService().getConnectionWithSessionInit(sessionConnect)) {
-                        timeout.bind(conn);
                         if (generation != targetSchemaGeneration) {
                             return;
                         }
@@ -1633,7 +1629,6 @@ public class MigrationDialogController {
                 String dbName = schema != null && !schema.isBlank() ? schema : catalog;
                 try (MetadataLoadTimeout timeout = MetadataLoadTimeout.start();
                      Connection conn = BackgroundSqlService.getConnectionService().getConnectionWithSessionInit(sessionConnect)) {
-                    timeout.bind(conn);
                     sourceObjectListConnection.set(conn);
                     if (generation != objectListLoadGeneration) {
                         return;
@@ -2307,7 +2302,6 @@ public class MigrationDialogController {
         String dbName = schema != null && !schema.isBlank() ? schema : catalog;
         try (MetadataLoadTimeout timeout = MetadataLoadTimeout.start();
              Connection conn = BackgroundSqlService.getConnectionService().getConnectionWithSessionInit(sessionConnect)) {
-            timeout.bind(conn);
             List<MetadataObjectRef> objects = fetchObjectReferences(
                     PlatformResolvers.get().metadata(sessionConnect), conn, dbName, kind);
             List<String> names = new ArrayList<>();
@@ -2332,7 +2326,6 @@ public class MigrationDialogController {
         String dbName = schema != null && !schema.isBlank() ? schema : catalog;
         try (MetadataLoadTimeout timeout = MetadataLoadTimeout.start();
              Connection conn = BackgroundSqlService.getConnectionService().getConnectionWithSessionInit(sessionConnect)) {
-            timeout.bind(conn);
             List<MetadataObjectRef> objects = fetchObjectReferences(
                     PlatformResolvers.get().metadata(sessionConnect), conn, dbName, kind);
             java.util.Map<String, String> parents = new LinkedHashMap<>();

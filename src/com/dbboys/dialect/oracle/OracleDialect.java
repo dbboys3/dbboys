@@ -794,11 +794,6 @@ public final class OracleDialect implements DatabasePlatform, ConnectionSupport,
     }
 
     @Override
-    public boolean showObjectCountsOnExpand() {
-        return false;
-    }
-
-    @Override
     public CatalogModel catalogModel() {
         return CatalogModel.SCHEMA;
     }

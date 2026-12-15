@@ -697,6 +697,41 @@ public final class SqlserverMetadataRepository implements MetadataRepository {
     }
 
     @Override
+    public List<MetadataObjectRef> getObjectReferences(Connection conn, String databaseName,
+                                                        MetadataObjectKind kind) throws SQLException {
+        if (kind == MetadataObjectKind.SEQUENCE) {
+            String sql = """
+                    SELECT seq.name
+                    FROM sys.sequences seq
+                    JOIN sys.schemas schema_info ON schema_info.schema_id = seq.schema_id
+                    WHERE schema_info.name = ?
+                    ORDER BY seq.name
+                    """;
+            return runner(conn).query(sql, List.of(schemaName(databaseName)),
+                    rs -> new MetadataObjectRef(rs.getString(1)));
+        }
+        if (kind == MetadataObjectKind.INDEX) {
+            // 完整 getIndexes 会为每个索引额外查询列清单，列表阶段不需要。
+            return runner(conn).query(SQL_INDEXES, List.of(schemaName(databaseName)),
+                    rs -> new MetadataObjectRef(rs.getString("name"), rs.getString("table_name")));
+        }
+        if (kind == MetadataObjectKind.TRIGGER) {
+            String sql = """
+                    SELECT tr.name, parent_table.name AS table_name
+                    FROM sys.triggers tr
+                    JOIN sys.tables parent_table ON parent_table.object_id = tr.parent_id
+                    JOIN sys.schemas parent_schema ON parent_schema.schema_id = parent_table.schema_id
+                    WHERE tr.parent_class = 1
+                      AND parent_schema.name = ?
+                    ORDER BY tr.name
+                    """;
+            return runner(conn).query(sql, List.of(schemaName(databaseName)),
+                    rs -> new MetadataObjectRef(rs.getString("name"), rs.getString("table_name")));
+        }
+        return MetadataRepository.super.getObjectReferences(conn, databaseName, kind);
+    }
+
+    @Override
     public int getIndexCount(Connection conn) throws SQLException {
         return getIndexCount(conn, null);
     }

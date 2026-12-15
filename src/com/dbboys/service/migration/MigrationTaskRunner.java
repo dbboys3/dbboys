@@ -8,12 +8,12 @@ import com.dbboys.infra.db.LocalDbRepository;
 import com.dbboys.infra.i18n.I18n;
 import com.dbboys.infra.util.ConnectionPropertyUtil;
 import com.dbboys.model.Connect;
+import com.dbboys.model.MetadataObjectKind;
 import com.dbboys.model.MetadataObjectRef;
 import com.dbboys.model.MigrationObjectRef;
 import com.dbboys.model.MigrationRunItem;
 import com.dbboys.model.MigrationTask;
 import com.dbboys.model.MigrationTaskRunItem;
-import com.dbboys.model.TreeData;
 import com.dbboys.service.BackgroundSqlService;
 import com.dbboys.ui.dialog.AlertUtil;
 import com.dbboys.ui.notification.NotificationUtil;
@@ -578,94 +578,48 @@ public final class MigrationTaskRunner {
         List<MigrationObjectRef> result = new ArrayList<>();
         try (Connection conn = TableMigrationService.openSessionInitSourceConnection(sessionConnect)) {
             MetadataRepository meta = PlatformResolvers.get().metadata(sessionConnect);
-            boolean filterProcedureType = meta.hasSysProcTypeColumn(conn);
-            if (all || kind == MigrationObjectRef.Kind.TABLE) {
-                addObjects(result, meta.getUserTables(conn, dbName), catalog, schema,
-                        MigrationObjectRef.Kind.TABLE);
-            }
-            if (all || kind == MigrationObjectRef.Kind.VIEW) {
-                addObjects(result, meta.getViews(conn, dbName), catalog, schema,
-                        MigrationObjectRef.Kind.VIEW);
-            }
-            if ((all || kind == MigrationObjectRef.Kind.SEQUENCE) && platform.supportsSequencesFolder()) {
-                addObjects(result, meta.getSequences(conn, dbName), catalog, schema,
-                        MigrationObjectRef.Kind.SEQUENCE);
-            }
-            if ((all || kind == MigrationObjectRef.Kind.SYNONYM) && platform.supportsSynonymsFolder()) {
-                addObjects(result, meta.getSynonyms(conn, dbName), catalog, schema,
-                        MigrationObjectRef.Kind.SYNONYM);
-            }
-            if (all || kind == MigrationObjectRef.Kind.TRIGGER) {
-                addObjectsWithParent(result, meta.getTriggers(conn, dbName), catalog, schema,
-                        MigrationObjectRef.Kind.TRIGGER);
-            }
-            if ((all || kind == MigrationObjectRef.Kind.FUNCTION) && platform.supportsFunctionsFolder()) {
-                addObjects(result, meta.getFunctions(conn, dbName, filterProcedureType), catalog, schema,
-                        MigrationObjectRef.Kind.FUNCTION);
-            }
-            if ((all || kind == MigrationObjectRef.Kind.PROCEDURE) && platform.supportsProceduresFolder()) {
-                addObjects(result, meta.getProcedures(conn, dbName, filterProcedureType), catalog, schema,
-                        MigrationObjectRef.Kind.PROCEDURE);
-            }
-            if ((all || kind == MigrationObjectRef.Kind.PACKAGE) && platform.supportsPackages()) {
-                addObjects(result, meta.getPackages(conn, dbName), catalog, schema,
-                        MigrationObjectRef.Kind.PACKAGE);
-            }
-            if ((all || kind == MigrationObjectRef.Kind.TYPE)
-                    && platform.supportsObjectTypesFolder()) {
-                addObjects(result, meta.getObjectTypes(conn, dbName), catalog, schema,
-                        MigrationObjectRef.Kind.TYPE);
-            }
-            if (all || kind == MigrationObjectRef.Kind.INDEX) {
-                addObjectsWithParent(result, meta.getIndexes(conn, dbName), catalog, schema,
-                        MigrationObjectRef.Kind.INDEX);
-            }
-            if (all || kind == MigrationObjectRef.Kind.FOREIGN_KEY) {
-                addReferences(result, meta.getForeignKeyReferences(conn, dbName),
-                        catalog, schema, MigrationObjectRef.Kind.FOREIGN_KEY);
+            List<MigrationObjectRef.Kind> requested = all
+                    ? List.of(
+                    MigrationObjectRef.Kind.TABLE,
+                    MigrationObjectRef.Kind.VIEW,
+                    MigrationObjectRef.Kind.SEQUENCE,
+                    MigrationObjectRef.Kind.SYNONYM,
+                    MigrationObjectRef.Kind.TRIGGER,
+                    MigrationObjectRef.Kind.FUNCTION,
+                    MigrationObjectRef.Kind.PROCEDURE,
+                    MigrationObjectRef.Kind.PACKAGE,
+                    MigrationObjectRef.Kind.TYPE,
+                    MigrationObjectRef.Kind.INDEX,
+                    MigrationObjectRef.Kind.FOREIGN_KEY)
+                    : List.of(kind);
+            for (MigrationObjectRef.Kind requestedKind : requested) {
+                if (!supportsKind(platform, requestedKind)) {
+                    continue;
+                }
+                addReferences(result,
+                        meta.getObjectReferences(
+                                conn, dbName, MetadataObjectKind.valueOf(requestedKind.name())),
+                        catalog, schema, requestedKind);
             }
         }
         return result;
     }
 
-    private static void addObjects(List<MigrationObjectRef> out,
-                                   List<? extends TreeData> objects,
-                                   String catalog, String schema,
-                                   MigrationObjectRef.Kind kind) {
-        if (objects == null) {
-            return;
-        }
-        for (TreeData object : objects) {
-            if (object != null && object.getName() != null && !object.getName().isBlank()) {
-                out.add(new MigrationObjectRef(catalog, schema, kind, object.getName()));
-            }
-        }
+    private static boolean supportsKind(DatabasePlatform platform,
+                                        MigrationObjectRef.Kind kind) {
+        return switch (kind) {
+            case TABLE, VIEW, TRIGGER, INDEX, FOREIGN_KEY -> true;
+            case SEQUENCE -> platform.supportsSequencesFolder();
+            case SYNONYM -> platform.supportsSynonymsFolder();
+            case FUNCTION -> platform.supportsFunctionsFolder();
+            case PROCEDURE -> platform.supportsProceduresFolder();
+            case PACKAGE -> platform.supportsPackages();
+            case TYPE -> platform.supportsObjectTypesFolder();
+            case ALL -> false;
+        };
     }
 
     /** 索引/外键/触发器展开：refs 需带宿主表名（parent），供目标端 DROP/DDL 生成用。 */
-    private static void addObjectsWithParent(List<MigrationObjectRef> out,
-                                             List<? extends TreeData> objects,
-                                             String catalog, String schema,
-                                             MigrationObjectRef.Kind kind) {
-        if (objects == null) {
-            return;
-        }
-        for (TreeData object : objects) {
-            if (object == null || object.getName() == null || object.getName().isBlank()) {
-                continue;
-            }
-            String parent = null;
-            if (object instanceof com.dbboys.model.Index index) {
-                parent = index.getTableName();
-            } else if (object instanceof com.dbboys.model.ForeignKey foreignKey) {
-                parent = foreignKey.getTableName();
-            } else if (object instanceof com.dbboys.model.Trigger trigger) {
-                parent = trigger.getTableName();
-            }
-            out.add(new MigrationObjectRef(catalog, schema, kind, object.getName(), null, parent));
-        }
-    }
-
     private static void addReferences(List<MigrationObjectRef> out,
                                       List<MetadataObjectRef> references,
                                       String catalog, String schema,

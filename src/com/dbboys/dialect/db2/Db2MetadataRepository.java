@@ -517,6 +517,28 @@ public final class Db2MetadataRepository implements MetadataRepository {
     }
 
     @Override
+    public List<MetadataObjectRef> getObjectReferences(Connection conn, String databaseName,
+                                                        MetadataObjectKind kind) throws SQLException {
+        if (kind == MetadataObjectKind.SEQUENCE) {
+            return runner(conn).query("""
+                    SELECT SEQNAME
+                    FROM SYSCAT.SEQUENCES
+                    WHERE SEQSCHEMA = ?
+                    ORDER BY SEQNAME
+                    """, List.of(schemaName(databaseName)),
+                    rs -> new MetadataObjectRef(rs.getString("SEQNAME").trim()));
+        }
+        if (kind != MetadataObjectKind.INDEX) {
+            return MetadataRepository.super.getObjectReferences(conn, databaseName, kind);
+        }
+        // 原 getIndexes 会为每个索引再查一次列顺序；列表只需要索引名和宿主表。
+        return runner(conn).query(SQL_INDEXES, List.of(schemaName(databaseName)),
+                rs -> new MetadataObjectRef(
+                        rs.getString("INDNAME").trim(),
+                        rs.getString("TABNAME").trim()));
+    }
+
+    @Override
     public int getIndexCount(Connection conn) throws SQLException {
         SqlRunner runner = runner(conn);
         Integer count = runner.queryOne(SQL_INDEX_COUNT, List.of(currentSchema(conn)), rs -> rs.getInt(1));

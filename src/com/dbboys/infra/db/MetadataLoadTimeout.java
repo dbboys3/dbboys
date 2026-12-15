@@ -1,14 +1,11 @@
 package com.dbboys.infra.db;
 
-import com.dbboys.app.AppExecutor;
-
 import java.sql.Connection;
 import java.sql.SQLException;
 import java.sql.SQLTimeoutException;
 import java.sql.Statement;
 import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Proxy;
-import java.time.Duration;
 import java.util.List;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.Executors;
@@ -35,8 +32,9 @@ public final class MetadataLoadTimeout implements AutoCloseable {
 
     private final Thread owner = Thread.currentThread();
     private final AtomicBoolean expired = new AtomicBoolean();
+    private final long deadlineNanos =
+            System.nanoTime() + TimeUnit.SECONDS.toNanos(TIMEOUT_SECONDS);
     private final List<Statement> statements = new CopyOnWriteArrayList<>();
-    private volatile Connection connection;
     private ScheduledFuture<?> scheduled;
 
     private MetadataLoadTimeout() {
@@ -52,6 +50,10 @@ public final class MetadataLoadTimeout implements AutoCloseable {
 
     public static MetadataLoadTimeout current() {
         return CURRENT.get();
+    }
+
+    public boolean isExpired() {
+        return expired.get() || System.nanoTime() >= deadlineNanos;
     }
 
     /**
@@ -82,13 +84,6 @@ public final class MetadataLoadTimeout implements AutoCloseable {
     }
 
     /** 仅对调用方拥有的连接绑定；共享连接只取消当前 Statement。 */
-    public void bind(Connection connection) {
-        this.connection = connection;
-        if (expired.get()) {
-            abort(connection);
-        }
-    }
-
     void track(Statement statement) {
         if (statement == null) {
             return;
@@ -105,7 +100,7 @@ public final class MetadataLoadTimeout implements AutoCloseable {
     }
 
     public void check() throws SQLException {
-        if (expired.get() || Thread.currentThread().isInterrupted()) {
+        if (isExpired() || Thread.currentThread().isInterrupted()) {
             throw timeout();
         }
     }
@@ -118,27 +113,11 @@ public final class MetadataLoadTimeout implements AutoCloseable {
         for (Statement statement : statements) {
             cancel(statement);
         }
-        Connection currentConnection = connection;
-        if (currentConnection != null) {
-            AppExecutor.runAsync(() -> abort(currentConnection));
-        }
     }
 
     private static void cancel(Statement statement) {
         try {
             statement.cancel();
-        } catch (Exception ignored) {
-        }
-    }
-
-    private static void abort(Connection connection) {
-        try {
-            connection.abort(command -> AppExecutor.runAsync(command));
-            return;
-        } catch (Exception | AbstractMethodError ignored) {
-        }
-        try {
-            connection.close();
         } catch (Exception ignored) {
         }
     }

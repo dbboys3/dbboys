@@ -14,6 +14,7 @@ import com.dbboys.infra.ssh.SshTunnelUtil;
 import com.dbboys.infra.ssh.SshUtil;
 import com.dbboys.infra.ssh.SshConnectionWrapper;
 import com.dbboys.infra.db.LocalDbRepository;
+import com.dbboys.infra.db.MetadataLoadTimeout;
 import com.dbboys.model.*;
 
 import java.nio.file.Files;
@@ -657,6 +658,34 @@ public class ConnectionServiceImpl implements ConnectionService {
             if (lease.shouldClose) {
                 lease.conn.close();
             }
+        }
+    }
+
+    @Override
+    public <T> T withDedicatedMetaSession(Connect connect, CatalogNode database,
+                                          SqlWork<T> action) throws Exception {
+        if (connect == null) {
+            return null;
+        }
+        Connect session = new Connect(connect);
+        if (database != null) {
+            DatabasePlatform dialect = platformResolver.requirePlatform(session);
+            String parentDb = database instanceof com.dbboys.model.Schema schema
+                    ? schema.getParentDb() : null;
+            if (parentDb != null && !parentDb.isBlank()) {
+                session.setCatalog(parentDb);
+            }
+            dialect.connection().setSessionCatalog(session, database.getName());
+            applySupportedConnectionProperty(session, PROP_DB_LOCALE, database.getDbLocale());
+            if (shouldIgnoreIsolationLevel(database)) {
+                applySupportedConnectionProperty(session, PROP_IFX_ISOLATION_LEVEL, "");
+            }
+        }
+        try (Connection conn = getConnectionWithSessionInit(session)) {
+            MetadataLoadTimeout timeout = MetadataLoadTimeout.current();
+            if (timeout != null) {
+            }
+            return action.apply(conn);
         }
     }
 

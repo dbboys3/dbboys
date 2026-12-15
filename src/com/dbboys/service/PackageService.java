@@ -51,7 +51,6 @@ public class PackageService implements MetaObjectService {
         objectList.setItems(result);
         int count = repo.getPackageCount(conn);
         objectList.setInfo(count + "个");
-        result.addAll(repo.getPackages(conn, databaseName));
         return objectList;
     }
     @Override

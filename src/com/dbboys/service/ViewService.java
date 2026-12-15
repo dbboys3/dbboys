@@ -48,7 +48,6 @@ public class ViewService implements MetaObjectService {
         objectList.setItems(result);
         int count = repo.getViewCount(conn, databaseName);
         objectList.setInfo(count + "个");
-        result.addAll(repo.getViews(conn, databaseName));
         return objectList;
     }
     @Override

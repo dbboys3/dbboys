@@ -53,7 +53,6 @@ public final class Gbase8sMigrationListTimingLiveTest {
         long timeoutStart = System.nanoTime();
         try (MetadataLoadTimeout timeout = MetadataLoadTimeout.start();
              Connection conn = open(bootstrap, target, locale)) {
-            timeout.bind(conn);
             MetadataRepository repository = PlatformResolvers.get().metadata(bootstrap);
             long allStart = System.nanoTime();
             int total = 0;
@@ -81,7 +80,6 @@ public final class Gbase8sMigrationListTimingLiveTest {
             double openMs = elapsedMillis(openStart);
             long queryStart = System.nanoTime();
             try (MetadataLoadTimeout timeout = MetadataLoadTimeout.start()) {
-                timeout.bind(conn);
                 List<MetadataObjectRef> refs = PlatformResolvers.get().metadata(bootstrap)
                         .getObjectReferences(conn, target, kind);
                 System.out.printf("  %-12s %6d rows query=%7.1f ms open=%7.1f ms%n",

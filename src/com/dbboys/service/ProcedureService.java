@@ -50,7 +50,6 @@ public class ProcedureService implements MetaObjectService {
         boolean filterType = repo.hasSysProcTypeColumn(conn);
         int count = repo.getProcedureCount(conn, filterType, databaseName);
         objectList.setInfo(count + "个");
-        result.addAll(repo.getProcedures(conn, databaseName, filterType));
         return objectList;
     }
     @Override

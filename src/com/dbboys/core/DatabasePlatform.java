@@ -77,14 +77,6 @@ public interface DatabasePlatform {
         return true;
     }
 
-    /**
-     * 展开模式/库节点时是否统计各对象文件夹的数量和大小。Oracle 数据字典统计查询慢，
-     * 关闭后只显示文件夹本身，不跑任何 count/size 查询。
-     */
-    default boolean showObjectCountsOnExpand() {
-        return true;
-    }
-
     /** When true, schema/database object tree shows a sequences folder. */
     default boolean supportsSequencesFolder() {
         return true;

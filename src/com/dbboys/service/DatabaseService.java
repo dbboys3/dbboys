@@ -499,42 +499,6 @@ public class DatabaseService implements MetaObjectService {
         boolean filterType = repo.hasSysProcTypeColumn(conn);
         var platform = platformResolver.requirePlatform(connect);
 
-        // 只显示文件夹、不统计数量和大小：跳过全部 count/size 字典查询（顺序与下方逐项统计一致）。
-        if (!platform.showObjectCountsOnExpand()) {
-            if (platform.supportsSystemTablesFolder()) {
-                result.add("");
-            }
-            result.add(""); // 表
-            result.add(""); // 视图
-            result.add(""); // 索引
-            if (platform.supportsSequencesFolder()) {
-                result.add("");
-            }
-            if (platform.supportsSynonymsFolder()) {
-                result.add("");
-            }
-            result.add(""); // 触发器
-            result.add(""); // 函数
-            result.add(""); // 存储过程
-            if (platform.supportsPackages()) {
-                result.add("");
-            }
-            if (platform.supportsObjectTypesFolder()) {
-                result.add("");
-            }
-            if (platform.supportsObjectQueuesFolder()) {
-                result.add("");
-            }
-            if (platform.supportsSchedulerJobsFolder()) {
-                result.add("");
-            }
-            if (platform.supportsRecycleBinFolder()) {
-                result.add("");
-            }
-            objectList.setSuccess(true);
-            return objectList;
-        }
-
         if (platform.supportsSystemTablesFolder()) {
             int sysCount = repo.getSystemTablesCount(conn, databaseName);
             String sysSize = repo.getSystemTablesSize(conn, databaseName);

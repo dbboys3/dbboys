@@ -47,7 +47,6 @@ public class QueueService implements MetaObjectService {
         objectList.setItems(result);
         int count = repo.getQueueCount(conn, databaseName);
         objectList.setInfo(count + "个");
-        result.addAll(repo.getQueues(conn, databaseName));
         return objectList;
     }
 

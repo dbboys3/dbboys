@@ -81,8 +81,7 @@ public class TableService implements MetaObjectService {
         objectList.setItems(result);
 
         if (platformResolver.requirePlatform(connect).prefersTableCountFromTableListQuery()) {
-            result.addAll(repo.getUserTables(conn, databaseName));
-            int count = result.size();
+            int count = repo.getUserTablesCount(conn, databaseName);
             String size = repo.getUserTablesSize(conn, databaseName);
             String info = count + "个";
             if (size != null) {
@@ -101,7 +100,6 @@ public class TableService implements MetaObjectService {
         }
         objectList.setInfo(info);
         LOG.info("loadObjects: " + info);
-        result.addAll(repo.getUserTables(conn, databaseName));
         return objectList;
     }
 
@@ -113,12 +111,13 @@ public class TableService implements MetaObjectService {
 
 
     public ObjectList loadSystemTables(Connect connect, CatalogNode database) throws Exception {
-        return withMetaSession(connect, database, conn -> buildSystemTables(connect, conn, database.getName()));
+        return withDedicatedMetaSession(connect, database,
+                conn -> buildSystemTables(connect, conn, database.getName()));
     }
 
     public List<MetadataObjectRef> loadSystemTableReferences(Connect connect, CatalogNode database)
             throws Exception {
-        return withMetaSession(connect, database, conn ->
+        return withDedicatedMetaSession(connect, database, conn ->
                 platformResolver.metadata(connect).getObjectReferences(
                         conn, database.getName(), MetadataObjectKind.SYSTEM_TABLE));
     }
@@ -131,7 +130,6 @@ public class TableService implements MetaObjectService {
         int count = repo.getSystemTablesCount(conn, databaseName);
         String size = repo.getSystemTablesSize(conn, databaseName);
         objectList.setInfo(size == null ? (count + "个") : (count + "个/" + size));
-        result.addAll(repo.getSystemTables(conn, databaseName));
         return objectList;
     }
     public ArrayList<ColumnsInfo> getColumns(Connect connect, CatalogNode database,String objectName) throws Exception {

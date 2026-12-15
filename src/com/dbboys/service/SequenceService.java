@@ -48,7 +48,6 @@ public class SequenceService implements MetaObjectService {
         objectList.setItems(result);
         int count = repo.getSequenceCount(conn, databaseName);
         objectList.setInfo(count + "个");
-        result.addAll(repo.getSequences(conn, databaseName));
         return objectList;
     }
     @Override
