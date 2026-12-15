@@ -28,6 +28,32 @@ public class BackgroundSqlService {
     private static volatile ConnectionService connectionServiceInstance;
     public final static ExecutorService backSqlExecutor = Executors.newCachedThreadPool();
 
+    /**
+     * Cancels one visible task and detaches it immediately. JDBC cancellation is
+     * best-effort and may block inside a driver, so task-list cleanup must not
+     * depend on the worker reaching finally.
+     */
+    public static void cancelTask(BackgroundSqlTask task) {
+        if (task == null) {
+            return;
+        }
+        task.cancel();
+        backSqlTaskList.remove(task);
+        updateBackSqlUIOnFinish();
+    }
+
+    public static void cancelAllTasks() {
+        List<BackgroundSqlTask> snapshot;
+        synchronized (backSqlTaskList) {
+            snapshot = new ArrayList<>(backSqlTaskList);
+        }
+        for (BackgroundSqlTask task : snapshot) {
+            task.cancel();
+        }
+        backSqlTaskList.removeAll(snapshot);
+        updateBackSqlUIOnFinish();
+    }
+
     public static ConnectionService getConnectionService() {
         if (connectionServiceInstance == null) {
             try {
@@ -39,9 +65,6 @@ public class BackgroundSqlService {
         return connectionServiceInstance;
     }
 
-    /** @deprecated Use {@link #getConnectionService()} instead */
-    @Deprecated
-    public static final ConnectionService connectionService = new ConnectionServiceImpl();
     public static void updateBackSqlUIOnStart() {
         runOnFx(() -> {
             AppState.getStatusBackSqlStopButton().setDisable(false);

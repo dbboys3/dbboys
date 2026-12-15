@@ -9,7 +9,6 @@ import com.dbboys.core.MetaObjectService;
 import com.dbboys.core.DdlRepository;
 import com.dbboys.core.SqlParser;
 import com.dbboys.core.SqlParserSelector;
-import com.dbboys.dialect.common.InformixFamilySqlParser;
 import com.dbboys.infra.db.LocalDbRepository;
 import com.dbboys.infra.i18n.I18n;
 import com.dbboys.service.BackgroundSqlService;
@@ -41,9 +40,8 @@ import java.text.SimpleDateFormat;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.CancellationException;
-import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.Future;
 import java.util.concurrent.atomic.AtomicInteger;
-import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.BiConsumer;
 import java.util.function.LongConsumer;
 import org.apache.logging.log4j.LogManager;
@@ -443,6 +441,42 @@ public class DatabaseService implements MetaObjectService {
         boolean filterType = repo.hasSysProcTypeColumn(conn);
         var platform = platformResolver.requirePlatform(connect);
 
+        // 只显示文件夹、不统计数量和大小：跳过全部 count/size 字典查询（顺序与下方逐项统计一致）。
+        if (!platform.showObjectCountsOnExpand()) {
+            if (platform.supportsSystemTablesFolder()) {
+                result.add("");
+            }
+            result.add(""); // 表
+            result.add(""); // 视图
+            result.add(""); // 索引
+            if (platform.supportsSequencesFolder()) {
+                result.add("");
+            }
+            if (platform.supportsSynonymsFolder()) {
+                result.add("");
+            }
+            result.add(""); // 触发器
+            result.add(""); // 函数
+            result.add(""); // 存储过程
+            if (platform.supportsPackages()) {
+                result.add("");
+            }
+            if (platform.supportsObjectTypesFolder()) {
+                result.add("");
+            }
+            if (platform.supportsObjectQueuesFolder()) {
+                result.add("");
+            }
+            if (platform.supportsSchedulerJobsFolder()) {
+                result.add("");
+            }
+            if (platform.supportsRecycleBinFolder()) {
+                result.add("");
+            }
+            objectList.setSuccess(true);
+            return objectList;
+        }
+
         if (platform.supportsSystemTablesFolder()) {
             int sysCount = repo.getSystemTablesCount(conn, databaseName);
             String sysSize = repo.getSystemTablesSize(conn, databaseName);
@@ -510,8 +544,6 @@ public class DatabaseService implements MetaObjectService {
         BackgroundSqlTask backSqlTask = new BackgroundSqlTask();
         String importSummary = I18n.t("metadata.import_sql.task.summary", "导入SQL脚本 %s")
                 .formatted(file.getName());
-        AtomicReference<CompletableFuture<Integer>> countFutureRef = new AtomicReference<>();
-
         Task<Integer> bgTask = new Task<>() {
             @Override
             protected Integer call() throws Exception {
@@ -539,27 +571,8 @@ public class DatabaseService implements MetaObjectService {
                                 .formatted(file.getName()));
                     }
 
-                    AtomicInteger executedCount = new AtomicInteger();
-                    AtomicInteger totalStatements = new AtomicInteger(-1);
-                    SqlParser parser = SqlParserSelector.resolve(platformResolver, connect, null);
-                    CompletableFuture<Integer> countFuture = startImportSqlCountTask(
-                            scriptText,
-                            backSqlTask,
-                            executedCount,
-                            totalStatements,
-                            parser
-                    );
-                    countFutureRef.set(countFuture);
-
-                    int affectedRows = executeStatements(
-                            connect,
-                            parser,
-                            scriptText,
-                            file.getName(),
-                            backSqlTask,
-                            executedCount,
-                            totalStatements
-                    );
+                    int affectedRows = executeSqlScript(
+                            connect, scriptText, file.getName(), backSqlTask);
                     long endTime = System.currentTimeMillis();
                     updateResult.setAffectedRows(affectedRows);
                     updateResult.setElapsedTime(String.format("%.3f", (endTime - beginTime) / 1000.0) + " sec");
@@ -582,10 +595,6 @@ public class DatabaseService implements MetaObjectService {
                     showImportError(message);
                     throw e;
                 } finally {
-                    CompletableFuture<Integer> countFuture = countFutureRef.getAndSet(null);
-                    if (countFuture != null && !countFuture.isDone()) {
-                        countFuture.cancel(true);
-                    }
                     backSqlTask.setStmt(null);
                     backSqlTask.setConnection(null);
                     BackgroundSqlService.backSqlTaskList.remove(backSqlTask);
@@ -599,13 +608,7 @@ public class DatabaseService implements MetaObjectService {
                 onSucceededUi.run();
             }
         });
-        backSqlTask.setCancelAction(() -> {
-            bgTask.cancel(true);
-            CompletableFuture<Integer> countFuture = countFutureRef.get();
-            if (countFuture != null) {
-                countFuture.cancel(true);
-            }
-        });
+        backSqlTask.setCancelAction(() -> bgTask.cancel(true));
         backSqlTask.setFuture(BackgroundSqlService.backSqlExecutor.submit(bgTask));
     }
 
@@ -622,11 +625,7 @@ public class DatabaseService implements MetaObjectService {
                         .formatted(file.getName()));
             }
 
-            AtomicInteger executedCount = new AtomicInteger();
-            SqlParser parser = SqlParserSelector.resolve(platformResolver, connect, null);
-            AtomicInteger totalStatements = new AtomicInteger(Math.max(0, parser.countExecutableStatements(scriptText)));
-            updateImportSqlProgress(effectiveTask, 0, totalStatements.get());
-            return executeStatements(connect, parser, scriptText, file.getName(), effectiveTask, executedCount, totalStatements);
+            return executeSqlScript(connect, scriptText, file.getName(), effectiveTask);
         } catch (CancellationException e) {
             throw e;
         } catch (Exception e) {
@@ -635,32 +634,70 @@ public class DatabaseService implements MetaObjectService {
         }
     }
 
-    private CompletableFuture<Integer> startImportSqlCountTask(String scriptText,
-                                                               BackgroundSqlTask backSqlTask,
-                                                               AtomicInteger executedCount,
-                                                               AtomicInteger totalStatements,
-                                                               SqlParser parser) {
-        CompletableFuture<Integer> countFuture = CompletableFuture.supplyAsync(
-                () -> parser.countExecutableStatements(scriptText),
-                BackgroundSqlService.backSqlExecutor
+    private int executeSqlScript(Connect connect,
+                                 String scriptText,
+                                 String scriptName,
+                                 BackgroundSqlTask backSqlTask) throws Exception {
+        checkImportSqlCancelled(backSqlTask);
+        AtomicInteger executedCount = new AtomicInteger();
+        AtomicInteger totalStatements = new AtomicInteger(-1);
+        SqlParser parser = SqlParserSelector.resolve(platformResolver, connect, null);
+        Future<Integer> countFuture = startImportSqlCountTask(
+                connect,
+                scriptText,
+                backSqlTask,
+                executedCount,
+                totalStatements,
+                parser
         );
-        countFuture.whenComplete((count, throwable) -> {
-            if (throwable != null) {
-                if (!isImportSqlCountCancelled(throwable)) {
-                    log.warn("failed to count import sql statements", throwable);
-                }
-                return;
+        try {
+            return executeStatements(
+                    connect,
+                    parser,
+                    scriptText,
+                    scriptName,
+                    backSqlTask,
+                    executedCount,
+                    totalStatements
+            );
+        } finally {
+            if (!countFuture.isDone()) {
+                countFuture.cancel(true);
             }
-            int safeTotal = Math.max(0, count == null ? 0 : count);
-            totalStatements.set(safeTotal);
-            if (safeTotal > 0) {
-                BackgroundSqlService.updateTaskProgress(
-                        backSqlTask,
-                        formatImportSqlProgress(executedCount.get(), safeTotal)
-                );
+        }
+    }
+
+    private Future<Integer> startImportSqlCountTask(Connect connect,
+                                                    String scriptText,
+                                                    BackgroundSqlTask backSqlTask,
+                                                    AtomicInteger executedCount,
+                                                    AtomicInteger totalStatements,
+                                                    SqlParser parser) {
+        return BackgroundSqlService.backSqlExecutor.submit(() -> {
+            try {
+                int count = SqlImportStatementWalker.walk(
+                        platformResolver,
+                        connect,
+                        parser,
+                        scriptText,
+                        () -> isImportSqlCancelled(backSqlTask),
+                        (statement, multiLineSql) -> 1);
+                int safeTotal = Math.max(0, count);
+                totalStatements.set(safeTotal);
+                if (safeTotal > 0) {
+                    BackgroundSqlService.updateTaskProgress(
+                            backSqlTask,
+                            formatImportSqlProgress(executedCount.get(), safeTotal)
+                    );
+                }
+                return safeTotal;
+            } catch (CancellationException e) {
+                throw e;
+            } catch (Exception e) {
+                log.warn("failed to count import sql statements", e);
+                return -1;
             }
         });
-        return countFuture;
     }
 
     private int executeStatements(Connect connect,
@@ -676,51 +713,21 @@ public class DatabaseService implements MetaObjectService {
             }
             backSqlTask.setConnection(conn);
 
-            int affectedRows = 0;
-            Sql currentSql = new Sql();
-            SqlParser activeParser = parser;
-            String activeSqlMode = null;
-
-            for (SqlParserUtil.Segment segment : SqlParserUtil.split(scriptText)) {
-                String remainingChunk = segment.getText();
-                while (remainingChunk != null && !remainingChunk.isBlank()) {
-                    checkImportSqlCancelled(backSqlTask);
-
-                    currentSql = activeParser.modifySql(currentSql, remainingChunk);
-                    if (!currentSql.getSqlEnd()) {
-                        break;
-                    }
-
-                    String statement = currentSql.getSqlstr();
-                    if (SqlParserUtil.isExecutableStatement(statement)) {
-                        affectedRows += executeSingleStatement(
-                                connect, conn, statement.trim(), backSqlTask,
-                                currentSql.isMultiLineSql());
-                        updateImportSqlProgress(backSqlTask, executedCount.incrementAndGet(), totalStatements.get());
-                        String switchedSqlMode = InformixFamilySqlParser.detectGbaseSqlmodeChange(statement);
-                        if (switchedSqlMode != null && !switchedSqlMode.equalsIgnoreCase(activeSqlMode)) {
-                            // SET ENVIRONMENT SQLMODE 已切换会话兼容模式，
-                            // 后续语句按新模式对应的解析方言切分
-                            activeSqlMode = switchedSqlMode;
-                            activeParser = SqlParserSelector.resolve(platformResolver, connect, switchedSqlMode);
-                            log.info("Import SQL parser switched by sqlmode. connect={}, sqlmode={}",
-                                    connect == null ? "" : connect.getName(), switchedSqlMode);
-                        }
-                    }
-
-                    remainingChunk = currentSql.getSqlRemainder();
-                    currentSql = new Sql();
-                }
-            }
-
-            if (SqlParserUtil.isExecutableStatement(currentSql.getSqlstr())) {
-                checkImportSqlCancelled(backSqlTask);
-                affectedRows += executeSingleStatement(
-                        connect, conn, currentSql.getSqlstr().trim(), backSqlTask,
-                        currentSql.isMultiLineSql());
-                updateImportSqlProgress(backSqlTask, executedCount.incrementAndGet(), totalStatements.get());
-            }
-
+            int affectedRows = SqlImportStatementWalker.walk(
+                    platformResolver,
+                    connect,
+                    parser,
+                    scriptText,
+                    () -> isImportSqlCancelled(backSqlTask),
+                    (statement, multiLineSql) -> {
+                        int affected = executeSingleStatement(
+                                connect, conn, statement, backSqlTask, multiLineSql);
+                        updateImportSqlProgress(
+                                backSqlTask,
+                                executedCount.incrementAndGet(),
+                                totalStatements.get());
+                        return affected;
+                    });
             if (executedCount.get() == 0) {
                 throw new IOException(I18n.t("metadata.import_sql.error.no_statements", "SQL脚本中没有可执行语句：%s")
                         .formatted(scriptName));
@@ -788,9 +795,14 @@ public class DatabaseService implements MetaObjectService {
     }
 
     private void checkImportSqlCancelled(BackgroundSqlTask backSqlTask) {
-        if (backSqlTask.isCancelled() || Thread.currentThread().isInterrupted()) {
+        if (isImportSqlCancelled(backSqlTask)) {
             throw new CancellationException("import sql script cancelled");
         }
+    }
+
+    private static boolean isImportSqlCancelled(BackgroundSqlTask backSqlTask) {
+        return (backSqlTask != null && backSqlTask.isCancelled())
+                || Thread.currentThread().isInterrupted();
     }
 
     private String readSqlScript(File file) throws IOException {
@@ -868,17 +880,6 @@ public class DatabaseService implements MetaObjectService {
         int safeExecutedCount = Math.max(0, executedCount);
         int safeTotalStatements = Math.max(safeExecutedCount, Math.max(0, totalStatements));
         return safeExecutedCount + "/" + safeTotalStatements;
-    }
-
-    private boolean isImportSqlCountCancelled(Throwable throwable) {
-        Throwable current = throwable;
-        while (current != null) {
-            if (current instanceof CancellationException || current instanceof InterruptedException) {
-                return true;
-            }
-            current = current.getCause();
-        }
-        return false;
     }
 
     private void logImportSqlError(Connect connect, File file,

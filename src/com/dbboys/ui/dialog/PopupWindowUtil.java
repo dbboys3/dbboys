@@ -1,6 +1,7 @@
 package com.dbboys.ui.dialog;
 
 import com.dbboys.infra.db.LocalDbRepository;
+import com.dbboys.service.BackgroundSqlService;
 import com.dbboys.app.Main;
 import com.dbboys.ui.component.*;
 import com.dbboys.infra.i18n.I18n;
@@ -356,7 +357,7 @@ public class PopupWindowUtil {
                         statusSqlStopButton.setOnAction(event -> {
                             BackgroundSqlTask task = getTableRow() == null ? null : getTableRow().getItem();
                             if (task != null) {
-                                task.cancel();
+                                BackgroundSqlService.cancelTask(task);
                                 NotificationUtil.showNotification(noticePane, taskCanceledBinding.get());
                             }
                             event.consume();

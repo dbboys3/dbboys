@@ -4,6 +4,8 @@ import com.dbboys.core.SqlParser;
 import com.dbboys.model.Sql;
 
 import java.util.*;
+import java.util.concurrent.CancellationException;
+import java.util.function.BooleanSupplier;
 import java.util.regex.*;
 
 public class SqlParserUtil {
@@ -121,7 +123,7 @@ public class SqlParserUtil {
 
     public static List<Segment> split(String sql) {
         List<Segment> segments = new ArrayList<>();
-        processSegments(sql, segment -> {
+        processSegments(sql, () -> false, segment -> {
             segments.add(segment);
             return true;
         });
@@ -129,8 +131,16 @@ public class SqlParserUtil {
     }
 
     public static boolean forEachSegment(String sql, ThrowingSegmentHandler handler) throws Exception {
+        return forEachSegment(sql, () -> false, handler);
+    }
+
+    public static boolean forEachSegment(String sql,
+                                         BooleanSupplier cancellationRequested,
+                                         ThrowingSegmentHandler handler) throws Exception {
+        BooleanSupplier effectiveCancellation = cancellationRequested == null
+                ? () -> false : cancellationRequested;
         try {
-            return processSegments(sql, segment -> {
+            return processSegments(sql, effectiveCancellation, segment -> {
                 try {
                     return handler.handle(segment);
                 } catch (RuntimeException e) {
@@ -440,10 +450,12 @@ public class SqlParserUtil {
     }
 
     public static boolean processSegmentsPublic(String sql, SegmentHandler handler) {
-        return processSegments(sql, handler);
+        return processSegments(sql, () -> false, handler);
     }
 
-    private static boolean processSegments(String sql, SegmentHandler handler) {
+    private static boolean processSegments(String sql,
+                                           BooleanSupplier cancellationRequested,
+                                           SegmentHandler handler) {
         if (sql == null || sql.isEmpty()) {
             return true;
         }
@@ -461,35 +473,47 @@ public class SqlParserUtil {
 
         StringBuilder buffer = new StringBuilder();
         for (int i = 0; i < sql.length(); i++) {
+            // Large import scripts can contain a single multi-megabyte statement.
+            // Check interruption while scanning so cancellation does not have to
+            // wait until the next segment boundary.
+            if ((i & 0xFFFF) == 0
+                    && (cancellationRequested.getAsBoolean()
+                    || Thread.currentThread().isInterrupted())) {
+                throw new CancellationException("SQL segmentation interrupted");
+            }
+
             char current = sql.charAt(i);
             char next = (i + 1 < sql.length()) ? sql.charAt(i + 1) : '\0';
 
             // Only check DELIMITER directive at potential statement start
-            String bufferedSql = buffer.toString();
-            String trimmedBuffer = bufferedSql.trim();
-            boolean atStatementStart = isSqlTriviaOnly(bufferedSql)
-                    || trimmedBuffer.equals(";")
-                    || trimmedBuffer.equals(currentDelimiter);
-            if (atStatementStart && !inSingleQuote && !inDoubleQuote && !inBacktickQuote
+            if ((current == 'd' || current == 'D')
+                    && !inSingleQuote && !inDoubleQuote && !inBacktickQuote
                     && !inDollarQuote && !inLineComment && !inBlockComment && !inBrackets
                     && startsWithIgnoreCase(sql, i, "delimiter")) {
-                int dEnd = i + "delimiter".length();
-                dEnd = skipWhitespace(sql, dEnd);
-                int tokenStart = dEnd;
-                while (dEnd < sql.length() && !Character.isWhitespace(sql.charAt(dEnd))) {
-                    dEnd++;
+                String bufferedSql = buffer.toString();
+                String trimmedBuffer = bufferedSql.trim();
+                boolean atStatementStart = isSqlTriviaOnly(bufferedSql)
+                        || trimmedBuffer.equals(";")
+                        || trimmedBuffer.equals(currentDelimiter);
+                if (atStatementStart) {
+                    int dEnd = i + "delimiter".length();
+                    dEnd = skipWhitespace(sql, dEnd);
+                    int tokenStart = dEnd;
+                    while (dEnd < sql.length() && !Character.isWhitespace(sql.charAt(dEnd))) {
+                        dEnd++;
+                    }
+                    currentDelimiter = dEnd > tokenStart ? sql.substring(tokenStart, dEnd) : ";";
+                    while (dEnd < sql.length() && sql.charAt(dEnd) != '\n') {
+                        dEnd++;
+                    }
+                    if (dEnd < sql.length() && sql.charAt(dEnd) == '\n') {
+                        dEnd++;
+                    }
+                    buffer.setLength(0);
+                    segmentStart = dEnd;
+                    i = dEnd - 1; // -1 because for loop does i++
+                    continue;
                 }
-                currentDelimiter = dEnd > tokenStart ? sql.substring(tokenStart, dEnd) : ";";
-                while (dEnd < sql.length() && sql.charAt(dEnd) != '\n') {
-                    dEnd++;
-                }
-                if (dEnd < sql.length() && sql.charAt(dEnd) == '\n') {
-                    dEnd++;
-                }
-                buffer.setLength(0);
-                segmentStart = dEnd;
-                i = dEnd - 1; // -1 because for loop does i++
-                continue;
             }
 
             buffer.append(current);
@@ -700,7 +724,10 @@ public class SqlParserUtil {
         if (delimiter == null || delimiter.isEmpty() || pos + delimiter.length() > sql.length()) {
             return false;
         }
-        return sql.substring(pos, pos + delimiter.length()).equals(delimiter);
+        if (delimiter.length() == 1) {
+            return sql.charAt(pos) == delimiter.charAt(0);
+        }
+        return sql.regionMatches(false, pos, delimiter, 0, delimiter.length());
     }
 
     private static boolean shouldKeepRoutineTerminatorWithPreviousSegment(String sql, int nextIndex) {

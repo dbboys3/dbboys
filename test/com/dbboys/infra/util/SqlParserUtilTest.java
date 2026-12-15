@@ -9,6 +9,7 @@ import com.dbboys.test.Test;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.CancellationException;
 
 /**
  * Comprehensive tests for {@link SqlParserUtil}: segmenting, executability,
@@ -358,6 +359,21 @@ public class SqlParserUtilTest {
         });
         Assert.assertFalse(completed, "handler returned false");
         Assert.assertEquals(1, collected.size(), "only first segment visited");
+    }
+
+    @Test
+    public void segmentScanHonorsInterruptionDuringLongStatement() {
+        String longStatement = "SELECT '" + "x".repeat(100_000) + "';";
+        Thread.currentThread().interrupt();
+        boolean cancelled = false;
+        try {
+            SqlParserUtil.split(longStatement);
+        } catch (CancellationException expected) {
+            cancelled = true;
+        } finally {
+            Thread.interrupted();
+        }
+        Assert.assertTrue(cancelled, "interrupted parser exits during segment scanning");
     }
 
     @Test

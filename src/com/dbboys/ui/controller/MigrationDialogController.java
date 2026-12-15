@@ -7,6 +7,7 @@ import com.dbboys.core.MetadataRepository;
 import com.dbboys.core.PlatformResolvers;
 import com.dbboys.infra.db.LocalDbRepository;
 import com.dbboys.infra.i18n.I18n;
+import com.dbboys.infra.util.ConnectionPropertyUtil;
 import com.dbboys.ui.icon.DatabaseConnectionIcons;
 import com.dbboys.model.Connect;
 import com.dbboys.model.Database;
@@ -87,7 +88,7 @@ import java.util.function.BooleanSupplier;
 public class MigrationDialogController {
     private static final Logger log = LogManager.getLogger(MigrationDialogController.class);
     private static final double DIALOG_W = 680;
-    private static final double DIALOG_H = 550;
+    private static final double DIALOG_H = 600;
     private static final double TYPE_SELECTION_WIDTH = 300;
     private static final double SETTING_INPUT_WIDTH = 100;
     private static final double CHARACTER_LENGTH_INPUT_WIDTH = 49;
@@ -186,6 +187,8 @@ public class MigrationDialogController {
     private final AtomicReference<Connection> sourceCatalogConnection = new AtomicReference<>();
     private final AtomicReference<Connection> sourceSchemaConnection = new AtomicReference<>();
     private final AtomicReference<Connection> sourceObjectListConnection = new AtomicReference<>();
+    /** GBase 8s 等按库保存 DB_LOCALE；切换库时必须同步更新会话属性。 */
+    private final Map<String, String> sourceDatabaseLocales = new LinkedHashMap<>();
     /** 编辑任务打开时只恢复本地总数；用户变更源范围或点击刷新按钮时才获取对象列表。 */
     private boolean manualCountRefreshOnly;
     /** 索引/外键/触发器按宿主表过滤的加载代数与当前范围缓存。 */
@@ -914,6 +917,7 @@ public class MigrationDialogController {
         cancelSourceCatalogLoad();
         cancelSourceSchemaLoad();
         sourceConnectionFailureShown = false;
+        sourceDatabaseLocales.clear();
         refreshSourceConnectionState();
         Connect source = sourceChoiceBox.getValue();
         sourceDbChoiceBox.getItems().clear();
@@ -954,15 +958,17 @@ public class MigrationDialogController {
         final int generation = sourceCatalogGeneration;
         sourceCatalogFuture = AppExecutor.submit(() -> {
             List<String> names = new ArrayList<>();
+            Map<String, String> databaseLocales = new LinkedHashMap<>();
             try (Connection conn = BackgroundSqlService.getConnectionService().getConnectionWithSessionInit(new Connect(source))) {
                 sourceCatalogConnection.set(conn);
                 if (generation != sourceCatalogGeneration) {
                     return;
                 }
-                // SCHEMA 模型：一层模式经 getDatabases 适配返回，装入模式行
+                // SCHEMA 模型：一层模式经 getDatabases 适配返回，装入模式行；系统库/模式不排除，允许选择
                 for (Database db : PlatformResolvers.get().metadata(source).getDatabases(conn)) {
-                    if (!platform.isSystemDatabase(db.getName())) {
-                        names.add(db.getName());
+                    names.add(db.getName());
+                    if (db.getDbLocale() != null && !db.getDbLocale().isBlank()) {
+                        databaseLocales.put(db.getName(), db.getDbLocale().trim());
                     }
                 }
             } catch (Exception e) {
@@ -978,6 +984,8 @@ public class MigrationDialogController {
                         || sourceChoiceBox.getValue() != source) {
                     return;
                 }
+                sourceDatabaseLocales.clear();
+                sourceDatabaseLocales.putAll(databaseLocales);
                 if (showDb) {
                     setDataState(sourceDbChoiceBox, names, preferred);
                 } else if (showSchema) {
@@ -1017,17 +1025,14 @@ public class MigrationDialogController {
                 Connect sessionConnect = new Connect(source);
                 sessionConnect.setCatalog(dbName);
                 sessionConnect.setSessionCatalog("");
+                applySourceDatabaseLocale(sessionConnect, dbName);
                 try (Connection conn = BackgroundSqlService.getConnectionService().getConnectionWithSessionInit(sessionConnect)) {
                     sourceSchemaConnection.set(conn);
                     if (generation != sourceSchemaGeneration) {
                         return;
                     }
-                    DatabasePlatform sessionPlatform =
-                            PlatformResolvers.get().requirePlatform(sessionConnect);
                     for (Schema schema : PlatformResolvers.get().metadata(sessionConnect).getSchemas(conn)) {
-                        if (!sessionPlatform.isSystemDatabase(schema.getName())) {
-                            names.add(schema.getName());
-                        }
+                        names.add(schema.getName());
                     }
                 }
             } catch (Exception e) {
@@ -1174,9 +1179,7 @@ public class MigrationDialogController {
                     }
                     MetadataRepository meta = PlatformResolvers.get().metadata(target);
                     for (Database db : meta.getDatabases(conn)) {
-                        if (!platform.isSystemDatabase(db.getName())) {
-                            names.add(db.getName());
-                        }
+                        names.add(db.getName());
                     }
                 } catch (Exception e) {
                     if (generation == targetCatalogGeneration) {
@@ -1232,12 +1235,8 @@ public class MigrationDialogController {
                         if (generation != targetSchemaGeneration) {
                             return;
                         }
-                        DatabasePlatform sessionPlatform =
-                                PlatformResolvers.get().requirePlatform(sessionConnect);
                         for (Schema schema : PlatformResolvers.get().metadata(sessionConnect).getSchemas(conn)) {
-                            if (!sessionPlatform.isSystemDatabase(schema.getName())) {
-                                names.add(schema.getName());
-                            }
+                            names.add(schema.getName());
                         }
                     }
                 } catch (Exception e) {
@@ -1566,13 +1565,15 @@ public class MigrationDialogController {
         for (TypeSelection ts : typeSelections) {
             setCountLoading(ts, kinds.contains(ts.kind));
         }
+        String databaseLocale = sourceDatabaseLocales.get(catalog);
         sourceObjectListFuture = AppExecutor.submit(() -> {
             Map<MigrationObjectRef.Kind, List<MigrationObjectRef>> loaded =
                     new EnumMap<>(MigrationObjectRef.Kind.class);
             java.util.concurrent.atomic.AtomicBoolean loadedAll =
                     new java.util.concurrent.atomic.AtomicBoolean(false);
             try {
-                Connect sessionConnect = buildSessionConnect(source, catalog, schema);
+                Connect sessionConnect = buildSessionConnect(
+                        source, catalog, schema, databaseLocale);
                 String dbName = schema != null && !schema.isBlank() ? schema : catalog;
                 try (Connection conn = BackgroundSqlService.getConnectionService().getConnectionWithSessionInit(sessionConnect)) {
                     sourceObjectListConnection.set(conn);
@@ -1667,10 +1668,13 @@ public class MigrationDialogController {
                 && objectListsMatch(source.getId(), currentSourceCatalog(), currentSourceSchema())
                 ? objectLists.getOrDefault(ts.kind, List.of())
                 : persistedDetailObjectsForPicker(ts.kind);
+        String sourceCatalog = complete ? currentSourceCatalog() : null;
+        String sourceSchema = complete ? currentSourceSchema() : null;
         List<MigrationObjectRef> picked = ObjectPickerDialog.showAndWait(dialogStage, ts.kind,
                 source,
-                complete ? currentSourceCatalog() : null,
-                complete ? currentSourceSchema() : null,
+                sourceCatalog,
+                sourceSchema,
+                sourceCatalog == null ? null : sourceDatabaseLocales.get(sourceCatalog),
                 ts.customObjects,
                 cachedObjects,
                 !ts.custom);
@@ -1831,6 +1835,7 @@ public class MigrationDialogController {
             return;
         }
 
+        String databaseLocale = sourceDatabaseLocales.get(catalog);
         AppExecutor.runAsync(() -> {
             Map<MigrationObjectRef.Kind, Map<String, String>> loaded =
                     new EnumMap<>(MigrationObjectRef.Kind.class);
@@ -1839,7 +1844,8 @@ public class MigrationDialogController {
                         MigrationObjectRef.Kind.INDEX,
                         MigrationObjectRef.Kind.FOREIGN_KEY,
                         MigrationObjectRef.Kind.TRIGGER)) {
-                    loaded.put(kind, loadObjectParents(source, catalog, schema, kind));
+                    loaded.put(kind, loadObjectParents(
+                            source, catalog, schema, databaseLocale, kind));
                 }
             } catch (Exception e) {
                 log.warn("load parented migration objects failed", e);
@@ -2166,7 +2172,10 @@ public class MigrationDialogController {
     }
 
     /** 源端会话：schema 非空→catalog=库 + sessionCatalog=模式；否则走方言 setSessionCatalog。 */
-    private static Connect buildSessionConnect(Connect source, String catalogName, String schemaName) {
+    private static Connect buildSessionConnect(Connect source,
+                                               String catalogName,
+                                               String schemaName,
+                                               String databaseLocale) {
         Connect sessionConnect = new Connect(source);
         DatabasePlatform platform = PlatformResolvers.get().requirePlatform(sessionConnect);
         if (schemaName != null && !schemaName.isBlank()) {
@@ -2175,7 +2184,24 @@ public class MigrationDialogController {
         } else if (catalogName != null && !catalogName.isBlank()) {
             platform.connection().setSessionCatalog(sessionConnect, catalogName);
         }
+        applyDatabaseLocale(sessionConnect, databaseLocale);
         return sessionConnect;
+    }
+
+    private void applySourceDatabaseLocale(Connect connect, String catalogName) {
+        applyDatabaseLocale(connect, sourceDatabaseLocales.get(catalogName));
+    }
+
+    private static void applyDatabaseLocale(Connect connect, String databaseLocale) {
+        if (connect == null || databaseLocale == null || databaseLocale.isBlank()) {
+            return;
+        }
+        ConnectionPropertyUtil.applySupportedConnectionProperty(
+                BackgroundSqlService.getConnectionService(),
+                PlatformResolvers.get(),
+                connect,
+                "DB_LOCALE",
+                databaseLocale.trim());
     }
 
     private static List<? extends TreeData> fetchObjects(MetadataRepository meta, Connection conn,
@@ -2202,8 +2228,10 @@ public class MigrationDialogController {
 
     /** 后台线程用：列出指定范围下某类型的全部对象名。 */
     private static List<String> loadObjectNames(Connect source, String catalog, String schema,
+                                                String databaseLocale,
                                                 MigrationObjectRef.Kind kind) throws Exception {
-        Connect sessionConnect = buildSessionConnect(source, catalog, schema);
+        Connect sessionConnect = buildSessionConnect(
+                source, catalog, schema, databaseLocale);
         String dbName = schema != null && !schema.isBlank() ? schema : catalog;
         try (Connection conn = BackgroundSqlService.getConnectionService().getConnectionWithSessionInit(sessionConnect)) {
             List<? extends TreeData> objects = fetchObjects(
@@ -2223,8 +2251,10 @@ public class MigrationDialogController {
     /** 后台线程用：索引/外键/触发器的 对象名→宿主表 映射（一次元数据读取同时得到清单与宿主表）。 */
     private static java.util.Map<String, String> loadObjectParents(Connect source, String catalog,
                                                                    String schema,
+                                                                   String databaseLocale,
                                                                    MigrationObjectRef.Kind kind) throws Exception {
-        Connect sessionConnect = buildSessionConnect(source, catalog, schema);
+        Connect sessionConnect = buildSessionConnect(
+                source, catalog, schema, databaseLocale);
         String dbName = schema != null && !schema.isBlank() ? schema : catalog;
         try (Connection conn = BackgroundSqlService.getConnectionService().getConnectionWithSessionInit(sessionConnect)) {
             List<? extends TreeData> objects = fetchObjects(
@@ -2699,6 +2729,7 @@ public class MigrationDialogController {
         /** 返回选中对象的 ref 列表（master 列表顺序，含 WHERE 条件）；取消返回 null。 */
         static List<MigrationObjectRef> showAndWait(Window owner, MigrationObjectRef.Kind kind,
                                         Connect source, String catalog, String schema,
+                                        String databaseLocale,
                                         java.util.Map<String, String> initialWhereByName,
                                         List<MigrationObjectRef> cachedObjects,
                                         boolean defaultSelectAll) {
@@ -2781,10 +2812,12 @@ public class MigrationDialogController {
                     String error = null;
                     try {
                         if (isParentedKind(kind)) {
-                            parents = loadObjectParents(source, catalog, schema, kind);
+                            parents = loadObjectParents(
+                                    source, catalog, schema, databaseLocale, kind);
                             names = new ArrayList<>(parents.keySet());
                         } else {
-                            names = loadObjectNames(source, catalog, schema, kind);
+                            names = loadObjectNames(
+                                    source, catalog, schema, databaseLocale, kind);
                         }
                     } catch (Exception e) {
                         log.warn("load picker objects failed", e);

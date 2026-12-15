@@ -163,6 +163,19 @@ public final class Gbase8sDdlRepository implements DdlRepository {
     }
 
     /**
+     * sysdefaultsexpr fragments are fixed-width buffers padded with NUL.
+     * Preserve ordinary spaces in expression/generated-column chunks because
+     * a boundary can fall inside a string literal.
+     */
+    static String trimColDefChunk(String value, String colDefType) {
+        String withoutNul = rtrimascii0(value);
+        if ("E".equalsIgnoreCase(colDefType) || "G".equalsIgnoreCase(colDefType)) {
+            return withoutNul;
+        }
+        return trim(withoutNul);
+    }
+
+    /**
      * 去除字符串右侧的'\0'，需要考虑null值
      * @param str
      * @return
@@ -176,6 +189,14 @@ public final class Gbase8sDdlRepository implements DdlRepository {
             i--;
         }
         return str.substring(0,i);
+    }
+
+    static String appendViewTextChunk(String current, String chunk) {
+        String cleanChunk = rtrimascii0(chunk);
+        if (current == null || current.isEmpty()) {
+            return cleanChunk == null ? "" : cleanChunk;
+        }
+        return cleanChunk == null ? current : current + cleanChunk;
     }
 
     /**
@@ -703,13 +724,14 @@ public final class Gbase8sDdlRepository implements DdlRepository {
                    END as coldef
                   ,CASE WHEN mod(sc.coltype,256) in (6,18,53) THEN 1 ELSE 0 END as ISAUTOINCREMENT
                   ,sx.name sxname
+                  ,de.seqno exprseqno
                 FROM systables t
                 LEFT JOIN syscolumns sc ON t.tabid = sc.tabid and bitand(sc.colattr,1) = 0
                 LEFT JOIN sysdefaults df ON (t.tabid = df.tabid AND sc.colno = df.colno)
                 LEFT JOIN sysdefaultsexpr de ON (t.tabid = de.tabid AND sc.colno = de.colno and de.type='T')
                 LEFT JOIN sysxtdtypes sx ON (sx.type in (sc.coltype,mod(sc.coltype,256)) AND sx.extended_id = sc.extended_id)
                 WHERE t.tabname = ?
-                ORDER BY sc.colno;
+                ORDER BY sc.colno, de.seqno;
                 """;
         SqlRunner runner = new SqlRunner(connection, DEFAULT_QUERY_TIMEOUT_SECONDS);
         List<ColumnsInfo> rows = runner.query(sql, List.of(tableInfo.getName()), resultSet -> {
@@ -727,7 +749,8 @@ public final class Gbase8sDdlRepository implements DdlRepository {
             columnsInfo.setIsNullable((resultSet.getInt("isnullable") == 1));
             columnsInfo.setIsPK(getIsPkColattr(resultSet.getInt("colattr")));
             String colDefType = resultSet.getString("coldeftype");
-            String colDef = trim(resultSet.getString("coldef"));
+            String colDef = trimColDefChunk(
+                    resultSet.getString("coldef"), colDefType);
             columnsInfo.setColDefType(colDefType);
             if ("G".equalsIgnoreCase(colDefType)) {
                 colDef = normalizeNumericTrailingDot(colDef);
@@ -756,7 +779,8 @@ public final class Gbase8sDdlRepository implements DdlRepository {
                 columnsInfo.setIsNullable(last.isIsNullable());
                 columnsInfo.setIsPK(last.isIsPK());
                 columnsInfo.setColDefType(last.getColDefType());
-                columnsInfo.setColDef(last.getRawColDef() + trim(columnsInfo.getRawColDef()));
+                columnsInfo.setColDef(last.getRawColDef()
+                        + trimColDefChunk(columnsInfo.getRawColDef(), last.getColDefType()));
                 columnsInfo.setGenerationExpression(last.getGenerationExpression());
                 columnsInfo.setGenerationStorage(last.getGenerationStorage());
                 columnsInfo.setIsAutoincrement(last.isIsAutoincrement());
@@ -3101,6 +3125,7 @@ public final class Gbase8sDdlRepository implements DdlRepository {
                    END as coldef
                   ,CASE WHEN mod(sc.coltype,256) in (6,18,53) THEN 1 ELSE 0 END as ISAUTOINCREMENT
                   ,sx.name sxname
+                  ,de.seqno exprseqno
                 FROM systables t
                 LEFT JOIN syscolumns sc ON t.tabid = sc.tabid and bitand(sc.colattr,1) = 0
                 LEFT JOIN sysdefaults df ON (t.tabid = df.tabid AND sc.colno = df.colno)
@@ -3109,7 +3134,7 @@ public final class Gbase8sDdlRepository implements DdlRepository {
                 where t.tabid > (select tabid from systables where tabname = ' VERSION') 
                 and t.tabtype = 'T' 
                 and t.tabname not like 'mtab$\\_%' 
-                ORDER BY t.tabid ASC, sc.colno ASC;
+                ORDER BY t.tabid ASC, sc.colno ASC, de.seqno ASC;
                 """;
         // 获取数据库查询结果集arraylist，需进行可能的多行合并
         try (PreparedStatement preparedStatement = connection.prepareStatement(sqlstr);
@@ -3133,7 +3158,8 @@ public final class Gbase8sDdlRepository implements DdlRepository {
                 String colDefType = resultSet.getString("coldeftype");
                 columnsInfo.setColDefType(colDefType);
                 // 可能存在多行默认值定义的情况，后续进行合并
-                String colDef = trim(resultSet.getString("coldef"));
+                String colDef = trimColDefChunk(
+                        resultSet.getString("coldef"), colDefType);
                 if ("G".equalsIgnoreCase(colDefType)) {
                     colDef = normalizeNumericTrailingDot(colDef);
                 }
@@ -3153,7 +3179,8 @@ public final class Gbase8sDdlRepository implements DdlRepository {
                 // 多行默认值定义，进行合并
                 ColumnsInfo lastColumnsInfo = columnsInfoUniqueList.get(size - 1);
                 lastColumnsInfo.setColDef(lastColumnsInfo.getRawColDef()
-                        + columnsInfo.getRawColDef());
+                        + trimColDefChunk(
+                        columnsInfo.getRawColDef(), lastColumnsInfo.getColDefType()));
                 columnsInfoUniqueList.set(size - 1, lastColumnsInfo);
             } else {
                 columnsInfoUniqueList.add(columnsInfo);
@@ -3951,7 +3978,7 @@ public final class Gbase8sDdlRepository implements DdlRepository {
              ResultSet resultSet = preparedStatement.executeQuery()) {
             if (resultSet.next()){
                 viewname = resultSet.getString("viewname");
-                viewtext = resultSet.getString("viewtext");
+                viewtext = appendViewTextChunk(null, resultSet.getString("viewtext"));
                 viewflags = resultSet.getInt("flags");
             }
             while (resultSet.next()){
@@ -3962,10 +3989,10 @@ public final class Gbase8sDdlRepository implements DdlRepository {
                     viewInfo.setViewSqlMode(viewflags);
                     viewInfoArrayList.add(viewInfo);
                     viewname = resultSet.getString("viewname");
-                    viewtext = resultSet.getString("viewtext");
+                    viewtext = appendViewTextChunk(null, resultSet.getString("viewtext"));
                     viewflags = resultSet.getInt("flags");
                 } else {
-                    viewtext = viewtext + resultSet.getString("viewtext");
+                    viewtext = appendViewTextChunk(viewtext, resultSet.getString("viewtext"));
                 }
             }
         }

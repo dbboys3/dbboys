@@ -3,12 +3,21 @@ package com.dbboys.model;
 import java.sql.Connection;
 import java.sql.Statement;
 import java.util.UUID;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 import javafx.beans.property.SimpleStringProperty;
 import javafx.beans.property.StringProperty;
 
 public class BackgroundSqlTask {
+    private static final ExecutorService CANCEL_EXECUTOR = Executors.newCachedThreadPool(task -> {
+        Thread thread = new Thread(task, "dbboys-sql-cancel");
+        thread.setDaemon(true);
+        return thread;
+    });
+
     private String id;
     private String beginTime;
     private String connectName;
@@ -17,11 +26,12 @@ public class BackgroundSqlTask {
     private final StringProperty progress = new SimpleStringProperty("");
     private String operate;
     private Connect connect;
-    private Connection connection;
-    private Statement stmt;
-    private Future<?> future;
-    private Runnable cancelAction;
-    private volatile boolean cancelled;
+    private volatile Connection connection;
+    private volatile Statement stmt;
+    private volatile Future<?> future;
+    private volatile Runnable cancelAction;
+    private final AtomicBoolean cancelled = new AtomicBoolean();
+    private final AtomicBoolean cancelActionInvoked = new AtomicBoolean();
     public BackgroundSqlTask(){
         id= UUID.randomUUID().toString();
     }
@@ -105,6 +115,9 @@ public class BackgroundSqlTask {
 
     public void setStmt(Statement stmt) {
         this.stmt = stmt;
+        if (stmt != null && cancelled.get()) {
+            cancelStatementAsync(stmt);
+        }
     }
 
     public Connection getConnection() {
@@ -113,6 +126,9 @@ public class BackgroundSqlTask {
 
     public void setConnection(Connection connection) {
         this.connection = connection;
+        if (connection != null && cancelled.get()) {
+            cancelConnectionAsync(connection);
+        }
     }
 
     public Future<?> getFuture() {
@@ -121,50 +137,75 @@ public class BackgroundSqlTask {
 
     public void setFuture(Future<?> future) {
         this.future = future;
+        if (future != null && cancelled.get()) {
+            future.cancel(true);
+        }
     }
 
     public void setCancelAction(Runnable cancelAction) {
         this.cancelAction = cancelAction;
+        cancelActionIfRequested();
     }
 
     public boolean isCancelled() {
-        return cancelled;
+        return cancelled.get();
     }
 
     public void cancel() {
-        if (cancelled) {
+        cancelled.set(true);
+        Future<?> activeFuture = future;
+        if (activeFuture != null) {
+            activeFuture.cancel(true);
+        }
+        cancelActionIfRequested();
+        Statement activeStatement = stmt;
+        if (activeStatement != null) {
+            cancelStatementAsync(activeStatement);
+        }
+        Connection activeConnection = connection;
+        if (activeConnection != null) {
+            cancelConnectionAsync(activeConnection);
+        }
+    }
+
+    private void cancelActionIfRequested() {
+        Runnable action = cancelAction;
+        if (!cancelled.get() || action == null
+                || !cancelActionInvoked.compareAndSet(false, true)) {
             return;
         }
-        cancelled = true;
-        if (future != null) {
-            future.cancel(true);
+        try {
+            action.run();
+        } catch (Exception e) {
+            // Cancellation is best-effort; the worker also checks the flag.
         }
-        if (cancelAction != null) {
+    }
+
+    private static void cancelStatementAsync(Statement statement) {
+        CANCEL_EXECUTOR.execute(() -> {
             try {
-                cancelAction.run();
+                statement.cancel();
             } catch (Exception e) {
                 // ignore
             }
-        }
-        if (stmt != null) {
+        });
+    }
+
+    private static void cancelConnectionAsync(Connection connection) {
+        CANCEL_EXECUTOR.execute(() -> {
             try {
-                stmt.cancel();
+                // Let the driver perform the hard close on this executor. GBase
+                // 8s' Oracle-mode Connection.close() commits before closing,
+                // so close is used only when abort is unsupported/fails.
+                connection.abort(CANCEL_EXECUTOR);
             } catch (Exception e) {
-                // ignore
+                try {
+                    connection.close();
+                } catch (Exception ignored) {
+                    // ignore
+                }
             }
-        }
-        if (connection != null) {
-            try {
-                connection.abort(Runnable::run);
-            } catch (Exception e) {
-                // ignore
-            }
-            try {
-                connection.close();
-            } catch (Exception e) {
-                // ignore
-            }
-        }
+        });
     }
 }
 

@@ -111,17 +111,49 @@ public final class OracleMetadataRepository extends OracleFamilyMetadataReposito
                 t.owner,
                 t.table_name,
                 cast(null as varchar2(20)) as created_time,
-                nvl(tc.comments, '') as table_comment,
-                nvl(t.num_rows, 0) as num_rows,
-                nvl(t.blocks, 0) as blocks,
-                nvl(t.logging, 'YES') as logging,
-                (nvl(t.blocks, 0) * 8192) as size_bytes
+                cast(null as varchar2(1)) as table_comment,
+                cast(0 as number) as num_rows,
+                cast(0 as number) as blocks,
+                cast(null as varchar2(3)) as logging,
+                cast(0 as number) as size_bytes
             from all_tables t
-            left join all_tab_comments tc
-              on tc.owner = t.owner
-             and tc.table_name = t.table_name
             where t.owner = ?
             order by t.table_name
+            """;
+
+    /** Name-only index list: skips the all_ind_columns listagg aggregation and index statistics. */
+    private static final String SQL_INDEXES = """
+            select
+                cast(? as varchar2(128)) as owner,
+                i.index_name,
+                i.table_name,
+                i.index_type,
+                i.uniqueness,
+                cast(null as varchar2(1)) as index_cols,
+                cast(0 as number) as blevel,
+                cast(0 as number) as distinct_keys,
+                cast(0 as number) as leaf_blocks,
+                cast(0 as number) as size_bytes,
+                nvl(i.status, 'VALID') as status
+            from all_indexes i
+            where i.owner = ?
+              and i.generated = 'N'
+              and not exists (
+                  select 1
+                  from all_objects o
+                  where o.owner = i.owner
+                    and o.object_name = i.index_name
+                    and o.object_type = 'INDEX'
+                    and o.generated = 'Y'
+              )
+              and not exists (
+                  select 1
+                  from all_constraints c
+                  where c.owner = i.owner
+                    and c.index_name = i.index_name
+                    and c.constraint_type in ('P', 'U')
+              )
+            order by i.index_name
             """;
 
     private static final String SQL_SEQUENCES = """
@@ -251,6 +283,16 @@ public final class OracleMetadataRepository extends OracleFamilyMetadataReposito
     @Override
     protected String sqlUserTables() {
         return SQL_USER_TABLES;
+    }
+
+    @Override
+    protected String sqlIndexes() {
+        return SQL_INDEXES;
+    }
+
+    @Override
+    protected boolean supportsOracleMaintainedFilter() {
+        return true;
     }
 
     @Override

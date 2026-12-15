@@ -2638,11 +2638,7 @@ public class MainController {
         });
 
         statusBackSqlStopButton.setOnAction(event->{
-            Iterator<BackgroundSqlTask> iterator = BackgroundSqlService.backSqlTaskList.iterator();
-            while (iterator.hasNext()) {
-                BackgroundSqlTask bgsql = iterator.next();
-                bgsql.cancel();
-            }
+            BackgroundSqlService.cancelAllTasks();
 
             NotificationUtil.showNotification(noticePane, I18n.t("main.notice.cancelled_all_tasks"));
 
