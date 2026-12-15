@@ -18,9 +18,27 @@ import java.io.File;
 import java.sql.*;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.locks.ReentrantLock;
 
 public  class LocalDbRepository {
     private static final Logger log = LogManager.getLogger(LocalDbRepository.class);
+    private static final ReentrantLock SQLITE_LOCK = new ReentrantLock(true);
+    private static volatile List<Connect> connectLeafCache = List.of();
+
+    private static <T> T withSqliteLock(java.util.function.Supplier<T> action) {
+        long waitStarted = System.nanoTime();
+        SQLITE_LOCK.lock();
+        long waitMs = (System.nanoTime() - waitStarted) / 1_000_000L;
+        if (waitMs >= 100) {
+            log.warn("SQLite shared-connection lock wait: elapsedMs={}, thread={}",
+                    waitMs, Thread.currentThread().getName());
+        }
+        try {
+            return action.get();
+        } finally {
+            SQLITE_LOCK.unlock();
+        }
+    }
 
     /** @deprecated Use {@link com.dbboys.infra.db.LocalDbConnection#get()} */
     @Deprecated
@@ -400,7 +418,18 @@ public  class LocalDbRepository {
 
     //获取所有连接
     public static List<Connect> getConnectLeafs()  {
+        return withSqliteLock(LocalDbRepository::getConnectLeafsLocked);
+    }
+
+    /** 内存快照，避免编辑等纯 UI 操作等待正在进行的 SQLite 写入。 */
+    public static List<Connect> getCachedConnectLeafs() {
+        return connectLeafCache;
+    }
+
+    private static List<Connect> getConnectLeafsLocked()  {
+        long started = System.nanoTime();
         List<Connect> connectLeafList = new ArrayList<>();
+        boolean loaded = false;
         Statement statement = null;
         try{
             statement = conn.createStatement();
@@ -433,8 +462,20 @@ public  class LocalDbRepository {
                 try { connect.setSshEnabled(rs.getString(23) != null && rs.getString(23).equals("1")); } catch (Exception ignored) {}
                 connectLeafList.add(connect);
             }
+            loaded = true;
         } catch (Exception e) {
             log.error("SQLite operation failed", e);
+        }
+        long elapsedMs = (System.nanoTime() - started) / 1_000_000L;
+        if (elapsedMs >= 100) {
+            log.warn("SQLite getConnectLeafs slow: rows={}, elapsedMs={}, thread={}",
+                    connectLeafList.size(), elapsedMs, Thread.currentThread().getName());
+        } else {
+            log.debug("SQLite getConnectLeafs: rows={}, elapsedMs={}",
+                    connectLeafList.size(), elapsedMs);
+        }
+        if (loaded) {
+            connectLeafCache = List.copyOf(connectLeafList);
         }
         return connectLeafList;
     }
@@ -1042,6 +1083,10 @@ public  class LocalDbRepository {
     }
 
     public static boolean createMigrationTask(MigrationTask task) {
+        return withSqliteLock(() -> createMigrationTaskLocked(task));
+    }
+
+    private static boolean createMigrationTaskLocked(MigrationTask task) {
         String sql = "INSERT INTO t_migration_task (c_parentid, c_name, c_source_id, c_target_id, c_target_database, "
                 + "c_target_schema, c_options, c_objects, c_mappings, c_info, "
                 + "c_last_start_time, c_last_end_time, c_run_counts) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)";
@@ -1071,6 +1116,10 @@ public  class LocalDbRepository {
     }
 
     public static boolean updateMigrationTask(MigrationTask task) {
+        return withSqliteLock(() -> updateMigrationTaskLocked(task));
+    }
+
+    private static boolean updateMigrationTaskLocked(MigrationTask task) {
         String sql = "UPDATE t_migration_task SET c_parentid=?, c_name=?, c_source_id=?, c_target_id=?, "
                 + "c_target_database=?, c_target_schema=?, c_options=?, c_objects=?, c_mappings=?, c_info=? WHERE c_id=?";
         try (PreparedStatement ps = conn.prepareStatement(sql)) {
@@ -1119,6 +1168,12 @@ public  class LocalDbRepository {
 
     /** 更新任务最近一次运行结果（起止时间+按类型成功失败计数 JSON），不影响任务配置列。 */
     public static boolean updateMigrationTaskRunInfo(int taskId, String startTime, String endTime, String runCountsJson) {
+        return withSqliteLock(() -> updateMigrationTaskRunInfoLocked(
+                taskId, startTime, endTime, runCountsJson));
+    }
+
+    private static boolean updateMigrationTaskRunInfoLocked(int taskId, String startTime,
+                                                             String endTime, String runCountsJson) {
         try (PreparedStatement ps = conn.prepareStatement(
                 "UPDATE t_migration_task SET c_last_start_time=?, c_last_end_time=?, c_run_counts=? WHERE c_id=?")) {
             ps.setString(1, startTime);
@@ -1134,6 +1189,10 @@ public  class LocalDbRepository {
     }
 
     public static boolean deleteMigrationTaskRunItemsByTask(int taskId) {
+        return withSqliteLock(() -> deleteMigrationTaskRunItemsByTaskLocked(taskId));
+    }
+
+    private static boolean deleteMigrationTaskRunItemsByTaskLocked(int taskId) {
         try (PreparedStatement ps = conn.prepareStatement(
                 "DELETE FROM t_migration_task_run_item WHERE c_task_id=?")) {
             ps.setInt(1, taskId);
@@ -1200,6 +1259,10 @@ public  class LocalDbRepository {
     }
 
     public static boolean createMigrationTaskRunItems(List<MigrationTaskRunItem> items) {
+        return withSqliteLock(() -> createMigrationTaskRunItemsLocked(items));
+    }
+
+    private static boolean createMigrationTaskRunItemsLocked(List<MigrationTaskRunItem> items) {
         if (items == null || items.isEmpty()) {
             return true;
         }
@@ -1236,6 +1299,10 @@ public  class LocalDbRepository {
 
     /** 任务最近一次运行的逐对象明细（无记录返回空列表）。 */
     public static List<MigrationTaskRunItem> getMigrationTaskRunItems(int taskId) {
+        return withSqliteLock(() -> getMigrationTaskRunItemsLocked(taskId));
+    }
+
+    private static List<MigrationTaskRunItem> getMigrationTaskRunItemsLocked(int taskId) {
         List<MigrationTaskRunItem> list = new ArrayList<>();
         String sql = "SELECT c_id, c_task_id, c_kind, c_name, c_status, c_start_time, c_end_time, "
                 + "c_source_rows, c_target_rows, c_speed, c_elapsed, c_progress, c_error, c_error_sql, c_checksum, c_info "

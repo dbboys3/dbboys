@@ -1,5 +1,6 @@
 package com.dbboys.dialect.common;
 
+import com.dbboys.core.MetadataRepository;
 import com.dbboys.infra.i18n.I18n;
 import com.dbboys.infra.db.SqlRunner;
 import com.dbboys.infra.util.SqlParserUtil;
@@ -19,7 +20,7 @@ import java.util.Set;
  * Shared metadata implementation for the Informix family of dialects (Informix, GBase 8s).
  * Dialect differences are isolated behind the hook methods below; everything else is verbatim shared.
  */
-public abstract class InformixFamilyMetadataRepository implements com.dbboys.core.MetadataRepository {
+public abstract class InformixFamilyMetadataRepository implements MetadataRepository {
     protected static final int DEFAULT_QUERY_TIMEOUT_SECONDS = 30;
 
     // ------------------------------------------------------------------
@@ -624,6 +625,63 @@ public abstract class InformixFamilyMetadataRepository implements com.dbboys.cor
             index.setInternalName(rs.getString(12));
             return index;
         });
+    }
+
+    @Override
+    public List<MetadataObjectRef> getObjectReferences(Connection conn,
+                                                        String databaseName,
+                                                        MetadataObjectKind kind) throws SQLException {
+        if (kind == MetadataObjectKind.TABLE) {
+            /*
+             * GBase/Informix JDBC 的 getTables 会逐表读取完整元数据；testdb
+             * 2689 张表实测约 7 秒。列表只需要 systables 的名称。
+             */
+            String sql = """
+                    SELECT trim(tabname)
+                    FROM systables
+                    WHERE tabid > (
+                              SELECT tabid FROM systables WHERE tabname = ' VERSION'
+                          )
+                      AND tabtype IN ('T', 'E')
+                    ORDER BY tabname
+                    """;
+            return new SqlRunner(conn, DEFAULT_QUERY_TIMEOUT_SECONDS)
+                    .query(sql, null, rs -> new MetadataObjectRef(rs.getString(1)))
+                    .stream()
+                    .filter(ref -> ref.name() != null && !ref.name().isBlank())
+                    .toList();
+        }
+        if (kind != MetadataObjectKind.INDEX) {
+            return MetadataRepository.super.getObjectReferences(conn, databaseName, kind);
+        }
+        /*
+         * 迁移列表只需要索引名和宿主表。完整索引查询还会拼接最多 16 个列名
+         * 子查询并访问 sysmaster 计算空间，全选对象时不应承担这些成本。
+         */
+        String sql = """
+                SELECT i.idxname, t.tabname
+                FROM systables t
+                JOIN sysindexes i ON i.tabid = t.tabid
+                WHERE t.tabid > (
+                          SELECT tabid FROM systables WHERE tabname = ' VERSION'
+                      )
+                  AND i.idxname IS NOT NULL
+                  AND i.idxname NOT LIKE ' %'
+                ORDER BY t.tabname, i.idxname
+                """;
+        return new SqlRunner(conn, DEFAULT_QUERY_TIMEOUT_SECONDS)
+                .query(sql, null, rs -> new MetadataObjectRef(
+                        displayIndexName(rs.getString("idxname")),
+                        rs.getString("tabname") == null ? "" : rs.getString("tabname").trim()))
+                .stream()
+                .filter(ref -> ref.name() != null && !ref.name().isBlank())
+                .toList();
+    }
+
+    private static String displayIndexName(String rawName) {
+        String name = rawName == null ? "" : rawName.trim();
+        int separator = name.indexOf("$$");
+        return separator >= 0 ? name.substring(separator + 2).trim() : name;
     }
 
     public int getIndexCount(Connection conn) throws SQLException {

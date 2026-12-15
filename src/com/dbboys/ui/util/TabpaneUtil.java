@@ -131,9 +131,14 @@ public class TabpaneUtil {
 
     /** 任务被编辑保存后同步已打开的明细 tab（未打开则空操作）。 */
     public static void refreshMigrationTaskTabIfOpen(int taskId) {
+        refreshMigrationTaskTabIfOpen(taskId, List.of());
+    }
+
+    public static void refreshMigrationTaskTabIfOpen(
+            int taskId, List<com.dbboys.model.MigrationObjectRef> savedPreview) {
         Tab existing = findTabByUserData(TAB_KEY_MIGRATION_TASK + taskId);
         if (existing instanceof CustomMigrationTaskTab tab) {
-            tab.refreshAfterEdit();
+            tab.refreshAfterEdit(savedPreview);
         }
     }
 

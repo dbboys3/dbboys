@@ -187,6 +187,15 @@ public final class MigrationTaskRunner {
         prepareRunItems(task, forcePreview, null);
     }
 
+    /** 保存成功后直接用本次已展开的对象快照刷新详情表，避免再次读取 SQLite。 */
+    public static void showPendingPreview(MigrationTask task, List<MigrationObjectRef> refs) {
+        if (task == null) {
+            return;
+        }
+        task.getRunItems().setAll(pendingRunItems(
+                refs == null ? List.of() : refs));
+    }
+
     /** 预填明细行：只读取 SQLite 中保存的当前任务明细，不访问源端。 */
     public static void prepareRunItems(MigrationTask task, boolean forcePreview, Runnable onFinished) {
         if (task == null || task.isRunning() || !task.getRunItems().isEmpty()) {
@@ -814,6 +823,16 @@ public final class MigrationTaskRunner {
 
     /** 任务定义变更后重置运行状态：树/详情展示与新建任务一致（未开始、无运行记录）。 */
     public static void resetRunState(MigrationTask task) {
+        resetRunStateUi(task);
+        if (task == null) {
+            return;
+        }
+        LocalDbRepository.updateMigrationTaskRunInfo(
+                task.getId(), "", "", task.getRunCountsJson());
+    }
+
+    /** 仅更新 FX 可见状态；SQLite 的 run-info 写入可由保存线程单独完成。 */
+    public static void resetRunStateUi(MigrationTask task) {
         if (task == null) {
             return;
         }
@@ -824,7 +843,6 @@ public final class MigrationTaskRunner {
         String objectTotals = MigrationTask.objectTotalsOnly(task.getRunCountsJson());
         task.setRunCountsJson(objectTotals);
         task.getRunItems().clear();
-        LocalDbRepository.updateMigrationTaskRunInfo(task.getId(), "", "", objectTotals);
     }
 
     // ==================================================================

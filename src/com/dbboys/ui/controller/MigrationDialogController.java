@@ -208,6 +208,10 @@ public class MigrationDialogController {
      * 取消/关闭返回 null。点了"保存并启动"时 {@link #isStartRequested()} 为 true。
      */
     public MigrationTask showAndWait(MigrationTask taskOrNull, List<Connect> connects) {
+        long dialogStarted = System.nanoTime();
+        log.info("Migration dialog open requested: taskId={}, thread={}",
+                taskOrNull == null ? null : taskOrNull.getId(),
+                Thread.currentThread().getName());
         cancelSourceCatalogLoad();
         cancelSourceSchemaLoad();
         cancelTargetCatalogLoad();
@@ -231,7 +235,11 @@ public class MigrationDialogController {
         manualCountRefreshOnly = taskOrNull != null && taskOrNull.getId() != 0;
 
         dialogStage = new Stage();
+        long buildStarted = System.nanoTime();
         DialogPane dialogPane = buildDialogPane(connects == null ? List.of() : connects);
+        log.info("Migration dialog pane built: taskId={}, elapsedMs={}",
+                taskOrNull == null ? null : taskOrNull.getId(),
+                elapsedMillis(buildStarted));
         int titleBarHeight = 28;
         int contentH = (int) DIALOG_H - titleBarHeight;
         dialogPane.setMinSize(DIALOG_W, contentH);
@@ -253,13 +261,22 @@ public class MigrationDialogController {
             dialogStage.setY(owner.getY() + (owner.getHeight() - DIALOG_H) / 2);
         }
         dialogStage.setOnHidden(event -> {
+            log.info("Migration dialog hidden: taskId={}, elapsedSinceOpenMs={}",
+                    taskOrNull == null ? null : taskOrNull.getId(),
+                    elapsedMillis(dialogStarted));
             cancelSourceCatalogLoad();
             cancelSourceSchemaLoad();
             cancelTargetCatalogLoad();
             cancelTargetSchemaLoad();
             cancelSourceObjectListLoad();
         });
+        log.info("Migration dialog showing modal: taskId={}, elapsedSinceOpenMs={}",
+                taskOrNull == null ? null : taskOrNull.getId(),
+                elapsedMillis(dialogStarted));
         dialogStage.showAndWait();
+        log.info("Migration dialog closed: taskId={}, elapsedMs={}",
+                taskOrNull == null ? null : taskOrNull.getId(),
+                elapsedMillis(dialogStarted));
         return resultTask;
     }
 
@@ -819,7 +836,11 @@ public class MigrationDialogController {
 
     private void setObjectListLoading(boolean loading) {
         if (saveButton != null) {
-            saveButton.setDisable(loading);
+            /*
+             * 类型级全选保存的是通配 ref，不依赖完整对象清单。
+             * 清单仍在后台补计数时也必须允许立即保存。
+             */
+            saveButton.setDisable(false);
         }
     }
 
@@ -894,10 +915,20 @@ public class MigrationDialogController {
         if (connection == null) {
             return;
         }
-        try {
-            connection.close();
-        } catch (Exception ignored) {
-        }
+        /*
+         * GBase JDBC 的 close() 在查询仍执行时会等待驱动/网络收尾。
+         * 对话框 onHidden 回调运行在 JavaFX 线程，必须异步关闭连接。
+         */
+        AppExecutor.runAsync(() -> {
+            try {
+                connection.close();
+            } catch (Exception ignored) {
+            }
+        });
+    }
+
+    private static double elapsedMillis(long startedNanos) {
+        return (System.nanoTime() - startedNanos) / 1_000_000.0;
     }
 
     private static void setNoDataState(ChoiceBox<String> choiceBox) {
@@ -1554,6 +1585,7 @@ public class MigrationDialogController {
             return;
         }
         int generation = ++objectListLoadGeneration;
+        long objectListStarted = System.nanoTime();
         DatabasePlatform platform = null;
         try {
             platform = PlatformResolvers.get().requirePlatform(source);
@@ -1572,6 +1604,8 @@ public class MigrationDialogController {
             applyLocalTypeTotals();
             return;
         }
+        log.info("Migration object-list load started: sourceId={}, catalog={}, schema={}, kinds={}",
+                source.getId(), catalog, schema, kinds.size());
         setObjectListLoading(true);
         for (TypeSelection ts : typeSelections) {
             setCountLoading(ts, kinds.contains(ts.kind));
@@ -1605,7 +1639,8 @@ public class MigrationDialogController {
                 }
             } catch (Exception e) {
                 if (generation == objectListLoadGeneration) {
-                    log.warn("load migration object lists failed", e);
+                    log.warn("Migration object-list load failed: elapsedMs={}",
+                            elapsedMillis(objectListStarted), e);
                 }
             }
             Platform.runLater(() -> {
@@ -1623,6 +1658,10 @@ public class MigrationDialogController {
                 }
                 objectLists.clear();
                 objectLists.putAll(loaded);
+                int loadedObjects = loaded.values().stream().mapToInt(List::size).sum();
+                log.info("Migration object-list load finished: sourceId={}, kinds={}, objects={}, elapsedMs={}",
+                        source.getId(), loaded.size(), loadedObjects,
+                        elapsedMillis(objectListStarted));
                 objectListsLoaded = true;
                 setObjectListScope(source.getId(), catalog, schema);
                 applyObjectListCounts();
@@ -1838,6 +1877,32 @@ public class MigrationDialogController {
                         MigrationObjectRef.Kind.TRIGGER));
         if (cacheMatches) {
             applyParentedSelections(parented, selectedTables, parentObjectCache,
+                    syncCheckboxState);
+            return;
+        }
+
+        /*
+         * 全选对象时，外键/索引/触发器清单刚刚已经加载完成。直接复用其中的
+         * name→parent，不再另开连接重复查询这三类对象。
+         */
+        if (objectListsLoaded
+                && objectListsMatch(source.getId(), catalog, schema)) {
+            Map<MigrationObjectRef.Kind, Map<String, String>> loaded =
+                    new EnumMap<>(MigrationObjectRef.Kind.class);
+            for (TypeSelection ts : parented) {
+                Map<String, String> parents = new LinkedHashMap<>();
+                for (MigrationObjectRef ref : objectLists.getOrDefault(ts.kind, List.of())) {
+                    if (ref != null && ref.name() != null && !ref.name().isBlank()) {
+                        parents.put(ref.name(),
+                                ref.parent() == null ? "" : ref.parent());
+                    }
+                }
+                loaded.put(ts.kind, parents);
+            }
+            parentSelectionScopeKey = scopeKey;
+            parentObjectCache.clear();
+            parentObjectCache.putAll(loaded);
+            applyParentedSelections(parented, selectedTables, loaded,
                     syncCheckboxState);
             return;
         }
@@ -2355,7 +2420,9 @@ public class MigrationDialogController {
             if (!ts.checkBox.isSelected()) {
                 continue;
             }
-            total += ts.custom ? ts.customObjects.size() : Math.max(0, ts.count);
+            total += ts.custom
+                    ? ts.customObjects.size()
+                    : Math.max(1, ts.count);
         }
         return total;
     }

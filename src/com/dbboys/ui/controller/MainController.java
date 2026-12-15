@@ -1,4 +1,6 @@
 package com.dbboys.ui.controller;
+
+import com.dbboys.app.AppExecutor;
 import com.dbboys.service.BackgroundSqlService;
 import com.dbboys.model.TreeData;
 import com.dbboys.ui.treemodel.SshFolder;
@@ -1993,17 +1995,14 @@ public class MainController {
             if (result != task) {
                 result.setParentId(task.getParentId());
             }
-            if (com.dbboys.infra.db.LocalDbRepository.createMigrationTask(result)) {
-                addMigrationTaskToTree(result);
-            }
-            if (dlg.isStartRequested()) {
-                com.dbboys.service.migration.MigrationTaskRunner.start(result);
-            }
+            persistNewMigrationTaskAsync(result, dlg.isStartRequested());
         }
     }
 
     /** 编辑选中的迁移任务。 */
     private void editMigrationTask() {
+        long editStarted = System.nanoTime();
+        log.info("Migration tree edit clicked: thread={}", Thread.currentThread().getName());
         TreeItem<TreeData> selected = migrationTreeView.getSelectionModel().getSelectedItem();
         if (selected == null || !(selected.getValue() instanceof com.dbboys.model.MigrationTask task)) {
             return;
@@ -2013,23 +2012,47 @@ public class MainController {
                     I18n.t("migration.error.task_running", "Task is running, stop it first"));
             return;
         }
+        List<com.dbboys.model.Connect> cachedConnects =
+                com.dbboys.infra.db.LocalDbRepository.getCachedConnectLeafs();
+        if (!cachedConnects.isEmpty()) {
+            log.info("Migration tree edit using cached connections: taskId={}, connects={}",
+                    task.getId(), cachedConnects.size());
+            editMigrationTaskWithConnects(task, List.copyOf(cachedConnects));
+            return;
+        }
+        log.info("Migration tree edit loading connections: taskId={}, thread={}",
+                task.getId(), Thread.currentThread().getName());
+        AppExecutor.runAsync(() -> {
+            long connectsStarted = System.nanoTime();
+            List<com.dbboys.model.Connect> connects =
+                    com.dbboys.infra.db.LocalDbRepository.getConnectLeafs();
+            log.info("Migration tree edit connections loaded: taskId={}, connects={}, elapsedMs={}",
+                    task.getId(), connects.size(), elapsedMillis(connectsStarted));
+            Platform.runLater(() -> {
+                log.info("Migration tree edit opening dialog on FX: taskId={}, sinceClickMs={}",
+                        task.getId(), elapsedMillis(editStarted));
+                editMigrationTaskWithConnects(task, connects);
+            });
+        });
+    }
+
+    private void editMigrationTaskWithConnects(
+            com.dbboys.model.MigrationTask task,
+            List<com.dbboys.model.Connect> connects) {
+        long dialogStarted = System.nanoTime();
         MigrationDialogController dlg = new MigrationDialogController();
         com.dbboys.model.MigrationTask result =
-                dlg.showAndWait(task, com.dbboys.infra.db.LocalDbRepository.getConnectLeafs());
+                dlg.showAndWait(task, connects);
+        log.info("Migration tree edit dialog returned: taskId={}, saved={}, elapsedMs={}",
+                task.getId(), result != null, elapsedMillis(dialogStarted));
         if (result != null) {
             if (result != task) {
                 result.setId(task.getId());
                 result.setParentId(task.getParentId());
             }
-            com.dbboys.infra.db.LocalDbRepository.updateMigrationTask(result);
+            persistUpdatedMigrationTaskAsync(result, dlg.isStartRequested(), true);
             // 编辑后运行状态重置为与新建任务一致（未开始、无运行记录）
-            com.dbboys.service.migration.MigrationTaskRunner.resetRunState(result);
-            migrationTreeView.refresh();
             // 明细 tab 已打开则同步刷新
-            com.dbboys.ui.util.TabpaneUtil.refreshMigrationTaskTabIfOpen(result.getId());
-            if (dlg.isStartRequested()) {
-                com.dbboys.service.migration.MigrationTaskRunner.start(result);
-            }
         }
     }
 
@@ -2274,16 +2297,81 @@ public class MainController {
             if (result != copy) {
                 result.setParentId(copy.getParentId());
             }
-            if (com.dbboys.infra.db.LocalDbRepository.createMigrationTask(result)) {
-                addMigrationTaskToTree(result);
-            }
-            if (dlg.isStartRequested()) {
-                com.dbboys.service.migration.MigrationTaskRunner.start(result);
-            }
+            persistNewMigrationTaskAsync(result, dlg.isStartRequested());
         }
     }
 
     /** 按任务 id 在迁移任务树中查找并打开其明细 tab（拖拽落点用）。 */
+    private static double elapsedMillis(long startedNanos) {
+        return (System.nanoTime() - startedNanos) / 1_000_000.0;
+    }
+
+    /** SQLite 迁移明细写入放到 IO 线程，保存后立即释放 JavaFX 线程。 */
+    private void persistNewMigrationTaskAsync(com.dbboys.model.MigrationTask task,
+                                              boolean startAfterSave) {
+        AppExecutor.runAsync(() -> {
+            boolean saved = com.dbboys.infra.db.LocalDbRepository.createMigrationTask(task);
+            Platform.runLater(() -> {
+                if (!saved) {
+                    AlertUtil.CustomAlert(I18n.t("common.error", "Error"),
+                            I18n.t("migration.error.save_failed", "Failed to save migration task"));
+                    return;
+                }
+                addMigrationTaskToTree(task);
+                if (startAfterSave) {
+                    com.dbboys.service.migration.MigrationTaskRunner.start(task);
+                }
+            });
+        });
+    }
+
+    private void persistUpdatedMigrationTaskAsync(com.dbboys.model.MigrationTask task,
+                                                  boolean startAfterSave,
+                                                  boolean refreshMainTree) {
+        List<com.dbboys.model.MigrationObjectRef> savedPreview =
+                task.getPendingDetailObjects() == null
+                        ? List.of()
+                        : List.copyOf(task.getPendingDetailObjects());
+        boolean previewReady = !savedPreview.isEmpty();
+        if (previewReady) {
+            long previewStarted = System.nanoTime();
+            com.dbboys.service.migration.MigrationTaskRunner.resetRunStateUi(task);
+            com.dbboys.ui.util.TabpaneUtil.refreshMigrationTaskTabIfOpen(
+                    task.getId(), savedPreview);
+            log.info("Migration preview refreshed: taskId={}, rows={}, elapsedMs={}",
+                    task.getId(), savedPreview.size(), elapsedMillis(previewStarted));
+        }
+        AppExecutor.runAsync(() -> {
+            long saveStarted = System.nanoTime();
+            log.info("Migration task save started: taskId={}, rows={}, thread={}",
+                    task.getId(), savedPreview.size(), Thread.currentThread().getName());
+            boolean saved = com.dbboys.infra.db.LocalDbRepository.updateMigrationTask(task);
+            if (saved && previewReady) {
+                com.dbboys.infra.db.LocalDbRepository.updateMigrationTaskRunInfo(
+                        task.getId(), "", "", task.getRunCountsJson());
+            }
+            log.info("Migration task save finished: taskId={}, saved={}, elapsedMs={}",
+                    task.getId(), saved, elapsedMillis(saveStarted));
+            Platform.runLater(() -> {
+                if (!saved) {
+                    AlertUtil.CustomAlert(I18n.t("common.error", "Error"),
+                            I18n.t("migration.error.save_failed", "Failed to save migration task"));
+                    return;
+                }
+                if (refreshMainTree) {
+                    migrationTreeView.refresh();
+                }
+                if (!previewReady) {
+                    com.dbboys.service.migration.MigrationTaskRunner.resetRunState(task);
+                    com.dbboys.ui.util.TabpaneUtil.refreshMigrationTaskTabIfOpen(task.getId());
+                }
+                if (startAfterSave) {
+                    com.dbboys.service.migration.MigrationTaskRunner.start(task);
+                }
+            });
+        });
+    }
+
     private void openMigrationTaskTabById(String idText) {
         try {
             int taskId = Integer.parseInt(idText.trim());

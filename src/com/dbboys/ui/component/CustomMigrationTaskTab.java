@@ -1,5 +1,6 @@
 package com.dbboys.ui.component;
 
+import com.dbboys.app.AppExecutor;
 import com.dbboys.infra.db.LocalDbRepository;
 import com.dbboys.infra.i18n.I18n;
 import com.dbboys.model.Connect;
@@ -14,6 +15,7 @@ import com.dbboys.ui.icon.IconFactory;
 import com.dbboys.ui.icon.IconPaths;
 import com.dbboys.ui.util.MenuItemUtil;
 import com.dbboys.ui.util.SnapshotUtil;
+import javafx.application.Platform;
 import javafx.beans.binding.Bindings;
 import javafx.beans.property.BooleanProperty;
 import javafx.beans.property.SimpleBooleanProperty;
@@ -41,6 +43,8 @@ import javafx.scene.layout.Priority;
 import javafx.scene.layout.StackPane;
 import javafx.scene.layout.VBox;
 import javafx.scene.paint.Color;
+import org.apache.logging.log4j.LogManager;
+import org.apache.logging.log4j.Logger;
 
 import java.time.Duration;
 import java.time.LocalDateTime;
@@ -69,6 +73,7 @@ import java.util.Set;
  * tab 关闭（setOnClosed）时移除全部监听并解绑标题，防止任务对象长期持有 tab 引用。
  */
 public class CustomMigrationTaskTab extends CustomTab {
+    private static final Logger log = LogManager.getLogger(CustomMigrationTaskTab.class);
 
     private final MigrationTask task;
 
@@ -86,6 +91,8 @@ public class CustomMigrationTaskTab extends CustomTab {
     private final FilteredList<MigrationRunItem> filteredItems;
     private final TableView<MigrationRunItem> detailTable;
     private final BooleanProperty startPending = new SimpleBooleanProperty(false);
+    private final BooleanProperty editOpening = new SimpleBooleanProperty(false);
+    private volatile List<Connect> connectSnapshot = List.of();
     private final ImageView detailLoadingIcon = IconFactory.loadingImageView(0.8);
     private final Label detailLoadingLabel = new Label();
     private final HBox detailLoadingIndicator = new HBox(6, detailLoadingIcon, detailLoadingLabel);
@@ -249,6 +256,10 @@ public class CustomMigrationTaskTab extends CustomTab {
     public CustomMigrationTaskTab(MigrationTask task) {
         super(task.getName());
         this.task = task;
+        List<Connect> cachedConnects = LocalDbRepository.getCachedConnectLeafs();
+        connectSnapshot = cachedConnects.isEmpty()
+                ? List.copyOf(LocalDbRepository.getConnectLeafs())
+                : List.copyOf(cachedConnects);
         // 与 TabpaneUtil.addCustomMigrationTaskTab 的去重键一致
         setUserData("migration_task_" + task.getId());
         setTabIcon(IconPaths.MIGRATION_TAB_TOGGLE, 0.6);
@@ -295,7 +306,8 @@ public class CustomMigrationTaskTab extends CustomTab {
         editButton.getStyleClass().add("custom-button");
         editButton.setFocusTraversable(false);
         editButton.disableProperty().bind(
-                task.runStateProperty().isEqualTo(MigrationTask.RunState.RUNNING));
+                task.runStateProperty().isEqualTo(MigrationTask.RunState.RUNNING)
+                        .or(editOpening));
         Tooltip editTip = new Tooltip();
         editTip.textProperty().bind(I18n.bind("migration.menu.edit", "Edit"));
         editButton.setTooltip(editTip);
@@ -408,34 +420,110 @@ public class CustomMigrationTaskTab extends CustomTab {
 
     /** 头部编辑按钮：打开任务编辑框；保存后落库、重置运行状态并刷新本页。 */
     private void editTask() {
+        long editStarted = System.nanoTime();
+        log.info("Migration tab edit clicked: taskId={}, thread={}",
+                task.getId(), Thread.currentThread().getName());
         if (task.isRunning()) {
             AlertUtil.CustomAlert(I18n.t("common.hint", "Hint"),
                     I18n.t("migration.error.task_running", "Task is running, stop it first"));
             return;
         }
+        if (editOpening.get()) {
+            return;
+        }
+        if (!connectSnapshot.isEmpty()) {
+            log.info("Migration tab edit using cached connections: taskId={}, connects={}, sinceClickMs={}",
+                    task.getId(), connectSnapshot.size(), elapsedMillis(editStarted));
+            editTaskWithConnects(connectSnapshot);
+            return;
+        }
+        editOpening.set(true);
+        AppExecutor.runAsync(() -> {
+            long connectsStarted = System.nanoTime();
+            log.info("Migration tab edit loading connections: taskId={}, thread={}",
+                    task.getId(), Thread.currentThread().getName());
+            List<Connect> connects = LocalDbRepository.getConnectLeafs();
+            log.info("Migration tab edit connections loaded: taskId={}, connects={}, elapsedMs={}",
+                    task.getId(), connects.size(), elapsedMillis(connectsStarted));
+            Platform.runLater(() -> {
+                editOpening.set(false);
+                if (!task.isRunning()) {
+                    log.info("Migration tab edit opening dialog on FX: taskId={}, sinceClickMs={}",
+                            task.getId(), elapsedMillis(editStarted));
+                    editTaskWithConnects(connects);
+                }
+            });
+        });
+    }
+
+    private void editTaskWithConnects(List<Connect> connects) {
+        long dialogStarted = System.nanoTime();
+        connectSnapshot = List.copyOf(connects);
         MigrationDialogController dialog = new MigrationDialogController();
-        MigrationTask result = dialog.showAndWait(task, LocalDbRepository.getConnectLeafs());
+        MigrationTask result = dialog.showAndWait(task, connects);
+        log.info("Migration tab edit dialog returned: taskId={}, saved={}, elapsedMs={}",
+                task.getId(), result != null, elapsedMillis(dialogStarted));
         if (result == null) {
             return;
         }
         // 编辑框在同一任务对象上原地修改，直接落库；运行状态重置为与新建任务一致
-        LocalDbRepository.updateMigrationTask(result);
-        MigrationTaskRunner.resetRunState(task);
-        refreshAfterEdit();
-        if (dialog.isStartRequested()) {
-            requestStart();
+        List<MigrationObjectRef> pendingPreview =
+                result.getPendingDetailObjects() == null
+                        ? List.of()
+                        : List.copyOf(result.getPendingDetailObjects());
+        boolean previewReady = !pendingPreview.isEmpty();
+        if (previewReady) {
+            long previewStarted = System.nanoTime();
+            MigrationTaskRunner.resetRunStateUi(task);
+            refreshAfterEdit(pendingPreview);
+            log.info("Migration tab preview refreshed: taskId={}, rows={}, elapsedMs={}",
+                    task.getId(), pendingPreview.size(), elapsedMillis(previewStarted));
         }
+        AppExecutor.runAsync(() -> {
+            long saveStarted = System.nanoTime();
+            log.info("Migration task save started: taskId={}, rows={}, thread={}",
+                    result.getId(), pendingPreview.size(), Thread.currentThread().getName());
+            boolean saved = LocalDbRepository.updateMigrationTask(result);
+            if (saved && previewReady) {
+                LocalDbRepository.updateMigrationTaskRunInfo(
+                        result.getId(), "", "", result.getRunCountsJson());
+            }
+            log.info("Migration task save finished: taskId={}, saved={}, elapsedMs={}",
+                    result.getId(), saved, elapsedMillis(saveStarted));
+            Platform.runLater(() -> {
+                if (!saved) {
+                    AlertUtil.CustomAlert(I18n.t("common.error", "Error"),
+                            I18n.t("migration.error.save_failed", "Failed to save migration task"));
+                    return;
+                }
+                if (!previewReady) {
+                    MigrationTaskRunner.resetRunState(task);
+                    refreshAfterEdit();
+                }
+                if (dialog.isStartRequested()) {
+                    requestStart();
+                }
+            });
+        });
     }
 
     /** 任务编辑保存后同步本页：路由描述重建，并直接重新读取 SQLite 中刚保存的明细。 */
     public void refreshAfterEdit() {
+        refreshAfterEdit(List.of());
+    }
+
+    public void refreshAfterEdit(List<MigrationObjectRef> savedPreview) {
         if (task.isRunning()) {
             return;
         }
         routeLabel.setText(buildRouteText());
         refreshTypeLabel();
         task.getRunItems().clear();
-        MigrationTaskRunner.restoreLatestRunItems(task);
+        if (savedPreview != null && !savedPreview.isEmpty()) {
+            MigrationTaskRunner.showPendingPreview(task, savedPreview);
+        } else {
+            MigrationTaskRunner.restoreLatestRunItems(task);
+        }
         detailLoadingIndicator.setVisible(false);
         detailLoadingIndicator.setManaged(false);
     }
@@ -507,12 +595,16 @@ public class CustomMigrationTaskTab extends CustomTab {
     }
 
     private static Connect findConnect(int connectId) {
-        for (Connect connect : LocalDbRepository.getConnectLeafs()) {
+        for (Connect connect : LocalDbRepository.getCachedConnectLeafs()) {
             if (connect != null && connect.getId() == connectId) {
                 return connect;
             }
         }
         return null;
+    }
+
+    private static double elapsedMillis(long startedNanos) {
+        return (System.nanoTime() - startedNanos) / 1_000_000.0;
     }
 
     /** 源连接名/库·模式 → 目标连接名/库·模式。 */
