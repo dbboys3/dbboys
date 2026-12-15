@@ -851,7 +851,9 @@ public class CreateConnectController {
             return driverList;
         }
         for (File file : driverFiles) {
-            if (file.isFile() && file.getName().toLowerCase(Locale.ROOT).endsWith(".jar")) {
+            String fileName = file.getName().toLowerCase(Locale.ROOT);
+            boolean oracleI18nJar = "oracle".equalsIgnoreCase(dbType) && fileName.startsWith("orai18n") && fileName.endsWith(".jar");
+            if (file.isFile() && fileName.endsWith(".jar") && !oracleI18nJar) {
                 driverList.add(file.getName());
             }
         }
