@@ -1321,8 +1321,11 @@ public abstract class OracleFamilyMetadataRepository implements MetadataReposito
                 ? injectFilter(detailedBaseSql,
                 " and o.oracle_maintained = 'N'")
                 : detailedBaseSql;
+        List<Object> detailedParams = "ORACLE".equalsIgnoreCase(dialectName())
+                ? List.of(owner)
+                : List.of(owner, owner);
         try {
-            return runner.query(detailedSql, List.of(owner, owner),
+            return runner.query(detailedSql, detailedParams,
                     rs -> mapTable(rs, owner, true));
         } catch (SQLException e) {
             if (!isOra942ObjectNotExists(e)) {
