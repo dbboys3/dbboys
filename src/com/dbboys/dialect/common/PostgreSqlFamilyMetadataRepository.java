@@ -771,20 +771,87 @@ public abstract class PostgreSqlFamilyMetadataRepository implements MetadataRepo
     @Override
     public List<MetadataObjectRef> getObjectReferences(Connection conn, String databaseName,
                                                         MetadataObjectKind kind) throws SQLException {
-        if (kind == MetadataObjectKind.SEQUENCE) {
-            return new SqlRunner(conn, DEFAULT_QUERY_TIMEOUT_SECONDS)
-                    .query(SQL_SEQUENCE_REFERENCES,
-                            List.of(databaseName == null ? "" : databaseName.trim()),
-                            rs -> new MetadataObjectRef(rs.getString("sequencename")));
-        }
-        if (kind != MetadataObjectKind.INDEX) {
-            return MetadataRepository.super.getObjectReferences(conn, databaseName, kind);
-        }
-        return new SqlRunner(conn, DEFAULT_QUERY_TIMEOUT_SECONDS)
-                .query(SQL_INDEX_REFERENCES,
-                        List.of(databaseName == null ? "" : databaseName.trim()),
-                        rs -> new MetadataObjectRef(
-                                rs.getString("indexname"), rs.getString("tablename")));
+        SqlRunner runner = new SqlRunner(conn, DEFAULT_QUERY_TIMEOUT_SECONDS);
+        String schema = databaseName == null ? "" : databaseName.trim();
+        return switch (kind) {
+            case SYSTEM_TABLE -> runner.query("""
+                    SELECT relname
+                    FROM pg_catalog.pg_stat_all_tables
+                    WHERE schemaname = 'pg_catalog'
+                    ORDER BY relname
+                    """, null, rs -> new MetadataObjectRef(rs.getString(1)));
+            case TABLE -> runner.query("""
+                    SELECT table_name
+                    FROM information_schema.tables
+                    WHERE table_schema = ?
+                      AND table_type = 'BASE TABLE'
+                    ORDER BY table_name
+                    """, List.of(schema),
+                    rs -> new MetadataObjectRef(rs.getString(1)));
+            case VIEW -> runner.query("""
+                    SELECT table_name
+                    FROM information_schema.tables
+                    WHERE table_schema = ?
+                      AND table_type = 'VIEW'
+                    ORDER BY table_name
+                    """, List.of(schema),
+                    rs -> new MetadataObjectRef(rs.getString(1)));
+            case SEQUENCE -> runner.query(SQL_SEQUENCE_REFERENCES, List.of(schema),
+                    rs -> new MetadataObjectRef(rs.getString("sequencename")));
+            case TRIGGER -> runner.query("""
+                    SELECT trigger_name,
+                           MAX(event_object_table) AS table_name
+                    FROM information_schema.triggers
+                    WHERE trigger_schema = ?
+                    GROUP BY trigger_name
+                    ORDER BY trigger_name
+                    """, List.of(schema),
+                    rs -> new MetadataObjectRef(
+                            rs.getString("trigger_name"), rs.getString("table_name")));
+            case FUNCTION -> routineReferences(runner, schema, "f");
+            case PROCEDURE -> routineReferences(runner, schema, "p");
+            case TYPE -> runner.query("""
+                    SELECT DISTINCT t.typname
+                    FROM pg_catalog.pg_type t
+                    JOIN pg_catalog.pg_namespace n ON n.oid = t.typnamespace
+                    WHERE n.nspname = ?
+                      AND t.typtype IN ('e', 'c', 'd')
+                      AND NOT EXISTS (
+                          SELECT 1
+                          FROM pg_catalog.pg_class c
+                          WHERE c.oid = t.typrelid
+                            AND c.relkind IN ('r', 'p', 'v', 'm', 'f', 'S', 'z')
+                      )
+                    ORDER BY t.typname
+                    """, List.of(schema),
+                    rs -> new MetadataObjectRef(rs.getString(1)));
+            case INDEX -> runner.query(SQL_INDEX_REFERENCES, List.of(schema),
+                    rs -> new MetadataObjectRef(
+                            rs.getString("indexname"), rs.getString("tablename")));
+            case FOREIGN_KEY -> getForeignKeyReferences(conn, schema);
+            case PACKAGE -> getPackageReferences(conn, schema);
+            case SYNONYM, QUEUE, JOB, RECYCLE_BIN -> List.of();
+            default -> MetadataRepository.super.getObjectReferences(conn, databaseName, kind);
+        };
+    }
+
+    private List<MetadataObjectRef> routineReferences(SqlRunner runner, String schema,
+                                                       String routineKind) throws SQLException {
+        return runner.query("""
+                SELECT DISTINCT p.proname
+                FROM pg_catalog.pg_proc p
+                JOIN pg_catalog.pg_namespace n ON n.oid = p.pronamespace
+                WHERE n.nspname = ?
+                  AND p.prokind = ?
+                ORDER BY p.proname
+                """, List.of(schema, routineKind),
+                rs -> new MetadataObjectRef(rs.getString(1)));
+    }
+
+    /** PostgreSQL has no packages; Kingbase overrides this hook with its catalog query. */
+    protected List<MetadataObjectRef> getPackageReferences(Connection conn, String schema)
+            throws SQLException {
+        return List.of();
     }
 
     @Override

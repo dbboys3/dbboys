@@ -631,6 +631,16 @@ public abstract class InformixFamilyMetadataRepository implements MetadataReposi
     public List<MetadataObjectRef> getObjectReferences(Connection conn,
                                                         String databaseName,
                                                         MetadataObjectKind kind) throws SQLException {
+        if (kind == MetadataObjectKind.SYSTEM_TABLE) {
+            return new SqlRunner(conn, DEFAULT_QUERY_TIMEOUT_SECONDS).query("""
+                    SELECT trim(tabname)
+                    FROM systables
+                    WHERE tabid <= (
+                              SELECT tabid FROM systables WHERE tabname = ' VERSION'
+                          )
+                    ORDER BY tabname
+                    """, null, rs -> new MetadataObjectRef(rs.getString(1)));
+        }
         if (kind == MetadataObjectKind.TABLE) {
             /*
              * GBase/Informix JDBC 的 getTables 会逐表读取完整元数据；testdb
@@ -676,6 +686,38 @@ public abstract class InformixFamilyMetadataRepository implements MetadataReposi
                     ORDER BY trigname
                     """, null, rs -> new MetadataObjectRef(
                     rs.getString(1), rs.getString(2)));
+        }
+        if (kind == MetadataObjectKind.FUNCTION
+                || kind == MetadataObjectKind.PROCEDURE
+                || kind == MetadataObjectKind.PACKAGE) {
+            boolean filterType = kind != MetadataObjectKind.PACKAGE
+                    && hasSysProcTypeColumn(conn);
+            String sql;
+            if (kind == MetadataObjectKind.PACKAGE) {
+                sql = """
+                        SELECT DISTINCT trim(procname)
+                        FROM sysprocedures
+                        WHERE mode = 'O' AND retsize = 0
+                        ORDER BY 1
+                        """;
+            } else {
+                String procedureFlag = kind == MetadataObjectKind.FUNCTION ? "f" : "t";
+                String typeFilter = filterType ? " and type == 0" : "";
+                sql = """
+                        SELECT DISTINCT trim(procname)
+                        FROM sysprocedures
+                        WHERE isproc = '%s' AND mode = 'O'%s
+                        ORDER BY 1
+                        """.formatted(procedureFlag, typeFilter);
+            }
+            return new SqlRunner(conn, DEFAULT_QUERY_TIMEOUT_SECONDS)
+                    .query(sql, null, rs -> new MetadataObjectRef(rs.getString(1)));
+        }
+        if (kind == MetadataObjectKind.TYPE
+                || kind == MetadataObjectKind.QUEUE
+                || kind == MetadataObjectKind.JOB
+                || kind == MetadataObjectKind.RECYCLE_BIN) {
+            return List.of();
         }
         if (kind != MetadataObjectKind.INDEX) {
             return MetadataRepository.super.getObjectReferences(conn, databaseName, kind);

@@ -94,6 +94,15 @@ public interface MetaObjectService {
                 conn -> loadObjects(connect, conn, database.getName()));
     }
 
+    /**
+     * Loads item-level metadata in a separate asynchronous phase after names are shown,
+     * for example table row counts, comments and sizes. Folder totals must stay in
+     * {@link #loadObjectDetails(Connect, CatalogNode)}.
+     */
+    default ObjectList loadObjectItemDetails(Connect connect, CatalogNode database) throws Exception {
+        return loadObjects(connect, database);
+    }
+
     default ObjectList loadObjectDetails(Connect connect, CatalogNode database) throws Exception {
         return withDedicatedMetaSession(connect, database,
                 conn -> loadObjectDetails(connect, conn, database.getName()));
@@ -104,9 +113,9 @@ public interface MetaObjectService {
                                                          String databaseName) throws Exception {
         MetadataObjectKind kind = metadataKind();
         if (kind != null) {
-            return DatabasePlatformResolver.getInstance()
-                    .metadata(connect)
-                    .getObjectReferences(conn, databaseName, kind);
+            return com.dbboys.app.AppContext
+                    .get(com.dbboys.service.MetadataReferenceService.class)
+                    .load(connect, conn, databaseName, kind);
         }
         ObjectList list = loadObjects(connect, conn, databaseName);
         List<MetadataObjectRef> result = new ArrayList<>();

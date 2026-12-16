@@ -4,6 +4,7 @@ import com.dbboys.dialect.common.PostgreSqlFamilyMetadataRepository;
 import com.dbboys.infra.db.SqlRunner;
 import com.dbboys.model.DBPackage;
 import com.dbboys.model.Function;
+import com.dbboys.model.MetadataObjectRef;
 import com.dbboys.model.Trigger;
 import com.dbboys.model.Type;
 import com.dbboys.model.View;
@@ -115,6 +116,19 @@ public final class KingbaseMetadataRepository extends PostgreSqlFamilyMetadataRe
             pkg.setOwner(blankToEmpty(rs.getString("owner")));
             return pkg;
         });
+    }
+
+    @Override
+    protected List<MetadataObjectRef> getPackageReferences(Connection conn, String schema)
+            throws SQLException {
+        return new SqlRunner(conn, 30).query("""
+                SELECT p.pkgname
+                FROM sys_package p
+                JOIN sys_namespace n ON n.oid = p.pkgnamespace
+                WHERE n.nspname = ?
+                ORDER BY p.pkgname
+                """, List.of(schema),
+                rs -> new MetadataObjectRef(rs.getString("pkgname")));
     }
 
     @Override

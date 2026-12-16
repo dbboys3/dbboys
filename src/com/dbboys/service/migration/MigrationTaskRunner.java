@@ -577,7 +577,9 @@ public final class MigrationTaskRunner {
         boolean all = kind == MigrationObjectRef.Kind.ALL;
         List<MigrationObjectRef> result = new ArrayList<>();
         try (Connection conn = TableMigrationService.openSessionInitSourceConnection(sessionConnect)) {
-            MetadataRepository meta = PlatformResolvers.get().metadata(sessionConnect);
+            com.dbboys.service.MetadataReferenceService references =
+                    com.dbboys.app.AppContext.get(
+                            com.dbboys.service.MetadataReferenceService.class);
             List<MigrationObjectRef.Kind> requested = all
                     ? List.of(
                     MigrationObjectRef.Kind.TABLE,
@@ -597,8 +599,9 @@ public final class MigrationTaskRunner {
                     continue;
                 }
                 addReferences(result,
-                        meta.getObjectReferences(
-                                conn, dbName, MetadataObjectKind.valueOf(requestedKind.name())),
+                        references.load(
+                                sessionConnect, conn, dbName,
+                                MetadataObjectKind.valueOf(requestedKind.name())),
                         catalog, schema, requestedKind);
             }
         }

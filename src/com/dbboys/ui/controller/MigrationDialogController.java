@@ -1633,11 +1633,10 @@ public class MigrationDialogController {
                     if (generation != objectListLoadGeneration) {
                         return;
                     }
-                    MetadataRepository meta = PlatformResolvers.get().metadata(sessionConnect);
                     for (MigrationObjectRef.Kind kind : kinds) {
                         timeout.check();
                         List<MigrationObjectRef> refs = toObjectRefs(
-                                fetchObjectReferences(meta, conn, dbName, kind),
+                                fetchObjectReferences(sessionConnect, conn, dbName, kind),
                                 catalog, schema, kind);
                         loaded.put(kind, refs);
                     }
@@ -2282,15 +2281,16 @@ public class MigrationDialogController {
                 databaseLocale.trim());
     }
 
-    private static List<MetadataObjectRef> fetchObjectReferences(MetadataRepository meta,
+    private static List<MetadataObjectRef> fetchObjectReferences(Connect connect,
                                                                   Connection conn,
                                                                   String dbName,
                                                                   MigrationObjectRef.Kind kind) throws Exception {
         if (kind == null || kind == MigrationObjectRef.Kind.ALL) {
             return List.of();
         }
-        return meta.getObjectReferences(
-                conn, dbName, MetadataObjectKind.valueOf(kind.name()));
+        return com.dbboys.app.AppContext
+                .get(com.dbboys.service.MetadataReferenceService.class)
+                .load(connect, conn, dbName, MetadataObjectKind.valueOf(kind.name()));
     }
 
     /** 后台线程用：列出指定范围下某类型的全部对象名。 */
@@ -2302,17 +2302,11 @@ public class MigrationDialogController {
         String dbName = schema != null && !schema.isBlank() ? schema : catalog;
         try (MetadataLoadTimeout timeout = MetadataLoadTimeout.start();
              Connection conn = BackgroundSqlService.getConnectionService().getConnectionWithSessionInit(sessionConnect)) {
-            List<MetadataObjectRef> objects = fetchObjectReferences(
-                    PlatformResolvers.get().metadata(sessionConnect), conn, dbName, kind);
-            List<String> names = new ArrayList<>();
-            if (objects != null) {
-                for (MetadataObjectRef object : objects) {
-                    if (object != null && object.name() != null && !object.name().isBlank()) {
-                        names.add(object.name());
-                    }
-                }
-            }
-            return names;
+            return com.dbboys.app.AppContext
+                    .get(com.dbboys.service.MetadataReferenceService.class)
+                    .loadNames(
+                            sessionConnect, conn, dbName,
+                            MetadataObjectKind.valueOf(kind.name()));
         }
     }
 
@@ -2327,7 +2321,7 @@ public class MigrationDialogController {
         try (MetadataLoadTimeout timeout = MetadataLoadTimeout.start();
              Connection conn = BackgroundSqlService.getConnectionService().getConnectionWithSessionInit(sessionConnect)) {
             List<MetadataObjectRef> objects = fetchObjectReferences(
-                    PlatformResolvers.get().metadata(sessionConnect), conn, dbName, kind);
+                    sessionConnect, conn, dbName, kind);
             java.util.Map<String, String> parents = new LinkedHashMap<>();
             if (objects != null) {
                 for (MetadataObjectRef object : objects) {

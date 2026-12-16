@@ -85,6 +85,46 @@ public final class SqliteMetadataRepository implements MetadataRepository {
     }
 
     @Override
+    public List<MetadataObjectRef> getObjectReferences(Connection conn, String databaseName,
+                                                        MetadataObjectKind kind) throws SQLException {
+        return switch (kind) {
+            case SYSTEM_TABLE -> sqliteMasterReferences(conn,
+                    "SELECT name FROM sqlite_master WHERE type = 'table' "
+                            + "AND name LIKE 'sqlite_%' ORDER BY name", false);
+            case TABLE -> sqliteMasterReferences(conn,
+                    "SELECT name FROM sqlite_master WHERE type = 'table' "
+                            + "AND name NOT LIKE 'sqlite_%' ORDER BY name", false);
+            case VIEW -> sqliteMasterReferences(conn,
+                    "SELECT name FROM sqlite_master WHERE type = 'view' ORDER BY name", false);
+            case TRIGGER -> sqliteMasterReferences(conn,
+                    "SELECT name, tbl_name FROM sqlite_master "
+                            + "WHERE type = 'trigger' ORDER BY tbl_name, name", true);
+            case INDEX -> sqliteMasterReferences(conn,
+                    "SELECT name, tbl_name FROM sqlite_master "
+                            + "WHERE type = 'index' AND name NOT LIKE 'sqlite_%' "
+                            + "ORDER BY tbl_name, name", true);
+            case FOREIGN_KEY -> getForeignKeyReferences(conn, databaseName);
+            case SEQUENCE, SYNONYM, FUNCTION, PROCEDURE, PACKAGE,
+                    TYPE, QUEUE, JOB, RECYCLE_BIN -> List.of();
+        };
+    }
+
+    private static List<MetadataObjectRef> sqliteMasterReferences(Connection conn, String sql,
+                                                                   boolean hasParent)
+            throws SQLException {
+        List<MetadataObjectRef> result = new ArrayList<>();
+        try (Statement stmt = conn.createStatement();
+             ResultSet rs = stmt.executeQuery(sql)) {
+            while (rs.next()) {
+                result.add(new MetadataObjectRef(
+                        rs.getString(1),
+                        hasParent && rs.getString(2) != null ? rs.getString(2) : ""));
+            }
+        }
+        return result;
+    }
+
+    @Override
     public List<MetadataObjectRef> getForeignKeyReferences(Connection conn, String databaseName)
             throws SQLException {
         LinkedHashSet<MetadataObjectRef> result = new LinkedHashSet<>();

@@ -135,24 +135,19 @@ public final class OracleMetadataRepository extends OracleFamilyMetadataReposito
                 cast(0 as number) as leaf_blocks,
                 cast(0 as number) as size_bytes,
                 nvl(i.status, 'VALID') as status
-            from all_indexes i
+            from all_objects o
+            join all_indexes i
+              on i.owner = o.owner
+             and i.index_name = o.object_name
+            left join all_constraints c
+              on c.owner = i.owner
+             and c.index_name = i.index_name
+             and c.constraint_type in ('P', 'U')
             where i.owner = ?
               and i.generated = 'N'
-              and not exists (
-                  select 1
-                  from all_objects o
-                  where o.owner = i.owner
-                    and o.object_name = i.index_name
-                    and o.object_type = 'INDEX'
-                    and o.generated = 'Y'
-              )
-              and not exists (
-                  select 1
-                  from all_constraints c
-                  where c.owner = i.owner
-                    and c.index_name = i.index_name
-                    and c.constraint_type in ('P', 'U')
-              )
+              and o.object_type = 'INDEX'
+              and o.generated = 'N'
+              and c.index_name is null
             order by i.index_name
             """;
 

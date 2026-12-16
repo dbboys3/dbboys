@@ -699,6 +699,58 @@ public final class SqlserverMetadataRepository implements MetadataRepository {
     @Override
     public List<MetadataObjectRef> getObjectReferences(Connection conn, String databaseName,
                                                         MetadataObjectKind kind) throws SQLException {
+        if (kind != MetadataObjectKind.SEQUENCE
+                && kind != MetadataObjectKind.INDEX
+                && kind != MetadataObjectKind.TRIGGER) {
+            SqlRunner runner = runner(conn);
+            String schema = schemaName(databaseName);
+            return switch (kind) {
+                case SYSTEM_TABLE -> runner.query("""
+                        SELECT o.name
+                        FROM sys.all_objects o
+                        JOIN sys.schemas s ON s.schema_id = o.schema_id
+                        WHERE o.is_ms_shipped = 1
+                          AND s.name = ?
+                          AND o.type IN ('U', 'V')
+                        ORDER BY o.name
+                        """, List.of(schema),
+                        rs -> new MetadataObjectRef(rs.getString(1)));
+                case TABLE -> runner.query("""
+                        SELECT t.name
+                        FROM sys.tables t
+                        JOIN sys.schemas s ON s.schema_id = t.schema_id
+                        WHERE s.name = ?
+                          AND t.is_ms_shipped = 0
+                        ORDER BY t.name
+                        """, List.of(schema),
+                        rs -> new MetadataObjectRef(rs.getString(1)));
+                case VIEW -> runner.query("""
+                        SELECT v.name
+                        FROM sys.views v
+                        JOIN sys.schemas s ON s.schema_id = v.schema_id
+                        WHERE s.name = ?
+                          AND v.is_ms_shipped = 0
+                        ORDER BY v.name
+                        """, List.of(schema),
+                        rs -> new MetadataObjectRef(rs.getString(1)));
+                case SYNONYM -> runner.query("""
+                        SELECT sn.name
+                        FROM sys.synonyms sn
+                        JOIN sys.schemas s ON s.schema_id = sn.schema_id
+                        WHERE s.name = ?
+                        ORDER BY sn.name
+                        """, List.of(schema),
+                        rs -> new MetadataObjectRef(rs.getString(1)));
+                case FUNCTION, PROCEDURE -> routineReferences(
+                        runner, schema, kind == MetadataObjectKind.FUNCTION);
+                case TYPE -> runner.query(SQL_OBJECT_TYPES, List.of(schema),
+                        rs -> new MetadataObjectRef(rs.getString("name")));
+                case FOREIGN_KEY -> getForeignKeyReferences(conn, databaseName);
+                case PACKAGE, QUEUE, JOB, RECYCLE_BIN -> List.of();
+                default -> MetadataRepository.super.getObjectReferences(
+                        conn, databaseName, kind);
+            };
+        }
         if (kind == MetadataObjectKind.SEQUENCE) {
             String sql = """
                     SELECT seq.name
@@ -729,6 +781,14 @@ public final class SqlserverMetadataRepository implements MetadataRepository {
                     rs -> new MetadataObjectRef(rs.getString("name"), rs.getString("table_name")));
         }
         return MetadataRepository.super.getObjectReferences(conn, databaseName, kind);
+    }
+
+    private List<MetadataObjectRef> routineReferences(SqlRunner runner, String schema,
+                                                       boolean function) throws SQLException {
+        String sql = routineSql(SQL_ROUTINES,
+                function ? FUNCTION_TYPES : PROCEDURE_TYPES);
+        return runner.query(sql, List.of(schema),
+                rs -> new MetadataObjectRef(rs.getString("name")));
     }
 
     @Override

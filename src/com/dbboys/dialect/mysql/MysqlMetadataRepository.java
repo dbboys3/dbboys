@@ -355,28 +355,67 @@ public final class MysqlMetadataRepository implements MetadataRepository {
     @Override
     public List<MetadataObjectRef> getObjectReferences(Connection conn, String databaseName,
                                                         MetadataObjectKind kind) throws SQLException {
-        if (kind != MetadataObjectKind.INDEX) {
-            return MetadataRepository.super.getObjectReferences(conn, databaseName, kind);
-        }
         String db = currentDatabase(conn, databaseName);
-        String sql = """
-                SELECT DISTINCT s.index_name, s.table_name
-                FROM information_schema.statistics s
-                WHERE s.table_schema = ?
-                  AND s.index_name <> 'PRIMARY'
-                  AND NOT EXISTS (
-                      SELECT 1
-                      FROM information_schema.table_constraints tc
-                      WHERE tc.constraint_schema = s.table_schema
-                        AND tc.table_name = s.table_name
-                        AND tc.constraint_name = s.index_name
-                        AND tc.constraint_type = 'FOREIGN KEY'
-                  )
-                ORDER BY s.table_name, s.index_name
-                """;
-        return new SqlRunner(conn, 30).query(sql, List.of(db),
-                rs -> new MetadataObjectRef(
-                        rs.getString("index_name"), rs.getString("table_name")));
+        SqlRunner runner = new SqlRunner(conn, 30);
+        return switch (kind) {
+            case TABLE -> runner.query("""
+                    SELECT table_name
+                    FROM information_schema.tables
+                    WHERE table_schema = ?
+                      AND table_type = 'BASE TABLE'
+                    ORDER BY table_name
+                    """, List.of(db), rs -> new MetadataObjectRef(rs.getString(1)));
+            case VIEW -> runner.query("""
+                    SELECT table_name
+                    FROM information_schema.tables
+                    WHERE table_schema = ?
+                      AND table_type = 'VIEW'
+                    ORDER BY table_name
+                    """, List.of(db), rs -> new MetadataObjectRef(rs.getString(1)));
+            case TRIGGER -> runner.query("""
+                    SELECT trigger_name,
+                           event_object_table AS table_name
+                    FROM information_schema.triggers
+                    WHERE trigger_schema = ?
+                    ORDER BY event_object_table, trigger_name
+                    """, List.of(db),
+                    rs -> new MetadataObjectRef(
+                            rs.getString("trigger_name"), rs.getString("table_name")));
+            case FUNCTION -> routineReferences(runner, db, "FUNCTION");
+            case PROCEDURE -> routineReferences(runner, db, "PROCEDURE");
+            case INDEX -> runner.query("""
+                    SELECT DISTINCT s.index_name, s.table_name
+                    FROM information_schema.statistics s
+                    LEFT JOIN information_schema.table_constraints tc
+                      ON tc.constraint_schema = s.table_schema
+                     AND tc.table_name = s.table_name
+                     AND tc.constraint_name = s.index_name
+                     AND tc.constraint_type = 'FOREIGN KEY'
+                    WHERE s.table_schema = ?
+                      AND s.index_name <> 'PRIMARY'
+                      AND tc.constraint_name IS NULL
+                    ORDER BY s.table_name, s.index_name
+                    """, List.of(db),
+                    rs -> new MetadataObjectRef(
+                            rs.getString("index_name"), rs.getString("table_name")));
+            case FOREIGN_KEY -> getForeignKeyReferences(conn, db);
+            case SYSTEM_TABLE, SEQUENCE, SYNONYM, PACKAGE,
+                    TYPE, QUEUE, JOB, RECYCLE_BIN -> List.of();
+            default -> MetadataRepository.super.getObjectReferences(conn, databaseName, kind);
+        };
+    }
+
+    private List<MetadataObjectRef> routineReferences(SqlRunner runner, String database,
+                                                       String routineType)
+            throws SQLException {
+        return runner.query("""
+                SELECT routine_name
+                FROM information_schema.routines
+                WHERE routine_schema = ?
+                  AND routine_type = ?
+                ORDER BY routine_name
+                """, List.of(database, routineType),
+                rs -> new MetadataObjectRef(rs.getString(1)));
     }
 
     @Override

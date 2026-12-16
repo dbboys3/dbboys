@@ -24,10 +24,19 @@ import javafx.scene.control.TreeItem;
 import java.sql.SQLException;
 import java.sql.SQLTimeoutException;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.WeakHashMap;
+import java.util.concurrent.atomic.AtomicInteger;
 
 
 public class TreeDataLoader {
+    private static final Map<TreeItem<TreeData>, Integer> OBJECT_ENHANCEMENT_GENERATIONS =
+            Collections.synchronizedMap(new WeakHashMap<>());
+    private static final AtomicInteger NEXT_OBJECT_ENHANCEMENT_GENERATION =
+            new AtomicInteger();
 
     public enum ObjectFolderKind {
         SYSTEM_TABLE_VIEW,
@@ -290,8 +299,7 @@ public class TreeDataLoader {
                             }
                             appendReferenceChildren(treeItem, kind, loadedReferences);
                         });
-                        loadObjectFolderDescription(treeItem, kind, service);
-                        loadObjectEnhancements(treeItem, service);
+                        loadObjectEnhancements(treeItem, kind, service);
                     });
         }else if(treeItem.getValue() instanceof DBPackage){
             TreeNavigator.getMetaConnect(treeItem).executeSqlTask(
@@ -750,10 +758,15 @@ public class TreeDataLoader {
      * 替换 TreeItem 的 value 而不是重建节点，保持展开状态和选择不变。
      */
     private static void loadObjectEnhancements(TreeItem<TreeData> treeItem,
+                                               ObjectFolderKind kind,
                                                MetaObjectService service) {
+        int generation = NEXT_OBJECT_ENHANCEMENT_GENERATION.incrementAndGet();
+        synchronized (OBJECT_ENHANCEMENT_GENERATIONS) {
+            OBJECT_ENHANCEMENT_GENERATIONS.put(treeItem, generation);
+        }
         AppExecutor.runAsync(() -> {
             try {
-                ObjectList full = withMetadataTimeout(() -> service.loadObjects(
+                ObjectList full = withMetadataTimeout(() -> service.loadObjectItemDetails(
                         TreeNavigator.getMetaConnect(treeItem),
                         TreeNavigator.getCurrentDatabase(treeItem)));
                 if (full == null || full.getItems() == null || full.getItems().isEmpty()) {
@@ -763,17 +776,24 @@ public class TreeDataLoader {
                 for (Object value : full.getItems()) {
                     if (value instanceof TreeData data
                             && data.getName() != null && !data.getName().isBlank()) {
-                        byName.put(data.getName().toLowerCase(java.util.Locale.ROOT), data);
+                        byName.put(objectDetailKey(kind, data), data);
                     }
                 }
                 Platform.runLater(() -> {
+                    Integer currentGeneration;
+                    synchronized (OBJECT_ENHANCEMENT_GENERATIONS) {
+                        currentGeneration = OBJECT_ENHANCEMENT_GENERATIONS.get(treeItem);
+                    }
+                    if (!Integer.valueOf(generation).equals(currentGeneration)
+                            || !treeItem.isExpanded()) {
+                        return;
+                    }
                     for (TreeItem<TreeData> child : treeItem.getChildren()) {
                         TreeData current = child.getValue();
                         if (current == null || current.getName() == null) {
                             continue;
                         }
-                        TreeData detailed = byName.get(
-                                current.getName().toLowerCase(java.util.Locale.ROOT));
+                        TreeData detailed = byName.get(objectDetailKey(kind, current));
                         if (detailed != null) {
                             child.setValue(detailed);
                         }
@@ -783,6 +803,21 @@ public class TreeDataLoader {
                 // 对象名称和文件夹描述已经可用，详情失败不回滚列表。
             }
         });
+    }
+
+    private static String objectDetailKey(ObjectFolderKind kind, TreeData data) {
+        String name = data.getName().trim().toLowerCase(Locale.ROOT);
+        String parent = "";
+        if (kind == ObjectFolderKind.INDEXES && data instanceof Index index) {
+            parent = index.getTableName();
+            if (parent == null || parent.isBlank()) {
+                parent = index.getTabname();
+            }
+        } else if (kind == ObjectFolderKind.TRIGGERS && data instanceof Trigger trigger) {
+            parent = trigger.getTableName();
+        }
+        return (parent == null ? "" : parent.trim().toLowerCase(Locale.ROOT))
+                + '\u0000' + name;
     }
 
     private static void loadSystemTableFolderDescription(TreeItem<TreeData> treeItem) {

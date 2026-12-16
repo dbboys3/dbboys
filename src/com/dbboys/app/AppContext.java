@@ -24,6 +24,8 @@ public final class AppContext {
             register(com.dbboys.core.ConnectionService.class, connService);
 
             register(com.dbboys.service.DatabaseService.class, new com.dbboys.service.DatabaseService(platforms));
+            register(com.dbboys.service.MetadataReferenceService.class,
+                    new com.dbboys.service.MetadataReferenceService(platforms));
             register(com.dbboys.service.TableService.class, new com.dbboys.service.TableService(platforms));
             register(com.dbboys.service.IndexService.class, new com.dbboys.service.IndexService(platforms));
             register(com.dbboys.service.ViewService.class, new com.dbboys.service.ViewService(platforms));

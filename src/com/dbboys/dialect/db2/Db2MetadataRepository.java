@@ -519,14 +519,64 @@ public final class Db2MetadataRepository implements MetadataRepository {
     @Override
     public List<MetadataObjectRef> getObjectReferences(Connection conn, String databaseName,
                                                         MetadataObjectKind kind) throws SQLException {
-        if (kind == MetadataObjectKind.SEQUENCE) {
-            return runner(conn).query("""
-                    SELECT SEQNAME
-                    FROM SYSCAT.SEQUENCES
-                    WHERE SEQSCHEMA = ?
-                    ORDER BY SEQNAME
-                    """, List.of(schemaName(databaseName)),
-                    rs -> new MetadataObjectRef(rs.getString("SEQNAME").trim()));
+        if (kind != MetadataObjectKind.INDEX) {
+            SqlRunner runner = runner(conn);
+            String schema = schemaName(databaseName);
+            return switch (kind) {
+                case SYSTEM_TABLE -> runner.query("""
+                        SELECT TABNAME
+                        FROM SYSCAT.TABLES
+                        WHERE TABSCHEMA = 'SYSCAT'
+                        ORDER BY TABNAME
+                        """, null, rs -> new MetadataObjectRef(rs.getString(1).trim()));
+                case TABLE -> runner.query("""
+                        SELECT TABNAME
+                        FROM SYSCAT.TABLES
+                        WHERE TABSCHEMA = ?
+                          AND TYPE IN ('T', 'S', 'N', 'H', 'U')
+                        ORDER BY TABNAME
+                        """, List.of(schema),
+                        rs -> new MetadataObjectRef(rs.getString(1).trim()));
+                case VIEW -> runner.query("""
+                        SELECT TABNAME
+                        FROM SYSCAT.TABLES
+                        WHERE TABSCHEMA = ?
+                          AND TYPE = 'V'
+                        ORDER BY TABNAME
+                        """, List.of(schema),
+                        rs -> new MetadataObjectRef(rs.getString(1).trim()));
+                case SEQUENCE -> runner.query("""
+                        SELECT SEQNAME
+                        FROM SYSCAT.SEQUENCES
+                        WHERE SEQSCHEMA = ?
+                        ORDER BY SEQNAME
+                        """, List.of(schema),
+                        rs -> new MetadataObjectRef(rs.getString("SEQNAME").trim()));
+                case SYNONYM -> runner.query("""
+                        SELECT TABNAME
+                        FROM SYSCAT.TABLES
+                        WHERE TABSCHEMA = ?
+                          AND TYPE = 'A'
+                        ORDER BY TABNAME
+                        """, List.of(schema),
+                        rs -> new MetadataObjectRef(rs.getString(1).trim()));
+                case TRIGGER -> runner.query("""
+                        SELECT TRIGNAME, TABNAME
+                        FROM SYSCAT.TRIGGERS
+                        WHERE TRIGSCHEMA = ?
+                        ORDER BY TRIGNAME
+                        """, List.of(schema),
+                        rs -> new MetadataObjectRef(
+                                rs.getString("TRIGNAME").trim(),
+                                rs.getString("TABNAME") == null
+                                        ? "" : rs.getString("TABNAME").trim()));
+                case FUNCTION -> routineReferences(runner, schema, "F");
+                case PROCEDURE -> routineReferences(runner, schema, "P");
+                case FOREIGN_KEY -> getForeignKeyReferences(conn, databaseName);
+                case PACKAGE, TYPE, QUEUE, JOB, RECYCLE_BIN -> List.of();
+                default -> MetadataRepository.super.getObjectReferences(
+                        conn, databaseName, kind);
+            };
         }
         if (kind != MetadataObjectKind.INDEX) {
             return MetadataRepository.super.getObjectReferences(conn, databaseName, kind);
@@ -536,6 +586,18 @@ public final class Db2MetadataRepository implements MetadataRepository {
                 rs -> new MetadataObjectRef(
                         rs.getString("INDNAME").trim(),
                         rs.getString("TABNAME").trim()));
+    }
+
+    private List<MetadataObjectRef> routineReferences(SqlRunner runner, String schema,
+                                                       String routineType) throws SQLException {
+        return runner.query("""
+                SELECT DISTINCT ROUTINENAME
+                FROM SYSCAT.ROUTINES
+                WHERE ROUTINESCHEMA = ?
+                  AND ROUTINETYPE = ?
+                ORDER BY ROUTINENAME
+                """, List.of(schema, routineType),
+                rs -> new MetadataObjectRef(rs.getString(1).trim()));
     }
 
     @Override

@@ -132,6 +132,21 @@ public class Gbase8sMetadataRepository extends InformixFamilyMetadataRepository 
     }
 
     @Override
+    public List<MetadataObjectRef> getObjectReferences(Connection conn, String databaseName,
+                                                        MetadataObjectKind kind) throws SQLException {
+        if (kind != MetadataObjectKind.TYPE) {
+            return super.getObjectReferences(conn, databaseName, kind);
+        }
+        try {
+            String sql = SQL_XTDTYPES.formatted(toSqlStringLiteral(databaseName));
+            return new SqlRunner(conn, DEFAULT_QUERY_TIMEOUT_SECONDS)
+                    .query(sql, null, rs -> new MetadataObjectRef(rs.getString(2)));
+        } catch (SQLException e) {
+            return List.of();
+        }
+    }
+
+    @Override
     public int getQueueCount(Connection conn, String databaseName) throws SQLException {
         return 0;
     }

@@ -118,8 +118,8 @@ public class TableService implements MetaObjectService {
     public List<MetadataObjectRef> loadSystemTableReferences(Connect connect, CatalogNode database)
             throws Exception {
         return withDedicatedMetaSession(connect, database, conn ->
-                platformResolver.metadata(connect).getObjectReferences(
-                        conn, database.getName(), MetadataObjectKind.SYSTEM_TABLE));
+                new com.dbboys.service.MetadataReferenceService(platformResolver).load(
+                        connect, conn, database.getName(), MetadataObjectKind.SYSTEM_TABLE));
     }
 
     private ObjectList buildSystemTables(Connect connect, Connection conn, String databaseName) throws SQLException {

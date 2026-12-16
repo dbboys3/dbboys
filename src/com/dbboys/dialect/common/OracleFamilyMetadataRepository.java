@@ -201,12 +201,6 @@ public abstract class OracleFamilyMetadataRepository implements MetadataReposito
             select user from dual
             """;
 
-    private static final String SQL_USER_TABLES_COUNT = """
-            select count(*)
-            from all_tables
-            where owner = ?
-            """;
-
     /** Logged-in user's segments only; used as last resort when not browsing own schema. */
     private static final String SQL_USER_TABLES_SIZE = """
             select nvl(sum(bytes), 0)
@@ -520,6 +514,42 @@ public abstract class OracleFamilyMetadataRepository implements MetadataReposito
             order by c.table_name, c.constraint_name
             """;
 
+    private static final String SQL_FOREIGN_KEY_REFERENCES_BY_OWNER_FILTERED = """
+            select c.constraint_name,
+                   c.table_name
+            from all_constraints c
+            left join all_objects o
+              on o.owner = c.owner
+             and o.object_name = c.table_name
+             and o.object_type = 'TABLE'
+             and o.oracle_maintained = 'Y'
+            where c.owner = ?
+              and c.constraint_type = 'R'
+              and o.object_name is null
+            order by c.table_name, c.constraint_name
+            """;
+
+    private static final String SQL_USER_FOREIGN_KEY_REFERENCES = """
+            select constraint_name,
+                   table_name
+            from user_constraints
+            where constraint_type = 'R'
+            order by table_name, constraint_name
+            """;
+
+    private static final String SQL_USER_FOREIGN_KEY_REFERENCES_FILTERED = """
+            select c.constraint_name,
+                   c.table_name
+            from user_constraints c
+            left join user_objects o
+              on o.object_name = c.table_name
+             and o.object_type = 'TABLE'
+             and o.oracle_maintained = 'Y'
+            where c.constraint_type = 'R'
+              and o.object_name is null
+            order by c.table_name, c.constraint_name
+            """;
+
     /** 单表索引清单（粘贴建表用）：只查宿主表的索引，避免全模式 all_ind_columns 聚合。 */
     private static final String SQL_TABLE_INDEXES = """
             select
@@ -734,36 +764,38 @@ public abstract class OracleFamilyMetadataRepository implements MetadataReposito
             order by table_name
             """;
 
-    private static final String SQL_TABLE_REFERENCES_BY_OWNER = """
-            select table_name
-            from all_tables t
-            where t.owner = ?
-            order by t.table_name
-            """;
-
-    private static final String SQL_VIEW_REFERENCES_BY_OWNER = """
-            select view_name
-            from all_views v
-            where v.owner = ?
-            order by v.view_name
-            """;
-
     private static final String SQL_SEQUENCE_REFERENCES_BY_OWNER = """
-            select sequence_name
-            from all_sequences s
-            where s.sequence_owner = ?
-              and s.sequence_name not like 'ISEQ$$\\_%' escape '\\'
-            order by s.sequence_name
+            select object_name
+            from all_objects
+            where owner = ?
+              and object_type = 'SEQUENCE'
+              and oracle_maintained = 'N'
+              and object_name not like 'ISEQ$$\\_%' escape '\\'
+            order by object_name
             """;
 
-    private static final String SQL_SYNONYM_REFERENCES_BY_OWNER = """
-            select synonym_name
-            from all_synonyms s
-            where s.owner = ?
-            order by s.synonym_name
+    private static final String SQL_SEQUENCE_REFERENCES_BASIC = """
+            select object_name
+            from all_objects
+            where owner = ?
+              and object_type = 'SEQUENCE'
+              and object_name not like 'ISEQ$$\\_%' escape '\\'
+            order by object_name
             """;
 
     private static final String SQL_TRIGGER_REFERENCES_BY_OWNER = """
+            select t.trigger_name, t.table_name
+            from all_objects o
+            join all_triggers t
+              on t.owner = o.owner
+             and t.trigger_name = o.object_name
+            where o.owner = ?
+              and o.object_type = 'TRIGGER'
+              and o.oracle_maintained = 'N'
+            order by t.trigger_name
+            """;
+
+    private static final String SQL_TRIGGER_REFERENCES_BASIC = """
             select trigger_name, table_name
             from all_triggers t
             where t.owner = ?
@@ -775,21 +807,58 @@ public abstract class OracleFamilyMetadataRepository implements MetadataReposito
             from all_objects
             where owner = ?
               and object_type = ?
+              and oracle_maintained = 'N'
             order by object_name
             """;
 
-    private static final String SQL_TYPE_REFERENCES_BY_OWNER = """
-            select type_name
-            from all_types t
-            where t.owner = ?
-            order by t.type_name
+    private static final String SQL_OBJECT_REFERENCES_BASIC = """
+            select object_name
+            from all_objects
+            where owner = ?
+              and object_type = ?
+            order by object_name
             """;
 
-    private static final String SQL_QUEUE_REFERENCES_BY_OWNER = """
-            select name
-            from all_queues q
-            where q.owner = ?
-            order by name
+    private static final String SQL_USER_OBJECT_REFERENCES = """
+            select object_name
+            from user_objects
+            where object_type = ?
+              and oracle_maintained = 'N'
+            order by object_name
+            """;
+
+    private static final String SQL_USER_OBJECT_REFERENCES_BASIC = """
+            select object_name
+            from user_objects
+            where object_type = ?
+            order by object_name
+            """;
+
+    private static final String SQL_USER_SEQUENCE_REFERENCES = """
+            select object_name
+            from user_objects
+            where object_type = 'SEQUENCE'
+              and oracle_maintained = 'N'
+              and object_name not like 'ISEQ$$\\_%' escape '\\'
+            order by object_name
+            """;
+
+    private static final String SQL_USER_SEQUENCE_REFERENCES_BASIC = """
+            select object_name
+            from user_objects
+            where object_type = 'SEQUENCE'
+              and object_name not like 'ISEQ$$\\_%' escape '\\'
+            order by object_name
+            """;
+
+    private static final String SQL_USER_TRIGGER_REFERENCES = """
+            select t.trigger_name, t.table_name
+            from user_objects o
+            join user_triggers t
+              on t.trigger_name = o.object_name
+            where o.object_type = 'TRIGGER'
+              and o.oracle_maintained = 'N'
+            order by t.trigger_name
             """;
 
     private static final String SQL_INDEX_REFERENCES_BY_OWNER = """
@@ -799,17 +868,15 @@ public abstract class OracleFamilyMetadataRepository implements MetadataReposito
             join all_indexes i
               on i.owner = o.owner
              and i.index_name = o.object_name
+            left join all_constraints c
+              on c.owner = i.owner
+             and c.index_name = i.index_name
+             and c.constraint_type in ('P', 'U')
             where o.owner = ?
               and o.object_type = 'INDEX'
               and o.generated = 'N'
               and o.oracle_maintained = 'N'
-              and not exists (
-                  select 1
-                  from all_constraints c
-                  where c.owner = i.owner
-                    and c.index_name = i.index_name
-                    and c.constraint_type in ('P', 'U')
-              )
+              and c.index_name is null
             order by i.index_name
             """;
 
@@ -817,16 +884,80 @@ public abstract class OracleFamilyMetadataRepository implements MetadataReposito
             select i.index_name,
                    i.table_name
             from all_indexes i
+            left join all_constraints c
+              on c.owner = i.owner
+             and c.index_name = i.index_name
+             and c.constraint_type in ('P', 'U')
             where i.owner = ?
               and i.generated = 'N'
-              and not exists (
-                  select 1
-                  from all_constraints c
-                  where c.owner = i.owner
-                    and c.index_name = i.index_name
-                    and c.constraint_type in ('P', 'U')
-              )
+              and c.index_name is null
             order by i.index_name
+            """;
+
+    private static final String SQL_USER_INDEX_REFERENCES = """
+            select i.index_name,
+                   i.table_name
+            from user_objects o
+            join user_indexes i
+              on i.index_name = o.object_name
+            left join user_constraints c
+              on c.index_name = i.index_name
+             and c.constraint_type in ('P', 'U')
+            where o.object_type = 'INDEX'
+              and o.generated = 'N'
+              and o.oracle_maintained = 'N'
+              and c.index_name is null
+            order by i.index_name
+            """;
+
+    private static final String SQL_INDEX_COUNT = """
+            select count(*)
+            from all_objects o
+            left join all_constraints c
+              on c.owner = o.owner
+             and c.index_name = o.object_name
+             and c.constraint_type in ('P', 'U')
+            where o.owner = ?
+              and o.object_type = 'INDEX'
+              and o.generated = 'N'
+              and o.oracle_maintained = 'N'
+              and c.index_name is null
+            """;
+
+    private static final String SQL_INDEX_COUNT_BASIC = """
+            select count(*)
+            from all_objects o
+            left join all_constraints c
+              on c.owner = o.owner
+             and c.index_name = o.object_name
+             and c.constraint_type in ('P', 'U')
+            where o.owner = ?
+              and o.object_type = 'INDEX'
+              and o.generated = 'N'
+              and c.index_name is null
+            """;
+
+    private static final String SQL_USER_INDEX_COUNT = """
+            select count(*)
+            from user_objects o
+            left join user_constraints c
+              on c.index_name = o.object_name
+             and c.constraint_type in ('P', 'U')
+            where o.object_type = 'INDEX'
+              and o.generated = 'N'
+              and o.oracle_maintained = 'N'
+              and c.index_name is null
+            """;
+
+    private static final String SQL_USER_INDEX_COUNT_BASIC = """
+            select count(*)
+            from user_objects o
+            left join user_constraints c
+              on c.index_name = o.object_name
+             and c.constraint_type in ('P', 'U')
+            where o.object_type = 'INDEX'
+              and o.generated = 'N'
+              and c.index_name is null
             """;
 
     private static final String SQL_INDEX_DETAIL = """
@@ -931,38 +1062,36 @@ public abstract class OracleFamilyMetadataRepository implements MetadataReposito
               and i.generated = 'N'
             """;
 
-    private static final String SQL_SEQUENCE_COUNT = """
-            select count(*)
-            from all_sequences
-            where sequence_owner = ?
-              and sequence_name not like 'ISEQ$$\\_%' escape '\\'
-            """;
-
-    private static final String SQL_SYNONYM_COUNT = """
-            select count(*)
-            from all_synonyms
-            where owner = ?
-            """;
-
-    private static final String SQL_TRIGGER_COUNT = """
-            select count(*)
-            from all_triggers
-            where owner = ?
-            """;
-
-    private static final String SQL_VIEW_COUNT = """
+    private static final String SQL_OBJECT_COUNT_BY_OWNER = """
             select count(*)
             from all_objects
             where owner = ?
-              and object_type = 'VIEW'
+              and object_type = ?
+              and oracle_maintained = 'N'
             """;
 
-    private static final String SQL_FUNCTION_COUNT = """
+    private static final String SQL_OBJECT_COUNT_BASIC = """
             select count(*)
             from all_objects
             where owner = ?
-              and object_type = 'FUNCTION'
+              and object_type = ?
             """;
+
+    private static final String SQL_USER_OBJECT_COUNT = """
+            select count(*)
+            from user_objects
+            where object_type = ?
+              and oracle_maintained = 'N'
+            """;
+
+    private static final String SQL_USER_OBJECT_COUNT_BASIC = """
+            select count(*)
+            from user_objects
+            where object_type = ?
+            """;
+
+    private static final String INTERNAL_SEQUENCE_PREDICATE =
+            " and object_name not like 'ISEQ$$\\_%' escape '\\'\n";
 
     private static final String SQL_FUNCTIONS = """
             select owner, object_name
@@ -972,26 +1101,12 @@ public abstract class OracleFamilyMetadataRepository implements MetadataReposito
             order by object_name
             """;
 
-    private static final String SQL_PROCEDURE_COUNT = """
-            select count(*)
-            from all_objects
-            where owner = ?
-              and object_type = 'PROCEDURE'
-            """;
-
     private static final String SQL_PROCEDURES = """
             select owner, object_name
             from all_objects
             where owner = ?
               and object_type = 'PROCEDURE'
             order by object_name
-            """;
-
-    private static final String SQL_PACKAGE_COUNT = """
-            select count(*)
-            from all_objects
-            where owner = ?
-              and object_type = 'PACKAGE'
             """;
 
     private static final String SQL_PACKAGES = """
@@ -1007,12 +1122,6 @@ public abstract class OracleFamilyMetadataRepository implements MetadataReposito
             where p.owner = ?
               and p.object_type = 'PACKAGE'
             order by p.object_name
-            """;
-
-    private static final String SQL_QUEUE_COUNT = """
-            select count(*)
-            from all_queues
-            where owner = ?
             """;
 
     private static final String SQL_QUEUES = """
@@ -1166,9 +1275,7 @@ public abstract class OracleFamilyMetadataRepository implements MetadataReposito
 
     @Override
     public int getUserTablesCount(Connection conn) throws SQLException {
-        SqlRunner runner = runner(conn);
-        Integer value = runner.queryOne(filterOracleMaintained(conn, SQL_USER_TABLES_COUNT, "TABLE", "all_tables.owner", "all_tables.table_name"), List.of(currentSchema(conn)), rs -> rs.getInt(1));
-        return value == null ? 0 : value;
+        return countObjectReferences(conn, currentSchema(conn), "TABLE", null);
     }
 
     @Override
@@ -1207,10 +1314,13 @@ public abstract class OracleFamilyMetadataRepository implements MetadataReposito
         SqlRunner runner = runner(conn);
         String owner = resolveBrowsedSchemaOwner(conn, databaseName);
         boolean filterMaintained = supportsOracleMaintainedFilter(conn);
-        String detailedSql = filterMaintained
-                ? injectFilter(SQL_USER_TABLES_DETAILED,
-                " and o.oracle_maintained = 'N'")
+        String detailedBaseSql = "ORACLE".equalsIgnoreCase(dialectName())
+                ? SQL_USER_TABLES_DETAILED_BLOCK_SIZE
                 : SQL_USER_TABLES_DETAILED;
+        String detailedSql = filterMaintained
+                ? injectFilter(detailedBaseSql,
+                " and o.oracle_maintained = 'N'")
+                : detailedBaseSql;
         try {
             return runner.query(detailedSql, List.of(owner, owner),
                     rs -> mapTable(rs, owner, true));
@@ -1365,11 +1475,11 @@ public abstract class OracleFamilyMetadataRepository implements MetadataReposito
     public List<MetadataObjectRef> getForeignKeyReferences(Connection conn, String databaseName)
             throws SQLException {
         String owner = resolveBrowsedSchemaOwner(conn, databaseName);
-        String sql = filterOracleMaintained(conn, SQL_FOREIGN_KEY_REFERENCES_BY_OWNER,
-                "TABLE", "c.owner", "c.table_name");
-        return runner(conn).query(sql, List.of(owner), rs -> new MetadataObjectRef(
-                rs.getString("constraint_name"),
-                rs.getString("table_name") == null ? "" : rs.getString("table_name").trim()));
+        return foreignKeyReferences(
+                conn,
+                owner,
+                supportsOracleMaintainedFilter(conn),
+                isCurrentUserSchema(conn, owner));
     }
 
     private List<ForeignKey> readForeignKeys(Connection conn, String sql, List<Object> params)
@@ -1426,7 +1536,12 @@ public abstract class OracleFamilyMetadataRepository implements MetadataReposito
         SqlRunner runner = runner(conn);
         String owner = resolveBrowsedSchemaOwner(conn, databaseName);
         // 索引列表不查询段大小，避免 dba/all_segments 查询拖慢列表加载
-        return runner.query(filterOracleMaintained(conn, sqlIndexes(), "INDEX", "i.owner", "i.index_name"), List.of(owner, owner), rs -> mapIndex(rs, owner, false));
+        String sql = "ORACLE".equalsIgnoreCase(dialectName())
+                ? filterOracleMaintainedOnAllObjects(conn, sqlIndexes(), "o")
+                : filterOracleMaintained(conn, sqlIndexes(),
+                        "INDEX", "i.owner", "i.index_name");
+        return runner.query(sql, List.of(owner, owner),
+                rs -> mapIndex(rs, owner, false));
     }
 
     @Override
@@ -1434,72 +1549,180 @@ public abstract class OracleFamilyMetadataRepository implements MetadataReposito
                                                         String databaseName,
                                                         MetadataObjectKind kind) throws SQLException {
         String owner = resolveBrowsedSchemaOwner(conn, databaseName);
-        return switch (kind) {
-            case SYSTEM_TABLE -> runner(conn).query(SQL_SYSTEM_TABLE_REFERENCES, null,
+        if (kind == MetadataObjectKind.SYSTEM_TABLE) {
+            return runner(conn).query(SQL_SYSTEM_TABLE_REFERENCES, null,
                     rs -> new MetadataObjectRef(rs.getString(1), "view"));
-            case TABLE -> runner(conn).query(
-                    filterOracleMaintained(conn, SQL_TABLE_REFERENCES_BY_OWNER,
-                            "TABLE", "t.owner", "t.table_name"),
-                    List.of(owner), rs -> new MetadataObjectRef(rs.getString(1)));
-            case VIEW -> runner(conn).query(
-                    filterOracleMaintained(conn, SQL_VIEW_REFERENCES_BY_OWNER,
-                            "VIEW", "v.owner", "v.view_name"),
-                    List.of(owner), rs -> new MetadataObjectRef(rs.getString(1)));
-            case SEQUENCE -> runner(conn).query(
-                    filterOracleMaintained(conn, SQL_SEQUENCE_REFERENCES_BY_OWNER,
-                            "SEQUENCE", "s.sequence_owner", "s.sequence_name"),
-                    List.of(owner), rs -> new MetadataObjectRef(rs.getString(1)));
-            case SYNONYM -> runner(conn).query(
-                    filterOracleMaintained(conn, SQL_SYNONYM_REFERENCES_BY_OWNER,
-                            "SYNONYM", "s.owner", "s.synonym_name"),
-                    List.of(owner), rs -> new MetadataObjectRef(rs.getString(1)));
-            case TRIGGER -> runner(conn).query(
-                    filterOracleMaintained(conn, SQL_TRIGGER_REFERENCES_BY_OWNER,
-                            "TRIGGER", "t.owner", "t.trigger_name"),
-                    List.of(owner), rs -> new MetadataObjectRef(
-                            rs.getString("trigger_name"),
-                            rs.getString("table_name") == null ? "" : rs.getString("table_name").trim()));
-            case FUNCTION -> objectReferences(conn, owner, "FUNCTION");
-            case PROCEDURE -> objectReferences(conn, owner, "PROCEDURE");
-            case PACKAGE -> objectReferences(conn, owner, "PACKAGE");
-            case TYPE -> runner(conn).query(
-                    filterOracleMaintained(conn, SQL_TYPE_REFERENCES_BY_OWNER,
-                            "TYPE", "t.owner", "t.type_name"),
-                    List.of(owner), rs -> new MetadataObjectRef(rs.getString(1)));
-            case QUEUE -> {
-                try {
-                    yield runner(conn).query(
-                            filterOracleMaintained(conn, SQL_QUEUE_REFERENCES_BY_OWNER,
-                                    "QUEUE", "q.owner", "q.name"),
-                            List.of(owner), rs -> new MetadataObjectRef(rs.getString(1)));
-                } catch (SQLException e) {
-                    if (isOra942ObjectNotExists(e)) {
-                        yield List.of();
-                    }
-                    throw e;
-                }
-            }
-            case INDEX -> {
-                String sql = supportsOracleMaintainedFilter(conn)
-                        ? SQL_INDEX_REFERENCES_BY_OWNER
-                        : SQL_INDEX_REFERENCES_BY_OWNER_BASIC;
-                yield runner(conn).query(sql, List.of(owner),
-                        rs -> new MetadataObjectRef(
-                                rs.getString("index_name"),
-                                rs.getString("table_name") == null
-                                        ? "" : rs.getString("table_name").trim()));
-            }
+        }
+        boolean filterOracleMaintained = supportsOracleMaintainedFilter(conn);
+        boolean currentUserSchema = isCurrentUserSchema(conn, owner);
+        return switch (kind) {
+            case SYSTEM_TABLE -> throw new IllegalStateException("handled above");
+            case TABLE -> objectReferences(conn, owner, "TABLE",
+                    filterOracleMaintained, currentUserSchema);
+            case VIEW -> objectReferences(conn, owner, "VIEW",
+                    filterOracleMaintained, currentUserSchema);
+            case SEQUENCE -> sequenceReferences(conn, owner,
+                    filterOracleMaintained, currentUserSchema);
+            case SYNONYM -> objectReferences(conn, owner, "SYNONYM",
+                    filterOracleMaintained, currentUserSchema);
+            case TRIGGER -> triggerReferences(conn, owner,
+                    filterOracleMaintained, currentUserSchema);
+            case FUNCTION -> objectReferences(conn, owner, "FUNCTION",
+                    filterOracleMaintained, currentUserSchema);
+            case PROCEDURE -> objectReferences(conn, owner, "PROCEDURE",
+                    filterOracleMaintained, currentUserSchema);
+            case PACKAGE -> objectReferences(conn, owner, "PACKAGE",
+                    filterOracleMaintained, currentUserSchema);
+            case TYPE -> objectReferences(conn, owner, "TYPE",
+                    filterOracleMaintained, currentUserSchema);
+            case QUEUE -> objectReferences(conn, owner, "QUEUE",
+                    filterOracleMaintained, currentUserSchema);
+            case INDEX -> indexReferences(conn, owner,
+                    filterOracleMaintained, currentUserSchema);
+            case FOREIGN_KEY -> foreignKeyReferences(conn, owner,
+                    filterOracleMaintained, currentUserSchema);
+            case JOB -> getSchedulerJobNames(conn, databaseName).stream()
+                    .map(MetadataObjectRef::new).toList();
+            case RECYCLE_BIN -> getRecycleBinDisplayNames(conn).stream()
+                    .map(MetadataObjectRef::new).toList();
             default -> MetadataRepository.super.getObjectReferences(
                     conn, databaseName, kind);
         };
     }
 
     private List<MetadataObjectRef> objectReferences(Connection conn, String owner,
-                                                      String objectType) throws SQLException {
-        String sql = filterOracleMaintainedOnAllObjects(
-                conn, SQL_OBJECT_REFERENCES_BY_OWNER, "all_objects");
-        return runner(conn).query(sql, List.of(owner, objectType),
+                                                      String objectType,
+                                                      boolean filterOracleMaintained,
+                                                      boolean currentUserSchema) throws SQLException {
+        String sql;
+        List<Object> parameters;
+        if (currentUserSchema) {
+            sql = filterOracleMaintained
+                    ? SQL_USER_OBJECT_REFERENCES
+                    : SQL_USER_OBJECT_REFERENCES_BASIC;
+            parameters = List.of(objectType);
+        } else {
+            sql = filterOracleMaintained
+                    ? SQL_OBJECT_REFERENCES_BY_OWNER
+                    : SQL_OBJECT_REFERENCES_BASIC;
+            parameters = List.of(owner, objectType);
+        }
+        return runner(conn).query(sql, parameters,
                 rs -> new MetadataObjectRef(rs.getString(1)));
+    }
+
+    private List<MetadataObjectRef> sequenceReferences(Connection conn, String owner,
+                                                        boolean filterOracleMaintained,
+                                                        boolean currentUserSchema)
+            throws SQLException {
+        String sql;
+        List<Object> parameters;
+        if (currentUserSchema) {
+            sql = filterOracleMaintained
+                    ? SQL_USER_SEQUENCE_REFERENCES
+                    : SQL_USER_SEQUENCE_REFERENCES_BASIC;
+            parameters = null;
+        } else {
+            sql = filterOracleMaintained
+                    ? SQL_SEQUENCE_REFERENCES_BY_OWNER
+                    : SQL_SEQUENCE_REFERENCES_BASIC;
+            parameters = List.of(owner);
+        }
+        return runner(conn).query(sql, parameters,
+                rs -> new MetadataObjectRef(rs.getString(1)));
+    }
+
+    private List<MetadataObjectRef> triggerReferences(Connection conn, String owner,
+                                                       boolean filterOracleMaintained,
+                                                       boolean currentUserSchema)
+            throws SQLException {
+        String sql;
+        List<Object> parameters;
+        if (currentUserSchema && filterOracleMaintained) {
+            sql = SQL_USER_TRIGGER_REFERENCES;
+            parameters = null;
+        } else {
+            sql = filterOracleMaintained
+                    ? SQL_TRIGGER_REFERENCES_BY_OWNER
+                    : SQL_TRIGGER_REFERENCES_BASIC;
+            parameters = List.of(owner);
+        }
+        return runner(conn).query(sql, parameters,
+                rs -> new MetadataObjectRef(
+                        rs.getString("trigger_name"),
+                        rs.getString("table_name") == null
+                                ? "" : rs.getString("table_name").trim()));
+    }
+
+    private List<MetadataObjectRef> indexReferences(Connection conn, String owner,
+                                                     boolean filterOracleMaintained,
+                                                     boolean currentUserSchema)
+            throws SQLException {
+        String sql;
+        List<Object> parameters;
+        if (currentUserSchema && filterOracleMaintained) {
+            sql = SQL_USER_INDEX_REFERENCES;
+            parameters = null;
+        } else {
+            sql = filterOracleMaintained
+                    ? SQL_INDEX_REFERENCES_BY_OWNER
+                    : SQL_INDEX_REFERENCES_BY_OWNER_BASIC;
+            parameters = List.of(owner);
+        }
+        return runner(conn).query(sql, parameters,
+                rs -> new MetadataObjectRef(
+                        rs.getString("index_name"),
+                        rs.getString("table_name") == null
+                                ? "" : rs.getString("table_name").trim()));
+    }
+
+    private List<MetadataObjectRef> foreignKeyReferences(Connection conn, String owner,
+                                                          boolean filterOracleMaintained,
+                                                          boolean currentUserSchema)
+            throws SQLException {
+        String sql;
+        List<Object> parameters;
+        if (currentUserSchema) {
+            sql = filterOracleMaintained
+                    ? SQL_USER_FOREIGN_KEY_REFERENCES_FILTERED
+                    : SQL_USER_FOREIGN_KEY_REFERENCES;
+            parameters = null;
+        } else {
+            sql = filterOracleMaintained
+                    ? SQL_FOREIGN_KEY_REFERENCES_BY_OWNER_FILTERED
+                    : SQL_FOREIGN_KEY_REFERENCES_BY_OWNER;
+            parameters = List.of(owner);
+        }
+        return runner(conn).query(sql, parameters,
+                rs -> new MetadataObjectRef(
+                        rs.getString("constraint_name"),
+                        rs.getString("table_name") == null
+                                ? "" : rs.getString("table_name").trim()));
+    }
+
+    private int countObjectReferences(Connection conn, String owner,
+                                      String objectType,
+                                      String additionalPredicate) throws SQLException {
+        boolean filterOracleMaintained = supportsOracleMaintainedFilter(conn);
+        boolean currentUserSchema = isCurrentUserSchema(conn, owner);
+        String sql;
+        List<Object> parameters;
+        if (currentUserSchema) {
+            sql = filterOracleMaintained
+                    ? SQL_USER_OBJECT_COUNT
+                    : SQL_USER_OBJECT_COUNT_BASIC;
+            parameters = List.of(objectType);
+        } else {
+            sql = filterOracleMaintained
+                    ? SQL_OBJECT_COUNT_BY_OWNER
+                    : SQL_OBJECT_COUNT_BASIC;
+            parameters = List.of(owner, objectType);
+        }
+        if (additionalPredicate != null && !additionalPredicate.isBlank()) {
+            sql = sql + additionalPredicate + "\n";
+        }
+        Integer value = runner(conn).queryOne(sql, parameters, rs -> rs.getInt(1));
+        return value == null ? 0 : value;
     }
 
     @Override
@@ -1521,12 +1744,22 @@ public abstract class OracleFamilyMetadataRepository implements MetadataReposito
     public int getIndexCount(Connection conn, String databaseName) throws SQLException {
         SqlRunner runner = runner(conn);
         String owner = resolveBrowsedSchemaOwner(conn, databaseName);
-        String referencesSql = supportsOracleMaintainedFilter(conn)
-                ? SQL_INDEX_REFERENCES_BY_OWNER
-                : SQL_INDEX_REFERENCES_BY_OWNER_BASIC;
-        Integer value = runner.queryOne(
-                "select count(*) from (" + referencesSql + ")",
-                List.of(owner), rs -> rs.getInt(1));
+        boolean filterOracleMaintained = supportsOracleMaintainedFilter(conn);
+        boolean currentUserSchema = isCurrentUserSchema(conn, owner);
+        String countSql;
+        List<Object> parameters;
+        if (currentUserSchema) {
+            countSql = filterOracleMaintained
+                    ? SQL_USER_INDEX_COUNT
+                    : SQL_USER_INDEX_COUNT_BASIC;
+            parameters = null;
+        } else {
+            countSql = filterOracleMaintained
+                    ? SQL_INDEX_COUNT
+                    : SQL_INDEX_COUNT_BASIC;
+            parameters = List.of(owner);
+        }
+        Integer value = runner.queryOne(countSql, parameters, rs -> rs.getInt(1));
         return value == null ? 0 : value;
     }
 
@@ -1557,9 +1790,8 @@ public abstract class OracleFamilyMetadataRepository implements MetadataReposito
 
     @Override
     public int getSequenceCount(Connection conn) throws SQLException {
-        SqlRunner runner = runner(conn);
-        Integer value = runner.queryOne(filterOracleMaintained(conn, SQL_SEQUENCE_COUNT, "SEQUENCE", "all_sequences.sequence_owner", "all_sequences.sequence_name"), List.of(currentSchema(conn)), rs -> rs.getInt(1));
-        return value == null ? 0 : value;
+        return countObjectReferences(conn, currentSchema(conn), "SEQUENCE",
+                INTERNAL_SEQUENCE_PREDICATE);
     }
 
     @Override
@@ -1571,9 +1803,7 @@ public abstract class OracleFamilyMetadataRepository implements MetadataReposito
 
     @Override
     public int getSynonymCount(Connection conn) throws SQLException {
-        SqlRunner runner = runner(conn);
-        Integer value = runner.queryOne(filterOracleMaintained(conn, SQL_SYNONYM_COUNT, "SYNONYM", "all_synonyms.owner", "all_synonyms.synonym_name"), List.of(currentSchema(conn)), rs -> rs.getInt(1));
-        return value == null ? 0 : value;
+        return countObjectReferences(conn, currentSchema(conn), "SYNONYM", null);
     }
 
     @Override
@@ -1585,9 +1815,7 @@ public abstract class OracleFamilyMetadataRepository implements MetadataReposito
 
     @Override
     public int getTriggerCount(Connection conn) throws SQLException {
-        SqlRunner runner = runner(conn);
-        Integer value = runner.queryOne(filterOracleMaintained(conn, SQL_TRIGGER_COUNT, "TRIGGER", "all_triggers.owner", "all_triggers.trigger_name"), List.of(currentSchema(conn)), rs -> rs.getInt(1));
-        return value == null ? 0 : value;
+        return countObjectReferences(conn, currentSchema(conn), "TRIGGER", null);
     }
 
     @Override
@@ -1607,9 +1835,7 @@ public abstract class OracleFamilyMetadataRepository implements MetadataReposito
 
     @Override
     public int getViewCount(Connection conn) throws SQLException {
-        SqlRunner runner = runner(conn);
-        Integer value = runner.queryOne(filterOracleMaintainedOnAllObjects(conn, SQL_VIEW_COUNT, "all_objects"), List.of(currentSchema(conn)), rs -> rs.getInt(1));
-        return value == null ? 0 : value;
+        return countObjectReferences(conn, currentSchema(conn), "VIEW", null);
     }
 
     @Override
@@ -1638,9 +1864,7 @@ public abstract class OracleFamilyMetadataRepository implements MetadataReposito
 
     @Override
     public int getFunctionCount(Connection conn, boolean filterType) throws SQLException {
-        SqlRunner runner = runner(conn);
-        Integer value = runner.queryOne(filterOracleMaintainedOnAllObjects(conn, SQL_FUNCTION_COUNT, "all_objects"), List.of(currentSchema(conn)), rs -> rs.getInt(1));
-        return value == null ? 0 : value;
+        return countObjectReferences(conn, currentSchema(conn), "FUNCTION", null);
     }
 
     @Override
@@ -1658,9 +1882,7 @@ public abstract class OracleFamilyMetadataRepository implements MetadataReposito
 
     @Override
     public int getProcedureCount(Connection conn, boolean filterType) throws SQLException {
-        SqlRunner runner = runner(conn);
-        Integer value = runner.queryOne(filterOracleMaintainedOnAllObjects(conn, SQL_PROCEDURE_COUNT, "all_objects"), List.of(currentSchema(conn)), rs -> rs.getInt(1));
-        return value == null ? 0 : value;
+        return countObjectReferences(conn, currentSchema(conn), "PROCEDURE", null);
     }
 
     @Override
@@ -1679,10 +1901,7 @@ public abstract class OracleFamilyMetadataRepository implements MetadataReposito
 
     @Override
     public int getPackageCount(Connection conn) throws SQLException {
-        SqlRunner runner = runner(conn);
-        String owner = currentSchema(conn);
-        Integer value = runner.queryOne(filterOracleMaintainedOnAllObjects(conn, SQL_PACKAGE_COUNT, "all_objects"), List.of(owner), rs -> rs.getInt(1));
-        return value == null ? 0 : value;
+        return countObjectReferences(conn, currentSchema(conn), "PACKAGE", null);
     }
 
     @Override
@@ -1701,11 +1920,9 @@ public abstract class OracleFamilyMetadataRepository implements MetadataReposito
 
     @Override
     public int getObjectTypeCount(Connection conn, String databaseName) throws SQLException {
-        SqlRunner runner = runner(conn);
         String owner = (databaseName == null || databaseName.isBlank()) ? currentSchema(conn) : databaseName;
         try {
-            Integer value = runner.queryOne(filterOracleMaintained(conn, sqlTypeCount(), "TYPE", "all_types.owner", "all_types.type_name"), List.of(owner), rs -> rs.getInt(1));
-            return value == null ? 0 : value;
+            return countObjectReferences(conn, owner, "TYPE", null);
         } catch (SQLException e) {
             if (isOra942ObjectNotExists(e)) {
                 return 0;
@@ -1736,11 +1953,9 @@ public abstract class OracleFamilyMetadataRepository implements MetadataReposito
 
     @Override
     public int getQueueCount(Connection conn, String databaseName) throws SQLException {
-        SqlRunner runner = runner(conn);
         String owner = (databaseName == null || databaseName.isBlank()) ? currentSchema(conn) : databaseName;
         try {
-            Integer value = runner.queryOne(filterOracleMaintained(conn, SQL_QUEUE_COUNT, "QUEUE", "all_queues.owner", "all_queues.name"), List.of(owner), rs -> rs.getInt(1));
-            return value == null ? 0 : value;
+            return countObjectReferences(conn, owner, "QUEUE", null);
         } catch (SQLException e) {
             if (isOra942ObjectNotExists(e)) {
                 return 0;
@@ -1918,6 +2133,22 @@ public abstract class OracleFamilyMetadataRepository implements MetadataReposito
     }
 
     /**
+     * USER_* dictionary views avoid the cross-schema privilege branches in ALL_* views.
+     * They only describe the login user, regardless of CURRENT_SCHEMA.
+     */
+    private boolean isCurrentUserSchema(Connection conn, String owner) {
+        if (!"ORACLE".equalsIgnoreCase(dialectName()) || owner == null || owner.isBlank()) {
+            return false;
+        }
+        try {
+            String userName = conn.getMetaData().getUserName();
+            return userName != null && owner.equalsIgnoreCase(userName.trim());
+        } catch (SQLException ignored) {
+            return false;
+        }
+    }
+
+    /**
      * {@code user_segments} reflects the login user, not {@code CURRENT_SCHEMA}. List/detail SQL uses
      * {@code all_segments} with owner so sizes can load for any schema the session can see.
      */
@@ -1928,6 +2159,13 @@ public abstract class OracleFamilyMetadataRepository implements MetadataReposito
     private String queryOwnerTableSegmentsTotalSize(Connection conn, String owner) throws SQLException {
         if (owner == null || owner.isBlank()) {
             return null;
+        }
+        if (isCurrentUserSchema(conn, owner)) {
+            try {
+                return queryFormattedSize(conn, SQL_USER_TABLES_SIZE, null);
+            } catch (SQLException ignored) {
+                // Fall back to the cross-schema views below.
+            }
         }
         try {
             return queryFormattedSize(conn, SQL_DBA_TABLE_SEGMENTS_SUM_BY_OWNER, List.of(owner));

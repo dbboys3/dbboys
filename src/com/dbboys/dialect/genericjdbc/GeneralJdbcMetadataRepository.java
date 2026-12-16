@@ -6,6 +6,8 @@ import com.dbboys.model.Database;
 import com.dbboys.model.ColumnsInfo;
 import com.dbboys.model.Function;
 import com.dbboys.model.Index;
+import com.dbboys.model.MetadataObjectKind;
+import com.dbboys.model.MetadataObjectRef;
 import com.dbboys.model.Procedure;
 import com.dbboys.model.Sequence;
 import com.dbboys.model.Synonym;
@@ -126,6 +128,110 @@ public final class GeneralJdbcMetadataRepository implements MetadataRepository {
             }
         }
         return tables;
+    }
+
+    @Override
+    public List<MetadataObjectRef> getObjectReferences(Connection conn, String databaseName,
+                                                        MetadataObjectKind kind) throws SQLException {
+        if (kind == null) {
+            return List.of();
+        }
+        return switch (kind) {
+            case TABLE -> jdbcTableReferences(conn, databaseName, "TABLE");
+            case VIEW -> jdbcTableReferences(conn, databaseName, "VIEW");
+            case INDEX -> jdbcIndexReferences(conn, databaseName);
+            case FUNCTION -> jdbcRoutineReferences(conn, databaseName, true);
+            case PROCEDURE -> jdbcRoutineReferences(conn, databaseName, false);
+            case FOREIGN_KEY -> jdbcForeignKeyReferences(conn, databaseName);
+            case SYSTEM_TABLE, SEQUENCE, SYNONYM, TRIGGER, PACKAGE,
+                    TYPE, QUEUE, JOB, RECYCLE_BIN -> List.of();
+        };
+    }
+
+    private List<MetadataObjectRef> jdbcTableReferences(Connection conn, String databaseName,
+                                                         String tableType) throws SQLException {
+        DatabaseMetaData metaData = conn.getMetaData();
+        Scope scope = resolveScope(conn, databaseName);
+        List<MetadataObjectRef> result = new ArrayList<>();
+        try (ResultSet rs = metaData.getTables(
+                scope.catalog(), scope.schemaPattern(), "%", new String[]{tableType})) {
+            while (rs.next()) {
+                String name = trimToEmpty(rs.getString("TABLE_NAME"));
+                if (!name.isEmpty()) {
+                    result.add(new MetadataObjectRef(name));
+                }
+            }
+        }
+        return result;
+    }
+
+    private List<MetadataObjectRef> jdbcRoutineReferences(Connection conn, String databaseName,
+                                                           boolean function) throws SQLException {
+        DatabaseMetaData metaData = conn.getMetaData();
+        Scope scope = resolveScope(conn, databaseName);
+        LinkedHashSet<MetadataObjectRef> result = new LinkedHashSet<>();
+        try {
+            ResultSet rs = function
+                    ? metaData.getFunctions(scope.catalog(), scope.schemaPattern(), "%")
+                    : metaData.getProcedures(scope.catalog(), scope.schemaPattern(), "%");
+            try (rs) {
+                String column = function ? "FUNCTION_NAME" : "PROCEDURE_NAME";
+                while (rs.next()) {
+                    String name = trimToEmpty(rs.getString(column));
+                    if (!name.isEmpty()) {
+                        result.add(new MetadataObjectRef(name));
+                    }
+                }
+            }
+        } catch (SQLException ignored) {
+            // Optional JDBC metadata method.
+        }
+        return new ArrayList<>(result);
+    }
+
+    private List<MetadataObjectRef> jdbcIndexReferences(Connection conn, String databaseName)
+            throws SQLException {
+        DatabaseMetaData metaData = conn.getMetaData();
+        Scope scope = resolveScope(conn, databaseName);
+        LinkedHashSet<MetadataObjectRef> result = new LinkedHashSet<>();
+        for (MetadataObjectRef table : jdbcTableReferences(conn, databaseName, "TABLE")) {
+            try (ResultSet rs = metaData.getIndexInfo(
+                    scope.catalog(), scope.schemaPattern(), table.name(), false, false)) {
+                while (rs.next()) {
+                    String name = trimToEmpty(rs.getString("INDEX_NAME"));
+                    if (!name.isEmpty()) {
+                        result.add(new MetadataObjectRef(name, table.name()));
+                    }
+                }
+            } catch (SQLException ignored) {
+                // Continue with the remaining tables.
+            }
+        }
+        return new ArrayList<>(result);
+    }
+
+    private List<MetadataObjectRef> jdbcForeignKeyReferences(Connection conn,
+                                                              String databaseName)
+            throws SQLException {
+        DatabaseMetaData metaData = conn.getMetaData();
+        Scope scope = resolveScope(conn, databaseName);
+        LinkedHashSet<MetadataObjectRef> result = new LinkedHashSet<>();
+        for (MetadataObjectRef table : jdbcTableReferences(conn, databaseName, "TABLE")) {
+            try (ResultSet rs = metaData.getImportedKeys(
+                    scope.catalog(), scope.schemaPattern(), table.name())) {
+                while (rs.next()) {
+                    String name = trimToEmpty(rs.getString("FK_NAME"));
+                    if (!name.isEmpty()) {
+                        String parent = trimToEmpty(rs.getString("FKTABLE_NAME"));
+                        result.add(new MetadataObjectRef(
+                                name, parent.isEmpty() ? table.name() : parent));
+                    }
+                }
+            } catch (SQLException ignored) {
+                // Continue with the remaining tables.
+            }
+        }
+        return new ArrayList<>(result);
     }
 
     @Override
