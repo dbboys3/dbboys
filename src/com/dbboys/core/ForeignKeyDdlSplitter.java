@@ -93,10 +93,12 @@ public final class ForeignKeyDdlSplitter {
     }
 
     private static String extractTableForeignKeys(String input, List<String> deferred) {
+        // 在遮蔽注释/字符串后的副本上定位 CREATE TABLE，避免命中例程体注释或字符串
+        // 里的 "Create Table ..."；位置与原文一一对应，提取仍用原文。
+        Matcher matcher = CREATE_TABLE.matcher(maskCommentsAndStrings(input));
         StringBuilder result = new StringBuilder(input.length());
         int copied = 0;
         int searchFrom = 0;
-        Matcher matcher = CREATE_TABLE.matcher(input);
         while (matcher.find(searchFrom)) {
             int nameStart = skipTableModifiers(input, matcher.end());
             int nameEnd = scanQualifiedIdentifier(input, nameStart);
@@ -156,7 +158,7 @@ public final class ForeignKeyDdlSplitter {
                     ? input.substring(tokenStart, endWithDelimiter).trim()
                     : "";
             if (ALTER_TABLE.matcher(statement).find()
-                    && MOVABLE_ALTER.matcher(statement).find()) {
+                    && MOVABLE_ALTER.matcher(maskCommentsAndStrings(statement)).find()) {
                 result.append(input, copied, tokenStart);
                 deferred.add(trimTerminator(statement) + ";");
                 copied = endWithDelimiter;
@@ -350,6 +352,27 @@ public final class ForeignKeyDdlSplitter {
             trimmed = trimmed.substring(0, trimmed.length() - 1).stripTrailing();
         }
         return trimmed;
+    }
+
+    /** 注释与字符串/引用标识符内容替换为空格（保留换行），返回与原文等长的副本供关键字匹配。 */
+    private static String maskCommentsAndStrings(String text) {
+        char[] chars = text.toCharArray();
+        ScanState state = new ScanState();
+        int i = 0;
+        while (i < chars.length) {
+            if (state.consume(text, i)) {
+                int end = Math.min(chars.length, state.consumeEndIndex + 1);
+                for (int j = i; j < end; j++) {
+                    if (chars[j] != '\n' && chars[j] != '\r') {
+                        chars[j] = ' ';
+                    }
+                }
+                i = end;
+            } else {
+                i++;
+            }
+        }
+        return new String(chars);
     }
 
     private static final class ScanState {

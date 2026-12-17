@@ -2337,9 +2337,14 @@ public final class Gbase8sDdlRepository implements DdlRepository {
         if (triggerInfo == null || triggerInfo.getName() == null){
             return "";
         }
-        String sqlmode = triggerInfo.getTriggerSqlMode();
         int dbVersion = getDataBaseProductVersionNumber(connection);
         boolean displaySqlMode = displaySqlMode(dbVersion);
+        return formatTriggerDdl(triggerInfo, displaySqlMode);
+    }
+
+    /** Shared formatter for single-trigger DDL and whole-database export. */
+    private static String formatTriggerDdl(Trigger triggerInfo, boolean displaySqlMode) {
+        String sqlmode = triggerInfo.getTriggerSqlMode();
         StringBuilder ddl = new StringBuilder();
         if(displaySqlMode){
             ddl.append("SET ENVIRONMENT SQLMODE '").append(sqlmode).append("';\n");
@@ -2353,7 +2358,6 @@ public final class Gbase8sDdlRepository implements DdlRepository {
                 ddl.append("\n/\n");
             }
         }
-        // Oracle模式也是这么写？？
         if (triggerInfo.isIsdisabled()){
             ddl.append("SET TRIGGERS ").append(triggerInfo.getName()).append(" DISABLED;\n");
         }
@@ -2414,9 +2418,14 @@ public final class Gbase8sDdlRepository implements DdlRepository {
         if (sequenceInfo == null || sequenceInfo.getName() == null){
             return "";
         }
-        String sqlmode = sequenceInfo.getSequenceSqlMode();
         int dbVersion = getDataBaseProductVersionNumber(connection);
         boolean displaySqlMode = displaySqlMode(dbVersion);
+        return formatSequenceDdl(sequenceInfo, displaySqlMode);
+    }
+
+    /** Shared formatter for single-sequence DDL and whole-database export. */
+    private static String formatSequenceDdl(Sequence sequenceInfo, boolean displaySqlMode) {
+        String sqlmode = sequenceInfo.getSequenceSqlMode();
         StringBuilder ddl = new StringBuilder();
         if(displaySqlMode){
             ddl.append("SET ENVIRONMENT SQLMODE '").append(sqlmode).append("';\n");
@@ -2452,7 +2461,6 @@ public final class Gbase8sDdlRepository implements DdlRepository {
         } else {
             ddl.append(" NOORDER");
         }
-
         return ddl.append(";").toString();
     }
 
@@ -2510,9 +2518,14 @@ public final class Gbase8sDdlRepository implements DdlRepository {
         if (synonymInfo == null || synonymInfo.getName() == null){
             return "";
         }
-        String sqlmode = synonymInfo.getSynonymSqlMode();
         int dbVersion = getDataBaseProductVersionNumber(connection);
         boolean displaySqlMode = displaySqlMode(dbVersion);
+        return formatSynonymDdl(synonymInfo, displaySqlMode);
+    }
+
+    /** Shared formatter for single-synonym DDL and whole-database export. */
+    private static String formatSynonymDdl(Synonym synonymInfo, boolean displaySqlMode) {
+        String sqlmode = synonymInfo.getSynonymSqlMode();
         StringBuilder ddl = new StringBuilder();
         if(displaySqlMode){
             ddl.append("SET ENVIRONMENT SQLMODE '").append(sqlmode).append("';\n");
@@ -2572,22 +2585,20 @@ public final class Gbase8sDdlRepository implements DdlRepository {
                 """;
         SqlRunner runner = new SqlRunner(connection, DEFAULT_QUERY_TIMEOUT_SECONDS);
         List<String[]> rows = runner.query(sql, List.of(viewname), rs -> new String[]{
-                rtrimascii0(rs.getString("viewtext")),
+                rs.getString("viewtext"),
                 String.valueOf(rs.getInt("flags"))
         });
-        StringBuilder viewBody = new StringBuilder();
+        String viewBody = null;
         int flags = 0;
         for (String[] row : rows) {
-            if (row[0] != null) {
-                viewBody.append(row[0]);
-            }
+            viewBody = appendViewTextChunk(viewBody, row[0]);
             flags = Integer.parseInt(row[1]);
         }
-        if (viewBody.length() == 0){
+        if (viewBody == null || viewBody.isBlank()){
             return null;
         }
         View viewInfo = new View(viewname);
-        viewInfo.setViewBody(viewBody.toString());
+        viewInfo.setViewBody(trim(viewBody));
         viewInfo.setFlags(flags);
         viewInfo.setViewSqlMode(flags);
         return viewInfo;
@@ -2612,9 +2623,14 @@ public final class Gbase8sDdlRepository implements DdlRepository {
         if (viewInfo == null || viewInfo.getName() == null){
             return "";
         }
-        String sqlmode = viewInfo.getViewSqlMode();
         int dbVersion = getDataBaseProductVersionNumber(connection);
         boolean displaySqlMode = displaySqlMode(dbVersion);
+        return formatViewDdl(viewInfo, displaySqlMode);
+    }
+
+    /** Shared formatter for single-view DDL and whole-database export. */
+    private static String formatViewDdl(View viewInfo, boolean displaySqlMode) {
+        String sqlmode = viewInfo.getViewSqlMode();
         StringBuilder ddl = new StringBuilder();
         if(displaySqlMode){
             ddl.append("SET ENVIRONMENT SQLMODE '").append(sqlmode).append("';\n");
@@ -2773,22 +2789,28 @@ public final class Gbase8sDdlRepository implements DdlRepository {
             return null;
         }
         for(Procedure procedure : procedureArrayList){
-            String sqlmode = procedure.getProcSqlMode();
-            if (displaySqlMode){
-                ddl.append("SET ENVIRONMENT SQLMODE '").append(sqlmode).append("';\n");
-            }
-            if ("MySQL".equalsIgnoreCase(sqlmode)) {
-                ddl.append(MysqlDdlSupport.wrapDelimiterBlock(procedure.getProcBody()));
-            } else {
-                ddl.append(procedure.getProcBody());
-            }
-            // Oracle 模式函数/存储过程是 PL/SQL 块，单对象导出也需以 / 结束
-            if ("Oracle".equals(sqlmode)) {
-                ddl.append("\n/");
-            }
-            ddl.append("\n\n");
+            ddl.append(formatProcedureDdl(procedure, displaySqlMode));
         }
         return ddl.toString();
+    }
+
+    /** Shared formatter for single-object DDL and whole-database export. */
+    private static String formatProcedureDdl(Procedure procedure,
+                                             boolean displaySqlMode) {
+        StringBuilder ddl = new StringBuilder();
+        String sqlmode = procedure.getProcSqlMode();
+        if (displaySqlMode) {
+            ddl.append("SET ENVIRONMENT SQLMODE '").append(sqlmode).append("';\n");
+        }
+        if ("MySQL".equalsIgnoreCase(sqlmode)) {
+            ddl.append(MysqlDdlSupport.wrapDelimiterBlock(procedure.getProcBody()));
+        } else {
+            ddl.append(procedure.getProcBody());
+        }
+        if ("Oracle".equalsIgnoreCase(sqlmode)) {
+            ddl.append("\n/");
+        }
+        return ddl.append("\n\n").toString();
     }
 
     /**
@@ -2933,7 +2955,7 @@ public final class Gbase8sDdlRepository implements DdlRepository {
                 if (resultSet.getInt("seqno") == 1){
                     Procedure procedureInfo = new Procedure(procname);
                     procedureInfo.setProcFlags(procflags);
-                    procedureInfo.setProcBody(procbody);
+                    procedureInfo.setProcBody(procbody == null ? "" : procbody.trim());
                     procedureInfo.setProcSqlMode(procflags);
                     procedureInfoArrayList.add(procedureInfo);
                     procname = resultSet.getString("procname");
@@ -2947,7 +2969,7 @@ public final class Gbase8sDdlRepository implements DdlRepository {
         if (procname != null){
             Procedure procedureInfo = new Procedure(procname);
             procedureInfo.setProcFlags(procflags);
-            procedureInfo.setProcBody(procbody);
+            procedureInfo.setProcBody(procbody == null ? "" : procbody.trim());
             procedureInfo.setProcSqlMode(procflags);
             procedureInfoArrayList.add(procedureInfo);
         }
@@ -2958,20 +2980,8 @@ public final class Gbase8sDdlRepository implements DdlRepository {
         ddl.append(DdlRepository.sectionStart(section));
         for(int i=0;i<procedureInfoArrayList.size();i++){
             ddl.append("-- ").append(section).append(" : ").append(procedureInfoArrayList.get(i).getName()).append("\n");
-            if (displaysqlmode){
-                ddl.append("SET ENVIRONMENT SQLMODE '").append(procedureInfoArrayList.get(i).getProcSqlMode()).append("';\n");
-            }
-            String procBody = procedureInfoArrayList.get(i).getProcBody();
-            if ("MySQL".equalsIgnoreCase(procedureInfoArrayList.get(i).getProcSqlMode())) {
-                ddl.append(MysqlDdlSupport.wrapDelimiterBlock(procBody));
-            } else {
-                ddl.append(procBody);
-            }
-
-            if ("Oracle".equals(procedureInfoArrayList.get(i).getProcSqlMode())){
-                ddl.append("\n/");
-            }
-            ddl.append("\n\n");
+            ddl.append(formatProcedureDdl(
+                    procedureInfoArrayList.get(i), displaysqlmode));
             completed[0] = advanceDatabaseExportProgress(progressCallback, completed);
         }
         ddl.append(DdlRepository.sectionEnd(section));
@@ -3842,30 +3852,8 @@ public final class Gbase8sDdlRepository implements DdlRepository {
         ddl.append(DdlRepository.sectionStart(DdlRepository.SECTION_SYNONYM));
         for(int i=0;i<synonymInfoArrayList.size();i++){
             ddl.append("-- synonym : " + synonymInfoArrayList.get(i).getName()).append(".").append(synonymInfoArrayList.get(i).getName()).append("\n");
-            if (displaysqlmode){
-                ddl.append("SET ENVIRONMENT SQLMODE '").append(synonymInfoArrayList.get(i).getSynonymSqlMode()).append("';\n");
-            }
-            ddl.append("CREATE ");
-            // private or public
-            if ("P".equals(synonymInfoArrayList.get(i).getSynType())){   // S = Public synonym, P = Private synonym
-                ddl.append("PRIVATE ");
-            }
-            ddl.append("SYNONYM ").append(getName(synonymInfoArrayList.get(i).getName(),synonymInfoArrayList.get(i).getSynonymSqlMode())).append(" FOR ");
-            // 同义词指向remote
-            if (synonymInfoArrayList.get(i).getRTabName() != null){      // 同义远程表
-                // remote dbname
-                ddl.append(trim(synonymInfoArrayList.get(i).getRDbName()));
-                // remote servername, can other db
-                if (synonymInfoArrayList.get(i).getRServerName() != null && ! "".equals(synonymInfoArrayList.get(i).getRServerName())){
-                    ddl.append("@").append(trim(synonymInfoArrayList.get(i).getRServerName()));
-                }
-                ddl.append(("Oracle".equals(synonymInfoArrayList.get(i).getSynonymSqlMode()))?".":":");
-                ddl.append(getName(synonymInfoArrayList.get(i).getRTabName(),synonymInfoArrayList.get(i).getSynonymSqlMode()));
-                // 同义词指向本库
-            } else {
-                ddl.append(getName(synonymInfoArrayList.get(i).getLTabName(),synonymInfoArrayList.get(i).getSynonymSqlMode()));
-            }
-            ddl.append(";\n\n");
+            ddl.append(formatSynonymDdl(
+                    synonymInfoArrayList.get(i), displaysqlmode)).append("\n\n");
             completed[0] = advanceDatabaseExportProgress(progressCallback, completed);
         }
         ddl.append(DdlRepository.sectionEnd(DdlRepository.SECTION_SYNONYM));
@@ -3914,37 +3902,8 @@ public final class Gbase8sDdlRepository implements DdlRepository {
         ddl.append(DdlRepository.sectionStart(DdlRepository.SECTION_SEQUENCE));
         for (int i=0;i<sequenceInfoArrayList.size();i++){
             ddl.append("-- sequence : " + sequenceInfoArrayList.get(i).getSeqOwner()).append(".").append(sequenceInfoArrayList.get(i).getName()).append("\n");
-            if (displaysqlmode){
-                ddl.append("SET ENVIRONMENT SQLMODE '").append(sequenceInfoArrayList.get(i).getSequenceSqlMode()).append("';\n");
-            }
-            ddl.append( "CREATE SEQUENCE ").append(getName(sequenceInfoArrayList.get(i).getName(),sequenceInfoArrayList.get(i).getSequenceSqlMode()));
-            // start with
-            if(sequenceInfoArrayList.get(i).getStartVal() > 0){
-                ddl.append(" START WITH ").append(sequenceInfoArrayList.get(i).getStartVal());
-            }
-            // increment by
-            ddl.append(" INCREMENT BY ").append(sequenceInfoArrayList.get(i).getIncVal());
-            // maxvalue
-            ddl.append(" MAXVALUE ").append(sequenceInfoArrayList.get(i).getMaxVal());
-            // minvalue
-            ddl.append(" MINVALUE ").append(sequenceInfoArrayList.get(i).getMinVal());
-            // cycle
-            if ("1".equals(sequenceInfoArrayList.get(i).getIsCycle())){
-                ddl.append(" CYCLE");
-            }
-            // cache
-            if (sequenceInfoArrayList.get(i).getCache() > 0){
-                ddl.append(" CACHE " ).append(sequenceInfoArrayList.get(i).getCache());
-            } else {
-                ddl.append(" NOCACHE");
-            }
-            // order
-            if ("1".equals(sequenceInfoArrayList.get(i).getIsOrder())){
-                ddl.append(" ORDER");
-            } else {
-                ddl.append(" NOORDER");
-            }
-            ddl.append(";\n\n");
+            ddl.append(formatSequenceDdl(
+                    sequenceInfoArrayList.get(i), displaysqlmode)).append("\n\n");
             completed[0] = advanceDatabaseExportProgress(progressCallback, completed);
         }
         ddl.append(DdlRepository.sectionEnd(DdlRepository.SECTION_SEQUENCE));
@@ -4009,11 +3968,8 @@ public final class Gbase8sDdlRepository implements DdlRepository {
         ddl.append(DdlRepository.sectionStart(DdlRepository.SECTION_VIEW));
         for (int i=0;i<viewInfoArrayList.size();i++){
             ddl.append("-- view : ").append(viewInfoArrayList.get(i).getName()).append("\n");
-            if (displaysqlmode){
-                ddl.append("SET ENVIRONMENT SQLMODE '").append(viewInfoArrayList.get(i).getViewSqlMode()).append("';\n");
-            }
-            ddl.append(viewInfoArrayList.get(i).getViewBody());
-            ddl.append("\n");
+            ddl.append(formatViewDdl(
+                    viewInfoArrayList.get(i), displaysqlmode)).append("\n");
             completed[0] = advanceDatabaseExportProgress(progressCallback, completed);
         }
         ddl.append(DdlRepository.sectionEnd(DdlRepository.SECTION_VIEW));
@@ -4314,24 +4270,8 @@ public final class Gbase8sDdlRepository implements DdlRepository {
         ddl.append(DdlRepository.sectionStart(DdlRepository.SECTION_TRIGGER));
         for (int i=0;i<trigArrayList.size();i++){
             ddl.append("-- trigger : ").append(trigArrayList.get(i).getName()).append("\n");
-            if (displaysqlmode){
-                ddl.append("SET ENVIRONMENT SQLMODE '").append(trigArrayList.get(i).getTriggerSqlMode()).append("';\n");
-            }
-            String triggerBody = trigArrayList.get(i).getTriggerBody();
-            if ("MySQL".equalsIgnoreCase(trigArrayList.get(i).getTriggerSqlMode())) {
-                ddl.append(MysqlDdlSupport.wrapDelimiterBlock(triggerBody));
-            } else {
-                ddl.append(triggerBody);
-            }
-            // Oracle 模式触发器是 PL/SQL 块，需以 / 结束，否则导入解析无法判定语句边界
-            if ("Oracle".equals(trigArrayList.get(i).getTriggerSqlMode())) {
-                ddl.append("\n/");
-            }
-            ddl.append("\n");
-            // Oracle模式也是这么写？？
-            if (trigArrayList.get(i).isIsdisabled()){
-                ddl.append("SET TRIGGERS ").append(trigArrayList.get(i).getName()).append(" DISABLED;\n");
-            }
+            ddl.append(formatTriggerDdl(
+                    trigArrayList.get(i), displaysqlmode)).append("\n");
             completed[0] = advanceDatabaseExportProgress(progressCallback, completed);
         }
         ddl.append(DdlRepository.sectionEnd(DdlRepository.SECTION_TRIGGER));

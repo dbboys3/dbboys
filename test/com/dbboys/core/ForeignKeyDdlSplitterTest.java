@@ -93,4 +93,45 @@ public class ForeignKeyDdlSplitterTest {
         Assert.assertContains(parts.postDataSql(),
                 DdlRepository.sectionStart(DdlRepository.SECTION_FOREIGN_KEY).trim(), "外键分节说明");
     }
+
+    @Test
+    public void createTableInsideCommentIsNotRewritten() {
+        String ddl = """
+                CREATE TABLE real_t (id int PRIMARY KEY);
+                --       Create Table #TempT(KMZDM char(20),KMZMC char(30),YSFX char(4))
+                CREATE VIEW v_t AS SELECT id FROM real_t;
+                """;
+
+        ForeignKeyDdlSplitter.Parts parts = ForeignKeyDdlSplitter.split(ddl);
+
+        Assert.assertContains(parts.preDataSql(),
+                "--       Create Table #TempT(KMZDM char(20),KMZMC char(30),YSFX char(4))",
+                "注释里的 Create Table 原样保留");
+    }
+
+    @Test
+    public void createTableInsideStringIsNotRewritten() {
+        String ddl = """
+                CREATE TABLE real_t (id int PRIMARY KEY, note varchar(200) DEFAULT 'CREATE TABLE x (a int, b int)');
+                """;
+
+        ForeignKeyDdlSplitter.Parts parts = ForeignKeyDdlSplitter.split(ddl);
+
+        Assert.assertContains(parts.preDataSql(),
+                "'CREATE TABLE x (a int, b int)'",
+                "字符串里的 CREATE TABLE 原样保留");
+    }
+
+    @Test
+    public void foreignKeyWordsInsideAlterCommentDoNotMoveStatement() {
+        String ddl = """
+                ALTER TABLE t ADD CONSTRAINT ck_t CHECK (id > 0); -- ADD CONSTRAINT fk_x FOREIGN KEY (id) REFERENCES p(id)
+                """;
+
+        ForeignKeyDdlSplitter.Parts parts = ForeignKeyDdlSplitter.split(ddl);
+
+        Assert.assertContains(parts.preDataSql(), "ADD CONSTRAINT ck_t CHECK",
+                "仅注释提到 FOREIGN KEY 的 ALTER 保持前置");
+        Assert.assertNotContains(parts.postDataSql(), "ck_t", "该 ALTER 不进入后置脚本");
+    }
 }
