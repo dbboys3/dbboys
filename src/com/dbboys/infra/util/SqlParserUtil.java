@@ -570,7 +570,7 @@ public class SqlParserUtil {
             // otherwise the terminator would be swallowed as an unclosed dollar quote.
             if (";".equals(currentDelimiter) && !inSingleQuote && !inDoubleQuote && !inBacktickQuote
                     && !inLineComment && !inBlockComment && !inBrackets) {
-                if (!inDollarQuote && current == '$') {
+                if (!inDollarQuote && current == '$' && canStartDollarQuote(sql, i)) {
                     int tagEnd = scanDollarQuoteEnd(sql, i);
                     if (tagEnd >= 0) {
                         inDollarQuote = true;
@@ -715,6 +715,20 @@ public class SqlParserUtil {
             }
         }
         return -1;
+    }
+
+    /**
+     * A dollar-quoted string cannot start in the middle of an unquoted
+     * identifier. Oracle, Informix and several other dialects allow '$' in
+     * identifiers (for example {@code logmnr_i1obj$}), while PostgreSQL's
+     * dollar-quote syntax uses a following '$' to close the tag.
+     */
+    private static boolean canStartDollarQuote(String sql, int dollarPos) {
+        if (dollarPos == 0) {
+            return true;
+        }
+        char previous = sql.charAt(dollarPos - 1);
+        return !Character.isLetterOrDigit(previous) && previous != '_' && previous != '$';
     }
 
     /**

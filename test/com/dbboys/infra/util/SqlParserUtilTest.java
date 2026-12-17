@@ -59,6 +59,37 @@ public class SqlParserUtilTest {
     }
 
     @Test
+    public void splitDoesNotTreatDollarInsideIdentifierAsDollarQuote() {
+        String input = "CREATE INDEX logmnr_i1obj$ ON logmnr_obj$(owner$);\n"
+                + "SELECT * FROM systables WHERE tabname LIKE '%$%';";
+        List<SqlParserUtil.Segment> segments = SqlParserUtil.split(input);
+
+        Assert.assertEquals(2, segments.size(), "index and following select are separate segments");
+        Assert.assertContains(segments.get(0).getText(), "logmnr_i1obj$",
+                "index identifier keeps its dollar character");
+        Assert.assertEquals("\nSELECT * FROM systables WHERE tabname LIKE '%$%';",
+                segments.get(1).getText(), "select is not swallowed into the index statement");
+    }
+
+    @Test
+    public void caretStatementRangeAfterDollarIdentifiersDoesNotSelectWholeScript() {
+        String text = "-- output\n"
+                + "SET ENVIRONMENT SQLMODE 'Oracle';\n"
+                + "CREATE INDEX logmnr_i1obj$ ON logmnr_obj$(owner$);\n"
+                + "CREATE INDEX logmnr_i2tab$ ON logmnr_tab$(owner$);\n"
+                + "SELECT * FROM systables WHERE tabname LIKE '%$%' AND tabid > 999;";
+        int caret = text.length();
+
+        SqlParserUtil.StatementRange range = SqlParserUtil.findStatementRangeAtCaret(
+                text, caret, new DefaultSqlParser());
+
+        Assert.assertNotNull(range, "select statement range");
+        Assert.assertEquals(text.lastIndexOf("SELECT"), range.getStart(),
+                "range starts at the current select");
+        Assert.assertEquals(text.length(), range.getEnd(), "range ends at the current select");
+    }
+
+    @Test
     public void splitHandlesDelimiterDirectives() {
         String input = "DELIMITER $$\nCREATE PROCEDURE p()\nBEGIN\nSELECT 1;\nEND$$\nDELIMITER ;\nSELECT 2;";
         List<SqlParserUtil.Segment> segments = SqlParserUtil.split(input);
