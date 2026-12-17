@@ -632,14 +632,6 @@ public final class SqlserverDdlRepository implements DdlRepository {
             }
             pre.append(DdlRepository.sectionEnd(DdlRepository.SECTION_TABLE));
         }
-        if (!views.isEmpty()) {
-            pre.append(DdlRepository.sectionStart(DdlRepository.SECTION_VIEW));
-            for (String name : views) {
-                pre.append(printView(conn, qualified(schema, name)));
-                completed = reportProgress(progressCallback, completed, total);
-            }
-            pre.append(DdlRepository.sectionEnd(DdlRepository.SECTION_VIEW));
-        }
         if (!sequences.isEmpty()) {
             pre.append(DdlRepository.sectionStart(DdlRepository.SECTION_SEQUENCE));
             for (String name : sequences) {
@@ -671,6 +663,14 @@ public final class SqlserverDdlRepository implements DdlRepository {
                 completed = reportProgress(progressCallback, completed, total);
             }
             pre.append(DdlRepository.sectionEnd(DdlRepository.SECTION_PROCEDURE));
+        }
+        if (!views.isEmpty()) {
+            pre.append(DdlRepository.sectionStart(DdlRepository.SECTION_VIEW));
+            for (String name : views) {
+                pre.append(printView(conn, qualified(schema, name)));
+                completed = reportProgress(progressCallback, completed, total);
+            }
+            pre.append(DdlRepository.sectionEnd(DdlRepository.SECTION_VIEW));
         }
 
         // 第二个 SQL：索引 → 外键 → 触发器

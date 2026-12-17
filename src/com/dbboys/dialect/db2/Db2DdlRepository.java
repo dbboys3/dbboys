@@ -493,14 +493,6 @@ public final class Db2DdlRepository implements DdlRepository {
             }
             preSink.append(DdlRepository.sectionEnd(DdlRepository.SECTION_TABLE));
         }
-        List<String> views = runner.query(SQL_VIEW_NAMES, List.of(schema), rs -> rs.getString(1).trim());
-        if (!views.isEmpty()) {
-            preSink.append(DdlRepository.sectionStart(DdlRepository.SECTION_VIEW));
-            for (String name : views) {
-                pre.append(printView(conn, qualified(schema, name)));
-            }
-            preSink.append(DdlRepository.sectionEnd(DdlRepository.SECTION_VIEW));
-        }
         List<String> sequences = runner.query(SQL_SEQUENCE_NAMES, List.of(schema), rs -> rs.getString(1).trim());
         if (!sequences.isEmpty()) {
             preSink.append(DdlRepository.sectionStart(DdlRepository.SECTION_SEQUENCE));
@@ -524,6 +516,14 @@ public final class Db2DdlRepository implements DdlRepository {
                 pre.append(printProcedure(conn, qualified(schema, name)));
             }
             preSink.append(DdlRepository.sectionEnd(DdlRepository.SECTION_PROCEDURE));
+        }
+        List<String> views = runner.query(SQL_VIEW_NAMES, List.of(schema), rs -> rs.getString(1).trim());
+        if (!views.isEmpty()) {
+            preSink.append(DdlRepository.sectionStart(DdlRepository.SECTION_VIEW));
+            for (String name : views) {
+                pre.append(printView(conn, qualified(schema, name)));
+            }
+            preSink.append(DdlRepository.sectionEnd(DdlRepository.SECTION_VIEW));
         }
 
         // 第二个 SQL：索引 → 外键 → 触发器

@@ -3275,8 +3275,6 @@ public final class InformixDdlRepository implements DdlRepository {
             }
             // 20, 导出表结构
             preDataDdl.append(printDBAll_20_Table(connection,displaysqlmode,completed,progressCallback));
-            // 50，视图
-            preDataDdl.append(printDBAll_50_View(connection,displaysqlmode,completed,progressCallback));
             // 40，序列
             preDataDdl.append(printDBAll_40_Sequence(connection,displaysqlmode,completed,progressCallback));
             // 30, 同义词
@@ -3284,6 +3282,8 @@ public final class InformixDdlRepository implements DdlRepository {
             // 10, 导出自定义函数、存储过程（分节输出）
             preDataDdl.append(printDBAll_10_Routines(connection,"f",displaysqlmode,completed,progressCallback));
             preDataDdl.append(printDBAll_10_Routines(connection,"t",displaysqlmode,completed,progressCallback));
+            // 视图放在表和例程之后、触发器等数据后对象之前。
+            preDataDdl.append(printDBAll_50_View(connection,displaysqlmode,completed,progressCallback));
 
             // 60（索引）和70（外键）共用，字段列表。数据导入可在此之前。
             ArrayList<TableWithColumn> tableColumnArrayList = getTableWithColumns(connection);
@@ -3344,11 +3344,12 @@ public final class InformixDdlRepository implements DdlRepository {
                 setActiveDbname(connection,databasename);
             }
             streamDBAll_20_Table(connection,displaysqlmode,completed,progressCallback,preDataSink);
-            preDataSink.append(printDBAll_50_View(connection,displaysqlmode,completed,progressCallback));
             preDataSink.append(printDBAll_40_Sequence(connection,displaysqlmode,completed,progressCallback));
             preDataSink.append(printDBAll_30_Synonym(connection,displaysqlmode,completed,progressCallback));
             preDataSink.append(printDBAll_10_Routines(connection,"f",displaysqlmode,completed,progressCallback));
             preDataSink.append(printDBAll_10_Routines(connection,"t",displaysqlmode,completed,progressCallback));
+            // 视图放在表和例程之后、触发器等数据后对象之前。
+            preDataSink.append(printDBAll_50_View(connection,displaysqlmode,completed,progressCallback));
 
             ArrayList<TableWithColumn> tableColumnArrayList = getTableWithColumns(connection);
             postDataSink.append(printDBAll_60_Index(connection,tableColumnArrayList,displaysqlmode,completed,progressCallback));

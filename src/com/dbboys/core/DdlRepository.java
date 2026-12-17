@@ -65,8 +65,8 @@ public interface DdlRepository {
 
     // ------------------------------------------------------------------
     // 库/模式导出分节说明信息（统一格式），空节或不支持的对象类型不输出。
-    // 第一个 SQL（数据前）：type → table → view → sequence → synonym →
-    // function → procedure → package（之后才是方言特有对象，如 queue/scheduler job）。
+    // 第一个 SQL（数据前）：type → table → sequence → synonym → function →
+    // procedure → package → view（之后才是方言特有对象，如 queue/scheduler job）。
     // 第二个 SQL（数据后）：index → foreign key → trigger。
     // ------------------------------------------------------------------
 

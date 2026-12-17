@@ -885,12 +885,12 @@ public abstract class OracleFamilyDdlRepository implements DdlRepository {
                 DdlRepository.SECTION_TABLE, completed, progressCallback);
         setEmbeddedTableConstraintsInMetadata(conn, true, true);
 
-        completed = appendObjectsDdl(conn, pre, schema, "VIEW", DdlRepository.SECTION_VIEW, completed, progressCallback);
         completed = appendObjectsDdl(conn, pre, schema, "SEQUENCE", DdlRepository.SECTION_SEQUENCE, completed, progressCallback);
         completed = appendObjectsDdl(conn, pre, schema, "SYNONYM", DdlRepository.SECTION_SYNONYM, completed, progressCallback);
         completed = appendObjectsDdl(conn, pre, schema, "FUNCTION", DdlRepository.SECTION_FUNCTION, completed, progressCallback);
         completed = appendObjectsDdl(conn, pre, schema, "PROCEDURE", DdlRepository.SECTION_PROCEDURE, completed, progressCallback);
         completed = appendPackagesDdl(conn, pre, schema, completed, progressCallback);
+        completed = appendObjectsDdl(conn, pre, schema, "VIEW", DdlRepository.SECTION_VIEW, completed, progressCallback);
         completed = appendQueuesDdl(conn, pre, schema, completed, progressCallback);
         completed = appendSchedulerJobsDdl(conn, pre, schema, completed, progressCallback);
         appendTableComments(conn, pre, schema);

@@ -224,18 +224,6 @@ public abstract class PostgreSqlFamilyDdlRepository implements DdlRepository {
             }
             pre.append(DdlRepository.sectionEnd(DdlRepository.SECTION_TABLE));
         }
-        // Views
-        List<String> views = listSchemaObjects(conn, schema, "VIEW");
-        if (!views.isEmpty()) {
-            pre.append(DdlRepository.sectionStart(DdlRepository.SECTION_VIEW));
-            pre.append("\n");
-            for (String view : views) {
-                pre.append(printView(conn, plainQualified(schema, view)));
-                pre.append("\n\n");
-                completed = notifyProgress(progressCallback, completed);
-            }
-            pre.append(DdlRepository.sectionEnd(DdlRepository.SECTION_VIEW));
-        }
         // Sequences
         List<String> sequences = listSequenceNames(conn, schema);
         if (!sequences.isEmpty()) {
@@ -261,6 +249,18 @@ public abstract class PostgreSqlFamilyDdlRepository implements DdlRepository {
                 completed = notifyProgress(progressCallback, completed);
             }
             pre.append(DdlRepository.sectionEnd(DdlRepository.SECTION_PACKAGE));
+        }
+        // Views last among pre-data objects: they may reference routines and packages.
+        List<String> views = listSchemaObjects(conn, schema, "VIEW");
+        if (!views.isEmpty()) {
+            pre.append(DdlRepository.sectionStart(DdlRepository.SECTION_VIEW));
+            pre.append("\n");
+            for (String view : views) {
+                pre.append(printView(conn, plainQualified(schema, view)));
+                pre.append("\n\n");
+                completed = notifyProgress(progressCallback, completed);
+            }
+            pre.append(DdlRepository.sectionEnd(DdlRepository.SECTION_VIEW));
         }
 
         // 第二个 SQL：索引 → 外键 → 触发器

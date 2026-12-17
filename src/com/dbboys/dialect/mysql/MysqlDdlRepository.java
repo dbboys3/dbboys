@@ -68,17 +68,6 @@ public final class MysqlDdlRepository implements DdlRepository {
             }
             pre.append(DdlRepository.sectionEnd(DdlRepository.SECTION_TABLE));
         }
-        List<String> views = objectNames(conn, db, "VIEW");
-        if (!views.isEmpty()) {
-            pre.append(DdlRepository.sectionStart(DdlRepository.SECTION_VIEW));
-            pre.append("\n");
-            for (String view : views) {
-                pre.append(printView(conn, qualified(db, view)));
-                pre.append("\n\n");
-                completed = notifyProgress(progressCallback, completed);
-            }
-            pre.append(DdlRepository.sectionEnd(DdlRepository.SECTION_VIEW));
-        }
         List<String> functions = routineNames(conn, db, "FUNCTION");
         if (!functions.isEmpty()) {
             pre.append(DdlRepository.sectionStart(DdlRepository.SECTION_FUNCTION));
@@ -100,6 +89,17 @@ public final class MysqlDdlRepository implements DdlRepository {
                 completed = notifyProgress(progressCallback, completed);
             }
             pre.append(DdlRepository.sectionEnd(DdlRepository.SECTION_PROCEDURE));
+        }
+        List<String> views = objectNames(conn, db, "VIEW");
+        if (!views.isEmpty()) {
+            pre.append(DdlRepository.sectionStart(DdlRepository.SECTION_VIEW));
+            pre.append("\n");
+            for (String view : views) {
+                pre.append(printView(conn, qualified(db, view)));
+                pre.append("\n\n");
+                completed = notifyProgress(progressCallback, completed);
+            }
+            pre.append(DdlRepository.sectionEnd(DdlRepository.SECTION_VIEW));
         }
 
         // 第二个 SQL：外键（由外键拆分器从建表语句剥离）→ 触发器

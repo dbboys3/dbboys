@@ -4371,8 +4371,6 @@ public final class Gbase8sDdlRepository implements DdlRepository {
             }
             // 20, 导出表结构（由作用域方法临时切换为 GBase 模式并恢复）
             preDataDdl.append(printDBAll_20_Table(connection, displaysqlmode, completed, progressCallback));
-            // 50，视图
-            preDataDdl.append(printDBAll_50_View(connection,displaysqlmode,completed,progressCallback));
             // 40，序列
             preDataDdl.append(printDBAll_40_Sequence(connection,displaysqlmode,completed,progressCallback));
             // 30, 同义词
@@ -4382,6 +4380,8 @@ public final class Gbase8sDdlRepository implements DdlRepository {
             preDataDdl.append(printDBAll_10_Routines(connection,"t",displaysqlmode,completed,progressCallback));
             // 90，包
             preDataDdl.append(printDBAll_90_Package(connection,displaysqlmode,completed,progressCallback));
+            // 视图依赖表和例程，放在函数、存储过程、包之后。
+            preDataDdl.append(printDBAll_50_View(connection,displaysqlmode,completed,progressCallback));
 
             // 60（索引）和70（外键）共用，字段列表。数据导入可在此之前。
             ArrayList<TableWithColumn> tableColumnArrayList = getTableWithColumns(connection);
