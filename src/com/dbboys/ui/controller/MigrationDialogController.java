@@ -601,6 +601,10 @@ public class MigrationDialogController {
             }
             refreshTargetDbTypeLabel();
         });
+        targetSchemaChoiceBox.getSelectionModel().selectedItemProperty().addListener((obs, o, n) -> {
+            refreshTargetDbTypeLabel();
+            refreshMappingScope();
+        });
         dataCheckBox.selectedProperty().addListener((obs, o, n) -> refreshMappingEditButton());
         rebuildTypeRows(null);
         applyInitialState(connects);
@@ -1200,6 +1204,21 @@ public class MigrationDialogController {
         }
         Connect source = sourceChoiceBox.getValue();
         return source == null || !isCatalogSchemaModel(source) || currentSourceSchema() != null;
+    }
+
+    private boolean targetScopeComplete() {
+        Connect target = targetChoiceBox.getValue();
+        if (target == null) {
+            return false;
+        }
+        if (isSchemaModel(target)) {
+            return blankToNull(targetSchemaChoiceBox.getValue()) != null;
+        }
+        if (blankToNull(targetDbChoiceBox.getValue()) == null) {
+            return false;
+        }
+        return !isCatalogSchemaModel(target)
+                || blankToNull(targetSchemaChoiceBox.getValue()) != null;
     }
 
     private static String scopeKey(String catalog, String schema) {
@@ -2207,30 +2226,36 @@ public class MigrationDialogController {
     /** 源数据库类型显示：dbtype 即时上屏；支持 sqlmode 的平台后台探测后补齐显示（与目标端同口径）。 */
     private void refreshSourceDbTypeLabel() {
         Connect source = sourceChoiceBox.getValue();
-        sourceDbTypeValue.setText(source == null || source.getDbtype() == null ? "" : source.getDbtype());
+        int generation = ++sourceDbTypeProbeGeneration;
         if (source == null) {
+            sourceDbTypeValue.setText("");
             return;
         }
         if (manualCountRefreshOnly && applyingEcho) {
             sourceDbTypeValue.setText(dbTypeDisplay(source.getDbtype(), sourceTaskSqlmode));
             return;
         }
+        if (!sourceScopeComplete()) {
+            return;
+        }
         String sourceDatabase = currentSourceCatalog();
         String sourceSchema = currentSourceSchema();
-        int generation = ++sourceDbTypeProbeGeneration;
         AppExecutor.runAsync(() -> {
             String sqlMode = MigrationConnectInfo.liveSqlModeForDisplay(
                     source, sourceDatabase, sourceSchema);
             String dbtype = source.getDbtype() == null ? "" : source.getDbtype();
-            String text = sqlMode == null ? dbtype : dbtype + "（" + sqlMode + "）";
+            String text = dbTypeDisplay(dbtype, sqlMode);
             Platform.runLater(() -> {
                 if (generation != sourceDbTypeProbeGeneration
                         || sourceChoiceBox.getValue() != source
-                        || !Objects.equals(sourceDatabase, currentSourceCatalog())) {
+                        || !Objects.equals(sourceDatabase, currentSourceCatalog())
+                        || !Objects.equals(sourceSchema, currentSourceSchema())) {
                     return;
                 }
                 sourceTaskSqlmode = sqlMode == null ? "" : sqlMode;
-                sourceDbTypeValue.setText(text);
+                if (!Objects.equals(text, sourceDbTypeValue.getText())) {
+                    sourceDbTypeValue.setText(text);
+                }
                 refreshMappingScope();
             });
         });
@@ -2239,30 +2264,36 @@ public class MigrationDialogController {
     /** 目标数据库类型显示：dbtype 即时上屏；支持 sqlmode 的平台后台探测后补齐显示。 */
     private void refreshTargetDbTypeLabel() {
         Connect target = targetChoiceBox.getValue();
-        targetDbTypeValue.setText(target == null || target.getDbtype() == null ? "" : target.getDbtype());
+        int generation = ++targetDbTypeProbeGeneration;
         if (target == null) {
+            targetDbTypeValue.setText("");
             return;
         }
         if (manualCountRefreshOnly && applyingEcho) {
             targetDbTypeValue.setText(dbTypeDisplay(target.getDbtype(), targetTaskSqlmode));
             return;
         }
+        if (!targetScopeComplete()) {
+            return;
+        }
         String targetDatabase = targetDbChoiceBox.getValue();
         String targetSchema = targetSchemaChoiceBox.getValue();
-        int generation = ++targetDbTypeProbeGeneration;
         AppExecutor.runAsync(() -> {
             String sqlMode = MigrationConnectInfo.liveSqlModeForDisplay(
                     target, targetDatabase, targetSchema);
             String dbtype = target.getDbtype() == null ? "" : target.getDbtype();
-            String text = sqlMode == null ? dbtype : dbtype + "（" + sqlMode + "）";
+            String text = dbTypeDisplay(dbtype, sqlMode);
             Platform.runLater(() -> {
                 if (generation != targetDbTypeProbeGeneration
                         || targetChoiceBox.getValue() != target
-                        || !Objects.equals(targetDatabase, targetDbChoiceBox.getValue())) {
+                        || !Objects.equals(targetDatabase, targetDbChoiceBox.getValue())
+                        || !Objects.equals(targetSchema, targetSchemaChoiceBox.getValue())) {
                     return;
                 }
                 targetTaskSqlmode = sqlMode == null ? "" : sqlMode;
-                targetDbTypeValue.setText(text);
+                if (!Objects.equals(text, targetDbTypeValue.getText())) {
+                    targetDbTypeValue.setText(text);
+                }
                 refreshMappingScope();
             });
         });
