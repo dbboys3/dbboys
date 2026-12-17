@@ -168,6 +168,15 @@ public interface DatabasePlatform {
     }
 
     /**
+     * Platform-owned default schema used when a feature needs an initial schema
+     * choice. Null means the platform has no static default and should rely on
+     * the current user/session.
+     */
+    default String defaultSchemaName() {
+        return null;
+    }
+
+    /**
      * 三层目录模型：库-模式-表（如 PostgreSQL 实例有多个库，库下再挂模式）。
      * 为 true 时，树在库节点下先加载一层模式节点（Schema.parentDb 记录所属库），
      * 模式节点下才挂对象文件夹。由 {@link #catalogModel()} 派生。

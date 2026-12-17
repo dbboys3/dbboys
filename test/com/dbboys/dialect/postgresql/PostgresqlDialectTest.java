@@ -60,6 +60,7 @@ public class PostgresqlDialectTest {
     public void connectionDefaults() {
         Assert.assertEquals("5432", dialect.defaultPort(), "default port");
         Assert.assertEquals("postgres", dialect.defaultDatabase(), "default database");
+        Assert.assertEquals("public", dialect.defaultSchemaName(), "default schema");
         Assert.assertEquals("postgres", dialect.defaultUsername(), "default username");
         Assert.assertEquals("SELECT 1", dialect.testConnectionSql(), "test sql");
         Assert.assertTrue(dialect.supportsSessionInit(), "session init supported");

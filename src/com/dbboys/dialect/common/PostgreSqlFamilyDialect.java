@@ -86,6 +86,11 @@ public abstract class PostgreSqlFamilyDialect implements DatabasePlatform, Conne
     }
 
     @Override
+    public String defaultSchemaName() {
+        return "public";
+    }
+
+    @Override
     public boolean supportsObjectQueuesFolder() {
         return false;
     }

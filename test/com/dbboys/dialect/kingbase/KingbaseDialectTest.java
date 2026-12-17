@@ -50,6 +50,7 @@ public class KingbaseDialectTest {
         Assert.assertEquals("KINGBASE", dialect.getDbType(), "db type");
         Assert.assertEquals(DatabasePlatform.CatalogModel.DATABASE_SCHEMA, dialect.catalogModel(),
                 "kingbase uses database-schema-table tree");
+        Assert.assertEquals("public", dialect.defaultSchemaName(), "default schema");
         Assert.assertEquals(dialect, dialect.connection(), "dialect is its own connection support");
     }
 

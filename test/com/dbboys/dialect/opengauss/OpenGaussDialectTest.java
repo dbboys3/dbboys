@@ -51,6 +51,7 @@ public class OpenGaussDialectTest {
         Assert.assertEquals("OPENGAUSS", dialect.getDbType(), "db type");
         Assert.assertEquals(DatabasePlatform.CatalogModel.DATABASE_SCHEMA, dialect.catalogModel(),
                 "opengauss uses database-schema-table tree");
+        Assert.assertEquals("public", dialect.defaultSchemaName(), "default schema");
         Assert.assertEquals(dialect, dialect.connection(), "dialect is its own connection support");
     }
 

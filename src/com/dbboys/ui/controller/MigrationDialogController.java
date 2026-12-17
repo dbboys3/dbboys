@@ -1063,7 +1063,8 @@ public class MigrationDialogController {
             setNoDataState(sourceSchemaChoiceBox);
             return;
         }
-        String preferred = firstNonBlank(echoSourceSchema, null);
+        String preferred = firstNonBlank(echoSourceSchema,
+                platformDefaultSchemaName(source));
         setNoDataState(sourceSchemaChoiceBox);
         sourceSchemaFuture = AppExecutor.submit(() -> {
             List<String> names = new ArrayList<>();
@@ -1277,7 +1278,9 @@ public class MigrationDialogController {
             setNoDataState(targetSchemaChoiceBox);
             return;
         }
-        String preferred = firstNonBlank(echoTargetSchema, preferredTargetCatalogName());
+        String preferred = firstNonBlank(echoTargetSchema,
+                firstNonBlank(platformDefaultSchemaName(target),
+                        preferredTargetCatalogName()));
         setNoDataState(targetSchemaChoiceBox);
         targetSchemaFuture = AppExecutor.submit(() -> {
             try {
@@ -1351,6 +1354,17 @@ public class MigrationDialogController {
         }
         String catalog = source.getCatalog();
         return catalog == null || catalog.isBlank() ? null : catalog;
+    }
+
+    private static String platformDefaultSchemaName(Connect connect) {
+        if (connect == null) {
+            return null;
+        }
+        try {
+            return PlatformResolvers.get().requirePlatform(connect).defaultSchemaName();
+        } catch (Exception ignored) {
+            return null;
+        }
     }
 
     /**

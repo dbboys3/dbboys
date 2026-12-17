@@ -51,6 +51,7 @@ public class Gbase8cDialectTest {
         Assert.assertEquals("GBASE 8C", dialect.getDbType(), "db type");
         Assert.assertEquals(DatabasePlatform.CatalogModel.DATABASE_SCHEMA, dialect.catalogModel(),
                 "gbase 8c uses database-schema-table tree");
+        Assert.assertEquals("public", dialect.defaultSchemaName(), "default schema");
         Assert.assertEquals(dialect, dialect.connection(), "dialect is its own connection support");
     }
 
