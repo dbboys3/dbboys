@@ -1,8 +1,11 @@
 package com.dbboys.dialect.gbase8s;
 
 import com.dbboys.dialect.common.InformixFamilyInstanceAdminRepository;
+import com.dbboys.core.InstanceAdminRepository;
 
 import java.sql.Connection;
+import java.sql.SQLException;
+import java.util.List;
 
 /**
  * GBase 8s instance-admin repository. Shared logic lives in {@link InformixFamilyInstanceAdminRepository};
@@ -87,5 +90,43 @@ public final class Gbase8sInstanceAdminRepository extends InformixFamilyInstance
     @Override
     protected String sqlMaxSpaceUsage(Connection conn) {
         return SQL_MAX_SPACE_USAGE;
+    }
+
+    @Override
+    public void setStorageSegmentExtendable(Connection conn, int segmentId,
+                                            boolean extendable) throws SQLException {
+        Gbase8sSqlexeRepository.executeInGbaseMode(conn, () -> {
+            super.setStorageSegmentExtendable(conn, segmentId, extendable);
+            return null;
+        });
+    }
+
+    @Override
+    public void resizeStorageSpace(Connection conn, String storageSpaceName,
+                                   int size1, int size2, int size3) throws SQLException {
+        Gbase8sSqlexeRepository.executeInGbaseMode(conn, () -> {
+            super.resizeStorageSpace(conn, storageSpaceName, size1, size2, size3);
+            return null;
+        });
+    }
+
+    @Override
+    public List<List<com.dbboys.model.SpaceUsage>> getStorageSpaceUsage(Connection conn)
+            throws SQLException {
+        return Gbase8sSqlexeRepository.executeInGbaseMode(
+                conn, () -> super.getStorageSpaceUsage(conn));
+    }
+
+    @Override
+    public double getMaxStorageSpaceUsage(Connection conn) throws SQLException {
+        return Gbase8sSqlexeRepository.executeInGbaseMode(
+                conn, () -> super.getMaxStorageSpaceUsage(conn));
+    }
+
+    @Override
+    public InstanceAdminRepository.LockSessionResult getLockSessions(
+            Connection conn, String databaseName, String tableName) throws SQLException {
+        return Gbase8sSqlexeRepository.executeInGbaseMode(
+                conn, () -> super.getLockSessions(conn, databaseName, tableName));
     }
 }

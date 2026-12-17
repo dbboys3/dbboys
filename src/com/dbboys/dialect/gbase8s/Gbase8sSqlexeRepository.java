@@ -10,12 +10,10 @@ import java.sql.Connection;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.util.ArrayList;
-import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
-import java.util.WeakHashMap;
 
 public class Gbase8sSqlexeRepository implements SqlexeRepository, SqlModeCapability, SqlErrorPositionCapability {
     public static final String SQL_SYS_DUAL = "select  * from sysmaster:sysdual";
@@ -73,11 +71,12 @@ public class Gbase8sSqlexeRepository implements SqlexeRepository, SqlModeCapabil
         return sqlmodes;
     }
 
-    // ---------- 元数据查询的会话模式保障 ----------
+    @Override
+    public String currentSqlMode(Connection conn) throws SQLException {
+        return "sqlmode=" + detectSessionMode(conn);
+    }
 
-    /** 每连接缓存探测到的会话模式（连接关闭后随弱引用回收；本工具发起的模式切换都会恢复原模式）。 */
-    private static final Map<Connection, String> SESSION_MODE_CACHE =
-            Collections.synchronizedMap(new WeakHashMap<>());
+    // ---------- 元数据查询的会话模式保障 ----------
 
     /** 本线程内 gbase 作用域的嵌套深度：防止嵌套调用时内层提前把会话恢复原模式。 */
     private static final ThreadLocal<Map<Connection, Integer>> GBASE_SCOPE_DEPTH =
@@ -130,7 +129,10 @@ public class Gbase8sSqlexeRepository implements SqlexeRepository, SqlModeCapabil
                 depthMap.put(conn, depth);
             }
         }
-        String mode = SESSION_MODE_CACHE.computeIfAbsent(conn, Gbase8sSqlexeRepository::detectSessionMode);
+        // Detect before every outer scope. A shared connection may have had
+        // its mode changed by user SQL or sysdbopen, so a per-connection cache
+        // would restore a stale mode.
+        String mode = detectSessionMode(conn);
         if ("gbase".equals(mode)) {
             return action.run();
         }
@@ -203,7 +205,7 @@ public class Gbase8sSqlexeRepository implements SqlexeRepository, SqlModeCapabil
             default -> SQLMODE_GBASE;
         };
         try {
-            conn.createStatement().execute(sql);
+            setSessionMode(conn, sql);
         } catch (SQLException e) {
             // ignore
         }

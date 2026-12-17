@@ -216,34 +216,28 @@ public class TableService implements MetaObjectService {
                                          Runnable onSucceededUi){
         // 无会话级模式切换的方言（SQL Server）：统计与索引列查询都要带模式限定
         String qualifiedTableName = qualifyTableNameForSchema(platform, schemaName, tableName);
-        Task<List<String>> loadIndexColumnsTask = new Task<>() {
-            @Override
-            protected List<String> call() throws Exception {
-                try (Connection conn = connectionService().getConnectionWithSessionInit(connect)) {
-                    return platformResolver.metadata(connect).getIndexColumnsForTable(conn, qualifiedTableName);
+        boolean needsIndexColumns = platform == null
+                || platform.statisticsNeedsIndexColumns(connect);
+        if (needsIndexColumns) {
+            executeObjectSql(connect, (requestConnect, conn) -> {
+                List<String> indexColumns = platformResolver.metadata(requestConnect)
+                        .getIndexColumnsForTable(conn, qualifiedTableName);
+                if (platform != null) {
+                    return indexColumns.isEmpty()
+                            ? platform.gatherTableSql(requestConnect, schemaName, qualifiedTableName)
+                            : platform.gatherTableHighSql(requestConnect, schemaName,
+                                    qualifiedTableName, indexColumns);
                 }
-            }
-        };
-
-        loadIndexColumnsTask.setOnSucceeded(event -> {
-            List<String> indexColumns = loadIndexColumnsTask.getValue();
-            String indexColumnsStr = String.join(",", indexColumns);
-            String sql;
-            if (platform != null) {
-                sql = !indexColumnsStr.isEmpty()
-                        ? platform.gatherTableHighSql(connect, schemaName,
-                                qualifiedTableName, indexColumnsStr)
-                        : platform.gatherTableSql(connect, schemaName, qualifiedTableName);
-            } else {
-                sql = !indexColumnsStr.isEmpty()
-                        ? "update statistics high for table " + qualifiedTableName + "(" + indexColumnsStr + ")"
-                        : "update statistics for table " + qualifiedTableName;
-            }
-            executeObjectSql(connect, sql, onSucceededUi);
-        });
-
-        loadIndexColumnsTask.setOnFailed(event -> AppErrorHandler.handle(loadIndexColumnsTask.getException()));
-        AppExecutor.runAsync(loadIndexColumnsTask);
+                return indexColumns.isEmpty()
+                        ? "update statistics for table " + qualifiedTableName
+                        : "update statistics high for table " + qualifiedTableName
+                                + "(" + String.join(",", indexColumns) + ")";
+            }, onSucceededUi);
+        } else {
+            executeObjectSql(connect,
+                    platform.gatherTableSql(connect, schemaName, qualifiedTableName),
+                    onSucceededUi);
+        }
     }
 
     public void refreshTableMeta(Connect connect,
@@ -612,8 +606,7 @@ public class TableService implements MetaObjectService {
                                        CatalogNode database,
                                        BackgroundSqlTask backSqlTask,
                                        StreamingImportExecutor executor) throws Exception {
-        try (Connection conn = connectionService().getConnectionForBackgroundTask(
-                connect, false)) {
+        try (Connection conn = connectionService().getConnectionWithSessionInit(connect)) {
             if (conn == null) {
                 throw new TableImportException(
                     I18n.t("metadata.import.error.unknown", "导入失败，请检查文件内容或数据库连接")

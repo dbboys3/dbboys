@@ -574,6 +574,18 @@ public interface DatabasePlatform {
         return gatherTableHighSql(schemaName, tableName, indexColumns);
     }
 
+    /** Whether this platform's statistics statement needs indexed column names. */
+    default boolean statisticsNeedsIndexColumns(Connect connect) {
+        return false;
+    }
+
+    /** List-based variant so dialects can quote each column without CSV parsing. */
+    default String gatherTableHighSql(Connect connect, String schemaName, String tableName,
+                                      List<String> indexColumns) {
+        return gatherTableHighSql(connect, schemaName, tableName,
+                indexColumns == null ? "" : String.join(",", indexColumns));
+    }
+
     default String gatherProcedureFolderSql(String schemaName) {
         return "update statistics for procedure";
     }

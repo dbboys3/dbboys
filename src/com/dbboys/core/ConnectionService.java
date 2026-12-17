@@ -26,16 +26,6 @@ public interface ConnectionService {
      */
     Connection getConnectionWithSessionInit(Connect connect) throws Exception;
 
-    /**
-     * Background object-task connection. Dialects may skip sessionInit when
-     * the SQL does not access system catalogs (currently GBase 8s).
-     */
-    default Connection getConnectionForBackgroundTask(Connect connect,
-                                                      boolean requiresSystemCatalog)
-            throws Exception {
-        return getConnectionWithSessionInit(connect);
-    }
-
     void changeCommitMode(Connection conn, int commitChoiceBoxIndex) throws SQLException;
 
     default ChangeDefaultDatabaseResult changeDefaultDatabase(Connect connect, CatalogNode database) {

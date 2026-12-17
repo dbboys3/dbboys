@@ -8,9 +8,8 @@ import com.dbboys.service.BackgroundSqlService;
 import java.sql.Connection;
 
 /**
- * 迁移专用连接工厂：普通迁移连接仅建 JDBC 连接，不做方言会话初始化
- * （避免 GBase 8S 的 sqlmode 强制等会话级设置影响迁移的 DDL 与类型映射判定，
- * 保留服务器默认/sysdbopen 设定的模式）。
+ * 迁移专用连接工厂：普通迁移连接仅建 JDBC 连接，保留服务器默认/sysdbopen
+ * 设定的 SQLMODE；GBase 8s 的系统目录操作自行声明并恢复所需模式。
  * 库/模式选择由连接 URL（catalog/sessionCatalog）承载。
  * GBase 8S 属于数据库模型，不做 sessionInit，直接使用服务器默认模式。
  * 例外：SCHEMA / DATABASE_SCHEMA 模型（oracle/dameng/postgresql）的模式切换
@@ -22,7 +21,7 @@ public final class MigrationConnections {
 
     /**
      * 迁移源端连接：迁移/粘贴/导出均使用轻量连接；
-     * GBase 8S 不执行 sessionInit（不强制切换到 gbase 模式）。
+     * GBase 8S 不执行 sessionInit，保留服务器默认 SQLMODE。
      */
     public static Connection createSource(Connect connect) throws Exception {
         return create(connect, true);

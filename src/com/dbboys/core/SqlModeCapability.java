@@ -45,6 +45,21 @@ public interface SqlModeCapability {
     List<String> getSqlModes(Connection conn) throws SQLException;
 
     /**
+     * Read the current mode without intentionally switching the session to
+     * discover other supported modes. Default implementations may fall back
+     * to {@link #getSqlModes(Connection)}; switching dialects should override.
+     */
+    default String currentSqlMode(Connection conn) throws SQLException {
+        List<String> modes = getSqlModes(conn);
+        if (modes == null || modes.isEmpty()) {
+            return null;
+        }
+        String current = modes.get(0);
+        return current == null || current.isBlank() || "sqlmode=none".equals(current)
+                ? null : current;
+    }
+
+    /**
      * sqlmode 是否为库级属性（如 openGauss 的 DBCOMPATIBILITY：建库时固定、随库不同而不同）。
      * 为 true 时迁移/粘贴按所选库名直读库属性（{@link #sqlModeOfDatabase}），不做会话级探测。
      */

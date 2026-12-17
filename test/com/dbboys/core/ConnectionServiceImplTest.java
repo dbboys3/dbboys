@@ -29,23 +29,4 @@ public class ConnectionServiceImplTest {
                 "other connection properties are preserved");
     }
 
-    @Test
-    public void gbaseBackgroundSqlTriggersSessionInitOnlyForSystemCatalogs() {
-        Assert.assertFalse(
-                MetaObjectService.requiresGbaseSystemCatalog(
-                        "update statistics high for table `orders`(`id`)"),
-                "statistics SQL does not access a system catalog");
-        Assert.assertFalse(
-                MetaObjectService.requiresGbaseSystemCatalog(
-                        "alter table `orders` add column `code` varchar(20)"),
-                "object DDL does not access a system catalog");
-        Assert.assertTrue(
-                MetaObjectService.requiresGbaseSystemCatalog(
-                        "select * from systables where tabid = 100"),
-                "systables requires GBase session initialization");
-        Assert.assertTrue(
-                MetaObjectService.requiresGbaseSystemCatalog(
-                        "select * from sysmaster:sysdatabases"),
-                "sysmaster syntax requires GBase session initialization");
-    }
 }

@@ -1009,7 +1009,21 @@ public abstract class InformixFamilyMetadataRepository implements MetadataReposi
                 and tabname=?
                 """;
         SqlRunner runner = new SqlRunner(conn, DEFAULT_QUERY_TIMEOUT_SECONDS);
-        return runner.query(fetchSql, List.of(tableName), rs -> rs.getString(1));        
+        List<String> indexRows = runner.query(
+                fetchSql, List.of(tableName), rs -> rs.getString(1));
+        java.util.Map<String, String> columns = new java.util.LinkedHashMap<>();
+        for (String row : indexRows) {
+            if (row == null || row.isBlank()) {
+                continue;
+            }
+            for (String column : row.split(",")) {
+                String trimmed = column.trim();
+                if (!trimmed.isEmpty()) {
+                    columns.putIfAbsent(trimmed.toUpperCase(java.util.Locale.ROOT), trimmed);
+                }
+            }
+        }
+        return new ArrayList<>(columns.values());
     }
 
     /**

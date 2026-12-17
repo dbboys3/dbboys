@@ -74,7 +74,7 @@ public class Gbase8sDialectTest {
     }
 
     @Test
-    public void sessionInitSetsGbaseSqlmode() throws Exception {
+    public void sessionInitPreservesServerDefaultSqlmode() throws Exception {
         List<String> executed = new ArrayList<>();
         Connection conn = (Connection) Proxy.newProxyInstance(getClass().getClassLoader(),
                 new Class<?>[]{Connection.class}, (proxy, method, args) -> {
@@ -91,8 +91,38 @@ public class Gbase8sDialectTest {
                     return null;
                 });
         dialect.sessionInit(conn, connect("h", "9088", "stores"));
-        Assert.assertEquals(List.of("set environment sqlmode 'gbase'"), executed,
-                "session init switches to gbase sqlmode");
+        Assert.assertEquals(List.of(), executed,
+                "session init must not change SQLMODE; catalog operations scope it explicitly");
+    }
+
+    @Test
+    public void currentSqlModeProbeIsReadOnly() throws Exception {
+        List<String> modeChanges = new ArrayList<>();
+        Connection conn = (Connection) Proxy.newProxyInstance(
+                getClass().getClassLoader(),
+                new Class<?>[]{Connection.class}, (proxy, method, args) -> {
+                    if (!"createStatement".equals(method.getName())) {
+                        return null;
+                    }
+                    return Proxy.newProxyInstance(
+                            getClass().getClassLoader(),
+                            new Class<?>[]{java.sql.Statement.class}, (p2, operation, values) -> {
+                                if ("executeQuery".equals(operation.getName())) {
+                                    throw new SQLException("feature unavailable");
+                                }
+                                if ("execute".equals(operation.getName())
+                                        || "executeUpdate".equals(operation.getName())) {
+                                    modeChanges.add(String.valueOf(values[0]));
+                                }
+                                return null;
+                            });
+                });
+
+        String current = new Gbase8sSqlexeRepository().currentSqlMode(conn);
+        Assert.assertEquals("sqlmode=oracle", current,
+                "unavailable feature probes fall back to Oracle");
+        Assert.assertEquals(List.of(), modeChanges,
+                "current-mode probing must not switch the session");
     }
 
     @Test
@@ -108,6 +138,26 @@ public class Gbase8sDialectTest {
     }
 
     @Test
+    public void dbLocaleAliasesNormalizeToConnectionNumbers() {
+        Connect connect = connect("dbhost", "9088", "stores");
+        connect.setProps(modifyDbLocale(connect, "zh_CN.utf8"));
+        Assert.assertEquals("zh_CN.57372", connect.getPropByName("DB_LOCALE"),
+                "UTF-8 locale alias");
+
+        connect.setProps(modifyDbLocale(connect, "zh_CN.GB18030-2000"));
+        Assert.assertEquals("zh_CN.5488", connect.getPropByName("DB_LOCALE"),
+                "GB18030 locale alias");
+        Assert.assertTrue(dialect.reconnectWhenConnectionPropertyChanges("db_locale"),
+                "DB_LOCALE changes require a new JDBC connection");
+        Assert.assertFalse(dialect.reconnectWhenConnectionPropertyChanges("SQLMODE"),
+                "other properties do not request a locale reconnect");
+    }
+
+    private String modifyDbLocale(Connect connect, String locale) {
+        return dialect.modifyProps(connect, "DB_LOCALE", locale);
+    }
+
+    @Test
     public void tableStatisticsQuoteEachIdentifierInMysqlMode() {
         Connect mysql = connect("dbhost", "9088", "stores");
         mysql.setSqlmode("sqlmode=mysql");
@@ -120,6 +170,13 @@ public class Gbase8sDialectTest {
                 dialect.gatherTableHighSql(
                         mysql, "stores", "order", "order-id,status"),
                 "MySQL-mode column statistics quote every column");
+        Assert.assertEquals(
+                "update statistics high for table `order`(`order-id`,`status`)",
+                dialect.gatherTableHighSql(
+                        mysql, "stores", "order", List.of("order-id", "status")),
+                "structured column list is quoted without CSV parsing");
+        Assert.assertTrue(dialect.statisticsNeedsIndexColumns(mysql),
+                "GBase 8s statistics use indexed columns");
 
         Connect oracle = connect("dbhost", "9088", "stores");
         oracle.setSqlmode("sqlmode=oracle");

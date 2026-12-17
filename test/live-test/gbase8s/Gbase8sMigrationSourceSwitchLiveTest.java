@@ -51,6 +51,7 @@ public final class Gbase8sMigrationSourceSwitchLiveTest {
                     "Migration object list did not change after switching "
                             + from + " -> " + target);
         }
+        verifyDirectLocaleReconnect(bootstrap, from, target, locales);
         System.out.println("[PASS] switched " + from + " (" + fromTables.size()
                 + " tables) -> " + target + " (" + targetTables.size() + " tables)");
         System.exit(0);
@@ -83,6 +84,55 @@ public final class Gbase8sMigrationSourceSwitchLiveTest {
                     .map(table -> table.getName())
                     .sorted(String.CASE_INSENSITIVE_ORDER)
                     .toList();
+        }
+    }
+
+    private static void verifyDirectLocaleReconnect(Connect bootstrap, String from,
+                                                    String target, Map<String, String> locales)
+            throws Exception {
+        Connect session = new Connect(bootstrap);
+        ConnectionServiceImpl connections = new ConnectionServiceImpl();
+        var platform = PlatformResolvers.get().requirePlatform(session);
+        platform.connection().setSessionCatalog(session, from);
+        ConnectionPropertyUtil.applySupportedConnectionProperty(
+                connections, PlatformResolvers.get(), session,
+                "DB_LOCALE", locales.get(from));
+        Connection initial = connections.getConnectionWithSessionInit(session);
+        session.setConn(initial);
+        try {
+            Database targetDatabase = new Database(target);
+            targetDatabase.setDbLocale(locales.get(target));
+            com.dbboys.core.ConnectionService.ChangeDefaultDatabaseResult result =
+                    connections.changeSessionDatabase(session, targetDatabase);
+            if (!result.isSuccess()) {
+                throw new IllegalStateException(
+                        "Locale switch to " + target + " failed: " + result.getErrorMessage());
+            }
+            String fromLocale = platform.connection().normalizeConnectionPropertyValue(
+                    "DB_LOCALE", locales.get(from));
+            String targetLocale = platform.connection().normalizeConnectionPropertyValue(
+                    "DB_LOCALE", locales.get(target));
+            boolean localeChanges = fromLocale != null && targetLocale != null
+                    && !fromLocale.equalsIgnoreCase(targetLocale);
+            if (localeChanges != result.isReconnected()) {
+                throw new IllegalStateException(
+                        "Unexpected locale reconnect decision for "
+                                + locales.get(from) + " -> " + locales.get(target));
+            }
+            try (Statement statement = session.getConn().createStatement();
+                 ResultSet rs = statement.executeQuery(
+                         "select trim(dbinfo('dbname')) from systables where tabid=1")) {
+                rs.next();
+                if (!target.equalsIgnoreCase(rs.getString(1))) {
+                    throw new IllegalStateException(
+                            "Switch connected to wrong database: " + rs.getString(1));
+                }
+            }
+        } finally {
+            try {
+                session.getConn().close();
+            } catch (Exception ignored) {
+            }
         }
     }
 }

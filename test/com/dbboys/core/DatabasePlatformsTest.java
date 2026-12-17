@@ -189,6 +189,8 @@ public class DatabasePlatformsTest {
         Optional<TestCapability> capability = platforms.capability("oracle", TestCapability.class);
         Assert.assertTrue(capability.isPresent(), "platform exposes TestCapability");
         Assert.assertEquals(platform, capability.get(), "capability is the platform itself");
+        Assert.assertFalse(platform.statisticsNeedsIndexColumns(null),
+                "non-GBase platforms do not query indexed columns by default");
 
         Optional<String> unsupported = platforms.capability("oracle", String.class);
         Assert.assertTrue(unsupported.isEmpty(), "unsupported capability is empty");

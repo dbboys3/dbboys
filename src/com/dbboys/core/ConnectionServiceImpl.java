@@ -251,8 +251,8 @@ public class ConnectionServiceImpl implements ConnectionService {
             if (tunnel != null) {
                 conn = new SshConnectionWrapper(conn, tunnel, false);
             }
-            // Detect SQLMODE on the fresh JDBC session before dialect sessionInit
-            // can rewrite it (GBase 8s sessionInit switches to GBase mode).
+            // Read the fresh session's SQLMODE before applying any dialect
+            // database/schema context initialization.
             probeSqlMode(connect, conn);
             initializeSessionIfSupported(connect, conn);
             connect.setConnectionTester(dialect.connection()::testConnection);
@@ -270,17 +270,6 @@ public class ConnectionServiceImpl implements ConnectionService {
                 connect.setPort(originalPort);
             }
         }
-    }
-
-    @Override
-    public Connection getConnectionForBackgroundTask(Connect connect,
-                                                     boolean requiresSystemCatalog)
-            throws Exception {
-        if (!requiresSystemCatalog && connect != null
-                && "GBASE 8S".equalsIgnoreCase(connect.getDbtype())) {
-            return createConnection(connect);
-        }
-        return getConnectionWithSessionInit(connect);
     }
 
     private String buildDriverRejectedUrlMessage(ConnectionSupport.ConnectionParams params, Driver driver) {
@@ -370,6 +359,11 @@ public class ConnectionServiceImpl implements ConnectionService {
         }
         String previousDatabase = connect.getCatalog();
         String previousSessionDatabase = connect.getSessionCatalog();
+        if (requiresDatabaseLocaleReconnect(connect, database, dialect)) {
+            return reconnectDatabase(connect, database, dialect,
+                    sessionInitOnReconnect, persistDefaultDatabase,
+                    previousDatabase, previousSessionDatabase, result);
+        }
         try {
             platformResolver.metadata(connect).changeDatabase(connect.getConn(), database.getName());
             applyTargetDatabase(dialect, connect, database, persistDefaultDatabase);
@@ -386,41 +380,77 @@ public class ConnectionServiceImpl implements ConnectionService {
             if (kind == ChangeDatabaseFailureKind.DISCONNECTED) {
                 result.setDisconnected(true);
             } else if (kind == ChangeDatabaseFailureKind.RETRY_WITH_NEW_CONNECTION) {
-                Connection oldConn = connect.getConn();
-                String previousProps = connect.getProps();
-                try {
-                    applyTargetDatabase(dialect, connect, database, persistDefaultDatabase);
-                    if (!dialect.isSystemDatabase(database.getName())) {
-                        applySupportedConnectionProperty(connect, PROP_DB_LOCALE, database.getDbLocale());
-                    }
-                    adjustDefaultDatabaseIsolationLevel(connect, database, persistDefaultDatabase);
-                    Connect reconnectConnect = new Connect(connect);
-                    if (shouldIgnoreIsolationLevel(database)) {
-                        applySupportedConnectionProperty(reconnectConnect, PROP_IFX_ISOLATION_LEVEL, "");
-                    }
-                    Connection newConn = sessionInitOnReconnect
-                            ? getConnectionWithSessionInit(reconnectConnect)
-                            : createConnection(reconnectConnect);
-                    connect.setConnPreserveKeepAlive(newConn);
-                    closeConnectionQuietly(oldConn);
-                    if (persistDefaultDatabase) {
-                        LocalDbRepository.updateConnect(connect);
-                    }
-                    result.setSuccess(true);
-                    result.setReconnected(true);
-                } catch (Exception ex) {
-                    connect.setConnPreserveKeepAlive(oldConn);
-                    connect.setCatalog(previousDatabase);
-                    connect.setSessionCatalog(previousSessionDatabase);
-                    connect.setProps(previousProps);
-                    recoverFailedChangeDatabaseSession(connect, dialect, previousSessionDatabase, previousDatabase);
-                    applyReconnectFailure(result, ex);
-                }
+                reconnectDatabase(connect, database, dialect,
+                        sessionInitOnReconnect, persistDefaultDatabase,
+                        previousDatabase, previousSessionDatabase, result);
             } else {
                 recoverFailedChangeDatabaseSession(connect, dialect, previousSessionDatabase, previousDatabase);
                 result.setErrorCode(e.getErrorCode());
                 result.setErrorMessage(e.getMessage());
             }
+        }
+        return result;
+    }
+
+    private boolean requiresDatabaseLocaleReconnect(Connect connect, CatalogNode database,
+                                                    DatabasePlatform dialect) {
+        if (connect == null || database == null || dialect == null
+                || dialect.isSystemDatabase(database.getName())) {
+            return false;
+        }
+        ConnectionSupport connectionSupport = dialect.connection();
+        if (!connectionSupport.reconnectWhenConnectionPropertyChanges(PROP_DB_LOCALE)) {
+            return false;
+        }
+        String desired = connectionSupport.normalizeConnectionPropertyValue(
+                PROP_DB_LOCALE, database.getDbLocale());
+        if (desired == null || desired.isBlank()) {
+            return false;
+        }
+        String current = connectionSupport.normalizeConnectionPropertyValue(
+                PROP_DB_LOCALE, connect.getPropByName(PROP_DB_LOCALE));
+        return current == null || current.isBlank() || !current.equalsIgnoreCase(desired);
+    }
+
+    /**
+     * GBase 8s DB_LOCALE is fixed when the JDBC connection is created. Switching
+     * directly avoids waiting for a locale-mismatch error and a second attempt.
+     */
+    private ChangeDefaultDatabaseResult reconnectDatabase(
+            Connect connect, CatalogNode database, DatabasePlatform dialect,
+            boolean sessionInitOnReconnect, boolean persistDefaultDatabase,
+            String previousDatabase, String previousSessionDatabase,
+            ChangeDefaultDatabaseResult result) {
+        Connection oldConn = connect.getConn();
+        String previousProps = connect.getProps();
+        try {
+            applyTargetDatabase(dialect, connect, database, persistDefaultDatabase);
+            if (!dialect.isSystemDatabase(database.getName())) {
+                applySupportedConnectionProperty(connect, PROP_DB_LOCALE, database.getDbLocale());
+            }
+            adjustDefaultDatabaseIsolationLevel(connect, database, persistDefaultDatabase);
+            Connect reconnectConnect = new Connect(connect);
+            if (shouldIgnoreIsolationLevel(database)) {
+                applySupportedConnectionProperty(reconnectConnect, PROP_IFX_ISOLATION_LEVEL, "");
+            }
+            Connection newConn = sessionInitOnReconnect
+                    ? getConnectionWithSessionInit(reconnectConnect)
+                    : createConnection(reconnectConnect);
+            connect.setConnPreserveKeepAlive(newConn);
+            closeConnectionQuietly(oldConn);
+            if (persistDefaultDatabase) {
+                LocalDbRepository.updateConnect(connect);
+            }
+            result.setSuccess(true);
+            result.setReconnected(true);
+        } catch (Exception ex) {
+            connect.setConnPreserveKeepAlive(oldConn);
+            connect.setCatalog(previousDatabase);
+            connect.setSessionCatalog(previousSessionDatabase);
+            connect.setProps(previousProps);
+            recoverFailedChangeDatabaseSession(
+                    connect, dialect, previousSessionDatabase, previousDatabase);
+            applyReconnectFailure(result, ex);
         }
         return result;
     }
@@ -483,11 +513,8 @@ public class ConnectionServiceImpl implements ConnectionService {
         try {
             if (probeConnection != null
                     && platformResolver.sqlexe(connect) instanceof SqlModeCapability capability) {
-                java.util.List<String> modes = capability.getSqlModes(probeConnection);
-                if (modes != null && !modes.isEmpty()
-                        && modes.get(0) != null && !"sqlmode=none".equals(modes.get(0))) {
-                    sqlmode = modes.get(0);
-                }
+                String currentMode = capability.currentSqlMode(probeConnection);
+                sqlmode = currentMode == null ? "" : currentMode;
             }
         } catch (Exception e) {
             log.debug("sqlmode probe skipped", e);

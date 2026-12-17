@@ -161,6 +161,22 @@ public interface ConnectionSupport {
     }
 
     /**
+     * Normalize a connection property before comparing or applying it.
+     * Dialects with aliases override this so comparisons use one representation.
+     */
+    default String normalizeConnectionPropertyValue(String propName, String propValue) {
+        return propValue == null ? null : propValue.trim();
+    }
+
+    /**
+     * Whether changing this property for another database requires a new JDBC
+     * connection (GBase 8s DB_LOCALE is fixed for the lifetime of a connection).
+     */
+    default boolean reconnectWhenConnectionPropertyChanges(String propName) {
+        return false;
+    }
+
+    /**
      * 建连前最后调整 JDBC 连接属性的方言钩子（默认不改动）。
      * 典型用途：Oracle 以 SYS 用户登录时自动附加 {@code internal_logon=sysdba}（ORA-28009）。
      */

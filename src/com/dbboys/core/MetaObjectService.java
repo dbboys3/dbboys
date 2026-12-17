@@ -24,22 +24,20 @@ import java.sql.Statement;
 import java.text.SimpleDateFormat;
 import java.util.ArrayList;
 import java.util.List;
-import java.util.Locale;
-import java.util.regex.Pattern;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 
 public interface MetaObjectService {
     Logger LOG = LogManager.getLogger(MetaObjectService.class);
-    Pattern GBASE_SYSTEM_CATALOG_REFERENCE = Pattern.compile(
-            "(?i)(?:\\bsysmaster\\s*[.:]|\\bsys(?:tables|columns|indexes|indices|"
-                    + "constraints|triggers|views|procedures|synonyms|sequences|"
-                    + "references|fragments|users|dbspaces|chunks|databases|"
-                    + "comments|sessions|locks|tabnames|tabinfo|dbopen|master)\\b|\\btype\\$)");
 
     @FunctionalInterface
     interface DdlFetcher {
         String fetch(Connect connect, Connection conn, String objectName) throws Exception;
+    }
+
+    @FunctionalInterface
+    interface ObjectSqlPreparation {
+        String prepare(Connect connect, Connection conn) throws Exception;
     }
 
     DdlFetcher ddlFetcher();
@@ -169,6 +167,17 @@ public interface MetaObjectService {
     }
 
     default void executeObjectSql(Connect connect, String sql, Runnable onSucceededUi) {
+        executeObjectSql(connect, (ignored, conn) -> sql, onSucceededUi);
+    }
+
+    /**
+     * Execute an object-maintenance SQL after preparing it on the same
+     * background connection. This lets dialects query index metadata in a
+     * scoped mode and then execute their statement without opening a second
+     * connection.
+     */
+    default void executeObjectSql(Connect connect, ObjectSqlPreparation preparation,
+                                  Runnable onSucceededUi) {
         if (ReadOnlyGuard.showBlockedAlertIfReadOnly(connect)) {
             return;
         }
@@ -180,11 +189,11 @@ public interface MetaObjectService {
                 backSqlTask.setConnect(connect);
                 long beginTime = System.currentTimeMillis();
                 SimpleDateFormat sdf = new SimpleDateFormat("yyyy-MM-dd HH:mm:ss.SSS");
-                try (Connection conn = connectionService().getConnectionForBackgroundTask(
-                        connect, requiresGbaseSystemCatalog(sql))) {
+                try (Connection conn = connectionService().getConnectionWithSessionInit(connect)) {
                     if (conn == null) {
                         throw new Exception("ERROR");
                     }
+                    String sql = preparation.prepare(connect, conn);
 
                     String effectiveDb = connect.getEffectiveCatalog();
                     updateResult.setConnectId(connect.getId());
@@ -260,15 +269,12 @@ public interface MetaObjectService {
         }
 
         BackgroundSqlTask backSqlTask = new BackgroundSqlTask();
-        boolean requiresSystemCatalog = orderedSqlList.stream()
-                .anyMatch(MetaObjectService::requiresGbaseSystemCatalog);
         Task<Void> bgTask = new Task<>() {
             @Override
             protected Void call() throws Exception {
                 backSqlTask.setConnect(connect);
                 SimpleDateFormat sdf = new SimpleDateFormat("yyyy-MM-dd HH:mm:ss.SSS");
-                try (Connection conn = connectionService().getConnectionForBackgroundTask(
-                        connect, requiresSystemCatalog)) {
+                try (Connection conn = connectionService().getConnectionWithSessionInit(connect)) {
                     if (conn == null) {
                         throw new Exception("ERROR");
                     }
@@ -339,10 +345,6 @@ public interface MetaObjectService {
         backSqlTask.setFuture(BackgroundSqlService.backSqlExecutor.submit(bgTask));
     }
 
-    static boolean requiresGbaseSystemCatalog(String sql) {
-        return sql != null
-                && GBASE_SYSTEM_CATALOG_REFERENCE.matcher(sql.toLowerCase(Locale.ROOT)).find();
-    }
 
     private static int executeMaintenanceSql(Statement stmt, String execSql) throws SQLException {
         boolean hasResultSet = stmt.execute(execSql);

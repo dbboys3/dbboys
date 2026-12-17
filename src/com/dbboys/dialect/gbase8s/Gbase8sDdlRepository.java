@@ -4369,7 +4369,7 @@ public final class Gbase8sDdlRepository implements DdlRepository {
             if (switchedDatabase){
                 setActiveDbname(connection,databasename);
             }
-            // 20, 导出表结构（连接建立时已通过 sessionInit 进入 gbase 模式）
+            // 20, 导出表结构（由作用域方法临时切换为 GBase 模式并恢复）
             preDataDdl.append(printDBAll_20_Table(connection, displaysqlmode, completed, progressCallback));
             // 50，视图
             preDataDdl.append(printDBAll_50_View(connection,displaysqlmode,completed,progressCallback));

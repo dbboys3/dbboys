@@ -29,6 +29,7 @@ import java.sql.DatabaseMetaData;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 
 /**
@@ -142,11 +143,9 @@ public final class Gbase8sDialect implements DatabasePlatform, ConnectionSupport
 
     @Override
     public void sessionInit(Connection conn, Connect connect) throws Exception {
-        try {
-            conn.createStatement().execute("set environment sqlmode 'gbase'");
-        } catch (SQLException e) {
-            // ignore
-        }
+        // Database selection is carried by the JDBC URL/sessionCatalog.
+        // SQLMODE is statement-level context and is switched explicitly by
+        // scoped metadata/DDL operations instead of being forced here.
     }
 
     @Override
@@ -399,6 +398,34 @@ public final class Gbase8sDialect implements DatabasePlatform, ConnectionSupport
                 + "(" + quoteStatisticsColumns(connect, indexColumns) + ")";
     }
 
+    @Override
+    public String gatherTableHighSql(Connect connect, String schemaName, String tableName,
+                                     List<String> indexColumns) {
+        StringBuilder quoted = new StringBuilder();
+        if (indexColumns != null && isMysqlStatisticsMode(connect)) {
+            for (String column : indexColumns) {
+                if (column == null || column.isBlank()) {
+                    continue;
+                }
+                if (quoted.length() > 0) {
+                    quoted.append(',');
+                }
+                quoted.append(Gbase8sSqlModeDdlSupport.quoteIdentifier(
+                        column.trim(), Gbase8sSqlModeDdlSupport.MODE_MYSQL));
+            }
+        } else if (indexColumns != null) {
+            quoted.append(String.join(",", indexColumns));
+        }
+        return "update statistics high for table "
+                + quoteStatisticsIdentifier(connect, tableName)
+                + "(" + quoted + ")";
+    }
+
+    @Override
+    public boolean statisticsNeedsIndexColumns(Connect connect) {
+        return true;
+    }
+
     private static String quoteStatisticsIdentifier(Connect connect, String identifier) {
         if (!isMysqlStatisticsMode(connect)
                 || identifier == null || identifier.isBlank()) {
@@ -590,6 +617,11 @@ public final class Gbase8sDialect implements DatabasePlatform, ConnectionSupport
 
     @Override
     public String populateConnectInfo(Connection connection, Connect connect) throws Exception {
+        return Gbase8sSqlexeRepository.executeInGbaseModeEx(
+                connection, () -> readConnectInfo(connection, connect));
+    }
+
+    private String readConnectInfo(Connection connection, Connect connect) throws Exception {
         String primaryInstance = "";
         ResultSet rs = null;
         String dbversion;
@@ -619,7 +651,11 @@ public final class Gbase8sDialect implements DatabasePlatform, ConnectionSupport
         while (rs.next()) {
             info += String.format("%-30s", rs.getString(1)) + rs.getString(2) + "\n";
             if (rs.getString(1).equals("DB_LOCALE")) {
-                connect.setProps(modifyProps(connect, "DB_LOCALE", rs.getString(2).toUpperCase().trim()));
+                String configuredLocale = connect.getPropByName("DB_LOCALE");
+                if (configuredLocale == null || configuredLocale.isBlank()) {
+                    connect.setProps(modifyProps(connect, "DB_LOCALE",
+                            rs.getString(2).toUpperCase(Locale.ROOT).trim()));
+                }
             }
         }
         rs.close();
@@ -656,17 +692,34 @@ public final class Gbase8sDialect implements DatabasePlatform, ConnectionSupport
         if (connect == null) {
             return null;
         }
-        if (!"DB_LOCALE".equals(propName)) {
+        if (!"DB_LOCALE".equalsIgnoreCase(propName)) {
             return ConnectionSupport.super.modifyProps(connect, propName, propValue);
         }
         if (propValue == null || propValue.trim().isEmpty()) {
             return connect.getProps();
         }
-        String normalized = propValue
-                .replaceAll("(?i)" + "UTF8", "57372")
-                .replaceAll("(?i)" + "GB18030-2000", "5488")
-                .trim();
+        String normalized = normalizeConnectionPropertyValue(propName, propValue);
+        String current = connect.getPropByName("DB_LOCALE");
+        if (current != null && normalizeConnectionPropertyValue(
+                propName, current).equalsIgnoreCase(normalized)) {
+            return connect.getProps();
+        }
         return ConnectionSupport.super.modifyProps(connect, propName, normalized);
+    }
+
+    @Override
+    public String normalizeConnectionPropertyValue(String propName, String propValue) {
+        if (!"DB_LOCALE".equalsIgnoreCase(propName) || propValue == null) {
+            return ConnectionSupport.super.normalizeConnectionPropertyValue(propName, propValue);
+        }
+        return propValue.trim()
+                .replaceAll("(?i)UTF-?8", "57372")
+                .replaceAll("(?i)GB18030(?:-2000)?", "5488");
+    }
+
+    @Override
+    public boolean reconnectWhenConnectionPropertyChanges(String propName) {
+        return "DB_LOCALE".equalsIgnoreCase(propName);
     }
 
     @Override

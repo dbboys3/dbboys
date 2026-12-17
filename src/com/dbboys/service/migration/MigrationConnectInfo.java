@@ -5,7 +5,6 @@ import com.dbboys.core.SqlModeCapability;
 import com.dbboys.model.Connect;
 
 import java.sql.Connection;
-import java.util.List;
 
 /**
  * 迁移/粘贴界面的数据库类型 + sqlmode 口径。
@@ -314,9 +313,7 @@ public final class MigrationConnectInfo {
             if (!PlatformResolvers.get().requirePlatform(connect).supportsSqlMode()) {
                 return null;
             }
-            // 不走 getConnectionWithSessionInit：GBase 8S 的 sessionInit 会强制
-            // SET ENVIRONMENT SQLMODE 'gbase'，探测到的就不是连接实际配置的模式。
-            // MigrationConnections.create 对两层模型不 init，模式类平台仍按 schema 初始化。
+            // 使用轻量迁移连接，直接读取服务器默认或 sysdbopen 生效的 SQLMODE。
             try (Connection conn = MigrationConnections.create(connect)) {
                 return readSqlMode(connect, conn);
             }
@@ -334,12 +331,7 @@ public final class MigrationConnectInfo {
             if (!(repo instanceof SqlModeCapability capability)) {
                 return null;
             }
-            List<String> modes = capability.getSqlModes(conn);
-            if (modes == null || modes.isEmpty()) {
-                return null;
-            }
-            String first = modes.get(0);
-            return first == null || first.isBlank() || "sqlmode=none".equals(first) ? null : first;
+            return capability.currentSqlMode(conn);
         } catch (Exception ignored) {
             return null;
         }
