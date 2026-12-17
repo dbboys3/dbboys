@@ -32,7 +32,6 @@ public  class LocalDbRepository {
                 thread.setDaemon(true);
                 return thread;
             });
-    private static volatile List<Connect> connectLeafCache = List.of();
 
     private static <T> T withSqliteLock(java.util.function.Supplier<T> action) {
         long waitStarted = System.nanoTime();
@@ -434,15 +433,10 @@ public  class LocalDbRepository {
         return withSqliteLock(LocalDbRepository::getConnectLeafsLocked);
     }
 
-    /** 内存快照，避免编辑等纯 UI 操作等待正在进行的 SQLite 写入。 */
-    public static List<Connect> getCachedConnectLeafs() {
-        return connectLeafCache;
-    }
-
     private static List<Connect> getConnectLeafsLocked()  {
+        // Always query SQLite so connection changes (including passwords) are visible immediately.
         long started = System.nanoTime();
         List<Connect> connectLeafList = new ArrayList<>();
-        boolean loaded = false;
         Statement statement = null;
         try{
             statement = conn.createStatement();
@@ -475,7 +469,6 @@ public  class LocalDbRepository {
                 try { connect.setSshEnabled(rs.getString(23) != null && rs.getString(23).equals("1")); } catch (Exception ignored) {}
                 connectLeafList.add(connect);
             }
-            loaded = true;
         } catch (Exception e) {
             log.error("SQLite operation failed", e);
         }
@@ -486,9 +479,6 @@ public  class LocalDbRepository {
         } else {
             log.debug("SQLite getConnectLeafs: rows={}, elapsedMs={}",
                     connectLeafList.size(), elapsedMs);
-        }
-        if (loaded) {
-            connectLeafCache = List.copyOf(connectLeafList);
         }
         return connectLeafList;
     }

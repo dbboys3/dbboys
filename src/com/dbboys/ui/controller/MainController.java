@@ -1968,14 +1968,6 @@ public class MainController {
                     I18n.t("migration.error.task_running", "Task is running, stop it first"));
             return;
         }
-        List<com.dbboys.model.Connect> cachedConnects =
-                com.dbboys.infra.db.LocalDbRepository.getCachedConnectLeafs();
-        if (!cachedConnects.isEmpty()) {
-            log.info("Migration tree edit using cached connections: taskId={}, connects={}",
-                    task.getId(), cachedConnects.size());
-            editMigrationTaskWithConnects(task, List.copyOf(cachedConnects));
-            return;
-        }
         log.info("Migration tree edit loading connections: taskId={}, thread={}",
                 task.getId(), Thread.currentThread().getName());
         AppExecutor.runAsync(() -> {

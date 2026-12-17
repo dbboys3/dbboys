@@ -69,21 +69,9 @@ public final class MigrationTaskRunner {
             notifyStartHandled(onStartHandled);
             return;
         }
-        List<Connect> cachedConnects = LocalDbRepository.getCachedConnectLeafs();
-        if (Platform.isFxApplicationThread() && !cachedConnects.isEmpty()
-                && savedLocalesReady(task, cachedConnects)) {
-            log.info("Migration start using cached connections: taskId={}, connects={}",
-                    task.getId(), cachedConnects.size());
-            startWithConnections(task, List.copyOf(cachedConnects),
-                    task.getSourceDbLocale(), task.getTargetDbLocale(),
-                    onStartHandled, requestStartedNanos, 0);
-            return;
-        }
         AppExecutor.runAsync(() -> {
             long connectLookupStartedNanos = System.nanoTime();
-            List<Connect> connects = cachedConnects.isEmpty()
-                    ? LocalDbRepository.getConnectLeafs()
-                    : List.copyOf(cachedConnects);
+            List<Connect> connects = LocalDbRepository.getConnectLeafs();
             long connectLookupMs = elapsedMillis(connectLookupStartedNanos);
             log.info("Migration start connections loaded: taskId={}, connects={}, elapsedMs={}",
                     task.getId(), connects.size(), connectLookupMs);
@@ -790,21 +778,6 @@ public final class MigrationTaskRunner {
      * 旧任务未保存目标库 locale 时，在后台使用目标连接的登录默认会话读取
      * 目录中的 DB_LOCALE；真正迁移动用连接仍会在建立前应用该值。
      */
-    private static boolean savedLocalesReady(MigrationTask task, List<Connect> connects) {
-        Connect source = findConnect(connects, task.getSourceId());
-        Connect target = findConnect(connects, task.getTargetId());
-        return (source == null || !requiresDatabaseLocale(source)
-                    || (task.getSourceDbLocale() != null && !task.getSourceDbLocale().isBlank()))
-                && (target == null || !requiresDatabaseLocale(target)
-                    || (task.getTargetDbLocale() != null && !task.getTargetDbLocale().isBlank()));
-    }
-
-    private static boolean requiresDatabaseLocale(Connect connect) {
-        String type = connect == null || connect.getDbtype() == null
-                ? "" : connect.getDbtype().toUpperCase(java.util.Locale.ROOT);
-        return type.contains("GBASE 8S") || type.contains("INFORMIX");
-    }
-
     private static String resolveDbLocale(MigrationTask task, List<Connect> connects,
                                           boolean sourceSide) {
         if (task == null) {

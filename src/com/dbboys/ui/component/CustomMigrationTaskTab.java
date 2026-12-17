@@ -92,7 +92,6 @@ public class CustomMigrationTaskTab extends CustomTab {
     private final TableView<MigrationRunItem> detailTable;
     private final BooleanProperty startPending = new SimpleBooleanProperty(false);
     private final BooleanProperty editOpening = new SimpleBooleanProperty(false);
-    private volatile List<Connect> connectSnapshot = List.of();
     private boolean progressRefreshScheduled;
     private final ImageView detailLoadingIcon = IconFactory.loadingImageView(0.8);
     private final Label detailLoadingLabel = new Label();
@@ -257,10 +256,6 @@ public class CustomMigrationTaskTab extends CustomTab {
     public CustomMigrationTaskTab(MigrationTask task) {
         super(task.getName());
         this.task = task;
-        List<Connect> cachedConnects = LocalDbRepository.getCachedConnectLeafs();
-        connectSnapshot = cachedConnects.isEmpty()
-                ? List.copyOf(LocalDbRepository.getConnectLeafs())
-                : List.copyOf(cachedConnects);
         // 与 TabpaneUtil.addCustomMigrationTaskTab 的去重键一致
         setUserData("migration_task_" + task.getId());
         setTabIcon(IconPaths.MIGRATION_TAB_TOGGLE, 0.6);
@@ -432,12 +427,6 @@ public class CustomMigrationTaskTab extends CustomTab {
         if (editOpening.get()) {
             return;
         }
-        if (!connectSnapshot.isEmpty()) {
-            log.info("Migration tab edit using cached connections: taskId={}, connects={}, sinceClickMs={}",
-                    task.getId(), connectSnapshot.size(), elapsedMillis(editStarted));
-            editTaskWithConnects(connectSnapshot);
-            return;
-        }
         editOpening.set(true);
         AppExecutor.runAsync(() -> {
             long connectsStarted = System.nanoTime();
@@ -459,7 +448,6 @@ public class CustomMigrationTaskTab extends CustomTab {
 
     private void editTaskWithConnects(List<Connect> connects) {
         long dialogStarted = System.nanoTime();
-        connectSnapshot = List.copyOf(connects);
         MigrationDialogController dialog = new MigrationDialogController();
         MigrationTask result = dialog.showAndWait(task, connects);
         log.info("Migration tab edit dialog returned: taskId={}, saved={}, elapsedMs={}",
@@ -598,7 +586,7 @@ public class CustomMigrationTaskTab extends CustomTab {
     }
 
     private static Connect findConnect(int connectId) {
-        for (Connect connect : LocalDbRepository.getCachedConnectLeafs()) {
+        for (Connect connect : LocalDbRepository.getConnectLeafs()) {
             if (connect != null && connect.getId() == connectId) {
                 return connect;
             }
