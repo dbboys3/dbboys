@@ -2716,7 +2716,7 @@ public class MainController {
         UpgradeUtil.initDB();
     }
     public void community()  {
-        CustomGenericStyledArea.openUrl("https://www.dbboys.com");
+        CustomGenericStyledArea.openUrl("https://www.dbboys.com/comm/");
     }
     public void checkVersion()  {
         UpgradeUtil.checkVersion();

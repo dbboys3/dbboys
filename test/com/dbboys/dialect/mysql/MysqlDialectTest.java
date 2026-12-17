@@ -11,6 +11,7 @@ import org.json.JSONArray;
 import java.lang.reflect.Proxy;
 import java.sql.Connection;
 import java.sql.SQLException;
+import java.util.List;
 
 /**
  * MySQL dialect connection behavior: URL building, catalog as session catalog,
@@ -122,6 +123,26 @@ public class MysqlDialectTest {
         Assert.assertTrue(dialect.supportsSessionInit(), "session init supported");
         Assert.assertTrue(new JSONArray(dialect.defaultConnectionProps()).length() > 0,
                 "connection props are non-empty JSON");
+    }
+
+    @Test
+    public void multipleColumnChangesUseOneAlterTableStatement() {
+        Assert.assertEquals(
+                "ALTER TABLE `orders` ADD COLUMN `code` VARCHAR(20), "
+                        + "ADD COLUMN `amount` DECIMAL(10, 2)",
+                dialect.addColumnsSql("`orders`",
+                        List.of("`code` VARCHAR(20)", "`amount` DECIMAL(10, 2)")),
+                "multiple ADD COLUMN clauses");
+        Assert.assertEquals(
+                "ALTER TABLE `orders` MODIFY COLUMN `code` VARCHAR(40), "
+                        + "MODIFY COLUMN `amount` DECIMAL(12, 2)",
+                dialect.modifyColumnsSql("`orders`",
+                        List.of("`code` VARCHAR(40)", "`amount` DECIMAL(12, 2)")),
+                "multiple MODIFY COLUMN clauses");
+        Assert.assertEquals(
+                "ALTER TABLE `orders` DROP COLUMN `legacy_a`, DROP COLUMN `legacy_b`",
+                dialect.dropColumnsSql("`orders`", List.of("`legacy_a`", "`legacy_b`")),
+                "multiple DROP COLUMN clauses");
     }
 
     @Test

@@ -48,6 +48,26 @@ public class Gbase8sSqlModeDdlSupportTest {
                 Gbase8sSqlModeDdlSupport.modifyColumnsSql(
                         "orders", List.of("`order-item` VARCHAR(40) NOT NULL"), mysqlMode),
                 "MySQL MODIFY syntax");
+        Assert.assertEquals(
+                "ALTER TABLE `orders` ADD COLUMN `code` VARCHAR(20), ADD COLUMN `amount` DECIMAL(10, 2);",
+                Gbase8sSqlModeDdlSupport.addColumnsSql(
+                        "orders",
+                        List.of("`code` VARCHAR(20)", "`amount` DECIMAL(10, 2)"),
+                        mysqlMode),
+                "MySQL combines multiple ADD COLUMN clauses");
+        Assert.assertEquals(
+                "ALTER TABLE `orders` MODIFY COLUMN `code` VARCHAR(40), "
+                        + "MODIFY COLUMN `amount` DECIMAL(12, 2);",
+                Gbase8sSqlModeDdlSupport.modifyColumnsSql(
+                        "orders",
+                        List.of("`code` VARCHAR(40)", "`amount` DECIMAL(12, 2)"),
+                        mysqlMode),
+                "MySQL combines multiple MODIFY COLUMN clauses");
+        Assert.assertEquals(
+                "ALTER TABLE `orders` DROP COLUMN `legacy_a`, DROP COLUMN `legacy_b`;",
+                Gbase8sSqlModeDdlSupport.dropColumnsSql(
+                        "orders", List.of("legacy_a", "legacy_b"), mysqlMode),
+                "MySQL combines multiple DROP COLUMN clauses");
 
         Assert.assertEquals("\"ORDER ITEM\"",
                 Gbase8sSqlModeDdlSupport.quoteIdentifier("ORDER ITEM", "Oracle"),

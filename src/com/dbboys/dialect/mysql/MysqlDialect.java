@@ -343,6 +343,42 @@ public final class MysqlDialect implements DatabasePlatform, ConnectionSupport, 
     }
 
     @Override
+    public String addColumnsSql(String tableName, List<String> columnDefs) {
+        if (columnDefs == null || columnDefs.isEmpty()) {
+            return "";
+        }
+        List<String> clauses = new ArrayList<>(columnDefs.size());
+        for (String definition : columnDefs) {
+            clauses.add("ADD COLUMN " + definition);
+        }
+        return "ALTER TABLE " + tableName + " " + String.join(", ", clauses);
+    }
+
+    @Override
+    public String dropColumnsSql(String tableName, List<String> columnNames) {
+        if (columnNames == null || columnNames.isEmpty()) {
+            return "";
+        }
+        List<String> clauses = new ArrayList<>(columnNames.size());
+        for (String columnName : columnNames) {
+            clauses.add("DROP COLUMN " + columnName);
+        }
+        return "ALTER TABLE " + tableName + " " + String.join(", ", clauses);
+    }
+
+    @Override
+    public String modifyColumnsSql(String tableName, List<String> columnDefs) {
+        if (columnDefs == null || columnDefs.isEmpty()) {
+            return "";
+        }
+        List<String> clauses = new ArrayList<>(columnDefs.size());
+        for (String definition : columnDefs) {
+            clauses.add("MODIFY COLUMN " + definition);
+        }
+        return "ALTER TABLE " + tableName + " " + String.join(", ", clauses);
+    }
+
+    @Override
     public IconInfo iconInfo() {
         return new IconInfo(IconPaths.MYSQL_LOGO, 0.6, 0.6, "#00758F");
     }

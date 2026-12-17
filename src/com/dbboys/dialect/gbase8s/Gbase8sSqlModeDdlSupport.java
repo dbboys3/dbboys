@@ -114,11 +114,11 @@ public final class Gbase8sSqlModeDdlSupport {
         }
         String table = quoteQualifiedIdentifier(tableName, sqlMode);
         if (MODE_MYSQL.equals(effectiveMode(sqlMode))) {
-            List<String> statements = new ArrayList<>(definitions.size());
+            List<String> clauses = new ArrayList<>(definitions.size());
             for (String definition : definitions) {
-                statements.add("ALTER TABLE " + table + " ADD COLUMN " + definition + ";");
+                clauses.add("ADD COLUMN " + definition);
             }
-            return String.join("\n", statements);
+            return "ALTER TABLE " + table + " " + String.join(", ", clauses) + ";";
         }
         return "ALTER TABLE " + table + " ADD (" + String.join(", ", definitions) + ");";
     }
@@ -130,11 +130,11 @@ public final class Gbase8sSqlModeDdlSupport {
         }
         String table = quoteQualifiedIdentifier(tableName, sqlMode);
         if (MODE_MYSQL.equals(effectiveMode(sqlMode))) {
-            List<String> statements = new ArrayList<>(definitions.size());
+            List<String> clauses = new ArrayList<>(definitions.size());
             for (String definition : definitions) {
-                statements.add("ALTER TABLE " + table + " MODIFY COLUMN " + definition + ";");
+                clauses.add("MODIFY COLUMN " + definition);
             }
-            return String.join("\n", statements);
+            return "ALTER TABLE " + table + " " + String.join(", ", clauses) + ";";
         }
         return "ALTER TABLE " + table + " MODIFY (" + String.join(", ", definitions) + ");";
     }
@@ -150,11 +150,11 @@ public final class Gbase8sSqlModeDdlSupport {
             columns.add(quoteIdentifier(columnName, sqlMode));
         }
         if (MODE_MYSQL.equals(effectiveMode(sqlMode))) {
-            List<String> statements = new ArrayList<>(columns.size());
+            List<String> clauses = new ArrayList<>(columns.size());
             for (String column : columns) {
-                statements.add("ALTER TABLE " + table + " DROP COLUMN " + column + ";");
+                clauses.add("DROP COLUMN " + column);
             }
-            return String.join("\n", statements);
+            return "ALTER TABLE " + table + " " + String.join(", ", clauses) + ";";
         }
         return "ALTER TABLE " + table + " DROP (" + String.join(", ", columns) + ");";
     }
