@@ -40,9 +40,13 @@ public class Gbase8sExpressionDefaultOrderTest {
 
         Assert.assertContains(singleTableSql, "ORDER BY sc.colno, de.seqno",
                 "single-table export preserves expression fragment order");
+        Assert.assertNotContains(singleTableSql, "de.default::VARCHAR(254) || ' '",
+                "single-table export does not insert spaces between expression fragments");
         Assert.assertContains(allTablesSql,
                 "ORDER BY t.tabid ASC, sc.colno ASC, de.seqno ASC",
                 "whole-database export preserves expression fragment order");
+        Assert.assertNotContains(allTablesSql, "de.default::VARCHAR(254) || ' '",
+                "whole-database export does not insert spaces between expression fragments");
     }
 
     @Test

@@ -719,7 +719,7 @@ public final class Gbase8sDdlRepository implements DdlRepository {
                          WHEN df.type = 'S' THEN 'dbservername'::VARCHAR(254)
                          WHEN df.type = 'U' THEN 'user'::VARCHAR(254)
                          WHEN df.type = 'T' THEN 'today'::VARCHAR(254)
-                         WHEN df.type = 'E' THEN de.default::VARCHAR(254) || ' '
+                         WHEN df.type = 'E' THEN de.default::VARCHAR(254)
                          ELSE          NULL::VARCHAR(254)
                    END as coldef
                   ,CASE WHEN mod(sc.coltype,256) in (6,18,53) THEN 1 ELSE 0 END as ISAUTOINCREMENT
@@ -3120,7 +3120,7 @@ public final class Gbase8sDdlRepository implements DdlRepository {
                          WHEN df.type = 'S' THEN 'dbservername'::VARCHAR(254)
                          WHEN df.type = 'U' THEN 'user'::VARCHAR(254)
                          WHEN df.type = 'T' THEN 'today'::VARCHAR(254)
-                         WHEN df.type = 'E' THEN de.default::VARCHAR(254) || ' '
+                         WHEN df.type = 'E' THEN de.default::VARCHAR(254)
                          ELSE          NULL::VARCHAR(254)
                    END as coldef
                   ,CASE WHEN mod(sc.coltype,256) in (6,18,53) THEN 1 ELSE 0 END as ISAUTOINCREMENT
