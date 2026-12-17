@@ -1002,15 +1002,6 @@ public class TableMigrationService {
             return new PostDdlPlan(work, null, null, wildcard);
         }
         MigrationRequest request = ctx.request;
-        if (object.kind() == MigrationObjectRef.Kind.PACKAGE
-                && request.migrateDdl() && !packagesSupported(ctx, ws)) {
-            String message = String.format(
-                    I18n.t("migration.log.failed_unsupported",
-                            "%s object %s is not supported by source or target platform"),
-                    kindLabel(object.kind()), object.displayName());
-            return new PostDdlPlan(work, null, null,
-                    new ItemResult(object, ItemStatus.FAILED, 0, message, null, null));
-        }
         String dropSql = request.overwrite() && request.migrateDdl()
                 ? rewriteMigrationSchemaQualifiers(ctx, object, buildDropSql(ctx, object))
                 : null;
@@ -1134,7 +1125,7 @@ public class TableMigrationService {
     }
 
     /**
-     * 阶段 C（写线程）：非表对象 DDL 回放（通配/平台守卫 + 覆盖 DROP + 建表），当场出 ItemResult。
+     * 阶段 C（写线程）：非表对象 DDL 直接回放（覆盖 DROP + 建表），当场出 ItemResult。
      * 调用前提：全部表数据迁移已完成（阶段屏障在写线程主循环里判定）。
      */
     private ItemResult produceObjectDdlOnly(MigrationContext ctx, WorkerSession ws, MigrationObjectRef object) {
@@ -1154,15 +1145,6 @@ public class TableMigrationService {
                 return new ItemResult(object, ItemStatus.SUCCESS, 0, null, null, null);
             }
             MigrationObjectRef.Kind kind = object.kind();
-            // PACKAGE 需要源端能打印、目标端能执行
-            if (kind == MigrationObjectRef.Kind.PACKAGE && request.migrateDdl() && !packagesSupported(ctx, ws)) {
-                String message = String.format(
-                        I18n.t("migration.log.failed_unsupported",
-                                "%s object %s is not supported by source or target platform"),
-                        kindLabel(kind), displayName);
-                log(ctx.listener, message);
-                return new ItemResult(object, ItemStatus.FAILED, 0, message, null, null);
-            }
             // 表依赖对象按宿主表串行；不同表可并行。独立对象仍按类型串行。
             Object ddlLock = isTableDependentKind(kind)
                     ? ctx.tableDdlLocks.computeIfAbsent(
@@ -2031,17 +2013,6 @@ public class TableMigrationService {
         }
         return MigrationConnectInfo.resolveTargetMappingTypeFromModes(
                 target.getSqlmode(), null, target.getDbtype());
-    }
-
-    /** PACKAGE 仅在源端可打印且目标端可执行时才支持。 */
-    private static boolean packagesSupported(MigrationContext ctx, WorkerSession ws) {
-        try {
-            return ctx.resolver.requirePlatform(ws.sourceSessionConnect).supportsPackages()
-                    && ctx.targetPlatform.supportsPackages();
-        } catch (Exception e) {
-            log.debug("supportsPackages check failed", e);
-            return false;
-        }
     }
 
     /** kind 的本地化展示名（properties 缺失时回退英文）。 */

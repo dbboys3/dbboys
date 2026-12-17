@@ -546,7 +546,7 @@ public final class MigrationTaskRunner {
     /**
      * 单条通配 ref → 该 catalog(/schema) 下匹配类型的全部对象（显式 ref）：
      * kind=ALL 展开全部支持类型，类型级通配只展开该类型。
-     * 会话构建与对象类型支持度规则同任务编辑器（参照 MigrationDialogController）。
+     * 所有对象类型都会尝试展开，不再按源平台能力预先过滤。
      */
     private static List<MigrationObjectRef> expandOne(Connect source,
                                                       MigrationObjectRef wildcard) throws Exception {
@@ -583,9 +583,6 @@ public final class MigrationTaskRunner {
                     MigrationObjectRef.Kind.FOREIGN_KEY)
                     : List.of(kind);
             for (MigrationObjectRef.Kind requestedKind : requested) {
-                if (!supportsKind(platform, requestedKind)) {
-                    continue;
-                }
                 addReferences(result,
                         references.load(
                                 sessionConnect, conn, dbName,
@@ -594,20 +591,6 @@ public final class MigrationTaskRunner {
             }
         }
         return result;
-    }
-
-    private static boolean supportsKind(DatabasePlatform platform,
-                                        MigrationObjectRef.Kind kind) {
-        return switch (kind) {
-            case TABLE, VIEW, TRIGGER, INDEX, FOREIGN_KEY -> true;
-            case SEQUENCE -> platform.supportsSequencesFolder();
-            case SYNONYM -> platform.supportsSynonymsFolder();
-            case FUNCTION -> platform.supportsFunctionsFolder();
-            case PROCEDURE -> platform.supportsProceduresFolder();
-            case PACKAGE -> platform.supportsPackages();
-            case TYPE -> platform.supportsObjectTypesFolder();
-            case ALL -> false;
-        };
     }
 
     /** 索引/外键/触发器展开：refs 需带宿主表名（parent），供目标端 DROP/DDL 生成用。 */

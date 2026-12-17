@@ -1431,7 +1431,7 @@ public class MigrationDialogController {
         }
     }
 
-    /** 源连接/平台变化时重建类型行（表/视图/触发器恒有，其余按平台支持度）。 */
+    /** 源连接/平台变化时重建全部迁移对象类型，不再按平台能力隐藏或跳过。 */
     private void rebuildTypeRows(DatabasePlatform platform) {
         typeSelections.clear();
         typeRowsBox.getChildren().clear();
@@ -1614,16 +1614,9 @@ public class MigrationDialogController {
         }
         int generation = ++objectListLoadGeneration;
         long objectListStarted = System.nanoTime();
-        DatabasePlatform platform = null;
-        try {
-            platform = PlatformResolvers.get().requirePlatform(source);
-        } catch (Exception ignored) {
-        }
         List<MigrationObjectRef.Kind> kinds = new ArrayList<>();
         for (TypeSelection ts : typeSelections) {
-            if (isKindSupported(platform, ts.kind)) {
-                kinds.add(ts.kind);
-            }
+            kinds.add(ts.kind);
         }
         if (kinds.isEmpty()) {
             objectLists.clear();
@@ -2244,7 +2237,7 @@ public class MigrationDialogController {
     // 元数据读取（独立复制 Connect 会话，不用主树连接）
     // ==================================================================
 
-    /** 各平台支持的对象类型：表/视图/触发器恒有，其余看平台能力；索引/外键恒有（JDBC 通用元数据读取）。 */
+    /** 可迁移对象类型；是否可读取、生成和执行由实际数据库结果决定。 */
     private static List<MigrationObjectRef.Kind> allKinds() {
         return List.of(
                 MigrationObjectRef.Kind.TABLE,
@@ -2258,23 +2251,6 @@ public class MigrationDialogController {
                 MigrationObjectRef.Kind.PROCEDURE,
                 MigrationObjectRef.Kind.PACKAGE,
                 MigrationObjectRef.Kind.TYPE);
-    }
-
-    private static boolean isKindSupported(DatabasePlatform platform, MigrationObjectRef.Kind kind) {
-        if (platform == null) {
-            return false;
-        }
-        return switch (kind) {
-            case TABLE, VIEW, TRIGGER -> true;
-            case INDEX, FOREIGN_KEY -> true;
-            case SEQUENCE -> platform.supportsSequencesFolder();
-            case SYNONYM -> platform.supportsSynonymsFolder();
-            case FUNCTION -> platform.supportsFunctionsFolder();
-            case PROCEDURE -> platform.supportsProceduresFolder();
-            case PACKAGE -> platform.supportsPackages();
-            case TYPE -> platform.supportsObjectTypesFolder();
-            case ALL -> false;
-        };
     }
 
     /** 源端会话：schema 非空→catalog=库 + sessionCatalog=模式；否则走方言 setSessionCatalog。 */
