@@ -138,17 +138,103 @@ public abstract class OracleFamilySqlParser extends CommonSqlParser {
         }
 
         if ("function".equals(routineType)) {
-            return remainder.startsWith("return")
+            if (remainder.startsWith("return")
+                    || remainder.startsWith("returns")
                     || remainder.startsWith("as")
                     || remainder.startsWith("is")
-                    || remainder.startsWith("authid");
-        }
-
-        return remainder.startsWith("as")
+                    || remainder.startsWith("authid")) {
+                return true;
+            }
+        } else if (remainder.startsWith("as")
                 || remainder.startsWith("is")
                 || remainder.startsWith("begin")
                 || remainder.startsWith("define")
-                || remainder.startsWith("authid");
+                || remainder.startsWith("authid")) {
+            return true;
+        }
+
+        // Some imported/legacy routine scripts put T-SQL-style parameters
+        // directly after the name (for example "@id number, ... AS") without
+        // wrapping them in parentheses. Oracle PL/SQL does not accept this
+        // form, but it must still be presented and segmented as one routine
+        // instead of being cut at the first semicolon in its declaration.
+        return normalized.charAt(remainderStart) == '@'
+                && hasTopLevelRoutineBodyIntroducer(normalized, remainderStart);
+    }
+
+    private static boolean hasTopLevelRoutineBodyIntroducer(String sql, int start) {
+        int parenDepth = 0;
+        for (int i = start; i < sql.length(); i++) {
+            char current = sql.charAt(i);
+            char next = i + 1 < sql.length() ? sql.charAt(i + 1) : '\0';
+
+            if (current == '-' && next == '-') {
+                i += 2;
+                while (i < sql.length() && sql.charAt(i) != '\n' && sql.charAt(i) != '\r') {
+                    i++;
+                }
+                continue;
+            }
+            if (current == '/' && next == '*') {
+                i += 2;
+                while (i + 1 < sql.length()
+                        && !(sql.charAt(i) == '*' && sql.charAt(i + 1) == '/')) {
+                    i++;
+                }
+                if (i + 1 < sql.length()) {
+                    i++;
+                }
+                continue;
+            }
+            if (current == '\'' || current == '"' || current == '[') {
+                char closingQuote = current == '[' ? ']' : current;
+                i++;
+                while (i < sql.length()) {
+                    if (sql.charAt(i) == closingQuote) {
+                        if (closingQuote != ']' && i + 1 < sql.length()
+                                && sql.charAt(i + 1) == closingQuote) {
+                            i += 2;
+                            continue;
+                        }
+                        break;
+                    }
+                    i++;
+                }
+                continue;
+            }
+            if (current == '(') {
+                parenDepth++;
+                continue;
+            }
+            if (current == ')' && parenDepth > 0) {
+                parenDepth--;
+                continue;
+            }
+            if (parenDepth == 0 && current == ';') {
+                return false;
+            }
+            if (parenDepth != 0 || (!Character.isLetter(current) && current != '_')) {
+                continue;
+            }
+
+            int tokenEnd = i + 1;
+            while (tokenEnd < sql.length()) {
+                char tokenChar = sql.charAt(tokenEnd);
+                if (!Character.isLetterOrDigit(tokenChar)
+                        && tokenChar != '_' && tokenChar != '$' && tokenChar != '#') {
+                    break;
+                }
+                tokenEnd++;
+            }
+            if ((tokenEnd - i == 2
+                    && sql.regionMatches(true, i, "as", 0, 2))
+                    || (tokenEnd - i == 2
+                    && sql.regionMatches(true, i, "is", 0, 2))) {
+                return true;
+            }
+            i = tokenEnd - 1;
+        }
+        return false;
     }
 
     @Override

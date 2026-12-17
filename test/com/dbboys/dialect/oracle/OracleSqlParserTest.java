@@ -42,6 +42,30 @@ public class OracleSqlParserTest {
     }
 
     @Test
+    public void procedureWithUnwrappedAtParametersIsOneStatement() {
+        String sqlText = "CREATE OR REPLACE PROCEDURE \"SYSTEM\".fa_rest\n"
+                + "  @sLX char(1),\n"
+                + "  @gsdm varchar(20),\n"
+                + "  @show char(1) = 'Y'\n"
+                + "AS\n"
+                + "  DECLARE @value int;\n"
+                + "  BEGIN\n"
+                + "    IF @value = 0\n"
+                + "      SELECT @value = 1;\n"
+                + "    SELECT @value AS value;\n"
+                + "  END;\n"
+                + "/";
+
+        Sql sql = parser.modifySql(new Sql(), sqlText);
+        Assert.assertEquals("MULTI_LINE_SQL", sql.getSqlType(), "procedure type");
+        Assert.assertTrue(sql.getSqlEnd(), "procedure ends at slash");
+        Assert.assertEquals("fa_rest", sql.getBlockName(), "procedure block name");
+        Assert.assertContains(sql.getSqlstr(), "SELECT @value AS value",
+                "body remains in the same statement");
+        Assert.assertEquals(1, parser.countExecutableStatements(sqlText), "one procedure");
+    }
+
+    @Test
     public void namedEndProcedureIsOneStatement() {
         String sqlText = "CREATE OR REPLACE PROCEDURE p IS BEGIN NULL; END p;\n/";
         Sql sql = parser.modifySql(new Sql(), sqlText);
