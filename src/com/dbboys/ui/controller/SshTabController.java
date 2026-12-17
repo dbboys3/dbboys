@@ -210,7 +210,6 @@ public class SshTabController {
         scrollBar.setVisibleAmount(1);
         scrollBar.setUnitIncrement(1);
         scrollBar.setBlockIncrement(10);
-        scrollBar.getStyleClass().add("ssh-scroll-bar");
         scrollBar.setVisible(false);
         scrollBar.prefHeightProperty().bind(terminalPane.heightProperty());
         StackPane.setAlignment(scrollBar, javafx.geometry.Pos.CENTER_RIGHT);
@@ -231,9 +230,9 @@ public class SshTabController {
                 int max = termBuffer.isInAltScreen() ? 0 : Math.max(0, termBuffer.size() - termBuffer.getRows());
                 scrollBar.setVisible(max > 0);
                 updatingScrollBar = true;
-                // Fixed visible amount keeps thumb at a minimum readable size
-                                int visAmount = max > 0 ? Math.min(max, Math.max(termBuffer.getRows(), max / 8)) : 1;
-                                scrollBar.setMax(max);
+                // 使用真实可见行数；滑块像素下限由全局 MinThumbScrollBarSkin 统一处理。
+                int visAmount = max > 0 ? Math.max(1, Math.min(max, termBuffer.getRows())) : 1;
+                scrollBar.setMax(max);
                 scrollBar.setVisibleAmount(visAmount);
                 scrollBar.setValue(termBuffer.getScrollOff());
                 updatingScrollBar = false;
