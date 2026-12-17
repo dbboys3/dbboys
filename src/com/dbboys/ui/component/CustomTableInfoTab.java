@@ -66,7 +66,6 @@ import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.Date;
-import java.util.Arrays;
 import java.util.List;
 import java.util.Locale;
 import java.util.Stack;
@@ -258,6 +257,15 @@ public class CustomTableInfoTab extends CustomTab {
                                     }
                                     ObservableList<String> rowData = getTableView().getItems().get(rowIndex);
                                     rowData.set(columnIndex, newValue);
+                                    if (isTypeWithoutLengthScale(newValue)) {
+                                        if (rowData.size() > 2) {
+                                            rowData.set(2, "");
+                                        }
+                                        if (rowData.size() > 3) {
+                                            rowData.set(3, "");
+                                        }
+                                        Platform.runLater(colsTableView::refresh);
+                                    }
                                     if (rowData.size() > 6) {
                                         if (isAutoIncrementType(newValue)) {
                                             rowData.set(6, "是");
@@ -2067,26 +2075,42 @@ private void appendLengthAndScale(StringBuilder sqlBuilder, String type, String 
     sqlBuilder.append(")");
 }
 
-private boolean isTypeWithoutLengthScale(String type) {
-    if (type == null) {
+private static boolean isTypeWithoutLengthScale(String type) {
+    if (type == null || type.isBlank()) {
         return false;
     }
-    List<String> typesWithoutLengthScale = Arrays.asList(
-            "SMALLINT", "INTEGER", "BIGINT",
-            "SERIAL", "SERIAL8", "BIGSERIAL",
-            "DATE", "DATETIME", "INTERVAL",
-            "BOOLEAN",
-            "BYTE", "BLOB", "CLOB", "TEXT",
-            "JSON", "BSON",
-            "FLOAT", "DOUBLE", "REAL"
-    );
-    String upper = type.toUpperCase();
-    for (String t : typesWithoutLengthScale) {
-        if (upper.startsWith(t)) {
-            return true;
-        }
+    String upper = type.trim().replaceAll("\\s+", " ").toUpperCase(Locale.ROOT);
+    int parameterStart = upper.indexOf('(');
+    if (parameterStart > 0) {
+        upper = upper.substring(0, parameterStart).trim();
     }
-    return false;
+    upper = upper.replaceFirst("\\s+(?:UNSIGNED|ZEROFILL)$", "").trim();
+
+    // Temporal types such as DATETIME YEAR TO SECOND, TIMESTAMP(6) WITH TIME
+    // ZONE and TIME WITH TIME ZONE carry their qualifier in the type name.
+    if (upper.startsWith("DATETIME ")
+            || upper.startsWith("TIMESTAMP ")
+            || upper.startsWith("TIME ")
+            || upper.startsWith("INTERVAL ")) {
+        return true;
+    }
+
+    return switch (upper) {
+        case "TINYINT", "SMALLINT", "MEDIUMINT", "INT", "INTEGER", "BIGINT", "INT8",
+             "SERIAL", "SMALLSERIAL", "SERIAL8", "BIGSERIAL",
+             "FLOAT", "SMALLFLOAT", "DOUBLE", "DOUBLE PRECISION", "REAL", "MONEY",
+             "SMALLMONEY", "BOOLEAN", "BOOL",
+             "DATE", "TIME", "DATETIME", "TIMESTAMP", "INTERVAL", "YEAR",
+             "TEXT", "TINYTEXT", "MEDIUMTEXT", "LONGTEXT", "NTEXT",
+             "BYTE", "BYTEA", "BLOB", "TINYBLOB", "MEDIUMBLOB", "LONGBLOB",
+             "CLOB", "NCLOB", "LONG", "LONG RAW", "IMAGE",
+             "JSON", "JSONB", "BSON", "XML",
+             "UUID", "CIDR", "INET", "MACADDR",
+             "POINT", "LINE", "LSEG", "BOX", "PATH", "POLYGON", "CIRCLE",
+             "GEOMETRY", "ARRAY", "TSVECTOR", "TSQUERY",
+             "SQL_VARIANT", "ROWVERSION" -> true;
+        default -> false;
+    };
 }
 
 private String buildColumnSignature(ObservableList<String> row) {
