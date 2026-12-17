@@ -4811,6 +4811,7 @@ o6XsZown0t5sfo/4K+vj7PuXPn6i9evDgGGKFQyOjp6Qm3t7d/RDcBGmUYEP7jgoKCzYsWLfJYa7quU2
 }
 
 .scroll-bar {
+  -fx-skin: "com.dbboys.ui.component.MinThumbScrollBarSkin";
   -fx-background-color: -color-border-subtle;
   -fx-opacity: 0.5;
 }
