@@ -4289,8 +4289,8 @@ public final class Gbase8sDdlRepository implements DdlRepository {
     private DatabaseDdlParts exportDatabaseDdlPartsInternal(Connection connection,
                                                              String databasename,
                                                              LongConsumer progressCallback) throws SQLException {
-        // 第一个 SQL（数据前）：表 → 视图 → 序列 → 同义词 → 函数 → 存储过程 → 包（类型暂未导出）
-        // 第二个 SQL（数据后）：索引 → 外键 → 触发器
+        // 数据前只放建表语句，数据导入后再创建其余对象。
+        // 这样例程、包、视图和触发器不会进入外键拆分器。
         StringBuilder preDataDdl = new StringBuilder();
         StringBuilder postDataDdl = new StringBuilder();
         String preDatabase = getActiveDbname(connection);
@@ -4311,17 +4311,15 @@ public final class Gbase8sDdlRepository implements DdlRepository {
             }
             // 20, 导出表结构（由作用域方法临时切换为 GBase 模式并恢复）
             preDataDdl.append(printDBAll_20_Table(connection, displaysqlmode, completed, progressCallback));
-            // 40，序列
-            preDataDdl.append(printDBAll_40_Sequence(connection,displaysqlmode,completed,progressCallback));
-            // 30, 同义词
-            preDataDdl.append(printDBAll_30_Synonym(connection,displaysqlmode,completed,progressCallback));
-            // 10, 导出自定义函数、存储过程（分节输出）
-            preDataDdl.append(printDBAll_10_Routines(connection,"f",displaysqlmode,completed,progressCallback));
-            preDataDdl.append(printDBAll_10_Routines(connection,"t",displaysqlmode,completed,progressCallback));
-            // 90，包
-            preDataDdl.append(printDBAll_90_Package(connection,displaysqlmode,completed,progressCallback));
-            // 视图依赖表和例程，放在函数、存储过程、包之后。
-            preDataDdl.append(printDBAll_50_View(connection,displaysqlmode,completed,progressCallback));
+
+            // 除表以外的 DDL 全部放到数据之后，并保持“基础对象 → 视图”的依赖顺序。
+            postDataDdl.append(printDBAll_40_Sequence(connection,displaysqlmode,completed,progressCallback));
+            postDataDdl.append(printDBAll_30_Synonym(connection,displaysqlmode,completed,progressCallback));
+            postDataDdl.append(printDBAll_10_Routines(connection,"f",displaysqlmode,completed,progressCallback));
+            postDataDdl.append(printDBAll_10_Routines(connection,"t",displaysqlmode,completed,progressCallback));
+            postDataDdl.append(printDBAll_90_Package(connection,displaysqlmode,completed,progressCallback));
+            // 视图依赖表、序列和例程，放在它们之后。
+            postDataDdl.append(printDBAll_50_View(connection,displaysqlmode,completed,progressCallback));
 
             // 60（索引）和70（外键）共用，字段列表。数据导入可在此之前。
             ArrayList<TableWithColumn> tableColumnArrayList = getTableWithColumns(connection);

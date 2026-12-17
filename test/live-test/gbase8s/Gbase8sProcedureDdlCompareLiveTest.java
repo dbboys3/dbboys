@@ -83,7 +83,9 @@ public final class Gbase8sProcedureDdlCompareLiveTest {
         System.out.println("afterCountLength=" + afterCountDdl.length());
         DdlRepository.DatabaseDdlParts parts =
                 repository.exportDatabaseDdlParts(conn, database, null);
-        String bulkDdl = extractProcedureBlock(parts.getPreDataSql(), procedure);
+        assertNonTableDdlIsPostData(parts);
+        String bulkDdl = extractProcedureBlock(
+                parts.getPreDataSql() + "\n" + parts.getPostDataSql(), procedure);
 
         System.out.println("database=" + database);
         System.out.println("singleLength=" + singleDdl.length());
@@ -142,7 +144,7 @@ public final class Gbase8sProcedureDdlCompareLiveTest {
         new DatabaseService().streamDatabaseDdlParts(
                 base, databaseNode, DdlSink.of(streamedPre), DdlSink.of(streamedPost), null);
         String streamedBlock = extractProcedureBlock(
-                streamedPre.toString(), procedure);
+                streamedPre + "\n" + streamedPost, procedure);
         System.out.println("streamedExportLength=" + streamedBlock.length());
         if (externalExport != null) {
             String exportedSql = Files.readString(
@@ -166,6 +168,24 @@ public final class Gbase8sProcedureDdlCompareLiveTest {
             System.out.println("singleContext=" + visibleContext(singleDdl, offset));
             System.out.println(label + "Context=" + visibleContext(otherDdl, offset));
             throw new AssertionError("Single-object and " + label + " routine DDL differ");
+        }
+    }
+
+    private static void assertNonTableDdlIsPostData(
+            DdlRepository.DatabaseDdlParts parts) {
+        String pre = parts.getPreDataSql().toLowerCase(Locale.ROOT);
+        String post = parts.getPostDataSql().toLowerCase(Locale.ROOT);
+        for (String section : new String[]{
+                "sequence", "synonym", "function", "procedure", "package",
+                "view", "index", "foreign key", "trigger"}) {
+            String marker = "-- " + section;
+            if (pre.contains(marker)) {
+                throw new AssertionError(
+                        "Non-table DDL leaked into pre-data SQL: " + marker);
+            }
+        }
+        if (!post.contains("-- procedure :")) {
+            throw new AssertionError("Procedure missing from post-data SQL");
         }
     }
 
@@ -194,14 +214,16 @@ public final class Gbase8sProcedureDdlCompareLiveTest {
     }
 
     private static String findProcedureName(Connection conn, String name) throws Exception {
-        try (PreparedStatement ps = conn.prepareStatement(
-                "select trim(procname) from sysprocedures "
-                        + "where upper(trim(procname))=?")) {
-            ps.setString(1, name);
-            try (ResultSet rs = ps.executeQuery()) {
-                return rs.next() ? rs.getString(1) : null;
+        return Gbase8sSqlexeRepository.executeInGbaseMode(conn, () -> {
+            try (PreparedStatement ps = conn.prepareStatement(
+                    "select trim(procname) from sysprocedures "
+                            + "where upper(trim(procname))=upper(?)")) {
+                ps.setString(1, name);
+                try (ResultSet rs = ps.executeQuery()) {
+                    return rs.next() ? rs.getString(1) : null;
+                }
             }
-        }
+        });
     }
 
     private static String extractProcedureBlock(String sql, String name) {

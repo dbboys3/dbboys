@@ -362,9 +362,15 @@ public final class ForeignKeyDdlSplitter {
         while (i < chars.length) {
             if (state.consume(text, i)) {
                 int end = Math.min(chars.length, state.consumeEndIndex + 1);
+                char original = text.charAt(i);
+                boolean quotedIdentifier = original == '"' || original == '`'
+                        || original == '[';
                 for (int j = i; j < end; j++) {
                     if (chars[j] != '\n' && chars[j] != '\r') {
-                        chars[j] = ' ';
+                        // Keep an identifier as one visible token so a following
+                        // "TABLE\s+" cannot consume its masked name.  Comments and
+                        // string literals stay whitespace and cannot match keywords.
+                        chars[j] = quotedIdentifier ? '_' : ' ';
                     }
                 }
                 i = end;
