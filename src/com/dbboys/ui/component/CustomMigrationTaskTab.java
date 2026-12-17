@@ -491,6 +491,7 @@ public class CustomMigrationTaskTab extends CustomTab {
                     MigrationTaskRunner.resetRunState(task);
                     refreshAfterEdit();
                 }
+                deactivateActiveResultFilter();
                 if (dialog.isStartRequested()) {
                     requestStart();
                 }
@@ -1003,6 +1004,20 @@ public class CustomMigrationTaskTab extends CustomTab {
         filterMode = mode;
         applyFilter();
         refreshProgress();
+    }
+
+    /**
+     * 编辑保存后模拟点击当前激活的结果筛选按钮，使其切回未激活状态。
+     */
+    private void deactivateActiveResultFilter() {
+        Button activeButton = switch (filterMode) {
+            case SUCCESS -> successFilterButton;
+            case FAILURE -> failureFilterButton;
+            case ALL -> null;
+        };
+        if (activeButton != null) {
+            activeButton.fire();
+        }
     }
 
     private void refreshFilterButtons(long success, long failed) {
