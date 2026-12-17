@@ -177,6 +177,7 @@ public class MigrationDialogController {
     private String objectListCatalog;
     private String objectListSchema;
     private boolean objectListsLoaded;
+    private boolean sourceObjectListLoading;
     private int sourceCatalogGeneration;
     private int sourceSchemaGeneration;
     private Future<?> sourceCatalogFuture;
@@ -609,6 +610,7 @@ public class MigrationDialogController {
         saveButton = (Button) dialogPane.lookupButton(saveType);
         saveButton.getStyleClass().add("accent");
         saveButton.setOnAction(e -> save(false));
+        refreshSaveButtonState();
 
         Button closeButton = (Button) dialogPane.lookupButton(closeType);
         closeButton.setCancelButton(true);
@@ -846,13 +848,22 @@ public class MigrationDialogController {
     }
 
     private void setObjectListLoading(boolean loading) {
-        if (saveButton != null) {
-            /*
-             * 类型级全选保存的是通配 ref，不依赖完整对象清单。
-             * 清单仍在后台补计数时也必须允许立即保存。
-             */
-            saveButton.setDisable(false);
+        sourceObjectListLoading = loading;
+        refreshSaveButtonState();
+    }
+
+    /**
+     * 只有当前源范围的完整对象列表已刷新完成才允许保存。
+     * 刷新失败、源范围刚切换或仍在加载时都保持禁用。
+     */
+    private void refreshSaveButtonState() {
+        if (saveButton == null) {
+            return;
         }
+        Connect source = sourceChoiceBox.getValue();
+        boolean ready = source != null && objectListsMatch(
+                source.getId(), currentSourceCatalog(), currentSourceSchema());
+        saveButton.setDisable(sourceObjectListLoading || !ready);
     }
 
     private void cancelSourceCatalogLoad() {
@@ -1576,8 +1587,10 @@ public class MigrationDialogController {
                             : sourceChoiceBox.getValue().getId(),
                     currentSourceCatalog(), currentSourceSchema())) {
                 applyObjectListCounts();
+                refreshSaveButtonState();
             } else {
                 applyLocalTypeTotals();
+                refreshSaveButtonState();
             }
             return;
         }
@@ -1606,10 +1619,12 @@ public class MigrationDialogController {
                 updateSelectedLabel(ts);
             }
             refreshMappingEditButton();
+            refreshSaveButtonState();
             return;
         }
         if (!manual && objectListsLoaded && objectListsMatch(source.getId(), catalog, schema)) {
             applyObjectListCounts();
+            refreshSaveButtonState();
             return;
         }
         int generation = ++objectListLoadGeneration;
@@ -1623,10 +1638,12 @@ public class MigrationDialogController {
             objectListsLoaded = true;
             setObjectListScope(source.getId(), catalog, schema);
             applyLocalTypeTotals();
+            refreshSaveButtonState();
             return;
         }
         log.info("Migration object-list load started: sourceId={}, catalog={}, schema={}, kinds={}",
                 source.getId(), catalog, schema, kinds.size());
+        objectListsLoaded = false;
         setObjectListLoading(true);
         for (TypeSelection ts : typeSelections) {
             setCountLoading(ts, kinds.contains(ts.kind));
@@ -1688,6 +1705,7 @@ public class MigrationDialogController {
                 if (tableCheckBox != null && tableCheckBox.isSelected()) {
                     syncParentedSelectionsToTables(false);
                 }
+                refreshSaveButtonState();
                 for (TypeSelection ts : typeSelections) {
                     setCountLoading(ts, false);
                 }

@@ -475,7 +475,7 @@ public class CustomMigrationTaskTab extends CustomTab {
                     persistTask.getId(), pendingPreview.size(), Thread.currentThread().getName());
             boolean saved = LocalDbRepository.updateMigrationTask(persistTask);
             if (saved && previewReady) {
-                LocalDbRepository.deleteMigrationTaskRunItemsByTask(persistTask.getId());
+                MigrationTaskRunner.persistPendingPreview(persistTask, pendingPreview);
                 LocalDbRepository.updateMigrationTaskRunInfo(
                         persistTask.getId(), "", "", persistTask.getRunCountsJson());
             }

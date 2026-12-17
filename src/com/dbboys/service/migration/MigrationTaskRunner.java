@@ -228,13 +228,23 @@ public final class MigrationTaskRunner {
                 refs == null ? List.of() : refs));
     }
 
-    /** 预填明细行：只读取 SQLite 中保存的当前任务明细，不访问源端。 */
+    /** 编辑保存后把界面中的预览对象写回 SQLite，供重启后恢复。 */
+    public static void persistPendingPreview(MigrationTask task,
+                                             List<MigrationObjectRef> refs) {
+        if (task == null || refs == null || refs.isEmpty()) {
+            return;
+        }
+        List<MigrationRunItem> pendingItems = pendingRunItems(refs);
+        persistPendingRunItems(task, pendingItems, refs);
+    }
+
+    /** 预填明细行：优先恢复 SQLite；无记录时按任务配置重新展开并持久化。 */
     public static void prepareRunItems(MigrationTask task, boolean forcePreview, Runnable onFinished) {
         if (task == null || task.isRunning() || !task.getRunItems().isEmpty()) {
             notifyStartHandled(onFinished);
             return;
         }
-        // 保存任务时已把当前对象写入 SQLite 明细；编辑后刷新也直接读取，不再展开源端列表。
+        // 编辑保存后应已写入 SQLite；旧版本缺失记录时回退到源端重新展开。
         if (restoreLatestRunItems(task)) {
             if (objectRefsFromRunItems(task) != null) {
                 notifyStartHandled(onFinished);
@@ -242,7 +252,35 @@ public final class MigrationTaskRunner {
             }
             task.getRunItems().clear();
         }
-        notifyStartHandled(onFinished);
+        List<MigrationObjectRef> configuredRefs = task.getObjectRefs();
+        Connect source = findConnect(task.getSourceId());
+        if (configuredRefs.isEmpty() || source == null) {
+            notifyStartHandled(onFinished);
+            return;
+        }
+        AppExecutor.runAsync(() -> {
+            List<MigrationObjectRef> expanded;
+            try {
+                expanded = expandWildcards(source, configuredRefs);
+            } catch (Exception e) {
+                log.warn("Migration preview expansion failed: taskId={}",
+                        task.getId(), e);
+                Platform.runLater(() -> notifyStartHandled(onFinished));
+                return;
+            }
+            Platform.runLater(() -> {
+                try {
+                    if (task.isRunning() || !task.getRunItems().isEmpty()) {
+                        return;
+                    }
+                    List<MigrationRunItem> pendingItems = pendingRunItems(expanded);
+                    persistPendingRunItems(task, pendingItems, expanded);
+                    task.getRunItems().setAll(pendingItems);
+                } finally {
+                    notifyStartHandled(onFinished);
+                }
+            });
+        });
     }
 
     /**
