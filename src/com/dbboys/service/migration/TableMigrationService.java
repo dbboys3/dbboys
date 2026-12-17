@@ -2165,11 +2165,16 @@ public class TableMigrationService {
             return null;
         }
         // 自定义数据映射：剔除排除列（绑值数组同步缩小）
+        int sourceColumnCount = columns.size();
         columns.removeIf(column -> column.getGenerationExpression() != null
                 && !column.getGenerationExpression().isBlank());
         if (columns.isEmpty()) {
             throw new IllegalArgumentException("all columns are generated");
         }
+        // All readable source columns are selected: use SELECT * instead of
+        // rebuilding the complete field list. If generated columns were
+        // removed, an explicit list is required to keep rows aligned with INSERT.
+        boolean selectAllSourceColumns = columns.size() == sourceColumnCount;
         int columnCount = columns.size();
         TypeMapper.GenericType[] types = new TypeMapper.GenericType[columnCount];
         // 字段类型转换以源端 sqlmode 有效类型为准
@@ -2204,7 +2209,9 @@ public class TableMigrationService {
                             mysqlQuoteTarget, oracleQuoteTarget));
             placeholders.append('?');
         }
-        String selectSql = "SELECT " + sourceColumnList + " FROM " + sourceTableName;
+        String selectSql = "SELECT "
+                + (selectAllSourceColumns ? "*" : sourceColumnList.toString())
+                + " FROM " + sourceTableName;
         // 自定义 WHERE 条件过滤（仅数据复制；用户可带或不带 WHERE 关键字）
         String whereSql = "";
         String whereClause = table.where();
