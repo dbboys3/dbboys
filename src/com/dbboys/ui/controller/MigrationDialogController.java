@@ -61,6 +61,7 @@ import org.apache.logging.log4j.Logger;
 
 import java.sql.Connection;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.EnumMap;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
@@ -90,6 +91,12 @@ import java.util.function.BooleanSupplier;
  */
 public class MigrationDialogController {
     private static final Logger log = LogManager.getLogger(MigrationDialogController.class);
+    private static final Comparator<MigrationObjectRef> MIGRATION_OBJECT_ORDER =
+            Comparator.comparing(MigrationDialogController::sortableName,
+                            String.CASE_INSENSITIVE_ORDER)
+                    .thenComparing(MigrationDialogController::sortableName)
+                    .thenComparing(ref -> ref.parent() == null ? "" : ref.parent(),
+                            String.CASE_INSENSITIVE_ORDER);
     private static final double DIALOG_W = 680;
     private static final double DIALOG_H = 600;
     private static final double TYPE_SELECTION_WIDTH = 300;
@@ -1704,7 +1711,15 @@ public class MigrationDialogController {
                     catalog, schema, kind, object.name(), null,
                     object.parent() == null ? "" : object.parent()));
         }
+        refs.sort(MIGRATION_OBJECT_ORDER);
         return refs;
+    }
+
+    private static String sortableName(MigrationObjectRef reference) {
+        if (reference == null || reference.name() == null) {
+            return "";
+        }
+        return reference.name().trim();
     }
 
     /** 对象挑选子对话框：确认返回选中的对象 ref（含 WHERE 条件），取消返回 null。 */
@@ -2903,6 +2918,10 @@ public class MigrationDialogController {
                                     && initialWhereByName.containsKey(ref.name())),
                             slot, parent));
                 }
+                items.sort(Comparator
+                        .comparing((PickItem item) -> item.name.trim(),
+                                String.CASE_INSENSITIVE_ORDER)
+                        .thenComparing(item -> item.name.trim()));
                 master.setAll(items);
                 itemsLoaded.set(true);
                 placeholder.textProperty().unbind();
@@ -2940,6 +2959,10 @@ public class MigrationDialogController {
                                         && initialWhereByName.containsKey(name)),
                                 slot, parent));
                     }
+                    items.sort(Comparator
+                            .comparing((PickItem item) -> item.name.trim(),
+                                    String.CASE_INSENSITIVE_ORDER)
+                            .thenComparing(item -> item.name.trim()));
                     Platform.runLater(() -> {
                         master.setAll(items);
                         itemsLoaded.set(true);

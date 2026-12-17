@@ -25,6 +25,7 @@ import java.sql.SQLException;
 import java.sql.SQLTimeoutException;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.Comparator;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -33,6 +34,10 @@ import java.util.concurrent.atomic.AtomicInteger;
 
 
 public class TreeDataLoader {
+    private static final Comparator<TreeData> METADATA_OBJECT_ORDER =
+            Comparator.comparing((TreeData data) -> sortableName(data), String.CASE_INSENSITIVE_ORDER)
+                    .thenComparing((TreeData data) -> sortableName(data));
+
     private static final Map<TreeItem<TreeData>, Integer> OBJECT_ENHANCEMENT_GENERATIONS =
             Collections.synchronizedMap(new WeakHashMap<>());
     private static final AtomicInteger NEXT_OBJECT_ENHANCEMENT_GENERATION =
@@ -181,6 +186,7 @@ public class TreeDataLoader {
                                   AppErrorHandler.handle(e);
                               }
                           }
+                          sortByName(users);
                         //查询到结果后删除loading节点
                         if(users.size()>0){
                             Platform.runLater(() -> {
@@ -257,6 +263,7 @@ public class TreeDataLoader {
                                 table.setTableTypeCode(reference.parent());
                                 treeItem.getChildren().add(TreeViewBuilder.createLeafTreeItem(table));
                             }
+                            sortTreeItemsByName(treeItem.getChildren());
                         });
                         loadSystemTableFolderDescription(treeItem);
                     });
@@ -330,6 +337,12 @@ public class TreeDataLoader {
                                 throw new IllegalStateException(
                                         "Package parsing requires an Oracle-compatible SQLMODE");
                             }
+                            members.sort(Comparator
+                                    .comparing((SqlParserUtil.PackageMember member) ->
+                                                    sortableName(member.getName()),
+                                            String.CASE_INSENSITIVE_ORDER)
+                                    .thenComparing((SqlParserUtil.PackageMember member) ->
+                                            sortableName(member.getName())));
 
                             Platform.runLater(() -> {
                                 treeItem.getChildren().clear();
@@ -395,6 +408,7 @@ public class TreeDataLoader {
             }
         }
         // 一次性替换，避免数千个 TreeItem 逐个 add 触发重复树结构事件。
+        sortTreeItemsByName(children);
         treeItem.getChildren().setAll(children);
     }
 
@@ -438,6 +452,7 @@ public class TreeDataLoader {
                     : TreeViewBuilder.createLeafTreeItem(item);
             children.add(child);
         }
+        sortTreeItemsByName(children);
         treeItem.getChildren().setAll(children);
     }
 
@@ -578,6 +593,35 @@ public class TreeDataLoader {
 
     private static DatabasePlatformResolver resolvePlatformResolver() {
         return DatabasePlatformResolver.getInstance();
+    }
+
+    private static String sortableName(TreeData data) {
+        return data == null ? "" : sortableName(data.getName());
+    }
+
+    private static String sortableName(TreeItem<TreeData> item) {
+        return item == null ? "" : sortableName(item.getValue());
+    }
+
+    private static String sortableName(String name) {
+        return name == null ? "" : name.trim();
+    }
+
+    private static <T extends TreeData> void sortByName(List<T> items) {
+        if (items == null || items.size() < 2) {
+            return;
+        }
+        items.sort(METADATA_OBJECT_ORDER);
+    }
+
+    private static void sortTreeItemsByName(List<TreeItem<TreeData>> items) {
+        if (items == null || items.size() < 2) {
+            return;
+        }
+        items.sort(Comparator.comparing(
+                        (TreeItem<TreeData> item) -> sortableName(item),
+                        String.CASE_INSENSITIVE_ORDER)
+                .thenComparing((TreeItem<TreeData> item) -> sortableName(item)));
     }
 
     // ---- helpers for the Database branch above ----
@@ -843,6 +887,7 @@ public class TreeDataLoader {
                                 treeItem.getChildren().add(TreeViewBuilder.createLeafTreeItem(data));
                             }
                         }
+                        sortTreeItemsByName(treeItem.getChildren());
                     }
                 });
             } catch (Exception ignored) {
