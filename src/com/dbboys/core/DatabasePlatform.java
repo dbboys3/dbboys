@@ -559,8 +559,19 @@ public interface DatabasePlatform {
         return "update statistics for table " + tableName;
     }
 
+    /** Connection-aware variant for dialects whose identifier quoting depends on SQLMODE. */
+    default String gatherTableSql(Connect connect, String schemaName, String tableName) {
+        return gatherTableSql(schemaName, tableName);
+    }
+
     default String gatherTableHighSql(String schemaName, String tableName, String indexColumns) {
         return "update statistics high for table " + tableName + "(" + indexColumns + ")";
+    }
+
+    /** Connection-aware variant for dialects whose identifier quoting depends on SQLMODE. */
+    default String gatherTableHighSql(Connect connect, String schemaName, String tableName,
+                                      String indexColumns) {
+        return gatherTableHighSql(schemaName, tableName, indexColumns);
     }
 
     default String gatherProcedureFolderSql(String schemaName) {

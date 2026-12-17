@@ -24,11 +24,18 @@ import java.sql.Statement;
 import java.text.SimpleDateFormat;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
+import java.util.regex.Pattern;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 
 public interface MetaObjectService {
     Logger LOG = LogManager.getLogger(MetaObjectService.class);
+    Pattern GBASE_SYSTEM_CATALOG_REFERENCE = Pattern.compile(
+            "(?i)(?:\\bsysmaster\\s*[.:]|\\bsys(?:tables|columns|indexes|indices|"
+                    + "constraints|triggers|views|procedures|synonyms|sequences|"
+                    + "references|fragments|users|dbspaces|chunks|databases|"
+                    + "comments|sessions|locks|tabnames|tabinfo|dbopen|master)\\b|\\btype\\$)");
 
     @FunctionalInterface
     interface DdlFetcher {
@@ -173,7 +180,8 @@ public interface MetaObjectService {
                 backSqlTask.setConnect(connect);
                 long beginTime = System.currentTimeMillis();
                 SimpleDateFormat sdf = new SimpleDateFormat("yyyy-MM-dd HH:mm:ss.SSS");
-                try (Connection conn = connectionService().getConnectionWithSessionInit(connect)) {
+                try (Connection conn = connectionService().getConnectionForBackgroundTask(
+                        connect, requiresGbaseSystemCatalog(sql))) {
                     if (conn == null) {
                         throw new Exception("ERROR");
                     }
@@ -252,12 +260,15 @@ public interface MetaObjectService {
         }
 
         BackgroundSqlTask backSqlTask = new BackgroundSqlTask();
+        boolean requiresSystemCatalog = orderedSqlList.stream()
+                .anyMatch(MetaObjectService::requiresGbaseSystemCatalog);
         Task<Void> bgTask = new Task<>() {
             @Override
             protected Void call() throws Exception {
                 backSqlTask.setConnect(connect);
                 SimpleDateFormat sdf = new SimpleDateFormat("yyyy-MM-dd HH:mm:ss.SSS");
-                try (Connection conn = connectionService().getConnectionWithSessionInit(connect)) {
+                try (Connection conn = connectionService().getConnectionForBackgroundTask(
+                        connect, requiresSystemCatalog)) {
                     if (conn == null) {
                         throw new Exception("ERROR");
                     }
@@ -326,6 +337,11 @@ public interface MetaObjectService {
             }
         });
         backSqlTask.setFuture(BackgroundSqlService.backSqlExecutor.submit(bgTask));
+    }
+
+    static boolean requiresGbaseSystemCatalog(String sql) {
+        return sql != null
+                && GBASE_SYSTEM_CATALOG_REFERENCE.matcher(sql.toLowerCase(Locale.ROOT)).find();
     }
 
     private static int executeMaintenanceSql(Statement stmt, String execSql) throws SQLException {

@@ -231,8 +231,9 @@ public class TableService implements MetaObjectService {
             String sql;
             if (platform != null) {
                 sql = !indexColumnsStr.isEmpty()
-                        ? platform.gatherTableHighSql(schemaName, qualifiedTableName, indexColumnsStr)
-                        : platform.gatherTableSql(schemaName, qualifiedTableName);
+                        ? platform.gatherTableHighSql(connect, schemaName,
+                                qualifiedTableName, indexColumnsStr)
+                        : platform.gatherTableSql(connect, schemaName, qualifiedTableName);
             } else {
                 sql = !indexColumnsStr.isEmpty()
                         ? "update statistics high for table " + qualifiedTableName + "(" + indexColumnsStr + ")"
@@ -611,7 +612,8 @@ public class TableService implements MetaObjectService {
                                        CatalogNode database,
                                        BackgroundSqlTask backSqlTask,
                                        StreamingImportExecutor executor) throws Exception {
-        try (Connection conn = connectionService().getConnectionWithSessionInit(connect)) {
+        try (Connection conn = connectionService().getConnectionForBackgroundTask(
+                connect, false)) {
             if (conn == null) {
                 throw new TableImportException(
                     I18n.t("metadata.import.error.unknown", "导入失败，请检查文件内容或数据库连接")

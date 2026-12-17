@@ -97,6 +97,7 @@ public class Connect extends TreeData{
         setInfo(connect.getInfo());
         setDrivermd5(connect.getDrivermd5());
         setDbversion(connect.getDbversion());
+        setSqlmode(connect.getSqlmode());
         setReadonly(connect.getReadonly());
         setSshHost(connect.getSshHost());
         setSshPort(connect.getSshPort());

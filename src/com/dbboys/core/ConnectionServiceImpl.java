@@ -251,6 +251,9 @@ public class ConnectionServiceImpl implements ConnectionService {
             if (tunnel != null) {
                 conn = new SshConnectionWrapper(conn, tunnel, false);
             }
+            // Detect SQLMODE on the fresh JDBC session before dialect sessionInit
+            // can rewrite it (GBase 8s sessionInit switches to GBase mode).
+            probeSqlMode(connect, conn);
             initializeSessionIfSupported(connect, conn);
             connect.setConnectionTester(dialect.connection()::testConnection);
             return conn;
@@ -267,6 +270,17 @@ public class ConnectionServiceImpl implements ConnectionService {
                 connect.setPort(originalPort);
             }
         }
+    }
+
+    @Override
+    public Connection getConnectionForBackgroundTask(Connect connect,
+                                                     boolean requiresSystemCatalog)
+            throws Exception {
+        if (!requiresSystemCatalog && connect != null
+                && "GBASE 8S".equalsIgnoreCase(connect.getDbtype())) {
+            return createConnection(connect);
+        }
+        return getConnectionWithSessionInit(connect);
     }
 
     private String buildDriverRejectedUrlMessage(ConnectionSupport.ConnectionParams params, Driver driver) {
@@ -454,12 +468,11 @@ public class ConnectionServiceImpl implements ConnectionService {
     public String refreshRuntimeConnectInfo(Connect connect) throws Exception {
         String primaryInstance = setConnectInfo(connect);
         populateNamedServerAddressInfo(connect, primaryInstance);
-        probeSqlMode(connect);
         return primaryInstance;
     }
 
     /** 探测支持兼容模式平台的当前 sqlmode，写入连接的运行时属性供界面展示；不支持/失败置空。 */
-    private void probeSqlMode(Connect connect) {
+    private void probeSqlMode(Connect connect, Connection probeConnection) {
         // 显式配置优先：连接属性中配置了 SQLMODE 时直接使用，不再探测
         String sqlmode = SqlModeCapability.sqlModeFromProps(connect);
         if (sqlmode != null) {
@@ -468,9 +481,9 @@ public class ConnectionServiceImpl implements ConnectionService {
         }
         sqlmode = "";
         try {
-            if (connect.getConn() != null && !connect.getConn().isClosed()
+            if (probeConnection != null
                     && platformResolver.sqlexe(connect) instanceof SqlModeCapability capability) {
-                java.util.List<String> modes = capability.getSqlModes(connect.getConn());
+                java.util.List<String> modes = capability.getSqlModes(probeConnection);
                 if (modes != null && !modes.isEmpty()
                         && modes.get(0) != null && !"sqlmode=none".equals(modes.get(0))) {
                     sqlmode = modes.get(0);

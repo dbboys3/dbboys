@@ -386,6 +386,55 @@ public final class Gbase8sDialect implements DatabasePlatform, ConnectionSupport
     }
 
     @Override
+    public String gatherTableSql(Connect connect, String schemaName, String tableName) {
+        return "update statistics for table "
+                + quoteStatisticsIdentifier(connect, tableName);
+    }
+
+    @Override
+    public String gatherTableHighSql(Connect connect, String schemaName, String tableName,
+                                     String indexColumns) {
+        return "update statistics high for table "
+                + quoteStatisticsIdentifier(connect, tableName)
+                + "(" + quoteStatisticsColumns(connect, indexColumns) + ")";
+    }
+
+    private static String quoteStatisticsIdentifier(Connect connect, String identifier) {
+        if (!isMysqlStatisticsMode(connect)
+                || identifier == null || identifier.isBlank()) {
+            return identifier;
+        }
+        return Gbase8sSqlModeDdlSupport.quoteQualifiedIdentifier(
+                identifier, Gbase8sSqlModeDdlSupport.MODE_MYSQL);
+    }
+
+    private static String quoteStatisticsColumns(Connect connect, String indexColumns) {
+        if (!isMysqlStatisticsMode(connect)
+                || indexColumns == null || indexColumns.isBlank()) {
+            return indexColumns;
+        }
+        StringBuilder quoted = new StringBuilder();
+        for (String column : indexColumns.split(",")) {
+            String trimmed = column.trim();
+            if (trimmed.isEmpty()) {
+                continue;
+            }
+            if (quoted.length() > 0) {
+                quoted.append(',');
+            }
+            quoted.append(Gbase8sSqlModeDdlSupport.quoteIdentifier(
+                    trimmed, Gbase8sSqlModeDdlSupport.MODE_MYSQL));
+        }
+        return quoted.toString();
+    }
+
+    private static boolean isMysqlStatisticsMode(Connect connect) {
+        return connect != null
+                && Gbase8sSqlModeDdlSupport.MODE_MYSQL.equalsIgnoreCase(
+                        Gbase8sSqlModeDdlSupport.normalizeSqlMode(connect.getSqlmode()));
+    }
+
+    @Override
     public String dropObjectSql(Connect connect, String objectType, String objectName) {
         return "drop " + objectType + " " + quoteMetadata(connect, objectName);
     }

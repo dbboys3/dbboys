@@ -108,6 +108,28 @@ public class Gbase8sDialectTest {
     }
 
     @Test
+    public void tableStatisticsQuoteEachIdentifierInMysqlMode() {
+        Connect mysql = connect("dbhost", "9088", "stores");
+        mysql.setSqlmode("sqlmode=mysql");
+        Assert.assertEquals(
+                "update statistics for table `order`",
+                dialect.gatherTableSql(mysql, "stores", "order"),
+                "MySQL-mode table statistics");
+        Assert.assertEquals(
+                "update statistics high for table `order`(`order-id`,`status`)",
+                dialect.gatherTableHighSql(
+                        mysql, "stores", "order", "order-id,status"),
+                "MySQL-mode column statistics quote every column");
+
+        Connect oracle = connect("dbhost", "9088", "stores");
+        oracle.setSqlmode("sqlmode=oracle");
+        Assert.assertEquals(
+                "update statistics for table order",
+                dialect.gatherTableSql(oracle, "stores", "order"),
+                "Oracle mode stays unquoted");
+    }
+
+    @Test
     public void changeDatabaseFailureClassification() {
         Assert.assertEquals(ChangeDatabaseFailureKind.DISCONNECTED,
                 dialect.classifyChangeDatabaseFailure(new SQLException("system error", null, -79716)),

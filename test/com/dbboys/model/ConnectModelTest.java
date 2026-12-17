@@ -48,6 +48,7 @@ public class ConnectModelTest {
         original.setDbtype("mysql");
         original.setIp("10.0.0.1");
         original.setProps("[{\"propName\":\"autoCommit\",\"propValue\":\"true\"}]");
+        original.setSqlmode("sqlmode=mysql");
         original.setReadonly(true);
         original.setSshHost("bastion");
 
@@ -56,6 +57,7 @@ public class ConnectModelTest {
         Assert.assertEquals(original.getDbtype(), copy.getDbtype(), "copied dbtype");
         Assert.assertEquals(original.getIp(), copy.getIp(), "copied ip");
         Assert.assertEquals(original.getProps(), copy.getProps(), "copied props");
+        Assert.assertEquals(original.getSqlmode(), copy.getSqlmode(), "copied runtime sqlmode");
         Assert.assertEquals(original.getReadonly(), copy.getReadonly(), "copied readonly");
         Assert.assertEquals(original.getSshHost(), copy.getSshHost(), "copied ssh host");
     }

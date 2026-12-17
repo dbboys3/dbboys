@@ -827,7 +827,8 @@ public class TreeContextMenuBuilder {
                 List<String> sqlList = new ArrayList<>();
                 for (TreeItem<TreeData> item : selectedItems) {
                     sqlList.add(batchPlatform != null
-                            ? batchPlatform.gatherTableSql(batchSchema, item.getValue().getName())
+                            ? batchPlatform.gatherTableSql(connect, batchSchema,
+                                    item.getValue().getName())
                             : "update statistics for table " + item.getValue().getName());
                 }
                 TreeViewUtil.tableService.executeObjectSqls(connect, sqlList, () -> NotificationUtil.showMainNotification(
