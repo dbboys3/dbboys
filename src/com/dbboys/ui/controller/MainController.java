@@ -50,6 +50,7 @@ import javafx.util.Duration;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 import org.json.JSONArray;
+import org.json.JSONException;
 import org.json.JSONObject;
 
 import java.io.*;
@@ -309,7 +310,6 @@ public class MainController {
         initAiPanel();
         initSqlTabInteractions();
         installMenuActions();
-        restoreOpenTabs();
         Main.loadProgressBar.setProgress(0.7);
         initSplitPaneResizeBehavior();
         initTreeView();
@@ -677,6 +677,15 @@ public class MainController {
                     return new JSONObject(content);
                 }
             } catch (IOException ignored) {
+                // 文件不可读时按空会话处理
+            } catch (JSONException parseError) {
+                // 内容损坏（如截断写入）：删除损坏文件，避免影响关闭等后续流程
+                log.warn("Session store corrupted, deleting: {}", file.getAbsolutePath());
+                try {
+                    Files.deleteIfExists(file.toPath());
+                } catch (Exception deleteError) {
+                    log.warn("Failed to delete corrupted session store: {}", file.getAbsolutePath(), deleteError);
+                }
             }
         }
         return new JSONObject();
@@ -781,58 +790,6 @@ public class MainController {
         } catch (Exception e) {
             log.error("Failed to load recent file paths.", e);
             return new LinkedHashSet<>();
-        }
-    }
-
-    // --- Session restore: persist open tabs on close, restore on startup ---
-
-    private void persistOpenTabs() {
-        List<String> filePaths = new ArrayList<>();
-        for (Tab tab : sqlTabPane.getTabs()) {
-            if (tab instanceof CustomSqlTab customSqlTab
-                    && customSqlTab.filePath != null
-                    && !customSqlTab.filePath.isBlank()) {
-                filePaths.add(customSqlTab.filePath);
-            }
-        }
-        try {
-            JSONObject root = readSessionJson();
-            JSONArray arr = new JSONArray();
-            for (String p : filePaths) {
-                arr.put(p);
-            }
-            root.put("openTabs", arr);
-            File file = sessionStoreFile();
-            file.getParentFile().mkdirs();
-            Files.writeString(file.toPath(), root.toString());
-        } catch (IOException e) {
-            log.error("Failed to persist open tabs.", e);
-        }
-    }
-
-    private void restoreOpenTabs() {
-        try {
-            JSONObject root = readSessionJson();
-            JSONArray arr = root.optJSONArray("openTabs");
-            if (arr == null) {
-                return;
-            }
-            for (int i = 0; i < arr.length(); i++) {
-                String filePath = arr.optString(i, "");
-                if (filePath.isBlank()) {
-                    continue;
-                }
-                File file = new File(filePath);
-                if (!file.isFile()) {
-                    continue;
-                }
-                CustomSqlTab tab = new CustomSqlTab(file.getName());
-                tab.filePath = filePath;
-                tab.openSqlFile();
-                sqlTabPane.getTabs().add(tab);
-            }
-        } catch (Exception e) {
-            log.error("Failed to restore open tabs.", e);
         }
     }
 
@@ -1022,9 +979,8 @@ public class MainController {
         return true;
     }
 
-    /** Saves split positions, persists open tabs, closes the stage, and exits. Call after requestClose() returns true. */
+    /** Saves split positions, closes the stage, and exits. Call after requestClose() returns true. */
     public void performCloseAndExit() {
-        persistOpenTabs();
         String split1Content = String.valueOf(AppState.getSplit1Pos());
         String split2Content = String.valueOf(AppState.getSplit2Pos());
         ConfigManager.setProperty("SPLIT_DRIVER_MAIN", split1Content);
