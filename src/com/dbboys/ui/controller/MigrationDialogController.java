@@ -97,7 +97,7 @@ public class MigrationDialogController {
                     .thenComparing(MigrationDialogController::sortableName)
                     .thenComparing(ref -> ref.parent() == null ? "" : ref.parent(),
                             String.CASE_INSENSITIVE_ORDER);
-    private static final double DIALOG_W = 680;
+    private static final double DIALOG_W = 710;
     private static final double DIALOG_H = 600;
     private static final double TYPE_SELECTION_WIDTH = 300;
     private static final double SETTING_INPUT_WIDTH = 100;
@@ -348,6 +348,16 @@ public class MigrationDialogController {
         }
         targetChoiceBox.setItems(FXCollections.observableArrayList(targetConnects));
 
+        Button sourceRefreshButton = connectionRefreshButton(() -> {
+            invalidateObjectListState();
+            reloadSourceCatalogs();
+        });
+        Button targetRefreshButton = connectionRefreshButton(this::reloadTargetCatalogs);
+        HBox sourceConnectionBox = new HBox(4, sourceChoiceBox, sourceRefreshButton);
+        HBox targetConnectionBox = new HBox(4, targetChoiceBox, targetRefreshButton);
+        sourceConnectionBox.setAlignment(Pos.CENTER_LEFT);
+        targetConnectionBox.setAlignment(Pos.CENTER_LEFT);
+
         Label nameLabel = boundLabel("migration.task.name", "Task Name");
         Label sourceLabel = boundLabel("migration.label.source_connection", "Source Connection");
         Label targetLabel = boundLabel("migration.label.target_connection", "Target Connection");
@@ -362,9 +372,9 @@ public class MigrationDialogController {
         form.add(nameLabel, 0, 0);
         form.add(nameField, 1, 0, 3, 1);
         form.add(sourceLabel, 0, 1);
-        form.add(sourceChoiceBox, 1, 1);
+        form.add(sourceConnectionBox, 1, 1);
         form.add(targetLabel, 2, 1);
-        form.add(targetChoiceBox, 3, 1);
+        form.add(targetConnectionBox, 3, 1);
         form.add(sourceDbLabel, 0, 2);
         form.add(sourceDbChoiceBox, 1, 2);
         form.add(targetDbLabel, 2, 2);
@@ -727,6 +737,19 @@ public class MigrationDialogController {
             }
         });
         return choiceBox;
+    }
+
+    private static Button connectionRefreshButton(Runnable reconnect) {
+        Button button = new Button();
+        button.setGraphic(IconFactory.group(IconPaths.METADATA_REFRESH_ITEM, 0.63));
+        button.getStyleClass().add("small");
+        button.setFocusTraversable(false);
+        Tooltip tooltip = new Tooltip();
+        tooltip.textProperty().bind(I18n.bind(
+                "migration.editor.refresh_connection", "Reconnect and refresh"));
+        button.setTooltip(tooltip);
+        button.setOnAction(event -> reconnect.run());
+        return button;
     }
 
     private static ChoiceBox<String> stringChoiceBox() {
