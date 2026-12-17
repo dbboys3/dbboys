@@ -4,6 +4,7 @@ import com.dbboys.model.Connect;
 import com.dbboys.test.Assert;
 import com.dbboys.test.Test;
 
+import java.util.List;
 import java.util.Optional;
 
 /**
@@ -18,10 +19,19 @@ public class DatabasePlatformsTest {
     private static final class TestPlatform implements DatabasePlatform, TestCapability {
         private final String dbType;
         private final ConnectionSupport connectionSupport;
+        private final List<String> columnTypes;
+        private final boolean sqlModeSupported;
 
         TestPlatform(String dbType, ConnectionSupport connectionSupport) {
+            this(dbType, connectionSupport, List.of(), false);
+        }
+
+        TestPlatform(String dbType, ConnectionSupport connectionSupport,
+                     List<String> columnTypes, boolean sqlModeSupported) {
             this.dbType = dbType;
             this.connectionSupport = connectionSupport;
+            this.columnTypes = columnTypes;
+            this.sqlModeSupported = sqlModeSupported;
         }
 
         @Override
@@ -52,6 +62,16 @@ public class DatabasePlatformsTest {
         @Override
         public InstanceAdminRepository admin() {
             return null;
+        }
+
+        @Override
+        public List<String> getColumnTypes() {
+            return columnTypes;
+        }
+
+        @Override
+        public boolean supportsSqlMode() {
+            return sqlModeSupported;
         }
     }
 
@@ -174,5 +194,23 @@ public class DatabasePlatformsTest {
         Assert.assertTrue(unsupported.isEmpty(), "unsupported capability is empty");
         Assert.assertTrue(platforms.capability("unknown", TestCapability.class).isEmpty(),
                 "unknown dbType capability is empty");
+    }
+
+    @Test
+    public void sqlModeColumnTypesAreUnionedAndDeduplicated() {
+        DatabasePlatforms platforms = new DatabasePlatforms();
+        platforms.register(new TestPlatform("GBASE 8S", null,
+                List.of("VARCHAR", "TEXT", "JSON"), true));
+        platforms.register(new TestPlatform("MYSQL", null,
+                List.of("varchar", "LONGTEXT", "ENUM"), false));
+
+        Assert.assertEquals(
+                List.of("VARCHAR", "TEXT", "JSON", "LONGTEXT", "ENUM"),
+                platforms.columnTypes("GBASE 8S", "sqlmode=mysql"),
+                "GBase 8s MySQL mode unions native and MySQL types");
+        Assert.assertEquals(
+                List.of("VARCHAR", "TEXT", "JSON"),
+                platforms.columnTypes("GBASE 8S", "sqlmode=gbase"),
+                "same-platform mode does not duplicate entries");
     }
 }

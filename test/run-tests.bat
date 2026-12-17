@@ -60,6 +60,7 @@ for %%f in (
   src\com\dbboys\core\InstanceAdminRepository.java
   src\com\dbboys\infra\db\SqlRunner.java
   src\com\dbboys\dialect\gbase8s\Gbase8sDdlRepository.java
+  src\com\dbboys\dialect\gbase8s\Gbase8sSqlModeDdlSupport.java
   src\com\dbboys\dialect\informix\InformixDdlRepository.java
   src\com\dbboys\dialect\common\InformixFamilyMetadataRepository.java
   src\com\dbboys\dialect\informix\InformixMetadataRepository.java

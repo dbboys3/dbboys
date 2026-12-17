@@ -2,7 +2,12 @@ package com.dbboys.core;
 
 import com.dbboys.model.Connect;
 
+import java.util.ArrayList;
 import java.util.Collection;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
 import java.util.Optional;
 
 /**
@@ -40,6 +45,37 @@ public interface DatabasePlatformResolver {
             return Optional.empty();
         }
         return platform.capability(type);
+    }
+
+    /**
+     * Column type choices for a database product and one SQLMODE. Products
+     * that expose SQLMODE receive the union of their native type list and the
+     * compatibility mode's type list. Names are de-duplicated
+     * case-insensitively while preserving their first display spelling.
+     */
+    default List<String> columnTypes(String dbType, String sqlMode) {
+        DatabasePlatform product = requirePlatform(dbType);
+        Map<String, String> result = new LinkedHashMap<>();
+        addColumnTypes(result, product.getColumnTypes());
+        if (product.supportsSqlMode() && sqlMode != null && !sqlMode.isBlank()) {
+            String modeDbType = SqlParserSelector.parserDbType(sqlMode);
+            DatabasePlatform modePlatform = modeDbType == null ? null : getPlatform(modeDbType);
+            if (modePlatform != null) {
+                addColumnTypes(result, modePlatform.getColumnTypes());
+            }
+        }
+        return new ArrayList<>(result.values());
+    }
+
+    private static void addColumnTypes(Map<String, String> target, List<String> types) {
+        if (types == null) {
+            return;
+        }
+        for (String type : types) {
+            if (type != null && !type.isBlank()) {
+                target.putIfAbsent(type.trim().toUpperCase(Locale.ROOT), type);
+            }
+        }
     }
 
     /**

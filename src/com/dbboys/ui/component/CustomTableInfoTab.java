@@ -3,6 +3,7 @@ import com.dbboys.ui.util.KeywordsHighlightUtil;
 
 import com.dbboys.core.DatabasePlatformResolver;
 import com.dbboys.core.SqlParserSelector;
+import com.dbboys.dialect.gbase8s.Gbase8sSqlModeDdlSupport;
 import com.dbboys.app.AppContext;
 import com.dbboys.app.AppState;
 import com.dbboys.infra.i18n.I18n;
@@ -128,6 +129,8 @@ public class CustomTableInfoTab extends CustomTab {
     private boolean createMode = false;
     private String tableName = "";
     private CatalogNode database;
+    private final ObservableList<String> columnTypeOptions = FXCollections.observableArrayList();
+    private String gbase8sTableSqlMode = "";
 
 
 
@@ -145,6 +148,8 @@ public class CustomTableInfoTab extends CustomTab {
         final boolean readOnlyConnect = this.connect.getReadonly() != null && this.connect.getReadonly();
         this.createMode = tableName != null;
         this.tableName = tableName == null ? treeItem.getValue().getName() : tableName.trim();
+        initializeGbase8sTableSqlMode();
+        refreshColumnTypeOptions();
         
         setTitle(buildTabTitle(this.tableName));
         
@@ -216,8 +221,7 @@ public class CustomTableInfoTab extends CustomTab {
                             private boolean bindingTypeValue;
 
                             {   // 初始化ChoiceBox
-                                ObservableList<String> dataTypes = buildCreateTableColumnTypes();
-                                choiceBox.setItems(dataTypes);
+                                choiceBox.setItems(columnTypeOptions);
                                 choiceBox.setPrefWidth(150);
                                 choiceBox.setMinWidth(150);
                                 choiceBox.setMaxWidth(150);
@@ -508,6 +512,7 @@ public class CustomTableInfoTab extends CustomTab {
                             );
                             colsTabLoaded = false;
                             ddlTabLoaded = false;
+                            ddl = "";
                         
                         } catch (Exception ex) {
                             log.error("保存回调处理失败", ex);
@@ -591,7 +596,8 @@ public class CustomTableInfoTab extends CustomTab {
                 "执行",
                 "tableinfo.save_changes.dialog.cancel",
                 "取消",
-                SqlFormatter.formatSql(sqlContent.toString(), SqlParserSelector.resolve(connect))
+                SqlFormatter.formatSql(sqlContent.toString(),
+                        SqlParserSelector.resolve(connect, tableDdlSqlModePreference()))
         );
     }
 
@@ -606,6 +612,9 @@ public class CustomTableInfoTab extends CustomTab {
         if (currentContent != null && "loadingNode".equals(currentContent.getId())) {
             // 可选：提示用户正在加载中
             return;
+        }
+        if (currentTab == ddlTab) {
+            ddl = "";
         }
         currentTab.setContent(createLoadingNode());
 
@@ -699,8 +708,11 @@ public class CustomTableInfoTab extends CustomTab {
         }
 
             try {
-                ddl = TreeViewUtil.tableService.getDDL(connect,database, tableName);
-                ;
+                if (ddl == null || ddl.isBlank()) {
+                    ddl = TreeViewUtil.tableService.getDDL(connect,database, tableName);
+                }
+                updateGbase8sTableSqlModeFromDdl(ddl);
+                refreshColumnTypeOptions();
             } catch (Exception e) {
                 // TODO Auto-generated catch block
                 AppErrorHandler.handle(e);
@@ -732,6 +744,18 @@ public class CustomTableInfoTab extends CustomTab {
         final ObservableList<ObservableList<String>> data;
         final String finalTableName;
         final String finalTableComment;
+
+        if (!createMode && isGbase8sPlatform()) {
+            try {
+                if (ddl == null || ddl.isBlank()) {
+                    ddl = TreeViewUtil.tableService.getDDL(connect, database, tableName);
+                }
+                updateGbase8sTableSqlModeFromDdl(ddl);
+                refreshColumnTypeOptions();
+            } catch (Exception e) {
+                log.debug("Cannot load GBase 8s table DDL for SQLMODE detection", e);
+            }
+        }
 
         if (createMode) {
             data = FXCollections.observableArrayList();
@@ -1097,6 +1121,7 @@ public List<String> generateAlterTableSQL() {
             boolean notNullChanged = false;
             boolean defaultChanged = false;
             boolean autoIncrementChanged = false;
+            boolean commentChanged = false;
             if (currentRow.size() > 1 && originalRow.size() > 1) {
                 typeChanged = !safeEquals(getComparableColumnType(currentRow), getComparableColumnType(originalRow));
             }
@@ -1115,6 +1140,9 @@ public List<String> generateAlterTableSQL() {
             if (currentRow.size() > 7 && originalRow.size() > 7) {
                defaultChanged = !safeEquals(currentRow.get(7), originalRow.get(7));
            }
+            if (currentRow.size() > 8 && originalRow.size() > 8) {
+                commentChanged = !safeEquals(currentRow.get(8), originalRow.get(8));
+            }
             // Skip MODIFY SQL for databases that don't support ALTER TABLE MODIFY (e.g. SQLite)
             if (!supportsModifyColumn()) {
                 boolean hasModifyChange = typeChanged || lengthChanged || scaleChanged || notNullChanged || defaultChanged;
@@ -1123,7 +1151,15 @@ public List<String> generateAlterTableSQL() {
                 }
             }
 
-            if (supportsEditableAutoIncrement()) {
+            if (usesGbaseMysqlDdlSyntax()) {
+                if (typeChanged || lengthChanged || scaleChanged || notNullChanged
+                        || defaultChanged || autoIncrementChanged || commentChanged) {
+                    String mysqlDef = buildGbaseMysqlModifyColumnDefinition(currentColumnName, currentRow);
+                    if (mysqlDef != null && !mysqlDef.isEmpty()) {
+                        mysqlModifyDefs.add(mysqlDef);
+                    }
+                }
+            } else if (supportsEditableAutoIncrement()) {
                 if (typeChanged || lengthChanged || scaleChanged || notNullChanged || defaultChanged || autoIncrementChanged) {
                     String mysqlDef = buildMysqlModifyColumnDefinition(currentColumnName, currentRow);
                     if (mysqlDef != null && !mysqlDef.isEmpty()) {
@@ -1141,6 +1177,9 @@ public List<String> generateAlterTableSQL() {
             for (int j = 5; j < currentRow.size(); j++) {
                 if (j < originalRow.size()) {
                     if (j == 7 || (j == 6 && supportsEditableAutoIncrement())) {
+                        continue;
+                    }
+                    if (j == 8 && usesGbaseMysqlDdlSyntax()) {
                         continue;
                     }
                     String currentValue = currentRow.get(j);
@@ -1195,6 +1234,9 @@ public List<String> generateAlterTableSQL() {
         addSql(sqlList, generateTableCommentSQL(commentTableName, currentComment));
     }
     
+    if (!sqlList.isEmpty() && usesGbase8sTableDdlMode()) {
+        sqlList.add(0, Gbase8sSqlModeDdlSupport.setSqlModeStatement(gbase8sTableSqlMode));
+    }
     return sqlList;
 }
 
@@ -1218,7 +1260,7 @@ public List<String> generateCreateTableSQL() {
             if (row != null && row.size() > 5 && "是".equals(row.get(5))) {
                 String colName = normalizeTableMetaValue(row.get(0));
                 if (!colName.isEmpty()) {
-                    pkColumns.add(colName);
+                    pkColumns.add(quoteDdlIdentifier(colName));
                 }
             }
         }
@@ -1230,7 +1272,8 @@ public List<String> generateCreateTableSQL() {
         defs.add("PRIMARY KEY(" + String.join(",", pkColumns) + ")");
     }
 
-    addSql(sqlList, "CREATE TABLE " + qualifiedTableName + " (" + String.join(", ", defs) + ");");
+    addSql(sqlList, "CREATE TABLE " + quoteDdlQualifiedIdentifier(qualifiedTableName)
+            + " (" + String.join(", ", defs) + ");");
     String tableComment = normalizeTableMetaValue(tableCommentField == null ? null : tableCommentField.getText());
     if (!tableComment.isEmpty()) {
         addSql(sqlList, generateTableCommentSQL(qualifiedTableName, tableComment));
@@ -1260,10 +1303,10 @@ private String buildCreateColumnDefinition(ObservableList<String> columnRow) {
         return "";
     }
     StringBuilder sqlBuilder = new StringBuilder();
-    sqlBuilder.append(colName).append(" ").append(colType);
+    sqlBuilder.append(quoteDdlIdentifier(colName)).append(" ").append(colType);
     String length = columnRow.size() > 2 ? normalizeTableMetaValue(columnRow.get(2)) : "";
     String scale = columnRow.size() > 3 ? normalizeTableMetaValue(columnRow.get(3)) : "";
-    if (supportsEditableAutoIncrement()) {
+    if (supportsEditableAutoIncrement() || usesGbaseMysqlDdlSyntax()) {
         appendMysqlLengthAndScale(sqlBuilder, colType, length, scale);
     } else {
         appendLengthAndScale(sqlBuilder, colType, length, scale);
@@ -1277,9 +1320,16 @@ private String buildCreateColumnDefinition(ObservableList<String> columnRow) {
             sqlBuilder.append(" DEFAULT ").append(formatDefaultValue(defaultValue));
         }
     }
-    if (columnRow.size() > 6 && "是".equals(columnRow.get(6)) && supportsEditableAutoIncrement()) {
+    if (columnRow.size() > 6 && "是".equals(columnRow.get(6))
+            && (supportsEditableAutoIncrement() || usesGbaseMysqlDdlSyntax())) {
         if (!isAutoIncrementType(normalizeTableMetaValue(columnRow.get(1)))) {
             sqlBuilder.append(" ").append(autoIncrementClause());
+        }
+    }
+    if (usesGbaseMysqlDdlSyntax() && columnRow.size() > 8) {
+        String comment = normalizeTableMetaValue(columnRow.get(8));
+        if (!comment.isEmpty()) {
+            sqlBuilder.append(" COMMENT '").append(escapeSqlString(comment)).append("'");
         }
     }
     return sqlBuilder.toString();
@@ -1308,6 +1358,10 @@ private void addSql(List<String> sqlList, String sql) {
  */
 private String generateRenameColumnSQL(String schemaName, String tableName, 
                                      String oldColumnName, String newColumnName) {
+    if (usesGbase8sTableDdlMode()) {
+        return Gbase8sSqlModeDdlSupport.renameColumnSql(
+                tableName, oldColumnName, newColumnName, gbase8sTableSqlMode);
+    }
     try {
         com.dbboys.core.ConnectionSupport cs = platformResolver.requirePlatform(connect).connection();
         return cs.renameColumnSql(tableName, oldColumnName, newColumnName) + ";";
@@ -1343,7 +1397,8 @@ private String generateColumnAlterSQL(String schemaName, String tableName, Strin
     
     sqlBuilder.append("ALTER TABLE ");
     // 去掉schema引用
-    sqlBuilder.append(tableName).append(" MODIFY ").append(columnName).append(" ");
+    sqlBuilder.append(quoteDdlQualifiedIdentifier(tableName))
+            .append(" MODIFY ").append(quoteDdlIdentifier(columnName)).append(" ");
     
     // 获取当前行的完整数据，用于长度和标度修改时获取其他相关信息
     int rowIndex = getColumnIndexByName(columnName);
@@ -1418,7 +1473,7 @@ private String buildModifyDefinition(ObservableList<String> currentRow, String c
         return null;
     }
     StringBuilder sqlBuilder = new StringBuilder();
-    sqlBuilder.append(columnName).append(" ");
+    sqlBuilder.append(quoteDdlIdentifier(columnName)).append(" ");
 
     switch (columnIndex) {
         case 1: {
@@ -1506,6 +1561,10 @@ private boolean safeEquals(String a, String b) {
 }
 
 private String generateCommentSQL(String schemaName, String tableName, String columnName, String comment) {
+    if (usesGbase8sTableDdlMode()) {
+        return Gbase8sSqlModeDdlSupport.columnCommentSql(
+                tableName, columnName, comment, gbase8sTableSqlMode);
+    }
     StringBuilder sqlBuilder = new StringBuilder();
     sqlBuilder.append("COMMENT ON COLUMN ");
     sqlBuilder.append(tableName).append(".").append(columnName).append(" IS ");
@@ -1527,6 +1586,10 @@ private String generateRenameTableSQL(String oldTableName, String newTableName) 
    if (oldName.isEmpty() || newName.isEmpty() || oldName.equals(newName)) {
        return "";
    }
+    if (usesGbase8sTableDdlMode()) {
+        return Gbase8sSqlModeDdlSupport.renameTableSql(
+                oldName, newName, gbase8sTableSqlMode);
+    }
     try {
         return platformResolver.requirePlatform(connect).connection().renameTableSql(oldName, newName) + ";";
     } catch (Exception ignored) {
@@ -1561,6 +1624,10 @@ private String generateTableCommentSQL(String tableName, String comment) {
         return "";
     }
     String normalizedComment = normalizeTableMetaValue(comment);
+    if (usesGbase8sTableDdlMode()) {
+        return Gbase8sSqlModeDdlSupport.tableCommentSql(
+                tableName, normalizedComment, gbase8sTableSqlMode);
+    }
     return "COMMENT ON TABLE " + tableName.trim() + " IS '" + escapeSqlString(normalizedComment) + "';";
 }
 
@@ -1655,13 +1722,106 @@ private String buildTabTitle(String tableName) {
 }
 
 private ObservableList<String> buildCreateTableColumnTypes() {
-    List<String> dataTypes = connect == null
-            ? DEFAULT_CREATE_TABLE_COLUMN_TYPES
-            : platformResolver.requirePlatform(connect).getColumnTypes();
+    List<String> dataTypes = null;
+    if (connect != null) {
+        try {
+            dataTypes = platformResolver.columnTypes(
+                    connect.getDbtype(), effectiveColumnTypeSqlMode());
+        } catch (Exception ignored) {
+            dataTypes = platformResolver.requirePlatform(connect).getColumnTypes();
+        }
+    }
     if (dataTypes == null || dataTypes.isEmpty()) {
         dataTypes = DEFAULT_CREATE_TABLE_COLUMN_TYPES;
     }
     return FXCollections.observableArrayList(dataTypes);
+}
+
+private void refreshColumnTypeOptions() {
+    ObservableList<String> refreshed = buildCreateTableColumnTypes();
+    Runnable update = () -> {
+        if (!columnTypeOptions.equals(refreshed)) {
+            columnTypeOptions.setAll(refreshed);
+        }
+    };
+    if (Platform.isFxApplicationThread()) {
+        update.run();
+    } else {
+        Platform.runLater(update);
+    }
+}
+
+private void initializeGbase8sTableSqlMode() {
+    if (!isGbase8sPlatform()) {
+        return;
+    }
+    String mode = null;
+    if (!createMode && treeItem != null && treeItem.getValue() instanceof Table table) {
+        mode = Gbase8sSqlModeDdlSupport.normalizeSqlMode(table.getTableSqlMode());
+    }
+    if (mode == null) {
+        mode = createMode
+                ? Gbase8sSqlModeDdlSupport.normalizeSqlMode(connect.getSqlmode())
+                : Gbase8sSqlModeDdlSupport.MODE_GBASE;
+    }
+    gbase8sTableSqlMode = mode == null
+            ? Gbase8sSqlModeDdlSupport.MODE_GBASE : mode;
+}
+
+private void updateGbase8sTableSqlModeFromDdl(String ddlText) {
+    if (!isGbase8sPlatform() || createMode) {
+        return;
+    }
+    String mode = Gbase8sSqlModeDdlSupport.sqlModeFromDdl(ddlText);
+    if (mode != null) {
+        gbase8sTableSqlMode = mode;
+    }
+}
+
+private boolean isGbase8sPlatform() {
+    return connect != null
+            && "GBASE 8S".equalsIgnoreCase(normalizeTableMetaValue(connect.getDbtype()));
+}
+
+private String effectiveColumnTypeSqlMode() {
+    if (isGbase8sPlatform()) {
+        return gbase8sTableSqlMode;
+    }
+    String databaseMode = database == null
+            ? "" : normalizeTableMetaValue(database.getDbSqlmode());
+    if (!databaseMode.isEmpty()) {
+        return databaseMode;
+    }
+    return connect == null ? "" : normalizeTableMetaValue(connect.getSqlmode());
+}
+
+private String tableDdlSqlModePreference() {
+    return isGbase8sPlatform() && !gbase8sTableSqlMode.isBlank()
+            ? gbase8sTableSqlMode : null;
+}
+
+private boolean usesGbase8sTableDdlMode() {
+    return isGbase8sPlatform() && !gbase8sTableSqlMode.isBlank();
+}
+
+private boolean usesGbaseMysqlDdlSyntax() {
+    return usesGbase8sTableDdlMode()
+            && Gbase8sSqlModeDdlSupport.MODE_MYSQL.equalsIgnoreCase(gbase8sTableSqlMode);
+}
+
+private String quoteDdlIdentifier(String identifier) {
+    if (usesGbase8sTableDdlMode()) {
+        return Gbase8sSqlModeDdlSupport.quoteIdentifier(identifier, gbase8sTableSqlMode);
+    }
+    return identifier == null ? "" : identifier.trim();
+}
+
+private String quoteDdlQualifiedIdentifier(String identifier) {
+    if (usesGbase8sTableDdlMode()) {
+        return Gbase8sSqlModeDdlSupport.quoteQualifiedIdentifier(
+                identifier, gbase8sTableSqlMode);
+    }
+    return identifier == null ? "" : identifier.trim();
 }
 
 private static DatabasePlatformResolver resolvePlatformResolver() {
@@ -1719,6 +1879,10 @@ private boolean supportsColumnPosition() {
 }
 
 private String dialectAddColumnsSql(String tableName, java.util.List<String> columnDefs) {
+    if (usesGbase8sTableDdlMode()) {
+        return Gbase8sSqlModeDdlSupport.addColumnsSql(
+                tableName, columnDefs, gbase8sTableSqlMode);
+    }
     try {
         return platformResolver.requirePlatform(connect).connection().addColumnsSql(tableName, columnDefs);
     } catch (Exception ignored) {
@@ -1729,6 +1893,10 @@ private String dialectAddColumnsSql(String tableName, java.util.List<String> col
 }
 
 private String dialectModifyColumnsSql(String tableName, java.util.List<String> columnDefs) {
+    if (usesGbase8sTableDdlMode()) {
+        return Gbase8sSqlModeDdlSupport.modifyColumnsSql(
+                tableName, columnDefs, gbase8sTableSqlMode);
+    }
     try {
         return platformResolver.requirePlatform(connect).connection().modifyColumnsSql(tableName, columnDefs);
     } catch (Exception ignored) {
@@ -1750,6 +1918,42 @@ private String buildMysqlModifyColumnDefinition(String columnName, ObservableLis
     String scale = row.size() > 3 ? normalizeTableMetaValue(row.get(3)) : "";
     appendMysqlLengthAndScale(sqlBuilder, colType, length, scale);
     appendMysqlColumnAttributes(sqlBuilder, row);
+    return sqlBuilder.toString();
+}
+
+private String buildGbaseMysqlModifyColumnDefinition(String columnName,
+                                                      ObservableList<String> row) {
+    if (columnName == null || columnName.isBlank() || row == null || row.size() < 2) {
+        return null;
+    }
+    String colType = normalizeTableMetaValue(row.get(1));
+    if (colType.isEmpty()) {
+        return null;
+    }
+    StringBuilder sqlBuilder = new StringBuilder();
+    sqlBuilder.append(quoteDdlIdentifier(columnName)).append(" ").append(colType);
+    String length = row.size() > 2 ? normalizeTableMetaValue(row.get(2)) : "";
+    String scale = row.size() > 3 ? normalizeTableMetaValue(row.get(3)) : "";
+    appendMysqlLengthAndScale(sqlBuilder, colType, length, scale);
+    if (row.size() > 4 && "是".equals(row.get(4))) {
+        sqlBuilder.append(" NOT NULL");
+    }
+    if (row.size() > 7) {
+        String defaultValue = normalizeTableMetaValue(row.get(7));
+        if (!defaultValue.isEmpty()) {
+            sqlBuilder.append(" DEFAULT ").append(formatDefaultValue(defaultValue));
+        }
+    }
+    if (row.size() > 6 && "是".equals(row.get(6))
+            && !isAutoIncrementType(colType)) {
+        sqlBuilder.append(" ").append(autoIncrementClause());
+    }
+    if (row.size() > 8) {
+        String comment = normalizeTableMetaValue(row.get(8));
+        if (!comment.isEmpty()) {
+            sqlBuilder.append(" COMMENT '").append(escapeSqlString(comment)).append("'");
+        }
+    }
     return sqlBuilder.toString();
 }
 
@@ -1953,6 +2157,9 @@ private String normalizeValue(String value) {
  * @return 新增列的SQL语句
  */
 private String generateAddColumnSQL(String schemaName, String tableName, ObservableList<String> columnRow) {
+    if (usesGbase8sTableDdlMode()) {
+        return generateAddColumnsSQL(schemaName, tableName, java.util.List.of(columnRow));
+    }
     StringBuilder sqlBuilder = new StringBuilder();
     
     String addSql = dialectAddColumnsSql(tableName, java.util.List.of(buildAddColumnDefinition(columnRow)));
@@ -1971,7 +2178,7 @@ private String generateAddColumnsSQL(String schemaName, String tableName, List<O
     if (columnRows == null || columnRows.isEmpty()) {
         return "";
     }
-   if (columnRows.size() == 1) {
+   if (columnRows.size() == 1 && !usesGbase8sTableDdlMode()) {
        return generateAddColumnSQL(schemaName, tableName, columnRows.get(0));
    }
 
@@ -1980,9 +2187,17 @@ private String generateAddColumnsSQL(String schemaName, String tableName, List<O
         defs.add(buildAddColumnDefinition(row));
     }
     StringBuilder sqlBuilder = new StringBuilder();
-    sqlBuilder.append(dialectAddColumnsSql(tableName, defs)).append(";\n");
+    String addSql = dialectAddColumnsSql(tableName, defs);
+    sqlBuilder.append(addSql);
+    if (!addSql.stripTrailing().endsWith(";")) {
+        sqlBuilder.append(";");
+    }
+    sqlBuilder.append("\n");
 
     for (ObservableList<String> row : columnRows) {
+        if (usesGbaseMysqlDdlSyntax()) {
+            continue;
+        }
         String comment = row.get(8);
         if (comment != null && !comment.isEmpty()) {
             sqlBuilder.append(generateCommentSQL(schemaName, tableName, row.get(0), comment)).append("\n");
@@ -1994,7 +2209,7 @@ private String generateAddColumnsSQL(String schemaName, String tableName, List<O
 private String buildAddColumnDefinition(ObservableList<String> columnRow) {
     StringBuilder sqlBuilder = new StringBuilder();
 
-    sqlBuilder.append(columnRow.get(0)).append(" ");
+    sqlBuilder.append(quoteDdlIdentifier(columnRow.get(0))).append(" ");
 
     // 列类型
     sqlBuilder.append(columnRow.get(1));
@@ -2002,7 +2217,7 @@ private String buildAddColumnDefinition(ObservableList<String> columnRow) {
     // 长度和标度
     String length = columnRow.get(2);
     String scale = columnRow.get(3);
-    if (supportsEditableAutoIncrement()) {
+    if (supportsEditableAutoIncrement() || usesGbaseMysqlDdlSyntax()) {
         appendMysqlLengthAndScale(sqlBuilder, columnRow.get(1), length, scale);
     } else {
         appendLengthAndScale(sqlBuilder, columnRow.get(1), length, scale);
@@ -2019,17 +2234,25 @@ private String buildAddColumnDefinition(ObservableList<String> columnRow) {
         sqlBuilder.append(" DEFAULT ").append(formatDefaultValue(defaultValue));
     }
 
-    if (supportsEditableAutoIncrement() && columnRow.size() > 6 && "是".equals(columnRow.get(6))) {
+    if ((supportsEditableAutoIncrement() || usesGbaseMysqlDdlSyntax())
+            && columnRow.size() > 6 && "是".equals(columnRow.get(6))) {
         if (!isAutoIncrementType(normalizeTableMetaValue(columnRow.get(1)))) {
             sqlBuilder.append(" ").append(autoIncrementClause());
         }
     }
 
+    if (usesGbaseMysqlDdlSyntax() && columnRow.size() > 8) {
+        String comment = normalizeTableMetaValue(columnRow.get(8));
+        if (!comment.isEmpty()) {
+            sqlBuilder.append(" COMMENT '").append(escapeSqlString(comment)).append("'");
+        }
+    }
+
     // 位置（before xxx，仅 MySQL 等支持）
-    if (supportsColumnPosition()) {
+    if (supportsColumnPosition() || usesGbaseMysqlDdlSyntax()) {
         String beforeColumn = getNextColumnName(columnRow);
         if (beforeColumn != null && !beforeColumn.isEmpty()) {
-            sqlBuilder.append(" BEFORE ").append(beforeColumn);
+            sqlBuilder.append(" BEFORE ").append(quoteDdlIdentifier(beforeColumn));
         }
     }
 
@@ -2121,6 +2344,10 @@ private String getNextColumnName(ObservableList<String> columnRow) {
  * @return 删除列的SQL语句
  */
 private String generateDropColumnSQL(String schemaName, String tableName, String columnName) {
+    if (usesGbase8sTableDdlMode()) {
+        return Gbase8sSqlModeDdlSupport.dropColumnsSql(
+                tableName, java.util.List.of(columnName), gbase8sTableSqlMode);
+    }
     StringBuilder sqlBuilder = new StringBuilder();
     try {
         String sql = platformResolver.requirePlatform(connect).connection().dropColumnSql(tableName, columnName);
@@ -2134,6 +2361,10 @@ private String generateDropColumnSQL(String schemaName, String tableName, String
 private String generateDropColumnsSQL(String schemaName, String tableName, List<String> columnNames) {
     if (columnNames == null || columnNames.isEmpty()) {
         return "";
+    }
+    if (usesGbase8sTableDdlMode()) {
+        return Gbase8sSqlModeDdlSupport.dropColumnsSql(
+                tableName, columnNames, gbase8sTableSqlMode);
     }
    if (columnNames.size() == 1) {
         try {
