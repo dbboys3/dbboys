@@ -32,9 +32,9 @@ public class CustomTreeviewTab extends Tab {
         
         // 默认灰色图标；移除 svg-icon 样式类，避免被全局 SVG 白色规则覆盖
         titleToggleIcon = new SVGPath();
-        titleToggleIcon.setContent(IconPaths.DATABASE_CONNECT_TOGGLE);
-        titleToggleIcon.setScaleX(0.6);
-        titleToggleIcon.setScaleY(0.6);
+        titleToggleIcon.setContent(IconPaths.SIDEBAR_DATABASE_ICON);
+        titleToggleIcon.setScaleX(IconPaths.SIDEBAR_DATABASE_SCALE);
+        titleToggleIcon.setScaleY(IconPaths.SIDEBAR_DATABASE_SCALE);
         titleToggleIcon.getStyleClass().add("treeview-tab-icon");
         titleToggle.setGraphic(new Group(titleToggleIcon));
         titleToggle.setContentDisplay(ContentDisplay.GRAPHIC_ONLY);

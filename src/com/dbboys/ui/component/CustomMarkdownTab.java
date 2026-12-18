@@ -42,7 +42,8 @@ public class CustomMarkdownTab extends CustomTab{
     //sql编辑框以上控件
     public CustomMarkdownTab(File file,boolean modifiable) {
         super(file.getName());
-        setTabIcon(IconPaths.MARKDOWN_TAB_TOGGLE, 0.46);
+        setTabIcon(IconPaths.SIDEBAR_FILE_ICON,
+                IconPaths.FEATURE_FILE_SCALE);
         filePath = file.getAbsolutePath();
         setTooltip(new Tooltip(filePath.isBlank() ? I18n.t("markdown.tab.unsaved_path_tip", "新建脚本未保存到磁盘") : filePath));
 

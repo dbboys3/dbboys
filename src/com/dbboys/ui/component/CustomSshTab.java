@@ -31,7 +31,9 @@ public class CustomSshTab extends CustomTab {
         super(sshConnect.getName());
         this.sshConnect = sshConnect;
         setUserData("ssh:" + sshConnect.getId());
-        setTabIcon(com.dbboys.ui.icon.IconPaths.SSH_TAB_TOGGLE, 0.6);
+        setTabIcon(
+                com.dbboys.ui.icon.IconPaths.SIDEBAR_COMPUTE_ICON,
+                com.dbboys.ui.icon.IconPaths.FEATURE_COMPUTE_SCALE);
 
         // Load FXML
         VBox contentVBox;

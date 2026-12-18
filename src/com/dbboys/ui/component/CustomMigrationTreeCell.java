@@ -141,9 +141,9 @@ public class CustomMigrationTreeCell extends TreeCell<TreeData> {
         nodeIconStackpane.setMaxSize(ICON_SLOT_SIZE, ICON_SLOT_SIZE);
         nodeIconStackpane.setAlignment(Pos.CENTER);
 
-        nodeIcon.setContent(IconPaths.MIGRATION_TAB_TOGGLE);
-        nodeIcon.setScaleX(0.66);
-        nodeIcon.setScaleY(0.66);
+        nodeIcon.setContent(IconPaths.SIDEBAR_SWITCH_ICON);
+        nodeIcon.setScaleX(IconPaths.FEATURE_SWITCH_SCALE);
+        nodeIcon.setScaleY(IconPaths.FEATURE_SWITCH_SCALE);
         applyPrimaryIconStyle(nodeIcon);
 
         nameLabel.textProperty().bind(task.nameProperty());

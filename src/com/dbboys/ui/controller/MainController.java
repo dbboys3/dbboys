@@ -397,7 +397,7 @@ public class MainController {
         connectSearchButton.setGraphic(sidebarActionGroup(IconPaths.MAIN_SEARCH));
         sshSearchButton.setGraphic(sidebarActionGroup(IconPaths.MAIN_SEARCH));
         migrationSearchButton.setGraphic(sidebarActionGroup(IconPaths.MAIN_SEARCH));
-        rebuildMarkdownIndexButton.setGraphic(IconFactory.group(IconPaths.MAIN_REBUILD, 0.65));
+        rebuildMarkdownIndexButton.setGraphic(sidebarActionGroup(IconPaths.MAIN_REBUILD));
         markdownSearchButton.setGraphic(sidebarActionGroup(IconPaths.MAIN_SEARCH));
         statusBackSqlStopButton.setGraphic(IconFactory.groupFixedColor(IconPaths.SQL_STOP, 0.55, IconFactory.stopColor()));
         statusBackSqlListButton.setGraphic(IconFactory.group(IconPaths.MAIN_STATUS_LIST, 0.45));
@@ -512,24 +512,24 @@ public class MainController {
         });
         // tooltip is bound in initI18nBindings
         markdownTab.titleToggleIcon.setContent(IconPaths.SIDEBAR_FILE_ICON);
-        markdownTab.titleToggleIcon.setScaleX(0.4104);
-        markdownTab.titleToggleIcon.setScaleY(0.4104);
+        markdownTab.titleToggleIcon.setScaleX(IconPaths.SIDEBAR_FILE_SCALE);
+        markdownTab.titleToggleIcon.setScaleY(IconPaths.SIDEBAR_FILE_SCALE);
 
         connectTab.titleToggleIcon.setContent(IconPaths.SIDEBAR_DATABASE_ICON);
-        connectTab.titleToggleIcon.setScaleX(0.0342);
-        connectTab.titleToggleIcon.setScaleY(0.0342);
+        connectTab.titleToggleIcon.setScaleX(IconPaths.SIDEBAR_DATABASE_SCALE);
+        connectTab.titleToggleIcon.setScaleY(IconPaths.SIDEBAR_DATABASE_SCALE);
 
         sshTab.titleToggleIcon.setContent(IconPaths.SIDEBAR_COMPUTE_ICON);
-        sshTab.titleToggleIcon.setScaleX(0.3126);
-        sshTab.titleToggleIcon.setScaleY(0.3126);
+        sshTab.titleToggleIcon.setScaleX(IconPaths.SIDEBAR_COMPUTE_SCALE);
+        sshTab.titleToggleIcon.setScaleY(IconPaths.SIDEBAR_COMPUTE_SCALE);
 
         aiTab.titleToggleIcon.setContent(IconPaths.SIDEBAR_TALK_ICON);
-        aiTab.titleToggleIcon.setScaleX(0.44);
-        aiTab.titleToggleIcon.setScaleY(0.44);
+        aiTab.titleToggleIcon.setScaleX(IconPaths.SIDEBAR_TALK_SCALE);
+        aiTab.titleToggleIcon.setScaleY(IconPaths.SIDEBAR_TALK_SCALE);
 
         migrationTab.titleToggleIcon.setContent(IconPaths.SIDEBAR_SWITCH_ICON);
-        migrationTab.titleToggleIcon.setScaleX(0.03798);
-        migrationTab.titleToggleIcon.setScaleY(0.03798);
+        migrationTab.titleToggleIcon.setScaleX(IconPaths.SIDEBAR_SWITCH_SCALE);
+        migrationTab.titleToggleIcon.setScaleY(IconPaths.SIDEBAR_SWITCH_SCALE);
 
 
 

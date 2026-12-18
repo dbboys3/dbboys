@@ -86,9 +86,9 @@ public class CustomSshTreeCell extends TreeCell<TreeData> {
         nodeIconStackpane.setAlignment(Pos.CENTER);
 
         // Use the SSH tab icon (same as left sidebar SSH tab icon)
-        nodeIcon.setContent(IconPaths.SSH_TAB_TOGGLE);
-        nodeIcon.setScaleX(0.59);
-        nodeIcon.setScaleY(0.59);
+        nodeIcon.setContent(IconPaths.SIDEBAR_COMPUTE_ICON);
+        nodeIcon.setScaleX(IconPaths.FEATURE_COMPUTE_SCALE);
+        nodeIcon.setScaleY(IconPaths.FEATURE_COMPUTE_SCALE);
         applyPrimaryIconStyle(nodeIcon);
 
         nameLabel.textProperty().unbind();
