@@ -378,7 +378,7 @@ public final class OracleDialect implements DatabasePlatform, ConnectionSupport,
 
     @Override
     public IconInfo iconInfo() {
-        return new IconInfo(IconPaths.ORACLE_LOGO, 0.55, 0.55, "#C74634");
+        return new IconInfo(IconPaths.ORACLE_LOGO, 0.55, 0.55, "#FF0000");
     }
 
     @Override

@@ -393,7 +393,7 @@ public final class MysqlDialect implements DatabasePlatform, ConnectionSupport, 
 
     @Override
     public IconInfo iconInfo() {
-        return new IconInfo(IconPaths.MYSQL_LOGO, 0.6, 0.6, "#00758F");
+        return new IconInfo(IconPaths.MYSQL_LOGO, 0.6, 0.6, "#005E86");
     }
 
     @Override
