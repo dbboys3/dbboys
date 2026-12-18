@@ -195,7 +195,9 @@ public final class InformixDialect implements DatabasePlatform, ConnectionSuppor
 
     @Override
     public String defaultConnectionProps() {
-        return DEFAULT_CONNECTION_PROPS;
+        return DEFAULT_CONNECTION_PROPS.replace(
+                "\"propName\":\"LOBCACHE\",\"propValue\":\"\"",
+                "\"propName\":\"LOBCACHE\",\"propValue\":\"-1\"");
     }
 
     @Override

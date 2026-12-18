@@ -10,11 +10,17 @@ import javafx.application.Platform;
 import javafx.beans.binding.Bindings;
 import javafx.beans.property.SimpleStringProperty;
 import javafx.collections.ObservableList;
+import javafx.geometry.Insets;
 import javafx.geometry.Pos;
 import javafx.scene.control.*;
+import javafx.scene.image.Image;
+import javafx.scene.image.ImageView;
+import javafx.scene.input.MouseButton;
 import javafx.scene.input.MouseEvent;
 import javafx.scene.layout.HBox;
 import javafx.scene.layout.Priority;
+import javafx.scene.layout.Region;
+import javafx.scene.layout.StackPane;
 import javafx.scene.layout.VBox;
 import javafx.stage.FileChooser;
 import javafx.stage.Stage;
@@ -22,8 +28,10 @@ import javafx.util.Duration;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 
+import java.io.ByteArrayInputStream;
 import java.math.BigDecimal;
 import java.math.BigInteger;
+import java.nio.charset.StandardCharsets;
 import java.sql.ResultSetMetaData;
 import java.sql.SQLException;
 import java.util.Locale;
@@ -45,6 +53,10 @@ public class ResultSetColumnBuilder {
     /** Column property keys: numeric type flags recorded at build time, reused by batch paste validation. */
     private static final String COL_INTEGRAL = "resultset.col.integral";
     private static final String COL_DECIMAL = "resultset.col.decimal";
+
+    private enum LobViewMode {
+        TEXT, BYTES, IMAGE
+    }
 
     private final ResultSetTabController ctrl;
 
@@ -99,7 +111,9 @@ public class ResultSetColumnBuilder {
             column.setCellFactory(col -> new CustomLostFocusCommitTableCell<ObservableList<String>, Object>() {
                 {
                     setOnMouseClicked(ev -> {
-                        if (lobKind != ResultSetFetchHelper.LobKind.NONE && ev.getClickCount() == 1
+                        if (lobKind != ResultSetFetchHelper.LobKind.NONE
+                                && ev.getButton() == MouseButton.PRIMARY
+                                && ev.getClickCount() == 1
                                 && !isEmpty() && getItem() != null) {
                             if (lobKind == ResultSetFetchHelper.LobKind.BINARY) {
                                 Platform.runLater(() -> buildBinaryLobPopup(columnIndex, colTypeNameFinal));
@@ -116,15 +130,20 @@ public class ResultSetColumnBuilder {
                     getStyleClass().remove(CELL_PENDING_UPDATE_STYLE);
                     super.updateItem(item, empty);
                     if (empty) {
+                        setText(null);
+                        setGraphic(null);
                         return;
                     }
                     if (item == null) {
+                        setGraphic(null);
                         setText(ctrl.getNullLabel());
                         setTooltip(null);
                     } else if (lobKind != ResultSetFetchHelper.LobKind.NONE) {
-                        // 大对象表格只显示前 100 个字符预览，点击单元格弹框查看全部/字节编码
-                        setText(ResultSetFetchHelper.lobPreview(item.toString()));
+                        setGraphic(null);
+                        setText(ResultSetFetchHelper.lobPreview(
+                                item.toString(), lobKind));
                     } else {
+                        setGraphic(null);
                         setText(item.toString().replace("\n", "\u21B5"));
                         setTooltip(null);
                     }
@@ -136,8 +155,10 @@ public class ResultSetColumnBuilder {
                     }
                 }
 
-                /** 字节型大对象弹框：hex 展示当前内容；可编辑结果集支持从文件加载字节后保存。 */
+                /** 字节型大对象弹框：支持文字、hex 字节和图片预览；可编辑结果集支持从文件加载字节后保存。 */
                 private void buildBinaryLobPopup(int colIdx, String typeName) {
+                    boolean byteLob = "BYTE".equalsIgnoreCase(
+                            typeName == null ? "" : typeName.trim());
                     Stage lobDataPopupStage = new Stage();
                     lobDataPopupStage.setTitle(typeName.toUpperCase(Locale.ROOT));
                     CustomInfoCodeArea customInfoCodeArea = new CustomInfoCodeArea();
@@ -145,60 +166,141 @@ public class ResultSetColumnBuilder {
                     customInfoCodeArea.setWrapText(false);
                     customInfoCodeArea.setEditable(false);
                     customInfoStackPane.codeAreaSnapshotButton.setVisible(false);
-                    VBox root = new VBox(customInfoStackPane);
-                    VBox.setVgrow(customInfoStackPane, Priority.ALWAYS);
+
+                    ImageView imageView = new ImageView();
+                    imageView.setPreserveRatio(true);
+                    imageView.setSmooth(true);
+                    StackPane imagePane = new StackPane(imageView);
+                    imagePane.setAlignment(Pos.CENTER);
+                    imagePane.setVisible(false);
+                    imagePane.setManaged(false);
+
+                    StackPane contentHost = new StackPane(customInfoStackPane, imagePane);
+                    contentHost.setMaxHeight(Double.MAX_VALUE);
+                    VBox root = new VBox(contentHost);
+                    VBox.setVgrow(contentHost, Priority.ALWAYS);
                     root.setPrefHeight(Double.MAX_VALUE);
                     ObservableList<String> row = getTableView().getItems().get(getIndex());
-                    java.util.concurrent.atomic.AtomicReference<byte[]> fileBytes =
+                    java.util.concurrent.atomic.AtomicReference<LobViewMode> viewMode =
+                            new java.util.concurrent.atomic.AtomicReference<>(
+                                    LobViewMode.BYTES);
+                    java.util.concurrent.atomic.AtomicReference<byte[]> displayedBytes =
                             new java.util.concurrent.atomic.AtomicReference<>();
-                    if (ctrl.getResultSetEditAllowed()) {
-                        Label fileStatus = new Label();
-                        HBox.setHgrow(fileStatus, Priority.ALWAYS);
-                        Button loadFileBtn = new Button();
-                        loadFileBtn.textProperty().bind(I18n.bind("resultset.binary.load_file", "从文件加载..."));
-                        Button saveBtn = new Button();
-                        saveBtn.textProperty().bind(I18n.bind("common.save", "保存"));
-                        saveBtn.getStyleClass().add("accent");
-                        saveBtn.setDisable(true);
-                        loadFileBtn.setOnAction(e -> {
-                            FileChooser fileChooser = new FileChooser();
-                            fileChooser.setTitle(I18n.t("resultset.binary.load_file", "从文件加载..."));
-                            fileChooser.getExtensionFilters().add(
-                                    new FileChooser.ExtensionFilter(
-                                            I18n.t("genericstyled.filechooser.all_files", "所有文件"), "*.*"));
-                            java.io.File file = fileChooser.showOpenDialog(lobDataPopupStage);
-                            if (file == null) {
+                    java.util.concurrent.atomic.AtomicReference<byte[]> pendingFileBytes =
+                            new java.util.concurrent.atomic.AtomicReference<>();
+                    java.util.concurrent.atomic.AtomicBoolean previewOnly =
+                            new java.util.concurrent.atomic.AtomicBoolean();
+                    java.util.concurrent.atomic.AtomicReference<Runnable> renderCurrent =
+                            new java.util.concurrent.atomic.AtomicReference<>();
+
+                    Button textModeButton = createLobButton(
+                            "resultset.binary.mode_text", "文字");
+                    Button bytesModeButton = createLobButton(
+                            "resultset.binary.mode_bytes", "字节");
+                    Button imageModeButton = createLobButton(
+                            "resultset.binary.mode_image", "图片");
+                    renderCurrent.set(() -> renderLobContent(
+                            customInfoCodeArea,
+                            customInfoStackPane,
+                            imagePane,
+                            imageView,
+                            displayedBytes.get(),
+                            viewMode.get(),
+                            previewOnly.get(),
+                            ctrl.getNullLabel()));
+                    textModeButton.setOnAction(e -> {
+                        viewMode.set(LobViewMode.TEXT);
+                        renderCurrent.get().run();
+                    });
+                    bytesModeButton.setOnAction(e -> {
+                        viewMode.set(LobViewMode.BYTES);
+                        renderCurrent.get().run();
+                    });
+                    imageModeButton.setOnAction(e -> {
+                        viewMode.set(LobViewMode.IMAGE);
+                        renderCurrent.get().run();
+                    });
+
+                    Label fileStatus = new Label();
+                    Button loadFileBtn = createLobButton(
+                            "resultset.binary.load_file", "从文件加载...");
+                    Button saveBtn = createLobButton(
+                            "common.save", "保存");
+                    Button exportBtn = createLobButton(
+                            "resultset.lob.export", "导出");
+                    loadFileBtn.setDisable(!ctrl.getResultSetEditAllowed());
+                    saveBtn.setDisable(true);
+                    exportBtn.setDisable(true);
+                    saveBtn.getStyleClass().add("save-hover-accent");
+                    Region spacer = new Region();
+                    HBox.setHgrow(spacer, Priority.ALWAYS);
+                    HBox footerBar = new HBox(8,
+                            loadFileBtn, fileStatus, spacer,
+                            saveBtn, textModeButton, bytesModeButton,
+                            imageModeButton, exportBtn);
+                    footerBar.setAlignment(Pos.CENTER_LEFT);
+                    footerBar.setPadding(new Insets(8, 0, 0, 0));
+                    loadFileBtn.setOnAction(e -> {
+                        FileChooser fileChooser = new FileChooser();
+                        fileChooser.setTitle(I18n.t(
+                                "resultset.binary.load_file", "从文件加载..."));
+                        fileChooser.getExtensionFilters().add(
+                                new FileChooser.ExtensionFilter(
+                                        I18n.t("genericstyled.filechooser.all_files",
+                                                "所有文件"), "*.*"));
+                        java.io.File file = fileChooser.showOpenDialog(lobDataPopupStage);
+                        if (file == null) {
+                            return;
+                        }
+                        try {
+                            long size = java.nio.file.Files.size(file.toPath());
+                            if (size > com.dbboys.infra.db.LobValueReader.POPUP_CONTENT_MAX) {
+                                AlertUtil.CustomAlert(I18n.t("common.error"),
+                                        I18n.t("resultset.lob.file_too_large",
+                                                "文件过大，超过 10MB 上限"));
                                 return;
                             }
-                            try {
-                                long size = java.nio.file.Files.size(file.toPath());
-                                if (size > com.dbboys.infra.db.LobValueReader.POPUP_CONTENT_MAX) {
-                                    AlertUtil.CustomAlert(I18n.t("common.error"),
-                                            I18n.t("resultset.lob.file_too_large", "文件过大，超过 10MB 上限"));
-                                    return;
-                                }
-                                fileBytes.set(java.nio.file.Files.readAllBytes(file.toPath()));
-                                fileStatus.setText(I18n.t("resultset.binary.file_loaded", "已选择: %s (%d 字节)")
-                                        .formatted(file.getName(), size));
-                                saveBtn.setDisable(false);
-                            } catch (Exception ex) {
-                                log.error(ex.getMessage(), ex);
-                                AlertUtil.CustomAlert(I18n.t("common.error"), ex.getMessage());
-                            }
-                        });
-                        saveBtn.setOnAction(e -> {
-                            try {
-                                ctrl.applyBinaryCellEdit(colIdx, row, fileBytes.get());
-                                lobDataPopupStage.close();
-                            } catch (Exception ex) {
-                                log.error(ex.getMessage(), ex);
-                                AlertUtil.CustomAlert(I18n.t("common.error"), ex.getMessage());
-                            }
-                        });
-                        HBox buttonBar = new HBox(8, fileStatus, loadFileBtn, saveBtn);
-                        buttonBar.setAlignment(Pos.CENTER_LEFT);
-                        root.getChildren().add(buttonBar);
-                    }
+                            byte[] bytes = java.nio.file.Files.readAllBytes(file.toPath());
+                            pendingFileBytes.set(bytes);
+                            displayedBytes.set(bytes);
+                            previewOnly.set(false);
+                            viewMode.set(defaultBinaryViewMode(
+                                    bytes, false, byteLob));
+                            setLobModeButtonsDisabled(false,
+                                    textModeButton, bytesModeButton, imageModeButton);
+                            exportBtn.setDisable(false);
+                            fileStatus.setText(I18n.t(
+                                            "resultset.binary.file_loaded",
+                                            "已选择: %s (%d 字节)")
+                                    .formatted(file.getName(), size));
+                            saveBtn.setDisable(false);
+                            renderCurrent.get().run();
+                        } catch (Exception ex) {
+                            log.error(ex.getMessage(), ex);
+                            AlertUtil.CustomAlert(I18n.t("common.error"), ex.getMessage());
+                        }
+                    });
+                    saveBtn.setOnAction(e -> {
+                        try {
+                            ctrl.applyBinaryCellEdit(colIdx, row,
+                                    pendingFileBytes.get());
+                            lobDataPopupStage.close();
+                        } catch (Exception ex) {
+                            log.error(ex.getMessage(), ex);
+                            AlertUtil.CustomAlert(I18n.t("common.error"), ex.getMessage());
+                        }
+                    });
+                    exportBtn.setOnAction(e -> {
+                        if (previewOnly.get()) {
+                            AlertUtil.CustomAlert(I18n.t("common.error"),
+                                    I18n.t("resultset.lob.export_preview_only",
+                                            "当前仅有预览内容，无法导出完整文件"));
+                            return;
+                        }
+                        exportLobFile(lobDataPopupStage, typeName,
+                                displayedBytes.get(), true, fileStatus);
+                    });
+                    root.getChildren().add(footerBar);
                     CustomWindowFrameUtil.createModalPopup(
                             lobDataPopupStage,
                             lobDataPopupStage.titleProperty(),
@@ -209,38 +311,225 @@ public class ResultSetColumnBuilder {
                     );
                     if (ctrl.hasPendingBinaryEdit(row, colIdx)) {
                         // 已有待保存的文件内容：显示行内标记，不回查覆盖
-                        customInfoCodeArea.replaceText(getItem().toString());
+                        byte[] pending = ctrl.pendingBinaryEdit(row, colIdx);
+                        if (pending != null) {
+                            displayedBytes.set(pending);
+                            viewMode.set(defaultBinaryViewMode(
+                                    pending, false, byteLob));
+                            exportBtn.setDisable(false);
+                            renderCurrent.get().run();
+                        } else {
+                            customInfoCodeArea.replaceText(getItem().toString());
+                        }
                     } else if (LobCellLoader.canReload(ctrl)) {
                         // 行内只存预览字节：按主键/ROWID 回查全量后再显示 hex；从文件加载后不再覆盖
+                        setLobModeButtonsDisabled(true,
+                                textModeButton, bytesModeButton, imageModeButton);
                         customInfoCodeArea.replaceText(I18n.t("resultset.lob.loading", "正在加载完整内容..."));
                         com.dbboys.app.AppExecutor.runAsync(() -> {
                             try {
                                 byte[] full = LobCellLoader.loadBytes(ctrl, row, colIdx);
                                 Platform.runLater(() -> {
-                                    if (fileBytes.get() != null) {
+                                    if (pendingFileBytes.get() != null) {
                                         return;
                                     }
-                                    customInfoCodeArea.replaceText(
-                                            full == null ? ctrl.getNullLabel() : com.dbboys.infra.db.LobValueReader.toHexDump(full));
+                                    displayedBytes.set(full);
+                                    previewOnly.set(false);
+                                    viewMode.set(defaultBinaryViewMode(
+                                            full, false, byteLob));
+                                    exportBtn.setDisable(full == null);
+                                    setLobModeButtonsDisabled(false,
+                                            textModeButton, bytesModeButton, imageModeButton);
+                                    renderCurrent.get().run();
                                 });
                             } catch (Exception ex) {
                                 Platform.runLater(() -> {
-                                    if (fileBytes.get() == null) {
-                                        customInfoCodeArea.replaceText(
-                                                I18n.t("resultset.lob.reload_failed", "加载失败: ") + ex.getMessage());
+                                    if (pendingFileBytes.get() != null) {
+                                        return;
+                                    }
+                                    byte[] preview = ctrl.binaryLobCellBytes(row, colIdx);
+                                    if (preview != null) {
+                                        displayedBytes.set(preview);
+                                        previewOnly.set(true);
+                                        viewMode.set(LobViewMode.BYTES);
+                                        exportBtn.setDisable(false);
+                                        setLobModeButtonsDisabled(false,
+                                                textModeButton, bytesModeButton, imageModeButton);
+                                        renderCurrent.get().run();
+                                    } else {
+                                        customInfoCodeArea.replaceText(I18n.t(
+                                                        "resultset.lob.reload_failed",
+                                                        "加载失败: ")
+                                                + ex.getMessage());
                                     }
                                 });
                             }
                         });
                     } else {
                         byte[] bytes = ctrl.binaryLobCellBytes(row, colIdx);
-                        String text = bytes == null ? getItem().toString() : com.dbboys.infra.db.LobValueReader.toHexDump(bytes);
-                        if (bytes != null && bytes.length >= com.dbboys.infra.db.LobValueReader.BINARY_PREVIEW_BYTES) {
-                            text += "\n" + I18n.t("resultset.lob.preview_only", "(仅预览，完整内容需结果集含主键或 ROWID)");
-                        }
-                        customInfoCodeArea.replaceText(text);
+                        displayedBytes.set(bytes);
+                        previewOnly.set(bytes != null && bytes.length
+                                >= com.dbboys.infra.db.LobValueReader.BINARY_PREVIEW_BYTES);
+                        viewMode.set(defaultBinaryViewMode(
+                                bytes, previewOnly.get(), byteLob));
+                        exportBtn.setDisable(bytes == null);
+                        renderCurrent.get().run();
                     }
                     lobDataPopupStage.showAndWait();
+                }
+
+                private static Button createLobButton(
+                        String i18nKey, String defaultText) {
+                    Button button = new Button();
+                    button.textProperty().bind(I18n.bind(i18nKey, defaultText));
+                    button.getStyleClass().add("custom-button-with-radius");
+                    button.setAlignment(Pos.CENTER);
+                    button.setFocusTraversable(false);
+                    return button;
+                }
+
+                private static void setLobModeButtonsDisabled(
+                        boolean disabled, Button... buttons) {
+                    for (Button button : buttons) {
+                        button.setDisable(disabled);
+                    }
+                }
+
+                private static void renderLobContent(
+                        CustomInfoCodeArea codeArea,
+                        CustomInfoStackPane codePane,
+                        StackPane imagePane,
+                        ImageView imageView,
+                        byte[] bytes,
+                        LobViewMode mode,
+                        boolean previewOnly,
+                        String nullLabel) {
+                    if (bytes == null) {
+                        showLobText(codePane, imagePane, imageView, codeArea,
+                                nullLabel == null ? "" : nullLabel);
+                        return;
+                    }
+                    if (mode == LobViewMode.IMAGE) {
+                        if (previewOnly) {
+                            showLobText(codePane, imagePane, imageView, codeArea,
+                                    I18n.t("resultset.binary.image_preview_unavailable",
+                                            "仅加载了前 100 字节，无法预览图片"));
+                            return;
+                        }
+                        try {
+                            Image image = previewableImage(bytes);
+                            if (image == null) {
+                                throw new IllegalArgumentException(
+                                        "Unsupported image data");
+                            }
+                            double scale = Math.min(1.0, Math.min(
+                                    740.0 / image.getWidth(),
+                                    320.0 / image.getHeight()));
+                            imageView.setImage(image);
+                            imageView.setFitWidth(
+                                    Math.max(1.0, image.getWidth() * scale));
+                            imageView.setFitHeight(
+                                    Math.max(1.0, image.getHeight() * scale));
+                            codePane.setVisible(false);
+                            codePane.setManaged(false);
+                            imagePane.setVisible(true);
+                            imagePane.setManaged(true);
+                            return;
+                        } catch (RuntimeException ex) {
+                            showLobText(codePane, imagePane, imageView, codeArea,
+                                    I18n.t("resultset.binary.image_unavailable",
+                                            "当前二进制内容不是可预览的图片"));
+                            return;
+                        }
+                    }
+                    String text = mode == LobViewMode.TEXT
+                            ? new String(bytes, StandardCharsets.UTF_8)
+                            : com.dbboys.infra.db.LobValueReader.toHexDump(bytes);
+                    if (previewOnly) {
+                        text += "\n" + I18n.t(
+                                "resultset.lob.preview_only",
+                                "(仅预览，完整内容需结果集含主键或 ROWID)");
+                    }
+                    showLobText(codePane, imagePane, imageView, codeArea, text);
+                }
+
+                private static LobViewMode defaultBinaryViewMode(
+                        byte[] bytes, boolean previewOnly, boolean byteLob) {
+                    if (byteLob) {
+                        return LobViewMode.TEXT;
+                    }
+                    return !previewOnly && previewableImage(bytes) != null
+                            ? LobViewMode.IMAGE : LobViewMode.BYTES;
+                }
+
+                private static Image previewableImage(byte[] bytes) {
+                    if (bytes == null || bytes.length == 0) {
+                        return null;
+                    }
+                    try {
+                        Image image = new Image(
+                                new ByteArrayInputStream(bytes),
+                                0, 0, true, true);
+                        return image.isError() || image.getWidth() <= 0
+                                || image.getHeight() <= 0 ? null : image;
+                    } catch (RuntimeException ex) {
+                        return null;
+                    }
+                }
+
+                private static void exportLobFile(
+                        Stage owner,
+                        String typeName,
+                        byte[] bytes,
+                        boolean binary,
+                        Label fileStatus) {
+                    if (bytes == null) {
+                        AlertUtil.CustomAlert(I18n.t("common.error"),
+                                I18n.t("resultset.lob.export_empty",
+                                        "当前没有可导出的内容"));
+                        return;
+                    }
+                    FileChooser fileChooser = new FileChooser();
+                    fileChooser.setTitle(I18n.t(
+                            "resultset.lob.export", "导出"));
+                    String baseName = typeName == null || typeName.isBlank()
+                            ? "lob_export"
+                            : typeName.trim().toLowerCase(Locale.ROOT)
+                                    .replaceAll("[^a-z0-9_$.-]", "_");
+                    fileChooser.setInitialFileName(
+                            baseName + (binary ? ".bin" : ".txt"));
+                    fileChooser.getExtensionFilters().add(
+                            new FileChooser.ExtensionFilter(
+                                    I18n.t("genericstyled.filechooser.all_files",
+                                            "所有文件"), "*.*"));
+                    java.io.File file = fileChooser.showSaveDialog(owner);
+                    if (file == null) {
+                        return;
+                    }
+                    try {
+                        java.nio.file.Files.write(file.toPath(), bytes);
+                        fileStatus.setText(I18n.t(
+                                        "resultset.lob.exported",
+                                        "已导出: %s")
+                                .formatted(file.getName()));
+                    } catch (Exception ex) {
+                        log.error(ex.getMessage(), ex);
+                        AlertUtil.CustomAlert(I18n.t("common.error"), ex.getMessage());
+                    }
+                }
+
+                private static void showLobText(
+                        CustomInfoStackPane codePane,
+                        StackPane imagePane,
+                        ImageView imageView,
+                        CustomInfoCodeArea codeArea,
+                        String text) {
+                    imagePane.setVisible(false);
+                    imagePane.setManaged(false);
+                    imageView.setImage(null);
+                    codePane.setVisible(true);
+                    codePane.setManaged(true);
+                    codeArea.replaceText(text == null ? "" : text);
                 }
 
                 private void buildLobPopup(int colIdx, String typeName,
@@ -254,66 +543,169 @@ public class ResultSetColumnBuilder {
                     customInfoStackPane.codeAreaSnapshotButton.setVisible(false);
                     Button saveBtn = new Button();
                     saveBtn.textProperty().bind(I18n.bind("common.save", "保存"));
-                    saveBtn.getStyleClass().add("accent");
+                    saveBtn.getStyleClass().addAll(
+                            "custom-button-with-radius", "save-hover-accent");
+                    saveBtn.setAlignment(Pos.CENTER);
                     // 从文件加载后禁止回查填充覆盖文件内容
                     java.util.concurrent.atomic.AtomicBoolean contentFromFile =
                             new java.util.concurrent.atomic.AtomicBoolean();
-                    VBox root = new VBox();
-                    if (ctrl.getResultSetEditAllowed()) {
-                        saveBtn.setOnAction(e -> {
-                            try {
-                                ObservableList<String> row = getTableView().getItems().get(getIndex());
-                                String oldVal = row.get(colIdx);
-                                ctrl.applyLocalCellEdit(colIdx, row, oldVal, customInfoCodeArea.getText());
-                                lobDataPopupStage.close();
-                            } catch (Exception ex) {
-                                log.error(ex.getMessage(), ex);
-                                AlertUtil.CustomAlert(I18n.t("common.error"), ex.getMessage());
-                            }
-                        });
-                        saveBtn.setMaxWidth(Double.MAX_VALUE);
-                    }
-                    VBox.setVgrow(customInfoStackPane, Priority.ALWAYS);
-                    root.getChildren().add(customInfoStackPane);
-                    if (ctrl.getResultSetEditAllowed()) {
-                        Button loadFileBtn = new Button();
-                        loadFileBtn.textProperty().bind(I18n.bind("resultset.lob.load_file", "从文件加载..."));
-                        loadFileBtn.setMaxWidth(Double.MAX_VALUE);
-                        loadFileBtn.setOnAction(e -> {
-                            FileChooser fileChooser = new FileChooser();
-                            fileChooser.setTitle(I18n.t("resultset.lob.load_file", "从文件加载..."));
-                            fileChooser.getExtensionFilters().add(
-                                    new FileChooser.ExtensionFilter(
-                                            I18n.t("genericstyled.filechooser.all_files", "所有文件"), "*.*"));
-                            java.io.File file = fileChooser.showOpenDialog(lobDataPopupStage);
-                            if (file == null) {
+                    ImageView imageView = new ImageView();
+                    imageView.setPreserveRatio(true);
+                    imageView.setSmooth(true);
+                    StackPane imagePane = new StackPane(imageView);
+                    imagePane.setAlignment(Pos.CENTER);
+                    imagePane.setVisible(false);
+                    imagePane.setManaged(false);
+                    StackPane contentHost = new StackPane(
+                            customInfoStackPane, imagePane);
+                    VBox root = new VBox(contentHost);
+                    VBox.setVgrow(contentHost, Priority.ALWAYS);
+                    java.util.concurrent.atomic.AtomicReference<LobViewMode> viewMode =
+                            new java.util.concurrent.atomic.AtomicReference<>(
+                                    LobViewMode.TEXT);
+                    java.util.concurrent.atomic.AtomicReference<String> textContent =
+                            new java.util.concurrent.atomic.AtomicReference<>("");
+                    java.util.concurrent.atomic.AtomicReference<byte[]> displayedBytes =
+                            new java.util.concurrent.atomic.AtomicReference<>();
+                    java.util.concurrent.atomic.AtomicBoolean previewOnly =
+                            new java.util.concurrent.atomic.AtomicBoolean();
+                    java.util.concurrent.atomic.AtomicReference<Runnable> renderCurrent =
+                            new java.util.concurrent.atomic.AtomicReference<>();
+                    Button loadFileBtn = createLobButton(
+                            "resultset.lob.load_file", "从文件加载...");
+                    Button textModeButton = createLobButton(
+                            "resultset.binary.mode_text", "文字");
+                    Button bytesModeButton = createLobButton(
+                            "resultset.binary.mode_bytes", "字节");
+                    Button imageModeButton = createLobButton(
+                            "resultset.binary.mode_image", "图片");
+                    Button exportBtn = createLobButton(
+                            "resultset.lob.export", "导出");
+                    renderCurrent.set(() -> renderLobContent(
+                            customInfoCodeArea,
+                            customInfoStackPane,
+                            imagePane,
+                            imageView,
+                            displayedBytes.get(),
+                            viewMode.get(),
+                            previewOnly.get(),
+                            ctrl.getNullLabel()));
+                    Runnable syncTextContent = () -> {
+                        if (viewMode.get() == LobViewMode.TEXT
+                                && customInfoCodeArea.isEditable()) {
+                            textContent.set(customInfoCodeArea.getText());
+                            displayedBytes.set(textContent.get().getBytes(
+                                    StandardCharsets.UTF_8));
+                        }
+                    };
+                    textModeButton.setOnAction(e -> {
+                        viewMode.set(LobViewMode.TEXT);
+                        customInfoCodeArea.setEditable(
+                                ctrl.getResultSetEditAllowed());
+                        renderCurrent.get().run();
+                    });
+                    bytesModeButton.setOnAction(e -> {
+                        syncTextContent.run();
+                        viewMode.set(LobViewMode.BYTES);
+                        customInfoCodeArea.setEditable(false);
+                        renderCurrent.get().run();
+                    });
+                    imageModeButton.setOnAction(e -> {
+                        syncTextContent.run();
+                        viewMode.set(LobViewMode.IMAGE);
+                        customInfoCodeArea.setEditable(false);
+                        renderCurrent.get().run();
+                    });
+
+                    loadFileBtn.setDisable(!ctrl.getResultSetEditAllowed());
+                    saveBtn.setDisable(true);
+                    exportBtn.setDisable(true);
+                    Label fileStatus = new Label();
+                    Region spacer = new Region();
+                    HBox.setHgrow(spacer, Priority.ALWAYS);
+                    HBox footerBar = new HBox(8,
+                            loadFileBtn, fileStatus, spacer,
+                            saveBtn, textModeButton, bytesModeButton,
+                            imageModeButton, exportBtn);
+                    footerBar.setAlignment(Pos.CENTER_LEFT);
+                    footerBar.setPadding(new Insets(8, 0, 0, 0));
+                    loadFileBtn.setOnAction(e -> {
+                        FileChooser fileChooser = new FileChooser();
+                        fileChooser.setTitle(I18n.t(
+                                "resultset.lob.load_file", "从文件加载..."));
+                        fileChooser.getExtensionFilters().add(
+                                new FileChooser.ExtensionFilter(
+                                        I18n.t("genericstyled.filechooser.all_files",
+                                                "所有文件"), "*.*"));
+                        java.io.File file = fileChooser.showOpenDialog(lobDataPopupStage);
+                        if (file == null) {
+                            return;
+                        }
+                        try {
+                            long size = java.nio.file.Files.size(file.toPath());
+                            if (size > com.dbboys.infra.db.LobValueReader.POPUP_CONTENT_MAX) {
+                                AlertUtil.CustomAlert(I18n.t("common.error"),
+                                        I18n.t("resultset.lob.file_too_large",
+                                                "文件过大，超过 10MB 上限"));
                                 return;
                             }
-                            try {
-                                long size = java.nio.file.Files.size(file.toPath());
-                                if (size > com.dbboys.infra.db.LobValueReader.POPUP_CONTENT_MAX) {
-                                    AlertUtil.CustomAlert(I18n.t("common.error"),
-                                            I18n.t("resultset.lob.file_too_large", "文件过大，超过 10MB 上限"));
-                                    return;
-                                }
-                                String text = java.nio.file.Files.readString(
-                                        file.toPath(), java.nio.charset.StandardCharsets.UTF_8);
-                                if (!text.isEmpty() && text.charAt(0) == '\uFEFF') {
-                                    text = text.substring(1);
-                                }
-                                contentFromFile.set(true);
-                                customInfoCodeArea.replaceText(text);
-                                saveBtn.setDisable(false);
-                            } catch (Exception ex) {
-                                log.error(ex.getMessage(), ex);
-                                AlertUtil.CustomAlert(I18n.t("common.error"), ex.getMessage());
+                            String text = java.nio.file.Files.readString(
+                                    file.toPath(), StandardCharsets.UTF_8);
+                            if (!text.isEmpty() && text.charAt(0) == '\uFEFF') {
+                                text = text.substring(1);
                             }
-                        });
-                        HBox buttonBar = new HBox(8, loadFileBtn, saveBtn);
-                        HBox.setHgrow(loadFileBtn, Priority.ALWAYS);
-                        HBox.setHgrow(saveBtn, Priority.ALWAYS);
-                        root.getChildren().add(buttonBar);
-                    }
+                            contentFromFile.set(true);
+                            textContent.set(text);
+                            displayedBytes.set(text.getBytes(StandardCharsets.UTF_8));
+                            previewOnly.set(false);
+                            viewMode.set(LobViewMode.TEXT);
+                            customInfoCodeArea.setEditable(
+                                    ctrl.getResultSetEditAllowed());
+                            setLobModeButtonsDisabled(false,
+                                    textModeButton, bytesModeButton, imageModeButton);
+                            exportBtn.setDisable(false);
+                            saveBtn.setDisable(false);
+                            fileStatus.setText(I18n.t(
+                                            "resultset.binary.file_loaded",
+                                            "已选择: %s (%d 字节)")
+                                    .formatted(file.getName(), size));
+                            renderCurrent.get().run();
+                        } catch (Exception ex) {
+                            log.error(ex.getMessage(), ex);
+                            AlertUtil.CustomAlert(I18n.t("common.error"), ex.getMessage());
+                        }
+                    });
+                    saveBtn.setOnAction(e -> {
+                        if (!ctrl.getResultSetEditAllowed()) {
+                            return;
+                        }
+                        syncTextContent.run();
+                        try {
+                            ObservableList<String> row =
+                                    getTableView().getItems().get(getIndex());
+                            String oldVal = row.get(colIdx);
+                            ctrl.applyLocalCellEdit(colIdx, row, oldVal,
+                                    textContent.get());
+                            lobDataPopupStage.close();
+                        } catch (Exception ex) {
+                            log.error(ex.getMessage(), ex);
+                            AlertUtil.CustomAlert(I18n.t("common.error"), ex.getMessage());
+                        }
+                    });
+                    exportBtn.setOnAction(e -> {
+                        syncTextContent.run();
+                        if (previewOnly.get()) {
+                            AlertUtil.CustomAlert(I18n.t("common.error"),
+                                    I18n.t("resultset.lob.export_preview_only",
+                                            "当前仅有预览内容，无法导出完整文件"));
+                            return;
+                        }
+                        byte[] exportBytes = textContent.get().getBytes(
+                                StandardCharsets.UTF_8);
+                        exportLobFile(lobDataPopupStage, typeName,
+                                exportBytes, false, fileStatus);
+                    });
+                    root.getChildren().add(footerBar);
                     root.setPrefHeight(Double.MAX_VALUE);
                     CustomWindowFrameUtil.createModalPopup(
                             lobDataPopupStage,
@@ -327,6 +719,9 @@ public class ResultSetColumnBuilder {
                     if (LobCellLoader.canReload(ctrl) && !ctrl.isPendingUpdatedDataCell(row, colIdx)) {
                         // 行内只有预览：按主键/ROWID 回查全量；加载完成前禁用保存，防止把加载提示写回
                         saveBtn.setDisable(true);
+                        exportBtn.setDisable(true);
+                        setLobModeButtonsDisabled(true,
+                                textModeButton, bytesModeButton, imageModeButton);
                         customInfoCodeArea.replaceText(I18n.t("resultset.lob.loading", "正在加载完整内容..."));
                         com.dbboys.app.AppExecutor.runAsync(() -> {
                             try {
@@ -335,8 +730,18 @@ public class ResultSetColumnBuilder {
                                     if (contentFromFile.get()) {
                                         return; // 用户已从文件加载，回查结果不再覆盖
                                     }
-                                    customInfoCodeArea.replaceText(content == null ? "" : content);
-                                    saveBtn.setDisable(false);
+                                    String text = content == null ? "" : content;
+                                    textContent.set(text);
+                                    displayedBytes.set(text.getBytes(StandardCharsets.UTF_8));
+                                    previewOnly.set(false);
+                                    viewMode.set(LobViewMode.TEXT);
+                                    customInfoCodeArea.setEditable(
+                                            ctrl.getResultSetEditAllowed());
+                                    setLobModeButtonsDisabled(false,
+                                            textModeButton, bytesModeButton, imageModeButton);
+                                    exportBtn.setDisable(false);
+                                    saveBtn.setDisable(!ctrl.getResultSetEditAllowed());
+                                    renderCurrent.get().run();
                                 });
                             } catch (Exception ex) {
                                 Platform.runLater(() -> {
@@ -351,11 +756,25 @@ public class ResultSetColumnBuilder {
                     } else {
                         // 无行定位（无主键/ROWID）或该单元格有未保存编辑：显示行内容（预览或已编辑文本）
                         String cellText = getItem().toString();
+                        previewOnly.set(!ctrl.isPendingUpdatedDataCell(row, colIdx)
+                                && cellText.length()
+                                > ResultSetFetchHelper.LOB_PREVIEW_CHARS);
+                        String truncationHint =
+                                ResultSetFetchHelper.lobTruncationHint(
+                                        ResultSetFetchHelper.LobKind.CHAR);
                         if (!ctrl.isPendingUpdatedDataCell(row, colIdx)
-                                && cellText.length() > ResultSetFetchHelper.LOB_PREVIEW_CHARS) {
-                            cellText += "\n" + I18n.t("resultset.lob.preview_only", "(仅预览，完整内容需结果集含主键或 ROWID)");
+                                && cellText.endsWith(truncationHint)) {
+                            cellText = cellText.substring(
+                                    0, cellText.length() - truncationHint.length());
                         }
-                        customInfoCodeArea.replaceText(cellText);
+                        textContent.set(cellText);
+                        displayedBytes.set(cellText.getBytes(StandardCharsets.UTF_8));
+                        viewMode.set(LobViewMode.TEXT);
+                        exportBtn.setDisable(false);
+                        saveBtn.setDisable(!ctrl.getResultSetEditAllowed());
+                        setLobModeButtonsDisabled(false,
+                                textModeButton, bytesModeButton, imageModeButton);
+                        renderCurrent.get().run();
                     }
                     lobDataPopupStage.showAndWait();
                 }

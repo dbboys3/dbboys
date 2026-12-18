@@ -40,10 +40,58 @@ public class ResultSetFetchHelper {
         };
     }
 
-    /** 大对象单元格的表格预览：换行显示为 ↵，最多前 {@value #LOB_PREVIEW_CHARS} 个字符。 */
+    /** 字符大对象单元格预览：超长时保留前 {@value #LOB_PREVIEW_CHARS} 个字符并追加提示。 */
     public static String lobPreview(String text) {
-        String t = text.replace("\n", "↵");
-        return t.length() > LOB_PREVIEW_CHARS ? t.substring(0, LOB_PREVIEW_CHARS) : t;
+        return lobPreview(text, LobKind.CHAR);
+    }
+
+    /**
+     * LOB 表格预览。字符大对象在这里完成截断和提示；字节大对象的提示已在
+     * {@link #binaryLobPreview(byte[], boolean)} 中生成，单元格层不得再次截断。
+     */
+    public static String lobPreview(String text, LobKind kind) {
+        String preview = text.replace("\n", "↵");
+        if (kind == LobKind.BINARY) {
+            return preview;
+        }
+        String hint = lobTruncationHint(LobKind.CHAR);
+        if (preview.endsWith(hint)) {
+            return preview;
+        }
+        if (preview.length() <= LOB_PREVIEW_CHARS) {
+            return preview;
+        }
+        return preview.substring(0, LOB_PREVIEW_CHARS)
+                + hint;
+    }
+
+    /** 字节大对象只保留前 100 字节，并使用与弹框“字节”页相同的 hex dump。 */
+    public static String binaryLobPreview(byte[] bytes, boolean truncated) {
+        if (bytes == null) {
+            return null;
+        }
+        String display = LobValueReader.toHexDump(bytes);
+        return truncated
+                ? display + lobTruncationHint(LobKind.BINARY)
+                : display;
+    }
+
+    public static String lobTruncationHint(LobKind kind) {
+        return kind == LobKind.BINARY
+                ? I18n.t("resultset.binary.truncated", " …[仅前100字节]")
+                : I18n.t("resultset.lob.truncated", " …[仅前100字符]");
+    }
+
+    /** 字符大对象行值：前 100 个字符，超限时把提示一并写入结果行。 */
+    public static String characterLobPreview(String rawPreview) {
+        if (rawPreview == null) {
+            return null;
+        }
+        if (rawPreview.length() <= LOB_PREVIEW_CHARS) {
+            return rawPreview;
+        }
+        return rawPreview.substring(0, LOB_PREVIEW_CHARS)
+                + lobTruncationHint(LobKind.CHAR);
     }
 
     /** 字节编码展示（弹框用）：连续大写十六进制。 */
@@ -119,7 +167,10 @@ public class ResultSetFetchHelper {
             for (int z = 1; z <= columnCount; z++) {
                 if (lobKinds[z] == LobKind.CHAR) {
                     // 字符型大对象：行内只存流式预览，完整内容点击弹框时按主键/ROWID 回查
-                    row.add(LobValueReader.readCharPreview(resultSet, z, LobValueReader.CHAR_PREVIEW_CHARS));
+                    row.add(characterLobPreview(
+                            LobValueReader.readCharPreview(
+                                    resultSet, z,
+                                    LobValueReader.CHAR_PREVIEW_CHARS)));
                 } else if (lobKinds[z] == LobKind.BINARY) {
                     // 字节型大对象：行内只存预览字节（UTF-8 解码显示），留存字节供弹框显示字节编码；
                     // 完整内容点击弹框时按主键/ROWID 回查
@@ -129,10 +180,7 @@ public class ResultSetFetchHelper {
                     } else {
                         boolean truncated = raw.length > LobValueReader.BINARY_PREVIEW_BYTES;
                         byte[] bytes = LobValueReader.capBytes(raw, LobValueReader.BINARY_PREVIEW_BYTES);
-                        String display = new String(bytes, StandardCharsets.UTF_8);
-                        row.add(truncated
-                                ? display + I18n.t("resultset.binary.truncated", " …[仅前100字节]")
-                                : display);
+                        row.add(binaryLobPreview(bytes, truncated));
                         binaryCells.computeIfAbsent(row, k -> new HashMap<>()).put(z, bytes);
                     }
                 } else {

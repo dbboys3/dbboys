@@ -18,17 +18,17 @@ import java.util.Base64;
 
 /**
  * 本地敏感信息（数据库/SSH 密码、AI Key）的落盘加密：AES-256-GCM，每个值随机 IV，
- * 密文以 {@value #PREFIX} 前缀 + Base64(IV‖密文‖认证标签) 存储。
+ * 密文直接以 Base64(IV‖密文‖认证标签) 存储，不附加文本前缀。
  * <p>
  * 密钥为首次运行时生成的随机 256 位密钥，保存于 {@code data/dbboys.key}
  * （可用系统属性 {@code dbboys.keyfile} 覆盖；POSIX 下权限设为 600）。
- * 无 {@value #PREFIX} 前缀的值按历史明文处理原样返回，由存储层写回时透明升级加密。
+ * 不使用明文兼容格式：密钥文件不存在时由启动迁移把已有值按明文加密。
  */
 public final class SecretCipher {
-    public static final String PREFIX = "ENC1:";
     private static final int IV_LENGTH = 12;
     private static final int TAG_BITS = 128;
     private static final int KEY_LENGTH = 32;
+    private static final int PACKED_MIN_LENGTH = IV_LENGTH + TAG_BITS / 8 + 1;
     private static final Path KEY_FILE =
             Paths.get(System.getProperty("dbboys.keyfile", "data/dbboys.key"));
 
@@ -40,12 +40,19 @@ public final class SecretCipher {
     }
 
     public static boolean isEncrypted(String value) {
-        return value != null && value.startsWith(PREFIX);
+        if (value == null || value.isEmpty()) {
+            return false;
+        }
+        return decodeEncryptedPayload(value) != null;
     }
 
-    /** 加密明文；null/空串/已加密的值原样返回。 */
+    public static boolean hasKeyFile() {
+        return Files.exists(KEY_FILE);
+    }
+
+    /** 加密明文；null 和空串原样返回。 */
     public static String encryptIfPlain(String value) {
-        if (value == null || value.isEmpty() || isEncrypted(value)) {
+        if (value == null || value.isEmpty()) {
             return value;
         }
         try {
@@ -57,22 +64,25 @@ public final class SecretCipher {
             byte[] packed = new byte[iv.length + ciphertext.length];
             System.arraycopy(iv, 0, packed, 0, iv.length);
             System.arraycopy(ciphertext, 0, packed, iv.length, ciphertext.length);
-            return PREFIX + Base64.getEncoder().encodeToString(packed);
+            return Base64.getEncoder().encodeToString(packed);
         } catch (Exception e) {
             throw new IllegalStateException("Secret encryption failed", e);
         }
     }
 
     /**
-     * 解密带 {@value #PREFIX} 前缀的值；明文（历史数据）原样返回。
-     * 解密失败（密钥丢失/数据损坏）时记录错误并返回空串，由用户重新输入密码。
+     * 解密当前无前缀密文。解密失败时记录错误并返回空串，由用户重新输入密码。
      */
     public static String decryptIfEncrypted(String value) {
-        if (!isEncrypted(value)) {
+        if (value == null || value.isEmpty()) {
             return value;
         }
+        byte[] packed = decodeEncryptedPayload(value);
+        if (packed == null) {
+            log.error("Secret decryption failed (not a valid encrypted value); the stored secret is cleared");
+            return "";
+        }
         try {
-            byte[] packed = Base64.getDecoder().decode(value.substring(PREFIX.length()));
             byte[] iv = Arrays.copyOfRange(packed, 0, IV_LENGTH);
             byte[] ciphertext = Arrays.copyOfRange(packed, IV_LENGTH, packed.length);
             Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
@@ -81,6 +91,23 @@ public final class SecretCipher {
         } catch (Exception e) {
             log.error("Secret decryption failed (key file lost or data corrupted); the stored secret is cleared", e);
             return "";
+        }
+    }
+
+    private static byte[] decodeEncryptedPayload(String value) {
+        if (value == null || value.length() < 40
+                || value.length() % 4 != 0) {
+            return null;
+        }
+        try {
+            byte[] packed = Base64.getDecoder().decode(value);
+            if (packed.length < PACKED_MIN_LENGTH) {
+                return null;
+            }
+            String canonical = Base64.getEncoder().encodeToString(packed);
+            return canonical.equals(value) ? packed : null;
+        } catch (IllegalArgumentException ex) {
+            return null;
         }
     }
 

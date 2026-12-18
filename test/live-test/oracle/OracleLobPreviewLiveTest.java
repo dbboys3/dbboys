@@ -70,12 +70,17 @@ public final class OracleLobPreviewLiveTest {
 
                     ObservableList<String> row = rows.get(0);
                     // 懒加载：行内只存预览（前 CHAR_PREVIEW_CHARS+1 个字符），全量点击弹窗回查
-                    check("clob cell holds preview only",
-                            clobText.substring(0, LobValueReader.CHAR_PREVIEW_CHARS + 1).equals(row.get(2)));
+                    String storedClobPreview = ResultSetFetchHelper.characterLobPreview(
+                            clobText.substring(
+                                    0, LobValueReader.CHAR_PREVIEW_CHARS + 1));
+                    check("clob cell holds preview and truncation hint",
+                            storedClobPreview.equals(row.get(2)));
                     String preview = ResultSetFetchHelper.lobPreview(row.get(2));
-                    check("clob preview is first 100 chars",
-                            preview.length() == 100
-                                    && preview.equals(clobText.substring(0, 100)));
+                    check("clob preview keeps first 100 chars and hint",
+                            preview.startsWith(clobText.substring(0, 100))
+                                    && preview.endsWith(
+                                            ResultSetFetchHelper.lobTruncationHint(
+                                                    ResultSetFetchHelper.LobKind.CHAR)));
                     check("blob cell shows characters", blobText.equals(row.get(3)));
                     byte[] blobBytes = result.binaryCells().get(row).get(3);
                     check("blob payload bytes retained",

@@ -33,6 +33,17 @@ public class InformixDialectTest {
     }
 
     @Test
+    public void defaultConnectionPropsDisableLobCache() {
+        String props = dialect.defaultConnectionProps();
+        Assert.assertContains(props,
+                "\"propName\":\"LOBCACHE\",\"propValue\":\"-1\"",
+                "Informix defaults LOBCACHE to -1");
+        Assert.assertNotContains(props,
+                "\"propName\":\"LOBCACHE\",\"propValue\":\"\"",
+                "Informix must not leave LOBCACHE empty");
+    }
+
+    @Test
     public void connectionParamsBuildDirectUrl() {
         ConnectionSupport.ConnectionParams params = dialect.getConnectionParams(
                 connect("dbhost", "9089", "stores"));

@@ -37,6 +37,17 @@ public class Gbase8sDialectTest {
     }
 
     @Test
+    public void defaultConnectionPropsDisableLobCache() {
+        String props = dialect.defaultConnectionProps();
+        Assert.assertContains(props,
+                "\"propName\":\"LOBCACHE\",\"propValue\":\"-1\"",
+                "GBase 8s defaults LOBCACHE to -1");
+        Assert.assertNotContains(props,
+                "\"propName\":\"LOBCACHE\",\"propValue\":\"\"",
+                "GBase 8s must not leave LOBCACHE empty");
+    }
+
+    @Test
     public void connectionParamsBuildDirectUrl() throws Exception {
         ConnectionSupport.ConnectionParams params = dialect.getConnectionParams(
                 connect("dbhost", "9089", "stores"));

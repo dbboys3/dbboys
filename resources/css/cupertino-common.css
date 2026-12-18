@@ -580,6 +580,11 @@ Text {
 .small:pressed {
   -fx-background-color: -color-button-bg-hover;
 }
+.button.save-hover-accent:hover,
+.button.save-hover-accent:focused:hover {
+  -fx-background-color: -color-accent-emphasis;
+  -fx-text-fill: -color-fg-emphasis;
+}
 .button.large {
   -fx-padding: 8.4px 16.8px 8.4px 16.8px;
   -fx-font-size: 1.25em;

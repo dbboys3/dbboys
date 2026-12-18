@@ -19,6 +19,7 @@ import java.io.File;
 import java.sql.*;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Objects;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
@@ -121,7 +122,9 @@ public  class LocalDbRepository {
             }
         }
 
-        migratePlaintextSecrets();
+        if (!SecretCipher.hasKeyFile()) {
+            migratePlaintextSecrets();
+        }
     }
 
     /** 历史版本密码/密钥明文落盘：逐列扫描并加密未加密的敏感值。幂等，可重复执行。 */
@@ -135,14 +138,19 @@ public  class LocalDbRepository {
 
     private static void migrateSecretColumn(String table, String column) {
         String select = "SELECT c_id, " + column + " FROM " + table
-                + " WHERE " + column + " IS NOT NULL AND " + column + " != '' AND " + column + " NOT LIKE 'ENC1:%'";
+                + " WHERE " + column + " IS NOT NULL AND " + column + " != ''";
         String update = "UPDATE " + table + " SET " + column + "=? WHERE c_id=?";
         try (Statement stmt = conn.createStatement();
              java.sql.ResultSet rs = stmt.executeQuery(select);
              PreparedStatement ps = conn.prepareStatement(update)) {
             int migrated = 0;
             while (rs.next()) {
-                ps.setString(1, SecretCipher.encryptIfPlain(rs.getString(2)));
+                String stored = rs.getString(2);
+                String normalized = SecretCipher.encryptIfPlain(stored);
+                if (Objects.equals(stored, normalized)) {
+                    continue;
+                }
+                ps.setString(1, normalized);
                 ps.setInt(2, rs.getInt(1));
                 ps.addBatch();
                 migrated++;
