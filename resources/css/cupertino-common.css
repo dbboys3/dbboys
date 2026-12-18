@@ -6261,6 +6261,14 @@ o6XsZown0t5sfo/4K+vj7PuXPn6i9evDgGGKFQyOjp6Qm3t7d/RDcBGmUYEP7jgoKCzYsWLfJYa7quU2
   -fx-fill: -color-fg-subtle;
 }
 
+.treeview-tab-icon.icon-primary {
+  -fx-fill: -color-tree-cell-icon;
+}
+
+.button .sidebar-action-icon {
+  -fx-fill: -color-tree-cell-icon;
+}
+
 .tree-view .icon-primary,
 .tree-table-view .icon-primary {
   -fx-fill: -color-tree-cell-icon;

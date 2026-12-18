@@ -391,14 +391,14 @@ public class MainController {
         menuHelpCommunity.setGraphic(IconFactory.group(IconPaths.MAIN_MENU_COMMUNITY, 0.5));
         menuHelpCheckUpdate.setGraphic(IconFactory.group(IconPaths.MAIN_MENU_HOME, 0.5));
 
-        create_connect.setGraphic(IconFactory.group(IconPaths.MAIN_ADD_CONNECT, 0.65));
-        create_ssh.setGraphic(IconFactory.group(IconPaths.MAIN_ADD_CONNECT, 0.65));
-        create_migration_task.setGraphic(IconFactory.group(IconPaths.MAIN_ADD_CONNECT, 0.65));
-        connectSearchButton.setGraphic(IconFactory.group(IconPaths.MAIN_SEARCH, 0.65));
-        sshSearchButton.setGraphic(IconFactory.group(IconPaths.MAIN_SEARCH, 0.65));
-        migrationSearchButton.setGraphic(IconFactory.group(IconPaths.MAIN_SEARCH, 0.65));
+        create_connect.setGraphic(sidebarActionGroup(IconPaths.MAIN_ADD_CONNECT));
+        create_ssh.setGraphic(sidebarActionGroup(IconPaths.MAIN_ADD_CONNECT));
+        create_migration_task.setGraphic(sidebarActionGroup(IconPaths.MAIN_ADD_CONNECT));
+        connectSearchButton.setGraphic(sidebarActionGroup(IconPaths.MAIN_SEARCH));
+        sshSearchButton.setGraphic(sidebarActionGroup(IconPaths.MAIN_SEARCH));
+        migrationSearchButton.setGraphic(sidebarActionGroup(IconPaths.MAIN_SEARCH));
         rebuildMarkdownIndexButton.setGraphic(IconFactory.group(IconPaths.MAIN_REBUILD, 0.65));
-        markdownSearchButton.setGraphic(IconFactory.group(IconPaths.MAIN_SEARCH, 0.65));
+        markdownSearchButton.setGraphic(sidebarActionGroup(IconPaths.MAIN_SEARCH));
         statusBackSqlStopButton.setGraphic(IconFactory.groupFixedColor(IconPaths.SQL_STOP, 0.55, IconFactory.stopColor()));
         statusBackSqlListButton.setGraphic(IconFactory.group(IconPaths.MAIN_STATUS_LIST, 0.45));
         statusBackSqlProgress.setImage(new Image(IconPaths.LOADING_GIF));
@@ -410,6 +410,12 @@ public class MainController {
             aiSettingsButton.setText("");
             aiSettingsButton.setGraphic(IconFactory.group(IconPaths.METADATA_ONCONFIG_ITEM, 0.416));
         }
+    }
+
+    private static Group sidebarActionGroup(String path) {
+        SVGPath icon = IconFactory.create(path, 0.65);
+        icon.getStyleClass().add("sidebar-action-icon");
+        return new Group(icon);
     }
 
     private void initSqlTabInteractions() {
@@ -505,17 +511,25 @@ public class MainController {
             }
         });
         // tooltip is bound in initI18nBindings
-        markdownTab.titleToggleIcon.setContent(IconPaths.MARKDOWN_TAB_TOGGLE);
+        markdownTab.titleToggleIcon.setContent(IconPaths.SIDEBAR_FILE_ICON);
+        markdownTab.titleToggleIcon.setScaleX(0.4104);
+        markdownTab.titleToggleIcon.setScaleY(0.4104);
 
-        sshTab.titleToggleIcon.setContent(IconPaths.SSH_TAB_TOGGLE);
-        sshTab.titleToggleIcon.setScaleX(0.66);
-        sshTab.titleToggleIcon.setScaleY(0.66);
+        connectTab.titleToggleIcon.setContent(IconPaths.SIDEBAR_DATABASE_ICON);
+        connectTab.titleToggleIcon.setScaleX(0.0342);
+        connectTab.titleToggleIcon.setScaleY(0.0342);
 
-        aiTab.titleToggleIcon.setContent(IconPaths.AI_TAB_TOGGLE);
+        sshTab.titleToggleIcon.setContent(IconPaths.SIDEBAR_COMPUTE_ICON);
+        sshTab.titleToggleIcon.setScaleX(0.3126);
+        sshTab.titleToggleIcon.setScaleY(0.3126);
 
-        migrationTab.titleToggleIcon.setContent(IconPaths.MIGRATION_TAB_TOGGLE);
-        migrationTab.titleToggleIcon.setScaleX(0.82);
-        migrationTab.titleToggleIcon.setScaleY(0.82);
+        aiTab.titleToggleIcon.setContent(IconPaths.SIDEBAR_TALK_ICON);
+        aiTab.titleToggleIcon.setScaleX(0.44);
+        aiTab.titleToggleIcon.setScaleY(0.44);
+
+        migrationTab.titleToggleIcon.setContent(IconPaths.SIDEBAR_SWITCH_ICON);
+        migrationTab.titleToggleIcon.setScaleX(0.03798);
+        migrationTab.titleToggleIcon.setScaleY(0.03798);
 
 
 
