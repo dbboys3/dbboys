@@ -94,4 +94,36 @@ public final class LobValueReader {
         System.arraycopy(bytes, 0, capped, 0, maxBytes);
         return capped;
     }
+
+    /**
+     * 以 {@code hexdump -C} 格式展示字节：8 位十六进制偏移量 + 每行 16 字节
+     * （两个 8 字节分组）+ ASCII 侧栏（可打印字符原样，其余显示为 .）。
+     */
+    public static String toHexDump(byte[] bytes) {
+        if (bytes == null || bytes.length == 0) {
+            return "";
+        }
+        StringBuilder sb = new StringBuilder(bytes.length * 4);
+        for (int offset = 0; offset < bytes.length; offset += 16) {
+            sb.append(String.format("%08x  ", offset));
+            StringBuilder ascii = new StringBuilder(16);
+            for (int i = 0; i < 16; i++) {
+                int idx = offset + i;
+                if (idx < bytes.length) {
+                    byte b = bytes[idx];
+                    sb.append(Character.forDigit((b >> 4) & 0xF, 16))
+                            .append(Character.forDigit(b & 0xF, 16))
+                            .append(' ');
+                    ascii.append(b >= 0x20 && b <= 0x7e ? (char) b : '.');
+                } else {
+                    sb.append("   ");
+                }
+                if (i == 7) {
+                    sb.append(' '); // 两个 8 字节分组之间的额外空格
+                }
+            }
+            sb.append(" |").append(ascii).append("|\n");
+        }
+        return sb.toString();
+    }
 }

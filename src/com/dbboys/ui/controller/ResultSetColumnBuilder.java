@@ -221,7 +221,7 @@ public class ResultSetColumnBuilder {
                                         return;
                                     }
                                     customInfoCodeArea.replaceText(
-                                            full == null ? ctrl.getNullLabel() : ResultSetFetchHelper.toHex(full));
+                                            full == null ? ctrl.getNullLabel() : com.dbboys.infra.db.LobValueReader.toHexDump(full));
                                 });
                             } catch (Exception ex) {
                                 Platform.runLater(() -> {
@@ -234,7 +234,7 @@ public class ResultSetColumnBuilder {
                         });
                     } else {
                         byte[] bytes = ctrl.binaryLobCellBytes(row, colIdx);
-                        String text = bytes == null ? getItem().toString() : ResultSetFetchHelper.toHex(bytes);
+                        String text = bytes == null ? getItem().toString() : com.dbboys.infra.db.LobValueReader.toHexDump(bytes);
                         if (bytes != null && bytes.length >= com.dbboys.infra.db.LobValueReader.BINARY_PREVIEW_BYTES) {
                             text += "\n" + I18n.t("resultset.lob.preview_only", "(仅预览，完整内容需结果集含主键或 ROWID)");
                         }

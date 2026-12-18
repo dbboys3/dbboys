@@ -83,4 +83,29 @@ public class LobValueReaderTest {
         String preview = LobValueReader.readCharPreview(rs, 1, 100);
         Assert.assertEquals(101, preview.length(), "preview counts characters, not bytes");
     }
+
+    @Test
+    public void hexDumpMatchesCanonicalFormat() {
+        // "Hello World" + 00 01 1f 7f 80 ff + "end"：覆盖多行、末行不足 16 字节、不可打印字节
+        byte[] data = new byte[]{
+                'H', 'e', 'l', 'l', 'o', ' ', 'W', 'o', 'r', 'l', 'd',
+                0x00, 0x01, 0x1f, 0x7f, (byte) 0x80,
+                (byte) 0xff, 'e', 'n', 'd'};
+        String expected =
+                "00000000  48 65 6c 6c 6f 20 57 6f  72 6c 64 00 01 1f 7f 80  |Hello World.....|\n"
+                        + "00000010  ff 65 6e 64" + " ".repeat(38) + " |.end|\n";
+        Assert.assertEquals(expected, LobValueReader.toHexDump(data), "hexdump -C layout");
+    }
+
+    @Test
+    public void hexDumpEdgeCases() {
+        Assert.assertEquals("", LobValueReader.toHexDump(new byte[0]), "empty input yields empty output");
+        Assert.assertEquals("", LobValueReader.toHexDump(null), "null input yields empty output");
+        Assert.assertEquals("00000000  41" + " ".repeat(47) + " |A|\n",
+                LobValueReader.toHexDump(new byte[]{'A'}), "single byte padded to full field width");
+        Assert.assertEquals(
+                "00000000  30 31 32 33 34 35 36 37  38 39 61 62 63 64 65 66  |0123456789abcdef|\n",
+                LobValueReader.toHexDump("0123456789abcdef".getBytes(StandardCharsets.UTF_8)),
+                "exactly 16 bytes fills one line");
+    }
 }

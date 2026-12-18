@@ -1,5 +1,6 @@
 import com.dbboys.app.AppContext;
 import com.dbboys.core.ConnectionServiceImpl;
+import com.dbboys.infra.db.LobValueReader;
 import com.dbboys.model.Connect;
 import com.dbboys.ui.controller.ResultSetFetchHelper;
 import javafx.collections.ObservableList;
@@ -68,7 +69,9 @@ public final class OracleLobPreviewLiveTest {
                     check("two rows", rows.size() == 2);
 
                     ObservableList<String> row = rows.get(0);
-                    check("clob cell keeps full text", clobText.equals(row.get(2)));
+                    // 懒加载：行内只存预览（前 CHAR_PREVIEW_CHARS+1 个字符），全量点击弹窗回查
+                    check("clob cell holds preview only",
+                            clobText.substring(0, LobValueReader.CHAR_PREVIEW_CHARS + 1).equals(row.get(2)));
                     String preview = ResultSetFetchHelper.lobPreview(row.get(2));
                     check("clob preview is first 100 chars",
                             preview.length() == 100
@@ -77,9 +80,16 @@ public final class OracleLobPreviewLiveTest {
                     byte[] blobBytes = result.binaryCells().get(row).get(3);
                     check("blob payload bytes retained",
                             java.util.Arrays.equals(blobText.getBytes(StandardCharsets.UTF_8), blobBytes));
-                    check("blob hex popup text",
-                            ResultSetFetchHelper.toHex(blobBytes).equalsIgnoreCase(
-                                    bytesToHex(blobText.getBytes(StandardCharsets.UTF_8))));
+                    // 弹窗按 hexdump -C 格式显示：偏移量 + 双分组 hex + ASCII 侧栏
+                    // blobText 前 27 字节是中文（UTF-8 三字节/字），侧栏非可打印字节显示为 .
+                    String hexDump = LobValueReader.toHexDump(blobBytes);
+                    check("blob hex dump has offset and ascii gutter",
+                            hexDump.startsWith("00000000  ") && hexDump.contains(" |")
+                                    && hexDump.trim().endsWith("|"));
+                    check("blob hex dump ascii gutter",
+                            hexDump.contains("...........-bina")
+                                    && hexDump.contains("|nary-chars-12345")
+                                    && hexDump.contains("|678|"));
                     // RAW 是小型字节列（非大对象）：保持 getString 透传（ojdbc 返回十六进制），不进 LOB 预览
                     System.out.println("[INFO] raw cell value=" + row.get(4));
                     check("raw cell stays driver-default hex",
