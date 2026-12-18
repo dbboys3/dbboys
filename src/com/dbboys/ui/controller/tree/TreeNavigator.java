@@ -294,8 +294,14 @@ public class TreeNavigator {
 
     public static void traverseNode(TreeItem<TreeData> node, String searchText) {
 
-        //rootitem未设置值可能为null
-        if(node.getValue()!=null&&node.getValue().getName().toLowerCase().contains(searchText.toLowerCase())){
+        // rootitem 未设置值时可能为 null。使用 Locale.ROOT 避免不同系统区域对
+        // I/i 等字符的大小写转换产生不同结果。
+        String normalizedSearch = searchText == null
+                ? "" : searchText.toLowerCase(java.util.Locale.ROOT);
+        if (node.getValue() != null && node.getValue().getName() != null
+                && node.getValue().getName()
+                        .toLowerCase(java.util.Locale.ROOT)
+                        .contains(normalizedSearch)) {
             TreeViewUtil.searchResults.add(node);
         }
         // 如果节点未展开，则不继续遍历其子节点
