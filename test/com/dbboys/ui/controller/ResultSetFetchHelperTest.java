@@ -11,6 +11,32 @@ import java.util.Arrays;
 public class ResultSetFetchHelperTest {
 
     @Test
+    public void classifiesCharacterAndBinaryLargeObjectAliases() {
+        for (String typeName : new String[]{
+                "CLOB", "NCLOB", "DBCLOB", "TEXT", "NTEXT",
+                "TINYTEXT", "MEDIUMTEXT", "LONGTEXT", "LONG VARCHAR",
+                "CHARACTER LARGE OBJECT", "VARCHAR(MAX)", "NVARCHAR(MAX)"}) {
+            Assert.assertEquals(ResultSetFetchHelper.LobKind.CHAR,
+                    ResultSetFetchHelper.lobKindOf(typeName),
+                    "character LOB alias: " + typeName);
+        }
+        for (String typeName : new String[]{
+                "BYTE", "BLOB", "TINYBLOB", "MEDIUMBLOB", "LONGBLOB",
+                "BYTEA", "IMAGE", "LONG RAW", "LONG VARBINARY",
+                "BINARY LARGE OBJECT", "VARBINARY(MAX)"}) {
+            Assert.assertEquals(ResultSetFetchHelper.LobKind.BINARY,
+                    ResultSetFetchHelper.lobKindOf(typeName),
+                    "binary LOB alias: " + typeName);
+        }
+        Assert.assertEquals(ResultSetFetchHelper.LobKind.NONE,
+                ResultSetFetchHelper.lobKindOf("VARCHAR"),
+                "ordinary VARCHAR is not a LOB");
+        Assert.assertEquals(ResultSetFetchHelper.LobKind.NONE,
+                ResultSetFetchHelper.lobKindOf("VARBINARY"),
+                "ordinary VARBINARY is not a LOB");
+    }
+
+    @Test
     public void characterPreviewAddsHintOnlyWhenOverOneHundredCharacters() {
         String exact = "x".repeat(ResultSetFetchHelper.LOB_PREVIEW_CHARS);
         Assert.assertEquals(exact, ResultSetFetchHelper.lobPreview(exact),

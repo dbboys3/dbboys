@@ -32,10 +32,31 @@ public class ResultSetFetchHelper {
 
     /** 与结果集列构建（ResultSetColumnBuilder）共用的 LOB 类型名分类。 */
     public static LobKind lobKindOf(String typeName) {
-        String t = typeName == null ? "" : typeName.trim().toLowerCase(Locale.ROOT);
-        return switch (t) {
-            case "clob", "nclob", "text", "longvarchar" -> LobKind.CHAR;
-            case "byte", "blob", "bytea", "image", "longvarbinary" -> LobKind.BINARY;
+        String normalized = typeName == null ? ""
+                : typeName.trim().toLowerCase(Locale.ROOT)
+                        .replaceAll("\\s+", " ");
+        String base = normalized;
+        int parameterStart = base.indexOf('(');
+        if (parameterStart >= 0) {
+            base = base.substring(0, parameterStart).trim();
+        }
+        if (normalized.matches("n?varchar\\s*\\(\\s*max\\s*\\)")) {
+            return LobKind.CHAR;
+        }
+        if (normalized.matches("varbinary\\s*\\(\\s*max\\s*\\)")) {
+            return LobKind.BINARY;
+        }
+        return switch (base) {
+            case "clob", "nclob", "dbclob", "text", "ntext",
+                 "tinytext", "mediumtext", "longtext",
+                 "long", "longvarchar", "long varchar",
+                 "character large object",
+                 "national character large object",
+                 "nchar large object" -> LobKind.CHAR;
+            case "byte", "blob", "tinyblob", "mediumblob", "longblob",
+                 "bytea", "image", "long raw",
+                 "longvarbinary", "long varbinary",
+                 "binary large object" -> LobKind.BINARY;
             default -> LobKind.NONE;
         };
     }
