@@ -141,6 +141,8 @@ public final class CustomWindowFrameUtil {
                                boolean showMinButton,
                                boolean showMaxButton) {
         boolean mainWindow = isMainWindowFrame(titleBarLeft, showMinButton, showMaxButton);
+        boolean embeddedDialog = !mainWindow
+                && content instanceof javafx.scene.control.DialogPane;
         if (!mainWindow) {
             applyPopupChoiceBoxStyle(content);
         }
@@ -181,16 +183,25 @@ public final class CustomWindowFrameUtil {
         titleBar.getChildren().add(closeButton);
         titleBar.setAlignment(Pos.CENTER_LEFT);
         titleBar.getStyleClass().add("window-title-bar");
-        if (!mainWindow && content instanceof javafx.scene.control.DialogPane) {
+        if (embeddedDialog) {
+            if (!content.getStyleClass().contains("window-embedded-dialog")) {
+                content.getStyleClass().add("window-embedded-dialog");
+            }
             titleBar.getStyleClass().add("window-dialog-title-bar");
         }
 
         BorderPane pane = new BorderPane(content);
         pane.setTop(titleBar);
         pane.getStyleClass().add("window-content-pane");
+        if (embeddedDialog) {
+            pane.getStyleClass().add("window-embedded-dialog-content");
+        }
 
         StackPane root = new StackPane(pane);
         root.getStyleClass().add(mainWindow ? "window-root" : "window-popup-frame");
+        if (embeddedDialog) {
+            root.getStyleClass().add("window-embedded-dialog-host");
+        }
         root.setPrefSize(width, height);
         root.setMinSize(200, 100);
 

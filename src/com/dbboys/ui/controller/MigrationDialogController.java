@@ -33,6 +33,7 @@ import javafx.collections.ObservableList;
 import javafx.collections.transformation.FilteredList;
 import javafx.geometry.Insets;
 import javafx.geometry.Pos;
+import javafx.geometry.Rectangle2D;
 import javafx.scene.control.Button;
 import javafx.scene.control.ButtonBar;
 import javafx.scene.control.ButtonType;
@@ -48,12 +49,15 @@ import javafx.scene.control.TextField;
 import javafx.scene.control.TextFormatter;
 import javafx.scene.control.Tooltip;
 import javafx.scene.image.ImageView;
+import javafx.scene.layout.ColumnConstraints;
+import javafx.scene.layout.FlowPane;
 import javafx.scene.layout.GridPane;
 import javafx.scene.layout.HBox;
 import javafx.scene.layout.Priority;
 import javafx.scene.layout.Region;
 import javafx.scene.layout.VBox;
 import javafx.stage.Stage;
+import javafx.stage.Screen;
 import javafx.stage.Window;
 import javafx.util.StringConverter;
 import org.apache.logging.log4j.LogManager;
@@ -97,8 +101,10 @@ public class MigrationDialogController {
                     .thenComparing(MigrationDialogController::sortableName)
                     .thenComparing(ref -> ref.parent() == null ? "" : ref.parent(),
                             String.CASE_INSENSITIVE_ORDER);
-    private static final double DIALOG_W = 710;
-    private static final double DIALOG_H = 600;
+    private static final double DIALOG_W = 720;
+    private static final double DIALOG_MIN_W = 558;
+    private static final double DIALOG_H = 540;
+    private static final double DIALOG_MIN_H = 420;
     private static final double TYPE_SELECTION_WIDTH = 300;
     private static final double SETTING_INPUT_WIDTH = 100;
     private static final double CHARACTER_LENGTH_INPUT_WIDTH = 49;
@@ -252,26 +258,32 @@ public class MigrationDialogController {
         log.info("Migration dialog pane built: taskId={}, elapsedMs={}",
                 taskOrNull == null ? null : taskOrNull.getId(),
                 elapsedMillis(buildStarted));
+        Rectangle2D screenBounds = availableScreenBounds();
+        double availableWidth = Math.max(320, screenBounds.getWidth() - 32);
+        double availableHeight = Math.max(320, screenBounds.getHeight() - 32);
+        double dialogWidth = Math.min(DIALOG_W, availableWidth);
+        double dialogHeight = Math.min(DIALOG_H, availableHeight);
         int titleBarHeight = 28;
-        int contentH = (int) DIALOG_H - titleBarHeight;
-        dialogPane.setMinSize(DIALOG_W, contentH);
-        dialogPane.setPrefSize(DIALOG_W, contentH);
-        dialogPane.setMaxSize(DIALOG_W, contentH);
+        double minimumHeight = Math.max(320,
+                Math.min(DIALOG_MIN_H, dialogHeight));
+        dialogPane.setMinSize(
+                Math.min(DIALOG_MIN_W, dialogWidth),
+                Math.max(280, minimumHeight - titleBarHeight));
+        dialogPane.setPrefSize(
+                dialogWidth, Math.max(280, dialogHeight - titleBarHeight));
+        dialogPane.setMaxSize(Double.MAX_VALUE, Double.MAX_VALUE);
         CustomWindowFrameUtil.createModalPopup(
                 dialogStage,
                 I18n.bind("migration.title", "Data Migration"),
                 dialogPane,
-                DIALOG_W,
-                DIALOG_H,
+                dialogWidth,
+                dialogHeight,
                 false);
         dialogStage.setResizable(false);
         dialogStage.sizeToScene();
 
-        Window owner = AppState.getWindow();
-        if (owner != null && owner.isShowing()) {
-            dialogStage.setX(owner.getX() + (owner.getWidth() - DIALOG_W) / 2);
-            dialogStage.setY(owner.getY() + (owner.getHeight() - DIALOG_H) / 2);
-        }
+        dialogStage.setOnShown(event -> Platform.runLater(
+                () -> centerOnScreen(dialogStage, screenBounds)));
         dialogStage.setOnHidden(event -> {
             log.info("Migration dialog hidden: taskId={}, elapsedSinceOpenMs={}",
                     taskOrNull == null ? null : taskOrNull.getId(),
@@ -302,6 +314,29 @@ public class MigrationDialogController {
         return editingTask == null || editingTask.getId() == 0;
     }
 
+    private static Rectangle2D availableScreenBounds() {
+        Window owner = AppState.getWindow();
+        if (owner != null && owner.isShowing()) {
+            List<Screen> screens = Screen.getScreensForRectangle(
+                    owner.getX(), owner.getY(),
+                    owner.getWidth(), owner.getHeight());
+            if (!screens.isEmpty()) {
+                return screens.get(0).getVisualBounds();
+            }
+        }
+        return Screen.getPrimary().getVisualBounds();
+    }
+
+    private static void centerOnScreen(
+            Stage stage, Rectangle2D screenBounds) {
+        double width = stage.getWidth();
+        double height = stage.getHeight();
+        stage.setX(screenBounds.getMinX()
+                + Math.max(0, (screenBounds.getWidth() - width) / 2));
+        stage.setY(screenBounds.getMinY()
+                + Math.max(0, (screenBounds.getHeight() - height) / 2));
+    }
+
     // ==================================================================
     // UI 构建
     // ==================================================================
@@ -316,6 +351,18 @@ public class MigrationDialogController {
         GridPane form = new GridPane();
         form.setHgap(10);
         form.setVgap(6);
+        ColumnConstraints leftLabel = new ColumnConstraints();
+        leftLabel.setMinWidth(Region.USE_PREF_SIZE);
+        ColumnConstraints leftInput = new ColumnConstraints();
+        leftInput.setHgrow(Priority.ALWAYS);
+        leftInput.setFillWidth(true);
+        ColumnConstraints rightLabel = new ColumnConstraints();
+        rightLabel.setMinWidth(Region.USE_PREF_SIZE);
+        ColumnConstraints rightInput = new ColumnConstraints();
+        rightInput.setHgrow(Priority.ALWAYS);
+        rightInput.setFillWidth(true);
+        form.getColumnConstraints().addAll(
+                leftLabel, leftInput, rightLabel, rightInput);
 
         nameField = new TextField();
         nameField.setPrefWidth(260);
@@ -403,6 +450,7 @@ public class MigrationDialogController {
         Button refreshObjectListButton = new Button();
         refreshObjectListButton.setGraphic(IconFactory.group(IconPaths.METADATA_REFRESH_ITEM, 0.63));
         refreshObjectListButton.getStyleClass().add("small");
+        preventButtonShrink(refreshObjectListButton);
         Tooltip refreshObjectListTip = new Tooltip();
         refreshObjectListTip.textProperty().bind(
                 I18n.bind("migration.editor.refresh_counts", "Refresh object list"));
@@ -433,6 +481,7 @@ public class MigrationDialogController {
         editMappingButton = new Button();
         editMappingButton.setGraphic(IconFactory.group(IconPaths.RESULTSET_EDITABLE, 0.63));
         editMappingButton.getStyleClass().add("small");
+        preventButtonShrink(editMappingButton);
         Tooltip mappingTip = new Tooltip();
         mappingTip.textProperty().bind(I18n.bind("migration.mapping.edit", "Edit"));
         editMappingButton.setTooltip(mappingTip);
@@ -500,8 +549,11 @@ public class MigrationDialogController {
         mappingLabel.setLabelFor(editMappingButton);
         HBox mappingBox = new HBox(4, mappingLabel, editMappingButton);
         mappingBox.setAlignment(Pos.CENTER_LEFT);
-        HBox ddlRow = new HBox(10, ddlCheckBox, dataCheckBox, truncateCheckBox, mappingBox);
+        FlowPane ddlRow = new FlowPane(10, 6);
+        ddlRow.getChildren().addAll(
+                ddlCheckBox, dataCheckBox, truncateCheckBox, mappingBox);
         ddlRow.setAlignment(Pos.CENTER_LEFT);
+        ddlRow.setPrefWrapLength(360);
         HBox overwriteRow = new HBox(10, overwriteCheckBox);
         overwriteRow.setAlignment(Pos.CENTER_LEFT);
         HBox readThreadRow = new HBox(10, readThreadCountLabel, readThreadCountField);
@@ -513,19 +565,24 @@ public class MigrationDialogController {
         HBox characterLengthChangeRow = new HBox(10,
                 characterLengthChangeLabel, characterLengthChangeComboBox);
         characterLengthChangeRow.setAlignment(Pos.CENTER_LEFT);
-        HBox charLengthRuleRow = new HBox(6,
+        FlowPane charLengthRuleRow = new FlowPane(6, 4);
+        charLengthRuleRow.getChildren().addAll(
                 charMaxLengthLabel, charMaxLengthField,
                 charOverflowTypeLabel, charOverflowTypeField,
                 charOverflowIncludeLengthCheckBox);
         charLengthRuleRow.setAlignment(Pos.CENTER_LEFT);
-        HBox varcharLengthRuleRow = new HBox(6,
+        charLengthRuleRow.setPrefWrapLength(360);
+        FlowPane varcharLengthRuleRow = new FlowPane(6, 4);
+        varcharLengthRuleRow.getChildren().addAll(
                 varcharMaxLengthLabel, varcharMaxLengthField,
                 varcharOverflowTypeLabel, varcharOverflowTypeField,
                 varcharOverflowIncludeLengthCheckBox);
         varcharLengthRuleRow.setAlignment(Pos.CENTER_LEFT);
+        varcharLengthRuleRow.setPrefWrapLength(360);
         Button resetButton = new Button();
         resetButton.setGraphic(IconFactory.group(IconPaths.METADATA_REFRESH_ITEM, 0.63));
         resetButton.getStyleClass().addAll("small", "migration-reset-button");
+        preventButtonShrink(resetButton);
         Tooltip resetTip = new Tooltip();
         resetTip.textProperty().bind(
                 I18n.bind("migration.button.reset", "Reset"));
@@ -545,7 +602,6 @@ public class MigrationDialogController {
         VBox.setVgrow(typeRowsBox, Priority.ALWAYS);
         GridPane.setVgrow(typeRowsBox, Priority.ALWAYS);
 
-        // ---- 底部按钮：保存(accent) / 保存并启动 / 关闭 ----
         VBox.setVgrow(form, Priority.ALWAYS);
         content.getChildren().add(form);
         dialogPane.setContent(content);
@@ -747,6 +803,7 @@ public class MigrationDialogController {
         Button button = new Button();
         button.setGraphic(IconFactory.group(IconPaths.METADATA_REFRESH_ITEM, 0.63));
         button.getStyleClass().add("small");
+        preventButtonShrink(button);
         button.setFocusTraversable(false);
         Tooltip tooltip = new Tooltip();
         tooltip.textProperty().bind(I18n.bind(
@@ -1517,6 +1574,7 @@ public class MigrationDialogController {
             ts.editButton = new Button();
             ts.editButton.setGraphic(IconFactory.group(IconPaths.RESULTSET_EDITABLE, 0.63));
             ts.editButton.getStyleClass().add("small");
+            preventButtonShrink(ts.editButton);
             Tooltip editTip = new Tooltip();
             editTip.textProperty().bind(I18n.bind("migration.editor.type_scope_edit", "Edit"));
             ts.editButton.setTooltip(editTip);
@@ -2867,6 +2925,10 @@ public class MigrationDialogController {
         control.setMinWidth(width);
         control.setPrefWidth(width);
         control.setMaxWidth(width);
+    }
+
+    private static void preventButtonShrink(Button button) {
+        button.setMinWidth(Region.USE_PREF_SIZE);
     }
 
     private static void setOptionLabelWidth(Label label) {
