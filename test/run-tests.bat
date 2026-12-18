@@ -40,6 +40,7 @@ for %%f in (
   src\com\dbboys\ui\component\completion\CompletionContext.java
   src\com\dbboys\ui\component\completion\SqlContextAnalyzer.java
   src\com\dbboys\infra\util\MD5Util.java
+  src\com\dbboys\infra\util\UserDataPaths.java
   src\com\dbboys\infra\util\SecretCipher.java
   src\com\dbboys\infra\util\SqlErrorUtil.java
   src\com\dbboys\infra\util\ConnectionPropertyUtil.java

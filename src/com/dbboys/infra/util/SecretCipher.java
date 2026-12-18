@@ -10,8 +10,6 @@ import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.nio.file.Paths;
-import java.nio.file.attribute.PosixFilePermissions;
 import java.security.SecureRandom;
 import java.util.Arrays;
 import java.util.Base64;
@@ -20,7 +18,7 @@ import java.util.Base64;
  * 本地敏感信息（数据库/SSH 密码、AI Key）的落盘加密：AES-256-GCM，每个值随机 IV，
  * 密文直接以 Base64(IV‖密文‖认证标签) 存储，不附加文本前缀。
  * <p>
- * 密钥为首次运行时生成的随机 256 位密钥，保存于 {@code data/dbboys.key}
+ * 密钥为首次运行时生成的随机 256 位密钥，保存于当前用户专属目录的 {@code keys/dbboys.key}
  * （可用系统属性 {@code dbboys.keyfile} 覆盖；POSIX 下权限设为 600）。
  * 不使用明文兼容格式：密钥文件不存在时由启动迁移把已有值按明文加密。
  */
@@ -29,8 +27,7 @@ public final class SecretCipher {
     private static final int TAG_BITS = 128;
     private static final int KEY_LENGTH = 32;
     private static final int PACKED_MIN_LENGTH = IV_LENGTH + TAG_BITS / 8 + 1;
-    private static final Path KEY_FILE =
-            Paths.get(System.getProperty("dbboys.keyfile", "data/dbboys.key"));
+    private static final Path KEY_FILE = UserDataPaths.keyFile();
 
     private static final Logger log = LogManager.getLogger(SecretCipher.class);
     private static final SecureRandom RANDOM = new SecureRandom();
@@ -139,10 +136,10 @@ public final class SecretCipher {
             RANDOM.nextBytes(raw);
             Path parent = KEY_FILE.getParent();
             if (parent != null) {
-                Files.createDirectories(parent);
+                UserDataPaths.ensurePrivateDirectory(parent);
             }
             Files.writeString(KEY_FILE, Base64.getEncoder().encodeToString(raw), StandardCharsets.UTF_8);
-            restrictPermissions(KEY_FILE);
+            UserDataPaths.restrictOwnerOnly(KEY_FILE);
             log.info("Generated new secret key file: {}", KEY_FILE);
             return new SecretKeySpec(raw, "AES");
         } catch (IOException e) {
@@ -150,12 +147,4 @@ public final class SecretCipher {
         }
     }
 
-    /** POSIX 系统下限制密钥文件仅属主可读写；不支持的文件系统（Windows）忽略。 */
-    private static void restrictPermissions(Path file) {
-        try {
-            Files.setPosixFilePermissions(file, PosixFilePermissions.fromString("rw-------"));
-        } catch (UnsupportedOperationException | IOException ignored) {
-            // Windows 等非 POSIX 文件系统不支持，依赖用户目录 ACL
-        }
-    }
 }

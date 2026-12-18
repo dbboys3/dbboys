@@ -1,21 +1,20 @@
 package com.dbboys.infra.ai;
 
+import com.dbboys.infra.config.ConfigManager;
+import com.dbboys.infra.util.SecretCipher;
+import com.dbboys.infra.util.UserDataPaths;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 
 import java.io.*;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
-import com.dbboys.infra.config.ConfigManager;
 import java.nio.file.Path;
-import com.dbboys.infra.config.ConfigManager;
 import java.nio.file.StandardOpenOption;
-import com.dbboys.infra.config.ConfigManager;
-import java.util.List;
 
 /**
  * AI API 配置工具。
- * API Key 仅保存在当前用户临时目录，不写入配置文件。
+ * API Key 加密保存在当前用户专属应用数据目录，不写入配置文件。
  */
 public final class AiAuthClient {
     private static final Logger log = LogManager.getLogger(AiAuthClient.class);
@@ -31,17 +30,7 @@ public final class AiAuthClient {
             "https://dashscope.aliyuncs.com/api/v2/apps/protocols/compatible-mode/v1";
     // 默认模型与下拉框候选保持一致，避免配置缺失时出现额外模型项
     private static final String DEFAULT_MODEL = "deepseek-v4-flash";
-    private static final String DEEPSEEK_V4_PRO_MODEL = "deepseek-v4-pro";
-    private static final String DEEPSEEK_V4_FLASH_MODEL = "deepseek-v4-flash";
     private static final String DEEPSEEK_SHARED_TOKEN_FILE = "deepseek";
-    private static final List<String> DEEPSEEK_MODELS = List.of(
-            DEEPSEEK_V4_FLASH_MODEL,
-            DEEPSEEK_V4_PRO_MODEL
-    );
-    private static final String KIMI_DEFAULT_MODEL = "kimi-k2.5";
-    private static final String KIMI_LEGACY_MODEL = "kimi-latest";
-    private static final String API_TOKEN_DIR_NAME = "dbboys";
-    private static final String LEGACY_API_TOKEN_FILE_PREFIX = "ai-api-token-";
 
     private AiAuthClient() {}
 
@@ -134,10 +123,6 @@ public final class AiAuthClient {
             } else {
                 writeApiToken(model, safeToken);
             }
-            if (isDeepSeekModel(model)) {
-                cleanupLegacyDeepSeekTokenFiles();
-            }
-            deleteLegacyApiToken();
         } catch (IOException e) {
             throw new IllegalStateException("保存 API Key 失败: " + e.getMessage(), e);
         }
@@ -158,30 +143,15 @@ public final class AiAuthClient {
 
     private static Path resolveApiTokenPath(String model) {
         String safeModel = sanitizeModelFileName(model);
-        return Path.of(
-                System.getProperty("java.io.tmpdir"),
-                API_TOKEN_DIR_NAME,
-                safeModel
-        );
+        return UserDataPaths.tokensDir().resolve(safeModel);
     }
 
     private static Path resolveProviderApiTokenPath(String model) {
         if (isDeepSeekModel(model)) {
-            return Path.of(
-                    System.getProperty("java.io.tmpdir"),
-                    API_TOKEN_DIR_NAME,
-                    DEEPSEEK_SHARED_TOKEN_FILE
-            );
+            return UserDataPaths.tokensDir()
+                    .resolve(DEEPSEEK_SHARED_TOKEN_FILE);
         }
         return resolveApiTokenPath(model);
-    }
-
-    private static Path resolveLegacyApiTokenPath() {
-        return Path.of(
-                System.getProperty("java.io.tmpdir"),
-                API_TOKEN_DIR_NAME,
-                LEGACY_API_TOKEN_FILE_PREFIX + "doubao" + ".txt"
-        );
     }
 
     private static String sanitizeModelFileName(String model) {
@@ -212,84 +182,7 @@ public final class AiAuthClient {
     }
 
     private static String readApiToken(String model) {
-        Path tokenPath = resolveProviderApiTokenPath(model);
-        String token = readTokenFile(tokenPath);
-        if (!token.isEmpty()) {
-            return token;
-        }
-
-        String migratedDeepSeekToken = migrateLegacyDeepSeekToken(model);
-        if (!migratedDeepSeekToken.isEmpty()) {
-            return migratedDeepSeekToken;
-        }
-
-        String migratedKimiToken = migrateLegacyKimiToken(model);
-        if (!migratedKimiToken.isEmpty()) {
-            return migratedKimiToken;
-        }
-
-        Path legacyTokenPath = resolveLegacyApiTokenPath();
-        String legacyToken = readTokenFile(legacyTokenPath);
-        if (legacyToken.isEmpty()) {
-            return "";
-        }
-
-        try {
-            writeApiToken(model, legacyToken);
-            Files.deleteIfExists(legacyTokenPath);
-        } catch (IOException e) {
-            log.warn("Migrate AI API token failed: {} -> {}", legacyTokenPath, tokenPath, e);
-        }
-        return legacyToken;
-    }
-
-    private static String migrateLegacyDeepSeekToken(String model) {
-        if (!isDeepSeekModel(model)) {
-            return "";
-        }
-
-        Path sharedTokenPath = resolveProviderApiTokenPath(model);
-        for (String legacyModel : DEEPSEEK_MODELS) {
-            Path legacyTokenPath = resolveApiTokenPath(legacyModel);
-            String legacyToken = readTokenFile(legacyTokenPath);
-            if (legacyToken.isEmpty()) {
-                continue;
-            }
-            try {
-                writeTokenFile(sharedTokenPath, legacyToken);
-                cleanupLegacyDeepSeekTokenFiles();
-            } catch (IOException e) {
-                log.warn("Migrate DeepSeek API token failed: {} -> {}",
-                        legacyTokenPath, sharedTokenPath, e);
-            }
-            return legacyToken;
-        }
-        return "";
-    }
-
-    private static String migrateLegacyKimiToken(String model) {
-        if (!PROVIDER_KIMI.equals(detectProvider(model))) {
-            return "";
-        }
-
-        String normalizedModel = model == null ? "" : model.trim();
-        if (normalizedModel.equalsIgnoreCase(KIMI_LEGACY_MODEL)) {
-            return "";
-        }
-
-        Path legacyKimiTokenPath = resolveApiTokenPath(KIMI_LEGACY_MODEL);
-        String legacyKimiToken = readTokenFile(legacyKimiTokenPath);
-        if (legacyKimiToken.isEmpty()) {
-            return "";
-        }
-
-        try {
-            writeApiToken(model, legacyKimiToken);
-            Files.deleteIfExists(legacyKimiTokenPath);
-        } catch (IOException e) {
-            log.warn("Migrate Kimi API token failed: {} -> {}", legacyKimiTokenPath, resolveApiTokenPath(model), e);
-        }
-        return legacyKimiToken;
+        return readTokenFile(resolveProviderApiTokenPath(model));
     }
 
     private static String readTokenFile(Path tokenPath) {
@@ -297,7 +190,7 @@ public final class AiAuthClient {
             return "";
         }
         try {
-            return com.dbboys.infra.util.SecretCipher.decryptIfEncrypted(
+            return SecretCipher.decryptIfEncrypted(
                     Files.readString(tokenPath, StandardCharsets.UTF_8).trim());
         } catch (IOException e) {
             log.warn("Read AI API token failed: {}", tokenPath, e);
@@ -312,29 +205,21 @@ public final class AiAuthClient {
     private static void writeTokenFile(Path tokenPath, String token) throws IOException {
         Path parent = tokenPath.getParent();
         if (parent != null) {
-            Files.createDirectories(parent);
+            UserDataPaths.ensurePrivateDirectory(parent);
         }
         Files.writeString(
                 tokenPath,
-                com.dbboys.infra.util.SecretCipher.encryptIfPlain(token),
+                SecretCipher.encryptIfPlain(token),
                 StandardCharsets.UTF_8,
                 StandardOpenOption.CREATE,
                 StandardOpenOption.TRUNCATE_EXISTING,
                 StandardOpenOption.WRITE
         );
+        UserDataPaths.restrictOwnerOnly(tokenPath);
     }
 
     private static void deleteApiToken(String model) throws IOException {
         Files.deleteIfExists(resolveProviderApiTokenPath(model));
     }
 
-    private static void cleanupLegacyDeepSeekTokenFiles() throws IOException {
-        for (String legacyModel : DEEPSEEK_MODELS) {
-            Files.deleteIfExists(resolveApiTokenPath(legacyModel));
-        }
-    }
-
-    private static void deleteLegacyApiToken() throws IOException {
-        Files.deleteIfExists(resolveLegacyApiTokenPath());
-    }
 }
