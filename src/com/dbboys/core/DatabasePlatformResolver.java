@@ -1,5 +1,6 @@
 package com.dbboys.core;
 
+import com.dbboys.core.PlatformCapability;
 import com.dbboys.model.Connect;
 
 import java.util.ArrayList;
@@ -57,7 +58,7 @@ public interface DatabasePlatformResolver {
         DatabasePlatform product = requirePlatform(dbType);
         Map<String, String> result = new LinkedHashMap<>();
         addColumnTypes(result, product.getColumnTypes());
-        if (product.supportsSqlMode() && sqlMode != null && !sqlMode.isBlank()) {
+        if (product.has(PlatformCapability.SUPPORTS_SQL_MODE) && sqlMode != null && !sqlMode.isBlank()) {
             String modeDbType = SqlParserSelector.parserDbType(sqlMode);
             DatabasePlatform modePlatform = modeDbType == null ? null : getPlatform(modeDbType);
             if (modePlatform != null) {

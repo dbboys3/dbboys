@@ -1,5 +1,6 @@
 package com.dbboys.dialect.oracle;
 
+import com.dbboys.core.PlatformCapability;
 import com.dbboys.core.ChangeDatabaseFailureKind;
 import com.dbboys.core.ConnectionService;
 import com.dbboys.core.ConnectionSupport;
@@ -10,7 +11,6 @@ import com.dbboys.core.InstanceTabCapability;
 import com.dbboys.core.MetadataRepository;
 import com.dbboys.core.SqlParser;
 import com.dbboys.core.SqlexeRepository;
-import com.dbboys.app.AppContext;
 import com.dbboys.infra.util.SqlIdentifierUtil;
 import com.dbboys.ui.icon.IconPaths;
 import com.dbboys.model.Connect;
@@ -38,7 +38,8 @@ import java.util.regex.Pattern;
 
 /**
  * Oracle 方言占位：建连参数与驱动占位，会话初始化暂不实现。 */
-public final class OracleDialect implements DatabasePlatform, ConnectionSupport, InstanceTabCapability {
+public final class OracleDialect implements DatabasePlatform, ConnectionSupport, InstanceTabCapability,
+        com.dbboys.core.ConnectionServiceAware {
 
     private static final String DB_TYPE = "ORACLE";
     private static final Set<String> SYSTEM_SCHEMAS = Set.of(
@@ -331,6 +332,44 @@ public final class OracleDialect implements DatabasePlatform, ConnectionSupport,
     private final SqlexeRepository sqlexeRepository = new OracleSqlexeRepository();
     private final DdlRepository ddlRepository = new OracleDdlRepository();
     private final InstanceAdminRepository instanceAdminRepository = new OracleInstanceAdminRepository();
+    private volatile ConnectionService connectionService;
+
+    @Override
+    public void setConnectionService(ConnectionService connectionService) {
+        this.connectionService = connectionService;
+        ((com.dbboys.core.ConnectionServiceAware) instanceAdminRepository).setConnectionService(connectionService);
+    }
+
+    private static final java.util.Set<PlatformCapability> CAPABILITIES = java.util.Set.of(
+            PlatformCapability.CAN_CREATE_DATABASE,
+            PlatformCapability.CAN_DROP_DATABASE,
+            PlatformCapability.CREATE_SCHEMA_WITH_PASSWORD,
+            PlatformCapability.PREFERS_TABLE_COUNT_FROM_TABLE_LIST_QUERY,
+            PlatformCapability.SHOW_METADATA_DESCRIPTIONS,
+            PlatformCapability.SHOW_METADATA_TOOLTIPS,
+            PlatformCapability.SHOW_METADATA_WARNINGS,
+            PlatformCapability.SUPPORTS_CREATE_DATABASE_CHARSET,
+            PlatformCapability.SUPPORTS_CREATE_DATABASE_STORAGE_SPACE,
+            PlatformCapability.SUPPORTS_DATABASE_EXPORT,
+            PlatformCapability.SUPPORTS_DATABASE_IMPORT,
+            PlatformCapability.SUPPORTS_FUNCTIONS_FOLDER,
+            PlatformCapability.SUPPORTS_OBJECT_QUEUES_FOLDER,
+            PlatformCapability.SUPPORTS_OBJECT_TYPES_FOLDER,
+            PlatformCapability.SUPPORTS_PACKAGES,
+            PlatformCapability.SUPPORTS_PROCEDURES_FOLDER,
+            PlatformCapability.SUPPORTS_RECYCLE_BIN_FOLDER,
+            PlatformCapability.SUPPORTS_SCHEDULER_JOBS_FOLDER,
+            PlatformCapability.SUPPORTS_SCHEMA_EXPORT,
+            PlatformCapability.SUPPORTS_SCHEMA_IMPORT_SCRIPT,
+            PlatformCapability.SUPPORTS_SEQUENCES_FOLDER,
+            PlatformCapability.SUPPORTS_SYNONYMS_FOLDER,
+            PlatformCapability.SUPPORTS_SYSTEM_TABLES_FOLDER,
+            PlatformCapability.SUPPORTS_TABLE_LOGGING_TOGGLE);
+
+    @Override
+    public java.util.Set<PlatformCapability> capabilities() {
+        return CAPABILITIES;
+    }
 
     @Override
     public String getDbType() {
@@ -510,7 +549,6 @@ public final class OracleDialect implements DatabasePlatform, ConnectionSupport,
         List<OracleWaitClassRow> waitClassRows = new ArrayList<>();
         if (connect != null) {
             try {
-                ConnectionService connectionService = AppContext.get(ConnectionService.class);
                 try (Connection jdbc = connectionService.getConnectionWithSessionInit(connect)) {
                     collectOracleInspectionMetrics(jdbc).forEach((k, v) -> {
                         if (v != null && !v.isBlank()) {
@@ -681,32 +719,32 @@ public final class OracleDialect implements DatabasePlatform, ConnectionSupport,
 
     @Override
     public List<ConfigEntry> loadConfigEntries(Connect connect) throws Exception {
-        return com.dbboys.dialect.common.InstanceRuntimeUtil.loadOracleConfigEntries(connect);
+        return com.dbboys.dialect.common.InstanceRuntimeUtil.loadOracleConfigEntries(connectionService, connect);
     }
 
     @Override
     public String loadRuntimeLog(Connect connect) throws Exception {
-        return com.dbboys.dialect.common.InstanceRuntimeUtil.loadOracleRuntimeLog(connect);
+        return com.dbboys.dialect.common.InstanceRuntimeUtil.loadOracleRuntimeLog(connectionService, connect);
     }
 
     @Override
     public boolean isInstanceOnline(Connect connect) throws Exception {
-        return com.dbboys.dialect.common.InstanceRuntimeUtil.isOracleInstanceOnline(connect);
+        return com.dbboys.dialect.common.InstanceRuntimeUtil.isOracleInstanceOnline(connectionService, connect);
     }
 
     @Override
     public ConfigUpdateResult updateConfig(Connect connect, String paramName, String newValue) throws Exception {
-        return com.dbboys.dialect.common.InstanceMutationUtil.updateOracleConfig(connect, paramName, newValue);
+        return com.dbboys.dialect.common.InstanceMutationUtil.updateOracleConfig(connectionService, connect, paramName, newValue);
     }
 
     @Override
     public void startInstance(Connect connect) throws Exception {
-        com.dbboys.dialect.common.InstanceMutationUtil.startOracleInstance(connect);
+        com.dbboys.dialect.common.InstanceMutationUtil.startOracleInstance(connectionService, connect);
     }
 
     @Override
     public void stopInstance(Connect connect) throws Exception {
-        com.dbboys.dialect.common.InstanceMutationUtil.stopOracleInstance(connect);
+        com.dbboys.dialect.common.InstanceMutationUtil.stopOracleInstance(connectionService, connect);
     }
 
     @Override
@@ -768,45 +806,17 @@ public final class OracleDialect implements DatabasePlatform, ConnectionSupport,
         return "模式";
     }
 
-    @Override
-    public boolean supportsPackages() {
-        return true;
-    }
 
-    @Override
-    public boolean supportsObjectTypesFolder() {
-        return true;
-    }
 
-    @Override
-    public boolean supportsObjectQueuesFolder() {
-        return true;
-    }
 
-    @Override
-    public boolean supportsSchedulerJobsFolder() {
-        return true;
-    }
 
-    @Override
-    public boolean supportsRecycleBinFolder() {
-        return true;
-    }
 
     @Override
     public CatalogModel catalogModel() {
         return CatalogModel.SCHEMA;
     }
 
-    @Override
-    public boolean prefersTableCountFromTableListQuery() {
-        return true;
-    }
 
-    @Override
-    public boolean canCreateDatabase() {
-        return true;
-    }
 
     @Override
     public String getCreateDatabaseMenuI18nKey() {
@@ -858,10 +868,6 @@ public final class OracleDialect implements DatabasePlatform, ConnectionSupport,
         return "导出模式\"%s\"";
     }
 
-    @Override
-    public boolean canDropDatabase() {
-        return true;
-    }
 
     @Override
     public String buildBootstrapSql(CatalogNode database) {
@@ -881,10 +887,6 @@ public final class OracleDialect implements DatabasePlatform, ConnectionSupport,
         return sb.toString();
     }
 
-    @Override
-    public boolean supportsTableTypeModification() {
-        return false;
-    }
 
     @Override
     public String metadataTreeDragTableSelectSql(String qualifiedTable) {
@@ -904,10 +906,6 @@ public final class OracleDialect implements DatabasePlatform, ConnectionSupport,
                 SqlIdentifierUtil.quoteOraclePath(qualifiedView));
     }
 
-    @Override
-    public boolean supportsTableLoggingToggle() {
-        return true;
-    }
 
     @Override
     public String alterTableLoggingSql(String tableName, boolean logging) {
@@ -918,15 +916,7 @@ public final class OracleDialect implements DatabasePlatform, ConnectionSupport,
                 + (logging ? " logging" : " nologging");
     }
 
-    @Override
-    public boolean supportsSetDefaultDatabase() {
-        return false;
-    }
 
-    @Override
-    public boolean supportsRenameDatabaseNode() {
-        return false;
-    }
 
     @Override
     public String renameObjectSql(String objectType, String oldName, String newName) {

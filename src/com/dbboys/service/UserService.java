@@ -1,5 +1,6 @@
 package com.dbboys.service;
 
+import com.dbboys.core.ConnectionService;
 import com.dbboys.core.DatabasePlatformResolver;
 import com.dbboys.core.MetaObjectService;
 import com.dbboys.model.Connect;
@@ -10,14 +11,12 @@ import java.sql.Connection;
 import java.sql.SQLException;
 import java.util.List;
 
-public class UserService implements MetaObjectService {
+public class UserService extends AbstractMetaObjectService {
     private final DatabasePlatformResolver platformResolver;
 
-    public UserService() {
-        this(com.dbboys.app.AppContext.get(DatabasePlatformResolver.class));
-    }
-
-    public UserService(DatabasePlatformResolver platformResolver) {
+    public UserService(ConnectionService connectionService, MetadataReferenceService metadataReferenceService,
+                      DatabasePlatformResolver platformResolver) {
+        super(connectionService, metadataReferenceService);
         this.platformResolver = platformResolver;
     }
 

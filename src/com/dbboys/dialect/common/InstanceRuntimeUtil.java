@@ -3,7 +3,6 @@ import com.dbboys.infra.ssh.SshUtil;
 
 import com.dbboys.core.ConnectionService;
 import com.dbboys.core.InstanceTabCapability;
-import com.dbboys.app.AppContext;
 import com.dbboys.model.Connect;
 import org.apache.sshd.client.session.ClientSession;
 
@@ -78,8 +77,7 @@ public final class InstanceRuntimeUtil {
         }
     }
 
-    public static List<InstanceTabCapability.ConfigEntry> loadOracleConfigEntries(Connect connect) throws Exception {
-        ConnectionService connectionService = AppContext.get(ConnectionService.class);
+    public static List<InstanceTabCapability.ConfigEntry> loadOracleConfigEntries(ConnectionService connectionService, Connect connect) throws Exception {
         try (Connection conn = connectionService.getConnectionWithSessionInit(connect);
              PreparedStatement pstmt = conn.prepareStatement(SQL_ORACLE_PARAMETERS);
              ResultSet rs = pstmt.executeQuery()) {
@@ -94,8 +92,7 @@ public final class InstanceRuntimeUtil {
         }
     }
 
-    public static String loadOracleRuntimeLog(Connect connect) throws Exception {
-        ConnectionService connectionService = AppContext.get(ConnectionService.class);
+    public static String loadOracleRuntimeLog(ConnectionService connectionService, Connect connect) throws Exception {
         try (Connection conn = connectionService.getConnectionWithSessionInit(connect)) {
             List<String> lines = new ArrayList<>();
             try (PreparedStatement pstmt = conn.prepareStatement(SQL_ORACLE_ALERT_LOG);
@@ -125,8 +122,7 @@ public final class InstanceRuntimeUtil {
         }
     }
 
-    public static boolean isOracleInstanceOnline(Connect connect) throws Exception {
-        ConnectionService connectionService = AppContext.get(ConnectionService.class);
+    public static boolean isOracleInstanceOnline(ConnectionService connectionService, Connect connect) throws Exception {
         try (Connection conn = connectionService.getConnectionWithSessionInit(connect);
              PreparedStatement pstmt = conn.prepareStatement(SQL_ORACLE_INSTANCE_STATUS);
              ResultSet rs = pstmt.executeQuery()) {

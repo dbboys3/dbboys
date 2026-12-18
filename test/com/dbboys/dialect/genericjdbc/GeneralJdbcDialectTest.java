@@ -1,5 +1,6 @@
 package com.dbboys.dialect.genericjdbc;
 
+import com.dbboys.core.PlatformCapability;
 import com.dbboys.core.ConnectionAddressType;
 import com.dbboys.core.ConnectionSupport;
 import com.dbboys.model.Connect;
@@ -91,7 +92,7 @@ public class GeneralJdbcDialectTest {
         Assert.assertEquals("SELECT 1", dialect.testConnectionSql(), "test sql");
         Assert.assertFalse(dialect.supportsSessionInit(), "no session init");
         Assert.assertEquals("[]", dialect.defaultConnectionProps(), "no connection props");
-        Assert.assertFalse(dialect.canCreateDatabase(), "cannot create database generically");
+        Assert.assertFalse(dialect.has(PlatformCapability.CAN_CREATE_DATABASE), "cannot create database generically");
     }
 
     @Test

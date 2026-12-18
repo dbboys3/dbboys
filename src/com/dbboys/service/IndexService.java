@@ -1,5 +1,6 @@
 package com.dbboys.service;
 
+import com.dbboys.core.ConnectionService;
 import com.dbboys.core.DatabasePlatformResolver;
 import com.dbboys.core.MetaObjectService;
 import com.dbboys.core.MetaObjectService.DdlFetcher;
@@ -17,14 +18,12 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.function.Consumer;
 
-public class IndexService implements MetaObjectService {
+public class IndexService extends AbstractMetaObjectService {
     private final DatabasePlatformResolver platformResolver;
 
-    public IndexService() {
-        this(com.dbboys.app.AppContext.get(DatabasePlatformResolver.class));
-    }
-
-    public IndexService(DatabasePlatformResolver platformResolver) {
+    public IndexService(ConnectionService connectionService, MetadataReferenceService metadataReferenceService,
+                      DatabasePlatformResolver platformResolver) {
+        super(connectionService, metadataReferenceService);
         this.platformResolver = platformResolver;
     }
 

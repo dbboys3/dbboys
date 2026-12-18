@@ -1,5 +1,6 @@
 package com.dbboys.infra.db;
 
+import com.dbboys.infra.util.SecretCipher;
 import com.dbboys.ui.treemodel.ConnectFolder;
 import com.dbboys.model.Connect;
 import com.dbboys.model.MigrationObjectRef;
@@ -118,6 +119,40 @@ public  class LocalDbRepository {
                 stmt.executeUpdate("ALTER TABLE t_connect ADD COLUMN " + col[0] + " " + col[1]);
             } catch (Exception ignored) {
             }
+        }
+
+        migratePlaintextSecrets();
+    }
+
+    /** 历史版本密码/密钥明文落盘：逐列扫描并加密未加密的敏感值。幂等，可重复执行。 */
+    private static void migratePlaintextSecrets() {
+        migrateSecretColumn("t_connect", "c_password");
+        migrateSecretColumn("t_connect", "c_ssh_password");
+        migrateSecretColumn("t_connect", "c_ssh_key_passphrase");
+        migrateSecretColumn("t_ssh", "c_password");
+        migrateSecretColumn("t_ssh", "c_key_passphrase");
+    }
+
+    private static void migrateSecretColumn(String table, String column) {
+        String select = "SELECT c_id, " + column + " FROM " + table
+                + " WHERE " + column + " IS NOT NULL AND " + column + " != '' AND " + column + " NOT LIKE 'ENC1:%'";
+        String update = "UPDATE " + table + " SET " + column + "=? WHERE c_id=?";
+        try (Statement stmt = conn.createStatement();
+             java.sql.ResultSet rs = stmt.executeQuery(select);
+             PreparedStatement ps = conn.prepareStatement(update)) {
+            int migrated = 0;
+            while (rs.next()) {
+                ps.setString(1, SecretCipher.encryptIfPlain(rs.getString(2)));
+                ps.setInt(2, rs.getInt(1));
+                ps.addBatch();
+                migrated++;
+            }
+            if (migrated > 0) {
+                ps.executeBatch();
+                log.info("Encrypted {} plaintext secret(s) in {}.{}", migrated, table, column);
+            }
+        } catch (Exception e) {
+            log.error("Plaintext secret migration failed for {}.{}", table, column, e);
         }
     }
 
@@ -309,11 +344,11 @@ public  class LocalDbRepository {
 
     //创建连接
     //创建连接，如果错误返回错误信息，在调用出弹出提示
-    public static String createConnectLeaf(Connect connect)  {
+    public static String createConnectLeaf(Connect connect, com.dbboys.core.ConnectionService connectionService)  {
         String result = "";
         PreparedStatement psmt = null;
         try {
-            com.dbboys.app.AppContext.get(ConnectionService.class).setConnectInfo(connect);
+            connectionService.setConnectInfo(connect);
             psmt=conn.prepareStatement("insert into t_connect(c_parentid,c_name,c_dbtype,c_driver,c_ip,c_port,c_database,c_readonly,c_username,c_password,c_props,c_info,c_drivermd5,c_dbversion,c_ssh_host,c_ssh_port,c_ssh_user,c_ssh_password,c_ssh_auth_type,c_ssh_key_path,c_ssh_key_passphrase,c_ssh_enabled) values(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)");
             psmt.setObject(1, connect.getParentId());
             psmt.setObject(2, connect.getName());
@@ -324,7 +359,7 @@ public  class LocalDbRepository {
             psmt.setObject(7, connect.getCatalog());
             psmt.setObject(8, connect.getReadonly()?"1":"0");
             psmt.setObject(9, connect.getUsername());
-            psmt.setObject(10, connect.getPassword());
+            psmt.setObject(10, SecretCipher.encryptIfPlain(connect.getPassword()));
             psmt.setObject(11, connect.getProps());
             psmt.setObject(12, connect.getInfo());
             psmt.setObject(13, connect.getDrivermd5());
@@ -332,10 +367,10 @@ public  class LocalDbRepository {
             psmt.setObject(15, connect.getSshHost());
             psmt.setObject(16, connect.getSshPort());
             psmt.setObject(17, connect.getSshUser());
-            psmt.setObject(18, connect.getSshPassword());
+            psmt.setObject(18, SecretCipher.encryptIfPlain(connect.getSshPassword()));
             psmt.setObject(19, connect.getSshAuthType());
             psmt.setObject(20, connect.getSshKeyPath());
-            psmt.setObject(21, connect.getSshKeyPassphrase());
+            psmt.setObject(21, SecretCipher.encryptIfPlain(connect.getSshKeyPassphrase()));
             psmt.setObject(22, connect.getSshEnabled()?"1":"0");
 
             psmt.executeUpdate();
@@ -354,10 +389,10 @@ public  class LocalDbRepository {
     }
 
     //编辑连接：直接 UPDATE 原行（保持 c_id 不变），与 createConnectLeaf 列集一致；错误返回错误信息
-    public static String updateConnectLeaf(Connect connect)  {
+    public static String updateConnectLeaf(Connect connect, com.dbboys.core.ConnectionService connectionService)  {
         String result = "";
         try {
-            com.dbboys.app.AppContext.get(ConnectionService.class).setConnectInfo(connect);
+            connectionService.setConnectInfo(connect);
             try (PreparedStatement psmt=conn.prepareStatement("update t_connect set c_parentid=?,c_name=?,c_dbtype=?,c_driver=?,c_ip=?,c_port=?,c_database=?,c_readonly=?,c_username=?,c_password=?,c_props=?,c_info=?,c_drivermd5=?,c_dbversion=?,c_ssh_host=?,c_ssh_port=?,c_ssh_user=?,c_ssh_password=?,c_ssh_auth_type=?,c_ssh_key_path=?,c_ssh_key_passphrase=?,c_ssh_enabled=? where c_id=?")) {
                 psmt.setObject(1, connect.getParentId());
                 psmt.setObject(2, connect.getName());
@@ -368,7 +403,7 @@ public  class LocalDbRepository {
                 psmt.setObject(7, connect.getCatalog());
                 psmt.setObject(8, connect.getReadonly()?"1":"0");
                 psmt.setObject(9, connect.getUsername());
-                psmt.setObject(10, connect.getPassword());
+                psmt.setObject(10, SecretCipher.encryptIfPlain(connect.getPassword()));
                 psmt.setObject(11, connect.getProps());
                 psmt.setObject(12, connect.getInfo());
                 psmt.setObject(13, connect.getDrivermd5());
@@ -376,10 +411,10 @@ public  class LocalDbRepository {
                 psmt.setObject(15, connect.getSshHost());
                 psmt.setObject(16, connect.getSshPort());
                 psmt.setObject(17, connect.getSshUser());
-                psmt.setObject(18, connect.getSshPassword());
+                psmt.setObject(18, SecretCipher.encryptIfPlain(connect.getSshPassword()));
                 psmt.setObject(19, connect.getSshAuthType());
                 psmt.setObject(20, connect.getSshKeyPath());
-                psmt.setObject(21, connect.getSshKeyPassphrase());
+                psmt.setObject(21, SecretCipher.encryptIfPlain(connect.getSshKeyPassphrase()));
                 psmt.setObject(22, connect.getSshEnabled()?"1":"0");
                 psmt.setObject(23, connect.getId());
                 psmt.executeUpdate();
@@ -451,7 +486,7 @@ public  class LocalDbRepository {
                 connect.setCatalog(rs.getString(6));
                 connect.setUsername(rs.getString(7));
                 connect.setDbtype(rs.getString(8));
-                connect.setPassword(rs.getString(9));
+                connect.setPassword(SecretCipher.decryptIfEncrypted(rs.getString(9)));
                 connect.setDriver(rs.getString(10));
                 connect.setProps(rs.getString(11));
                 connect.setInfo(rs.getString(12));
@@ -462,10 +497,10 @@ public  class LocalDbRepository {
                 try { connect.setSshHost(rs.getString(16)); } catch (Exception ignored) {}
                 try { connect.setSshPort(rs.getString(17)); } catch (Exception ignored) {}
                 try { connect.setSshUser(rs.getString(18)); } catch (Exception ignored) {}
-                try { connect.setSshPassword(rs.getString(19)); } catch (Exception ignored) {}
+                try { connect.setSshPassword(SecretCipher.decryptIfEncrypted(rs.getString(19))); } catch (Exception ignored) {}
                 try { connect.setSshAuthType(rs.getString(20) != null ? rs.getString(20) : "password"); } catch (Exception ignored) {}
                 try { connect.setSshKeyPath(rs.getString(21)); } catch (Exception ignored) {}
-                try { connect.setSshKeyPassphrase(rs.getString(22)); } catch (Exception ignored) {}
+                try { connect.setSshKeyPassphrase(SecretCipher.decryptIfEncrypted(rs.getString(22))); } catch (Exception ignored) {}
                 try { connect.setSshEnabled(rs.getString(23) != null && rs.getString(23).equals("1")); } catch (Exception ignored) {}
                 connectLeafList.add(connect);
             }
@@ -505,7 +540,7 @@ public  class LocalDbRepository {
                     connect.setCatalog(rs.getString(7));
                     connect.setReadonly(rs.getString(8).equals("1")?true:false);
                     connect.setUsername(rs.getString(9));
-                    connect.setPassword(rs.getString(10));
+                    connect.setPassword(SecretCipher.decryptIfEncrypted(rs.getString(10)));
                     connect.setDriver(rs.getString(11));
                     connect.setProps(rs.getString(12));
                     connect.setInfo(rs.getString(13));
@@ -514,10 +549,10 @@ public  class LocalDbRepository {
                     try { connect.setSshHost(rs.getString(16)); } catch (Exception ignored) {}
                     try { connect.setSshPort(rs.getString(17)); } catch (Exception ignored) {}
                     try { connect.setSshUser(rs.getString(18)); } catch (Exception ignored) {}
-                    try { connect.setSshPassword(rs.getString(19)); } catch (Exception ignored) {}
+                    try { connect.setSshPassword(SecretCipher.decryptIfEncrypted(rs.getString(19))); } catch (Exception ignored) {}
                     try { connect.setSshAuthType(rs.getString(20) != null ? rs.getString(20) : "password"); } catch (Exception ignored) {}
                     try { connect.setSshKeyPath(rs.getString(21)); } catch (Exception ignored) {}
-                    try { connect.setSshKeyPassphrase(rs.getString(22)); } catch (Exception ignored) {}
+                    try { connect.setSshKeyPassphrase(SecretCipher.decryptIfEncrypted(rs.getString(22))); } catch (Exception ignored) {}
                     try { connect.setSshEnabled(rs.getString(23) != null && rs.getString(23).equals("1")); } catch (Exception ignored) {}
                     connectLeafList.add(connect);
                 }
@@ -561,10 +596,10 @@ public  class LocalDbRepository {
                    psmt.setString(5,connect.getSshHost());
                    psmt.setString(6,connect.getSshPort());
                    psmt.setString(7,connect.getSshUser());
-                   psmt.setString(8,connect.getSshPassword());
+                   psmt.setString(8,SecretCipher.encryptIfPlain(connect.getSshPassword()));
                    psmt.setString(9,connect.getSshAuthType());
                    psmt.setString(10,connect.getSshKeyPath());
-                   psmt.setString(11,connect.getSshKeyPassphrase());
+                   psmt.setString(11,SecretCipher.encryptIfPlain(connect.getSshKeyPassphrase()));
                    psmt.setString(12,connect.getSshEnabled()?"1":"0");
                    psmt.setInt(13,connect.getId());
                    psmt.executeUpdate();
@@ -743,7 +778,7 @@ public  class LocalDbRepository {
                    psmt.setObject(9,connect.getCatalog());
                    psmt.setObject(10,connect.getReadonly());
                    psmt.setObject(11,connect.getUsername());
-                   psmt.setObject(12,connect.getPassword());
+                   psmt.setObject(12,SecretCipher.encryptIfPlain(connect.getPassword()));
                    psmt.setObject(13,connect.getProps());
                    psmt.setObject(14,connect.getInfo());
                    psmt.setObject(15,connect.getDrivermd5());
@@ -903,10 +938,10 @@ public  class LocalDbRepository {
                 sc.setHost(rs.getString("c_host"));
                 sc.setPort(rs.getString("c_port"));
                 sc.setUsername(rs.getString("c_username"));
-                sc.setPassword(rs.getString("c_password"));
+                sc.setPassword(SecretCipher.decryptIfEncrypted(rs.getString("c_password")));
                 sc.setAuthType(rs.getString("c_auth_type") != null ? rs.getString("c_auth_type") : SshConnect.AUTH_PASSWORD);
                 sc.setKeyPath(rs.getString("c_key_path") != null ? rs.getString("c_key_path") : "");
-                sc.setKeyPassphrase(rs.getString("c_key_passphrase") != null ? rs.getString("c_key_passphrase") : "");
+                sc.setKeyPassphrase(SecretCipher.decryptIfEncrypted(rs.getString("c_key_passphrase") != null ? rs.getString("c_key_passphrase") : ""));
                 sc.setCharset(rs.getString("c_charset") != null ? rs.getString("c_charset") : "UTF-8");
                 sc.setInfo(rs.getString("c_info") != null ? rs.getString("c_info") : "");
                 list.add(sc);
@@ -926,10 +961,10 @@ public  class LocalDbRepository {
             ps.setString(3, sc.getHost());
             ps.setString(4, sc.getPort());
             ps.setString(5, sc.getUsername());
-            ps.setString(6, sc.getPassword());
+            ps.setString(6, SecretCipher.encryptIfPlain(sc.getPassword()));
             ps.setString(7, sc.getAuthType());
             ps.setString(8, sc.getKeyPath());
-            ps.setString(9, sc.getKeyPassphrase());
+            ps.setString(9, SecretCipher.encryptIfPlain(sc.getKeyPassphrase()));
             ps.setString(10, sc.getCharset());
             ps.setString(11, sc.getInfo());
             ps.executeUpdate();
@@ -954,10 +989,10 @@ public  class LocalDbRepository {
             ps.setString(3, sc.getHost());
             ps.setString(4, sc.getPort());
             ps.setString(5, sc.getUsername());
-            ps.setString(6, sc.getPassword());
+            ps.setString(6, SecretCipher.encryptIfPlain(sc.getPassword()));
             ps.setString(7, sc.getAuthType());
             ps.setString(8, sc.getKeyPath());
-            ps.setString(9, sc.getKeyPassphrase());
+            ps.setString(9, SecretCipher.encryptIfPlain(sc.getKeyPassphrase()));
             ps.setString(10, sc.getCharset());
             ps.setString(11, sc.getInfo());
             ps.setInt(12, sc.getId());

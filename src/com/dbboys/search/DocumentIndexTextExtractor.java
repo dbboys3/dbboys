@@ -58,11 +58,26 @@ final class DocumentIndexTextExtractor {
     private DocumentIndexTextExtractor() {
     }
 
+    /** 超过该大小的文件不做全文抽取，避免索引阶段将超大文件整个读入内存。 */
+    private static final long MAX_EXTRACT_FILE_BYTES = 50L * 1024 * 1024;
+
+    private static boolean exceedsExtractLimit(Path file) throws IOException {
+        long size = Files.size(file);
+        if (size > MAX_EXTRACT_FILE_BYTES) {
+            log.warn("Skip text extraction for oversized file ({} bytes): {}", size, file);
+            return true;
+        }
+        return false;
+    }
+
     static boolean isSupported(Path file) {
         return SUPPORTED_EXTENSIONS.contains(getExtension(file));
     }
 
     static String extractText(Path file) throws IOException {
+        if (exceedsExtractLimit(file)) {
+            return "";
+        }
         String extension = getExtension(file);
         String text = switch (extension) {
             case "md", "markdown" -> Files.readString(file);
@@ -97,6 +112,9 @@ final class DocumentIndexTextExtractor {
     }
 
     static List<StructuredTextSection> extractAiSections(Path file) throws IOException {
+        if (exceedsExtractLimit(file)) {
+            return Collections.emptyList();
+        }
         String extension = getExtension(file);
         return switch (extension) {
             case "pdf" -> toStructuredSections(extractPdfPages(file));

@@ -7,14 +7,11 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
 
-import com.dbboys.app.AppContext;
 import com.dbboys.app.AppState;
 import com.dbboys.infra.util.ErrorMessageUtil;
 import com.dbboys.infra.i18n.I18n;
 import com.dbboys.core.ConnectionService;
-import com.dbboys.core.ConnectionServiceImpl;
 import com.dbboys.model.BackgroundSqlTask;
 
 import javafx.application.Platform;
@@ -26,7 +23,7 @@ public class BackgroundSqlService {
 
     public static List<BackgroundSqlTask> backSqlTaskList = Collections.synchronizedList(new ArrayList<>());
     private static volatile ConnectionService connectionServiceInstance;
-    public final static ExecutorService backSqlExecutor = Executors.newCachedThreadPool();
+    public final static ExecutorService backSqlExecutor = com.dbboys.app.AppExecutor.getPool();
 
     /**
      * Cancels one visible task and detaches it immediately. JDBC cancellation is
@@ -54,15 +51,17 @@ public class BackgroundSqlService {
         updateBackSqlUIOnFinish();
     }
 
+    /** 由组合根（AppContext）在启动时注入。 */
+    public static void initConnectionService(ConnectionService connectionService) {
+        connectionServiceInstance = connectionService;
+    }
+
     public static ConnectionService getConnectionService() {
-        if (connectionServiceInstance == null) {
-            try {
-                connectionServiceInstance = AppContext.get(ConnectionService.class);
-            } catch (IllegalStateException e) {
-                connectionServiceInstance = new ConnectionServiceImpl();
-            }
+        ConnectionService service = connectionServiceInstance;
+        if (service == null) {
+            throw new IllegalStateException("ConnectionService not initialized. AppContext.init() must run first.");
         }
-        return connectionServiceInstance;
+        return service;
     }
 
     public static void updateBackSqlUIOnStart() {

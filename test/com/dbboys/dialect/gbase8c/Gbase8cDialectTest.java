@@ -1,5 +1,6 @@
 package com.dbboys.dialect.gbase8c;
 
+import com.dbboys.core.PlatformCapability;
 import com.dbboys.core.ChangeDatabaseFailureKind;
 import com.dbboys.core.ConnectionSupport;
 import com.dbboys.core.DatabasePlatform;
@@ -282,13 +283,13 @@ public class Gbase8cDialectTest {
         Assert.assertEquals("CREATE DATABASE \"sales\" WITH ENCODING 'UTF8'",
                 dialect.createDatabaseSql("sales", "UTF8", null), "create database with encoding");
         Assert.assertEquals("CREATE SCHEMA \"hr\"", dialect.createSchemaSql("hr"), "create schema");
-        Assert.assertTrue(dialect.canCreateDatabase(), "can create database");
-        Assert.assertTrue(dialect.canDropDatabase(), "can drop database");
+        Assert.assertTrue(dialect.has(PlatformCapability.CAN_CREATE_DATABASE), "can create database");
+        Assert.assertTrue(dialect.has(PlatformCapability.CAN_DROP_DATABASE), "can drop database");
     }
 
     @Test
     public void createDatabaseCompatModeSql() {
-        Assert.assertTrue(dialect.supportsCreateDatabaseCompatMode(), "GBase 8c exposes compat mode options");
+        Assert.assertTrue(dialect.has(PlatformCapability.SUPPORTS_CREATE_DATABASE_COMPAT_MODE), "GBase 8c exposes compat mode options");
         List<String> options = dialect.createDatabaseCompatModeOptions();
         Assert.assertEquals("A(兼容Oracle)", options.get(0), "first option matches server default A");
         Assert.assertTrue(options.contains("PG(兼容POSTGRES)"), "PG option present");
@@ -340,12 +341,12 @@ public class Gbase8cDialectTest {
         Assert.assertTrue(types.contains("NVARCHAR2"), "opengauss nvarchar2 type");
         Assert.assertFalse(types.contains("INT4RANGE"), "no range types in opengauss list");
 
-        Assert.assertFalse(dialect.supportsPackages(), "no packages");
-        Assert.assertTrue(dialect.supportsFunctionsFolder(), "functions folder");
-        Assert.assertTrue(dialect.supportsProceduresFolder(), "procedures folder");
-        Assert.assertTrue(dialect.supportsSequencesFolder(), "sequences folder");
-        Assert.assertTrue(dialect.supportsDatabaseExport(), "database export");
-        Assert.assertTrue(dialect.supportsDatabaseImportScript(), "database import script");
+        Assert.assertFalse(dialect.has(PlatformCapability.SUPPORTS_PACKAGES), "no packages");
+        Assert.assertTrue(dialect.has(PlatformCapability.SUPPORTS_FUNCTIONS_FOLDER), "functions folder");
+        Assert.assertTrue(dialect.has(PlatformCapability.SUPPORTS_PROCEDURES_FOLDER), "procedures folder");
+        Assert.assertTrue(dialect.has(PlatformCapability.SUPPORTS_SEQUENCES_FOLDER), "sequences folder");
+        Assert.assertTrue(dialect.has(PlatformCapability.SUPPORTS_DATABASE_EXPORT), "database export");
+        Assert.assertTrue(dialect.has(PlatformCapability.SUPPORTS_DATABASE_IMPORT_SCRIPT), "database import script");
         Assert.assertEquals("SCHEMA", dialect.metadataTooltipCatalogLabel(), "tooltip catalog label");
         Assert.assertEquals("select * from \"hr\".\"t\";",
                 dialect.metadataTreeDragTableSelectSql("hr.t"),

@@ -3,7 +3,6 @@ import com.dbboys.model.TreeData;
 import com.dbboys.infra.ai.AiAuthClient;
 import com.dbboys.infra.ai.AiApiClient;
 
-import com.dbboys.app.AppContext;
 import com.dbboys.app.AppExecutor;
 import com.dbboys.app.AppState;
 import com.dbboys.ui.component.*;
@@ -176,10 +175,15 @@ public class SqlTabController {
     Label sqlExecuteTimeInfo;
     CustomInfoStackPane explain_result_stackpane;
     Boolean isSqlRefresh = false;
-    private final ConnectionService connectionService = AppContext.get(ConnectionService.class);
-    private final SqlexeService sqlexeService = AppContext.get(SqlexeService.class);
+    private final ConnectionService connectionService;
+    private final SqlexeService sqlexeService;
     final Connect defaultConnect = new Connect();
     final Database defaultDatabase = new Database();
+
+    public SqlTabController(ConnectionService connectionService, SqlexeService sqlexeService) {
+        this.connectionService = connectionService;
+        this.sqlexeService = sqlexeService;
+    }
 
     /** 工具栏当前选中项为已保存的 General JDBC 连接时，禁用库选择与用户名展示（URL 已含库信息）。 */
     public boolean isGeneralJdbcToolbarSelection() {
@@ -627,7 +631,7 @@ public class SqlTabController {
                     Platform.runLater(() -> {
                         sqlConnectChoiceBox.setValue(sqlConnect);
                         Platform.runLater(() -> {
-                            if (TreeViewUtil.metadataService.testConn(sqlConnect)) {
+                            if (TreeViewUtil.connectionService.testConn(sqlConnect)) {
                                 NotificationUtil.showMainNotification(I18n.t("sql.notice.reconnect_success"));
                                 //    data_manager_sqlRunButton.fire();
                             }

@@ -1,6 +1,8 @@
 package com.dbboys.service;
 
+import com.dbboys.core.PlatformCapability;
 import com.dbboys.app.AppExecutor;
+import com.dbboys.core.ConnectionService;
 import com.dbboys.core.DatabasePlatformResolver;
 import com.dbboys.core.MetaObjectService;
 import com.dbboys.core.MetaObjectService.DdlFetcher;
@@ -45,16 +47,14 @@ import java.util.concurrent.CancellationException;
 import java.util.function.Consumer;
 import java.util.function.IntConsumer;
 
-public class TableService implements MetaObjectService {
+public class TableService extends AbstractMetaObjectService {
     private static final int IMPORT_BATCH_SIZE = 500;
     private static final String CSV_BINARY_PREFIX = "base64:";
     private final DatabasePlatformResolver platformResolver;
 
-    public TableService() {
-        this(com.dbboys.app.AppContext.get(DatabasePlatformResolver.class));
-    }
-
-    public TableService(DatabasePlatformResolver platformResolver) {
+    public TableService(ConnectionService connectionService, MetadataReferenceService metadataReferenceService,
+                      DatabasePlatformResolver platformResolver) {
+        super(connectionService, metadataReferenceService);
         this.platformResolver = platformResolver;
     }
 
@@ -80,7 +80,7 @@ public class TableService implements MetaObjectService {
         List<Table> result = new ArrayList<>();
         objectList.setItems(result);
 
-        if (platformResolver.requirePlatform(connect).prefersTableCountFromTableListQuery()) {
+        if (platformResolver.requirePlatform(connect).has(PlatformCapability.PREFERS_TABLE_COUNT_FROM_TABLE_LIST_QUERY)) {
             int count = repo.getUserTablesCount(conn, databaseName);
             String size = repo.getUserTablesSize(conn, databaseName);
             String info = count + "个";
@@ -162,7 +162,7 @@ public class TableService implements MetaObjectService {
 
     public void modifyTableToRaw(Connect connect, String tableName, Runnable onSucceededUi) {
         var platform = platformResolver.requirePlatform(connect);
-        String sql = platform.supportsTableTypeModification()
+        String sql = platform.has(PlatformCapability.SUPPORTS_TABLE_TYPE_MODIFICATION)
                 ? "alter table " + tableName + " type(raw)"
                 : null;
         if (sql != null) {
@@ -172,7 +172,7 @@ public class TableService implements MetaObjectService {
 
     public void modifyTableToStandard(Connect connect, String tableName, Runnable onSucceededUi) {
         var platform = platformResolver.requirePlatform(connect);
-        String sql = platform.supportsTableTypeModification()
+        String sql = platform.has(PlatformCapability.SUPPORTS_TABLE_TYPE_MODIFICATION)
                 ? "alter table " + tableName + " type(standard)"
                 : null;
         if (sql != null) {
@@ -182,7 +182,7 @@ public class TableService implements MetaObjectService {
 
     public void modifyTableLogging(Connect connect, String tableName, boolean logging, Runnable onSucceededUi) {
         var platform = platformResolver.requirePlatform(connect);
-        if (!platform.supportsTableLoggingToggle()) {
+        if (!platform.has(PlatformCapability.SUPPORTS_TABLE_LOGGING_TOGGLE)) {
             return;
         }
         String sql = platform.alterTableLoggingSql(connect, tableName, logging);
@@ -199,7 +199,7 @@ public class TableService implements MetaObjectService {
     /** 无会话级模式切换的方言（SQL Server）需要显式模式限定；其余方言原样返回。 */
     private static String qualifyTableNameForSchema(com.dbboys.core.DatabasePlatform platform,
                                                     String schemaName, String tableName) {
-        if (platform == null || !platform.ddlQualifiesTableWithSchema()
+        if (platform == null || !platform.has(PlatformCapability.DDL_QUALIFIES_TABLE_WITH_SCHEMA)
                 || schemaName == null || schemaName.isBlank()
                 || tableName == null || tableName.isBlank() || tableName.contains(".")) {
             return tableName;

@@ -70,8 +70,14 @@ public class DatabasePlatformsTest {
         }
 
         @Override
-        public boolean supportsSqlMode() {
-            return sqlModeSupported;
+        public java.util.Set<com.dbboys.core.PlatformCapability> capabilities() {
+            if (!sqlModeSupported) {
+                return DatabasePlatform.super.capabilities();
+            }
+            java.util.Set<com.dbboys.core.PlatformCapability> caps =
+                    new java.util.HashSet<>(DatabasePlatform.super.capabilities());
+            caps.add(com.dbboys.core.PlatformCapability.SUPPORTS_SQL_MODE);
+            return caps;
         }
     }
 

@@ -1,7 +1,7 @@
 package com.dbboys.dialect.dameng;
 
 import com.dbboys.core.InstanceAdminRepository;
-import com.dbboys.core.ConnectionServiceImpl;
+import com.dbboys.core.ConnectionService;
 import com.dbboys.model.SpaceUsage;
 import com.dbboys.model.Connect;
 
@@ -14,7 +14,13 @@ import java.sql.Statement;
 import java.util.ArrayList;
 import java.util.List;
 
-public final class DamengInstanceAdminRepository implements InstanceAdminRepository {
+public final class DamengInstanceAdminRepository implements InstanceAdminRepository, com.dbboys.core.ConnectionServiceAware {
+    private volatile ConnectionService connectionService;
+
+    @Override
+    public void setConnectionService(ConnectionService connectionService) {
+        this.connectionService = connectionService;
+    }
 
     @Override
     public boolean supportsAdminFeatures(Connect connect) {
@@ -240,7 +246,7 @@ order by ts.id
     @Override
     public String getLockSessionDetail(Connect connect, String sid) throws Exception {
         validateOwner(sid);
-        try (Connection conn = new ConnectionServiceImpl().getConnectionWithSessionInit(connect);
+        try (Connection conn = connectionService.getConnectionWithSessionInit(connect);
              PreparedStatement ps = conn.prepareStatement("SELECT * FROM V$SESSIONS WHERE SESS_ID = ?")) {
             ps.setString(1, sid);
             try (ResultSet rs = ps.executeQuery()) {
@@ -311,7 +317,7 @@ order by ts.id
     @Override
     public void killLockSession(Connect connect, String owner) throws Exception {
         validateOwner(owner);
-        try (Connection conn = new ConnectionServiceImpl().getConnectionWithSessionInit(connect);
+        try (Connection conn = connectionService.getConnectionWithSessionInit(connect);
              Statement stmt = conn.createStatement()) {
             stmt.execute("CALL SP_CLOSE_SESSION(" + owner + ")");
         }

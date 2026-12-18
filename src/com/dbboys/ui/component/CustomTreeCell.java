@@ -1,5 +1,6 @@
 package com.dbboys.ui.component;
-import com.dbboys.ui.treemodel.*;
+
+import com.dbboys.core.PlatformCapability;import com.dbboys.ui.treemodel.*;
 
 import com.dbboys.app.AppContext;
 import com.dbboys.app.AppState;
@@ -579,7 +580,7 @@ public class CustomTreeCell extends TreeCell<TreeData> {
             }
         } catch (Exception ignored) {
         }
-        if (platform != null && !platform.showMetadataTooltips()) {
+        if (platform != null && !platform.has(PlatformCapability.SHOW_METADATA_TOOLTIPS)) {
             setTooltip(null);
             return;
         }
@@ -1119,17 +1120,17 @@ public class CustomTreeCell extends TreeCell<TreeData> {
 
     private boolean showMetadataDescriptions(TreeItem<TreeData> treeItem) {
         DatabasePlatform platform = safeResolvePlatform(treeItem);
-        return platform == null || platform.showMetadataDescriptions();
+        return platform == null || platform.has(PlatformCapability.SHOW_METADATA_DESCRIPTIONS);
     }
 
     private boolean showMetadataWarnings(TreeItem<TreeData> treeItem) {
         DatabasePlatform platform = safeResolvePlatform(treeItem);
-        return platform == null || platform.showMetadataWarnings();
+        return platform == null || platform.has(PlatformCapability.SHOW_METADATA_WARNINGS);
     }
 
     private boolean showMetadataTooltips(TreeItem<TreeData> treeItem) {
         DatabasePlatform platform = safeResolvePlatform(treeItem);
-        return platform == null || platform.showMetadataTooltips();
+        return platform == null || platform.has(PlatformCapability.SHOW_METADATA_TOOLTIPS);
     }
 
     private boolean isOracleTreeItem(TreeItem<TreeData> treeItem) {

@@ -4,7 +4,6 @@ import java.sql.Connection;
 import java.sql.Statement;
 import java.util.UUID;
 import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.atomic.AtomicBoolean;
 
@@ -12,11 +11,7 @@ import javafx.beans.property.SimpleStringProperty;
 import javafx.beans.property.StringProperty;
 
 public class BackgroundSqlTask {
-    private static final ExecutorService CANCEL_EXECUTOR = Executors.newCachedThreadPool(task -> {
-        Thread thread = new Thread(task, "dbboys-sql-cancel");
-        thread.setDaemon(true);
-        return thread;
-    });
+    private static final ExecutorService CANCEL_EXECUTOR = com.dbboys.app.AppExecutor.getPool();
 
     private String id;
     private String beginTime;

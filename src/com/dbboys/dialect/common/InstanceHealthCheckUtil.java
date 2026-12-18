@@ -1,13 +1,15 @@
 package com.dbboys.dialect.common;
 import com.dbboys.infra.ssh.SshUtil;
 
-import com.dbboys.service.AdminService;
+import com.dbboys.core.ConnectionService;
+import com.dbboys.core.InstanceAdminRepository;
 import com.dbboys.model.Connect;
 import com.dbboys.model.HealthCheck;
 import org.apache.sshd.client.session.ClientSession;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 
+import java.sql.Connection;
 import java.sql.SQLException;
 import java.text.ParseException;
 import java.text.SimpleDateFormat;
@@ -24,6 +26,8 @@ public final class InstanceHealthCheckUtil {
     }
 
     public static List<HealthCheck> loadInformixStyleHealthChecks(Connect connect,
+                                                                  ConnectionService connectionService,
+                                                                  InstanceAdminRepository adminRepository,
                                                                   String versionExpectation,
                                                                   String runtimeLogCommand,
                                                                   int segmentWarnThreshold,
@@ -95,7 +99,9 @@ public final class InstanceHealthCheckUtil {
             onstat_l_llog = SshUtil.executeCommand(session, env + "onstat -l |grep -c 'U------'||true");
             onstat_d_greped = SshUtil.executeCommand(session, env + "onstat -d|grep -c PD||true");
             onstat_d = SshUtil.executeCommand(session, env + "onstat -d||true");
-            spaceTopPercent = new AdminService().getMaxStorageSpaceUsage(connect);
+            try (Connection spaceConn = connectionService.getConnectionWithSessionInit(connect)) {
+                spaceTopPercent = adminRepository.getMaxStorageSpaceUsage(spaceConn);
+            }
             onstat_g_arc_greped = SshUtil.executeCommand(session, env + "onstat -g arc |grep -A 1 ' level ' |sed -n '2p' |awk '{print $4}'");
             onstat_g_arc = SshUtil.executeCommand(session, env + "onstat -g arc||true");
             onstat_m = SshUtil.executeCommand(session, env + "onstat -c |awk '/^MSGPATH/ {print \"tail -1000 \"$2}' |sh|egrep -ic 'err|failed|warning|allocated|full|long|down|Died|Aborting|Abort'||true");

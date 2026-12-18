@@ -1,6 +1,6 @@
 package com.dbboys.dialect.common;
 
-import com.dbboys.core.ConnectionServiceImpl;
+import com.dbboys.core.ConnectionService;
 import com.dbboys.core.InstanceAdminRepository;
 import com.dbboys.model.SpaceUsage;
 import com.dbboys.model.Connect;
@@ -16,7 +16,13 @@ import java.util.List;
  * Uses {@code pg_locks} + {@code pg_stat_activity} for lock management,
  * and {@code pg_database_size} / {@code pg_total_relation_size} for space info.
  */
-public abstract class PostgreSqlFamilyInstanceAdminRepository implements InstanceAdminRepository {
+public abstract class PostgreSqlFamilyInstanceAdminRepository implements InstanceAdminRepository, com.dbboys.core.ConnectionServiceAware {
+    private volatile ConnectionService connectionService;
+
+    @Override
+    public void setConnectionService(ConnectionService connectionService) {
+        this.connectionService = connectionService;
+    }
 
     protected static final int QUERY_TIMEOUT = 30;
 
@@ -114,7 +120,7 @@ public abstract class PostgreSqlFamilyInstanceAdminRepository implements Instanc
         if (connect == null || owner == null || owner.isBlank()) {
             return;
         }
-        try (Connection conn = new ConnectionServiceImpl().getConnectionWithSessionInit(connect)) {
+        try (Connection conn = connectionService.getConnectionWithSessionInit(connect)) {
             conn.createStatement().execute("SELECT pg_terminate_backend(" + owner + ")");
         }
     }
@@ -130,7 +136,7 @@ public abstract class PostgreSqlFamilyInstanceAdminRepository implements Instanc
         } catch (NumberFormatException e) {
             return "-- Invalid PID: " + sid;
         }
-        try (Connection conn = new ConnectionServiceImpl().getConnectionWithSessionInit(connect)) {
+        try (Connection conn = connectionService.getConnectionWithSessionInit(connect)) {
             SqlRunner runner = new SqlRunner(conn, QUERY_TIMEOUT);
             return runner.queryOne(SQL_SESSION_DETAIL, List.of(pid), rs -> {
                 StringBuilder sb = new StringBuilder();

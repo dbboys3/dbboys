@@ -56,7 +56,7 @@ public final class Gbase8sOracleImportSqlScriptLiveTest {
             });
             Future<Integer> future = executor.submit(() -> {
                 importerRef.set(Thread.currentThread());
-                return new DatabaseService()
+                return AppContext.get(DatabaseService.class)
                         .importSqlScriptSync(importConnect, SCRIPT.toFile(), task);
             });
 

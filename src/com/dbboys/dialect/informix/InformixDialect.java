@@ -1,5 +1,6 @@
 package com.dbboys.dialect.informix;
 
+import com.dbboys.core.PlatformCapability;
 import com.dbboys.core.ChangeDatabaseFailureKind;
 import com.dbboys.model.CatalogNode;
 import com.dbboys.core.ConnectionSupport;
@@ -31,7 +32,8 @@ import java.util.List;
 import java.util.Map;
 
 public final class InformixDialect implements DatabasePlatform, ConnectionSupport,
-        NamedServerConnectionCapability, ReconnectFallbackCapability, InstanceManagerCapability, InstanceTabCapability {
+        NamedServerConnectionCapability, ReconnectFallbackCapability, InstanceManagerCapability, InstanceTabCapability,
+        com.dbboys.core.ConnectionServiceAware {
 
     private static final String DB_TYPE = "INFORMIX";
     private static final String DRIVER_CLASS = "com.informix.jdbc.IfxDriver";
@@ -95,6 +97,39 @@ public final class InformixDialect implements DatabasePlatform, ConnectionSuppor
     private final SqlexeRepository sqlexeRepository = new InformixSqlexeRepository();
     private final DdlRepository ddlRepository = new InformixDdlRepository();
     private final InstanceAdminRepository instanceAdminRepository = new InformixInstanceAdminRepository();
+    private volatile com.dbboys.core.ConnectionService connectionService;
+
+    @Override
+    public void setConnectionService(com.dbboys.core.ConnectionService connectionService) {
+        this.connectionService = connectionService;
+    }
+
+    private static final java.util.Set<PlatformCapability> CAPABILITIES = java.util.Set.of(
+            PlatformCapability.CAN_CREATE_DATABASE,
+            PlatformCapability.CAN_DROP_DATABASE,
+            PlatformCapability.CREATE_SCHEMA_WITH_PASSWORD,
+            PlatformCapability.SHOW_METADATA_DESCRIPTIONS,
+            PlatformCapability.SHOW_METADATA_TOOLTIPS,
+            PlatformCapability.SHOW_METADATA_WARNINGS,
+            PlatformCapability.SUPPORTS_CREATE_DATABASE_CHARSET,
+            PlatformCapability.SUPPORTS_CREATE_DATABASE_STORAGE_SPACE,
+            PlatformCapability.SUPPORTS_DATABASE_EXPORT,
+            PlatformCapability.SUPPORTS_DATABASE_IMPORT,
+            PlatformCapability.SUPPORTS_FUNCTIONS_FOLDER,
+            PlatformCapability.SUPPORTS_PROCEDURES_FOLDER,
+            PlatformCapability.SUPPORTS_RENAME_DATABASE_NODE,
+            PlatformCapability.SUPPORTS_SCHEMA_EXPORT,
+            PlatformCapability.SUPPORTS_SCHEMA_IMPORT_SCRIPT,
+            PlatformCapability.SUPPORTS_SEQUENCES_FOLDER,
+            PlatformCapability.SUPPORTS_SET_DEFAULT_DATABASE,
+            PlatformCapability.SUPPORTS_SYNONYMS_FOLDER,
+            PlatformCapability.SUPPORTS_SYSTEM_TABLES_FOLDER,
+            PlatformCapability.SUPPORTS_TABLE_TYPE_MODIFICATION);
+
+    @Override
+    public java.util.Set<PlatformCapability> capabilities() {
+        return CAPABILITIES;
+    }
 
     @Override
     public String getDbType() {
@@ -274,6 +309,8 @@ public final class InformixDialect implements DatabasePlatform, ConnectionSuppor
     public List<HealthCheck> loadHealthChecks(Connect connect) throws Exception {
         return InstanceHealthCheckUtil.loadInformixStyleHealthChecks(
                 connect,
+                connectionService,
+                instanceAdminRepository,
                 versionExpectation(connect),
                 runtimeLogCommand(connect),
                 3,

@@ -1,6 +1,7 @@
 package com.dbboys.ui.component;
 
 import com.dbboys.core.InstanceAdminRepository;
+import com.dbboys.app.AppContext;
 import com.dbboys.app.AppExecutor;
 import com.dbboys.infra.i18n.I18n;
 import com.dbboys.service.AdminService;
@@ -31,7 +32,7 @@ import javafx.scene.layout.StackPane;
 import java.util.List;
 
 public class CustomLockSessionTab extends CustomTab {
-    private final AdminService adminService = new AdminService();
+    private final AdminService adminService = AppContext.get(AdminService.class);
     private final Connect connect;
     private final String databaseName;
     private final String tableName;

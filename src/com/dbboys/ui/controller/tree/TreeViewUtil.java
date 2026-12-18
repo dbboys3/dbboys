@@ -35,7 +35,6 @@ public class TreeViewUtil {
     //public static ExecutorService executorService;
     public static ConnectionService connectionService;
     public static List<TreeItem<TreeData>> searchResults = new ArrayList<>();
-    public static ConnectionService metadataService;
     public static DatabaseService databaseService;
     public static IndexService indexService;
     public static TableService tableService;
@@ -61,7 +60,6 @@ public class TreeViewUtil {
     static {
         AppContext.init();
         connectionService = AppContext.get(ConnectionService.class);
-        metadataService = AppContext.get(ConnectionService.class);
         databaseService = AppContext.get(DatabaseService.class);
         indexService = AppContext.get(IndexService.class);
         tableService = AppContext.get(TableService.class);

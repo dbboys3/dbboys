@@ -21,12 +21,6 @@ public class SqlexeService {
     private final DatabaseService databaseService;
     private final DatabasePlatformResolver platformResolver;
 
-    public SqlexeService() {
-        this(com.dbboys.app.AppContext.get(ConnectionService.class),
-                com.dbboys.app.AppContext.get(DatabaseService.class),
-                com.dbboys.app.AppContext.get(DatabasePlatformResolver.class));
-    }
-
     public SqlexeService(ConnectionService connectionService, DatabaseService databaseService, DatabasePlatformResolver platformResolver) {
         this.connectionService = connectionService;
         this.databaseService = databaseService;

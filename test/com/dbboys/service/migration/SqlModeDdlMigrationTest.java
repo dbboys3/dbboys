@@ -1,5 +1,6 @@
 package com.dbboys.service.migration;
 
+import com.dbboys.core.PlatformCapability;
 import com.dbboys.model.Index;
 import com.dbboys.model.ForeignKey;
 import com.dbboys.model.ColumnsInfo;
@@ -375,9 +376,9 @@ public class SqlModeDdlMigrationTest {
 
     @Test
     public void kingbaseAdvertisesPackageSupport() {
-        Assert.assertTrue(new KingbaseDialect().supportsPackages(),
+        Assert.assertTrue(new KingbaseDialect().has(PlatformCapability.SUPPORTS_PACKAGES),
                 "Kingbase supports packages");
-        Assert.assertTrue(new OracleDialect().supportsPackages(),
+        Assert.assertTrue(new OracleDialect().has(PlatformCapability.SUPPORTS_PACKAGES),
                 "Oracle source supports package printing");
     }
 

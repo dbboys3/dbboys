@@ -1,5 +1,6 @@
 package com.dbboys.ui.controller.tree;
 
+import com.dbboys.core.PlatformCapability;
 import com.dbboys.core.DatabasePlatform;
 import com.dbboys.core.ReconnectFallbackCapability;
 import com.dbboys.app.AppErrorHandler;
@@ -77,9 +78,9 @@ class TreeCreateDialogs {
         comboBox1.setId("createDatabaseDbspace");
         comboBox1.setPrefWidth(240);
 
-        boolean showCharset = platform == null || platform.supportsCreateDatabaseCharset();
-        boolean showStorageSpace = platform == null || platform.supportsCreateDatabaseStorageSpace();
-        boolean showCompatMode = platform != null && platform.supportsCreateDatabaseCompatMode();
+        boolean showCharset = platform == null || platform.has(PlatformCapability.SUPPORTS_CREATE_DATABASE_CHARSET);
+        boolean showStorageSpace = platform == null || platform.has(PlatformCapability.SUPPORTS_CREATE_DATABASE_STORAGE_SPACE);
+        boolean showCompatMode = platform != null && platform.has(PlatformCapability.SUPPORTS_CREATE_DATABASE_COMPAT_MODE);
         ChoiceBox<String> comboBoxCompatMode = new ChoiceBox<>();
         comboBoxCompatMode.setId("createDatabaseCompatMode");
         comboBoxCompatMode.setPrefWidth(240);
@@ -185,7 +186,7 @@ class TreeCreateDialogs {
     static void showCreateSchemaDialog(TreeItem<TreeData> selectedItem) {
         DatabasePlatform schemaPlatform = TreeNavigator.resolvePlatform(selectedItem);
         // oracle/dameng 的模式=用户需要密码；PG 的 CREATE SCHEMA 无密码概念
-        boolean withPassword = schemaPlatform == null || schemaPlatform.createSchemaWithPassword();
+        boolean withPassword = schemaPlatform == null || schemaPlatform.has(PlatformCapability.CREATE_SCHEMA_WITH_PASSWORD);
 
         GridPane grid = new GridPane();
         grid.setHgap(10);

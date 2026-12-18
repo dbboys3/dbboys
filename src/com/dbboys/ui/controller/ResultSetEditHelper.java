@@ -156,6 +156,12 @@ public class ResultSetEditHelper {
         ctrl.sqlStatement = ctrl.sqlConnect.getConn().prepareStatement(insertSql);
         for (int j = 0; j < dataColIndices.size(); j++) {
             int colIdx = dataColIndices.get(j);
+            byte[] binaryEdit = ctrl.pendingBinaryEdit(row, colIdx + 1);
+            if (binaryEdit != null) {
+                // 二进制大对象的文件编辑：按字节绑定
+                ctrl.sqlStatement.setBytes(j + 1, binaryEdit);
+                continue;
+            }
             String cell = row.get(colIdx + 1);
             boolean isNull = cell == null || cell.isBlank() || "[NULL]".equals(cell);
             ctrl.sqlStatement.setObject(j + 1, isNull ? null : cell);
@@ -289,6 +295,16 @@ public class ResultSetEditHelper {
         int prepareNum = 1;
         StringBuilder setParams = new StringBuilder();
         for (Integer col : changedCols) {
+            byte[] binaryEdit = ctrl.pendingBinaryEdit(row, col);
+            if (binaryEdit != null) {
+                // 二进制大对象的文件编辑：按字节绑定
+                ctrl.sqlStatement.setBytes(prepareNum++, binaryEdit);
+                if (setParams.length() > 0) {
+                    setParams.append(",");
+                }
+                setParams.append("[binary ").append(binaryEdit.length).append(" bytes]");
+                continue;
+            }
             Object param = resultCellValueForSql(row.get(col));
             ctrl.sqlStatement.setObject(prepareNum++, param);
             if (setParams.length() > 0) {
@@ -484,7 +500,7 @@ public class ResultSetEditHelper {
         return result;
     }
 
-    private static void ensureNotWildcardResultColumn(String col) throws SQLException {
+    static void ensureNotWildcardResultColumn(String col) throws SQLException {
         if ("*".equals(col)) {
             throw new SQLException(
                     "结果集列名无法解析为物理列（例如 SELECT 中的 t.* 未展开）；请改用显式列名或重新执行查询。");
@@ -496,7 +512,7 @@ public class ResultSetEditHelper {
      * 可能得到 {@code schema.table.col} 或 {@code t11.col}，UPDATE 中需使用裸列名（最后一段）。
      * 双引号标识符保持原样。
      */
-    private String oracleBareColumnNameForUpdate(String col) {
+    String oracleBareColumnNameForUpdate(String col) {
         if (!isOracleDialect()) {
             return col;
         }
@@ -568,7 +584,7 @@ public class ResultSetEditHelper {
         sqlTransactionText.set((cur == null ? "" : cur) + fragment);
     }
 
-    private static Object resultCellValueForSql(String value) {
+    static Object resultCellValueForSql(String value) {
         return value == null || "[NULL]".equals(value) ? null : value;
     }
 

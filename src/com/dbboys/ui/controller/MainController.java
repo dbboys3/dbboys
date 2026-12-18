@@ -987,7 +987,8 @@ public class MainController {
         ConfigManager.setProperty("SPLIT_DRIVER_SQL", split2Content);
         Stage stage = (Stage) root.getScene().getWindow();
         stage.close();
-        System.exit(0); //避免executorService线程未关闭
+        AppExecutor.shutdown();
+        System.exit(0);
         log.info("dbboys已关闭。");
     }
 

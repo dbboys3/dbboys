@@ -5,7 +5,6 @@ import com.dbboys.core.ConnectionService;
 import com.dbboys.core.DatabasePlatformResolver;
 import com.dbboys.core.InstanceAdminRepository;
 import com.dbboys.core.InstanceTabCapability;
-import com.dbboys.app.AppContext;
 import com.dbboys.dialect.dameng.DamengInstanceAdminRepository;
 import com.dbboys.dialect.oracle.OracleInstanceAdminRepository;
 import com.dbboys.model.Connect;
@@ -162,10 +161,9 @@ public final class InstanceMutationUtil {
         }
     }
 
-    public static InstanceTabCapability.ConfigUpdateResult updateOracleConfig(Connect connect,
+    public static InstanceTabCapability.ConfigUpdateResult updateOracleConfig(ConnectionService connectionService, Connect connect,
                                                                               String paramName,
                                                                               String newValue) throws Exception {
-        ConnectionService connectionService = AppContext.get(ConnectionService.class);
         String sql = "alter system set " + paramName + " = " + toOracleAlterSystemLiteral(newValue) + " scope=both sid='*'";
         try (Connection conn = connectionService.getConnectionWithSessionInit(connect);
              Statement stmt = conn.createStatement()) {
@@ -177,10 +175,10 @@ public final class InstanceMutationUtil {
         }
     }
 
-    public static void startOracleInstance(Connect connect) throws Exception {
-        Connect prelimConnect = cloneConnectWithOracleProp(connect, "prelim_auth", "true");
-        prelimConnect = cloneConnectWithOracleProp(prelimConnect, "internal_logon", "sysdba");
-        try (Connection prelimConn = AppContext.get(ConnectionService.class).createConnection(prelimConnect)) {
+    public static void startOracleInstance(ConnectionService connectionService, Connect connect) throws Exception {
+        Connect prelimConnect = cloneConnectWithOracleProp(connectionService, connect, "prelim_auth", "true");
+        prelimConnect = cloneConnectWithOracleProp(connectionService, prelimConnect, "internal_logon", "sysdba");
+        try (Connection prelimConn = connectionService.createConnection(prelimConnect)) {
             Object oracleConnection = unwrapOracleConnection(prelimConn);
             Class<?> startupModeClass = loadOracleClass(oracleConnection, "oracle.jdbc.OracleConnection$DatabaseStartupMode");
             Object noRestriction = Enum.valueOf((Class<Enum>) startupModeClass.asSubclass(Enum.class), "NO_RESTRICTION");
@@ -188,17 +186,17 @@ public final class InstanceMutationUtil {
             startup.invoke(oracleConnection, noRestriction);
         }
 
-        Connect sysdbaConnect = cloneConnectWithOracleProp(connect, "internal_logon", "sysdba");
-        try (Connection conn = AppContext.get(ConnectionService.class).createConnection(sysdbaConnect);
+        Connect sysdbaConnect = cloneConnectWithOracleProp(connectionService, connect, "internal_logon", "sysdba");
+        try (Connection conn = connectionService.createConnection(sysdbaConnect);
              Statement stmt = conn.createStatement()) {
             stmt.execute("alter database mount");
             stmt.execute("alter database open");
         }
     }
 
-    public static void stopOracleInstance(Connect connect) throws Exception {
-        Connect sysdbaConnect = cloneConnectWithOracleProp(connect, "internal_logon", "sysdba");
-        try (Connection conn = AppContext.get(ConnectionService.class).createConnection(sysdbaConnect);
+    public static void stopOracleInstance(ConnectionService connectionService, Connect connect) throws Exception {
+        Connect sysdbaConnect = cloneConnectWithOracleProp(connectionService, connect, "internal_logon", "sysdba");
+        try (Connection conn = connectionService.createConnection(sysdbaConnect);
              Statement stmt = conn.createStatement()) {
             Object oracleConnection = unwrapOracleConnection(conn);
             Class<?> shutdownModeClass = loadOracleClass(oracleConnection, "oracle.jdbc.OracleConnection$DatabaseShutdownMode");
@@ -212,9 +210,8 @@ public final class InstanceMutationUtil {
         }
     }
 
-    private static Connect cloneConnectWithOracleProp(Connect connect, String propName, String propValue) {
+    private static Connect cloneConnectWithOracleProp(ConnectionService connectionService, Connect connect, String propName, String propValue) {
         Connect clone = new Connect(connect);
-        ConnectionService connectionService = AppContext.get(ConnectionService.class);
         clone.setProps(connectionService.modifyProps(clone, propName, propValue));
         return clone;
     }
@@ -325,9 +322,8 @@ public final class InstanceMutationUtil {
     /**
      * @param cancellableStatement 非空时，在 {@code execute} 前设为当前 {@link Statement}，结束后清空，供 UI 调用 {@link Statement#cancel()}。
      */
-    private static void executeOracleSpaceDdl(Connect connect, String sql,
+    private static void executeOracleSpaceDdl(ConnectionService connectionService, Connect connect, String sql,
                                               AtomicReference<Statement> cancellableStatement) throws Exception {
-        ConnectionService connectionService = AppContext.get(ConnectionService.class);
         Connection conn = connectionService.getConnectionWithSessionInit(connect);
         try {
             Statement stmt = conn.createStatement();
@@ -359,7 +355,7 @@ public final class InstanceMutationUtil {
     /**
      * 创建永久表空间：一个数据文件，可选 AUTOEXTEND NEXT 10M MAXSIZE UNLIMITED。
      */
-    public static void createOracleTablespace(Connect connect,
+    public static void createOracleTablespace(ConnectionService connectionService, Connect connect,
                                               String tablespaceName,
                                               String datafilePath,
                                               long initialSizeMb,
@@ -372,13 +368,13 @@ public final class InstanceMutationUtil {
         }
         String ts = tablespaceName.trim().toUpperCase(Locale.ROOT);
         String sql = admin(connect).createTablespaceSql(ts, datafilePath.trim(), initialSizeMb, autoextendUnlimited);
-        executeOracleSpaceDdl(connect, sql, cancellableStatement);
+        executeOracleSpaceDdl(connectionService, connect, sql, cancellableStatement);
     }
 
     /**
      * 删除表空间；{@code includingContentsAndDatafiles} 为 true 时追加 {@code INCLUDING CONTENTS AND DATAFILES}。
      */
-    public static void dropOracleTablespace(Connect connect,
+    public static void dropOracleTablespace(ConnectionService connectionService, Connect connect,
                                           String tablespaceName,
                                           boolean includingContentsAndDatafiles,
                                           AtomicReference<Statement> cancellableStatement) throws Exception {
@@ -388,13 +384,13 @@ public final class InstanceMutationUtil {
         assertOracleTablespaceIdentifier(tablespaceName);
         String ts = tablespaceName.trim().toUpperCase(Locale.ROOT);
         String sql = admin(connect).dropTablespaceSql(ts, includingContentsAndDatafiles);
-        executeOracleSpaceDdl(connect, sql, cancellableStatement);
+        executeOracleSpaceDdl(connectionService, connect, sql, cancellableStatement);
     }
 
     /**
      * 向已有表空间增加数据文件；可选与创建表空间一致的自动扩展子句。
      */
-    public static void addOracleDatafile(Connect connect,
+    public static void addOracleDatafile(ConnectionService connectionService, Connect connect,
                                          String tablespaceName,
                                          String datafilePath,
                                          long sizeMb,
@@ -407,7 +403,7 @@ public final class InstanceMutationUtil {
         }
         String ts = tablespaceName.trim().toUpperCase(Locale.ROOT);
         String sql = admin(connect).addDatafileSql(ts, datafilePath.trim(), sizeMb, autoextendUnlimited);
-        executeOracleSpaceDdl(connect, sql, cancellableStatement);
+        executeOracleSpaceDdl(connectionService, connect, sql, cancellableStatement);
     }
 
     /** 从 Oracle 数据文件图标签解析表空间名，格式为：{@code 文件全路径 [ TABLESPACE_NAME ]}。 */
@@ -427,7 +423,7 @@ public final class InstanceMutationUtil {
      * 设置数据文件自动扩展。使用 {@code ALTER DATABASE DATAFILE}（{@code ALTER TABLESPACE ... DATAFILE ... AUTOEXTEND}
      * 不是合法语法，会导致执行报错）。
      */
-    public static void setOracleDatafileAutoextend(Connect connect,
+    public static void setOracleDatafileAutoextend(ConnectionService connectionService, Connect connect,
                                                    String tablespaceName,
                                                    String datafilePath,
                                                    boolean enable,
@@ -436,13 +432,13 @@ public final class InstanceMutationUtil {
         assertOracleDatafilePath(datafilePath);
         String ts = tablespaceName.trim().toUpperCase(Locale.ROOT);
         String sql = admin(connect).setDatafileAutoextendSql(ts, datafilePath.trim(), enable);
-        executeOracleSpaceDdl(connect, sql, cancellableStatement);
+        executeOracleSpaceDdl(connectionService, connect, sql, cancellableStatement);
     }
 
     /**
      * 从表空间删除一个数据文件（{@code ALTER TABLESPACE ... DROP DATAFILE}）。
      */
-    public static void dropOracleDatafile(Connect connect,
+    public static void dropOracleDatafile(ConnectionService connectionService, Connect connect,
                                         String tablespaceName,
                                         String datafilePath,
                                         AtomicReference<Statement> cancellableStatement) throws Exception {
@@ -453,6 +449,6 @@ public final class InstanceMutationUtil {
         assertOracleDatafilePath(datafilePath);
         String ts = tablespaceName.trim().toUpperCase(Locale.ROOT);
         String sql = admin(connect).dropDatafileSql(ts, datafilePath.trim());
-        executeOracleSpaceDdl(connect, sql, cancellableStatement);
+        executeOracleSpaceDdl(connectionService, connect, sql, cancellableStatement);
     }
 }

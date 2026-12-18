@@ -1,5 +1,6 @@
 package com.dbboys.service;
 
+import com.dbboys.core.ConnectionService;
 import com.dbboys.core.DatabasePlatformResolver;
 import com.dbboys.core.MetaObjectService;
 import com.dbboys.model.Connect;
@@ -12,15 +13,13 @@ import java.sql.SQLException;
 import java.util.ArrayList;
 import java.util.List;
 
-public class SchedulerJobService implements MetaObjectService {
+public class SchedulerJobService extends AbstractMetaObjectService {
 
     private final DatabasePlatformResolver platformResolver;
 
-    public SchedulerJobService() {
-        this(com.dbboys.app.AppContext.get(DatabasePlatformResolver.class));
-    }
-
-    public SchedulerJobService(DatabasePlatformResolver platformResolver) {
+    public SchedulerJobService(ConnectionService connectionService, MetadataReferenceService metadataReferenceService,
+                      DatabasePlatformResolver platformResolver) {
+        super(connectionService, metadataReferenceService);
         this.platformResolver = platformResolver;
     }
 

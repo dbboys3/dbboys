@@ -197,9 +197,7 @@ public class InspectionParseDialog {
                 AlertUtil.showAlert(title, I18n.t("inspection.dialog.failed", "生成失败") + ": "
                         + (ex != null ? ex.getMessage() : ""), dialog);
             });
-            Thread thread = new Thread(reportTask);
-            thread.setDaemon(true);
-            thread.start();
+            com.dbboys.app.AppExecutor.runTask(reportTask);
         });
 
         dialog.titleProperty().bind(I18n.bind("inspection.dialog.title", "巡检数据解析"));

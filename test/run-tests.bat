@@ -40,6 +40,7 @@ for %%f in (
   src\com\dbboys\ui\component\completion\CompletionContext.java
   src\com\dbboys\ui\component\completion\SqlContextAnalyzer.java
   src\com\dbboys\infra\util\MD5Util.java
+  src\com\dbboys\infra\util\SecretCipher.java
   src\com\dbboys\infra\util\SqlErrorUtil.java
   src\com\dbboys\infra\util\ConnectionPropertyUtil.java
   src\com\dbboys\infra\i18n\I18n.java
@@ -60,6 +61,7 @@ for %%f in (
   src\com\dbboys\core\DdlRepository.java
   src\com\dbboys\core\InstanceAdminRepository.java
   src\com\dbboys\infra\db\SqlRunner.java
+  src\com\dbboys\infra\db\LobValueReader.java
   src\com\dbboys\dialect\gbase8s\Gbase8sDdlRepository.java
   src\com\dbboys\dialect\gbase8s\Gbase8sSqlModeDdlSupport.java
   src\com\dbboys\dialect\informix\InformixDdlRepository.java
@@ -145,6 +147,7 @@ for %%f in (
   src\com\dbboys\dialect\gbase8s\inspection\InspectionAnalyzer.java
   src\com\dbboys\dialect\gbase8s\inspection\InspectionHtmlReport.java
   src\com\dbboys\dialect\gbase8s\inspection\InspectionDocxReport.java
+  src\com\dbboys\search\DocumentIndexTextExtractor.java
 ) do echo %%f>> "%SOURCES%"
 
 for /r "src\com\dbboys\model" %%f in (*.java) do echo %%f>> "%SOURCES%"

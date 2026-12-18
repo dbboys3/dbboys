@@ -1,6 +1,8 @@
 package com.dbboys.service;
 
+import com.dbboys.core.PlatformCapability;
 import com.dbboys.core.DatabasePlatform;
+import com.dbboys.core.ConnectionService;
 import com.dbboys.core.DatabasePlatformResolver;
 import com.dbboys.core.DatabaseObjectVisibility;
 import com.dbboys.core.DdlSink;
@@ -49,15 +51,13 @@ import org.apache.logging.log4j.Logger;
 
 import static com.dbboys.service.ddl.DdlTextSupport.ensureTrailingNewline;
 
-public class DatabaseService implements MetaObjectService {
+public class DatabaseService extends AbstractMetaObjectService {
     private static final Logger log = LogManager.getLogger(DatabaseService.class);
     private final DatabasePlatformResolver platformResolver;
 
-    public DatabaseService() {
-        this(com.dbboys.app.AppContext.get(DatabasePlatformResolver.class));
-    }
-
-    public DatabaseService(DatabasePlatformResolver platformResolver) {
+    public DatabaseService(ConnectionService connectionService, MetadataReferenceService metadataReferenceService,
+                      DatabasePlatformResolver platformResolver) {
+        super(connectionService, metadataReferenceService);
         this.platformResolver = platformResolver;
     }
 
@@ -154,7 +154,7 @@ public class DatabaseService implements MetaObjectService {
     private String buildBootstrapHeader(Connect connect, CatalogNode database) {
         try {
             var platform = platformResolver.getPlatform(connect.getDbtype());
-            if (platform != null && platform.canCreateDatabase()) {
+            if (platform != null && platform.has(PlatformCapability.CAN_CREATE_DATABASE)) {
                 return platform.buildBootstrapSql(database);
             }
         } catch (Exception ignored) {
@@ -446,38 +446,38 @@ public class DatabaseService implements MetaObjectService {
         }
 
         List<String> slots = new ArrayList<>();
-        if (platform.supportsSystemTablesFolder()) {
+        if (platform.has(PlatformCapability.SUPPORTS_SYSTEM_TABLES_FOLDER)) {
             slots.add("");
         }
         slots.add(""); // tables
         slots.add(""); // views
         slots.add(""); // indexes
-        if (platform.supportsSequencesFolder()) {
+        if (platform.has(PlatformCapability.SUPPORTS_SEQUENCES_FOLDER)) {
             slots.add("");
         }
-        if (platform.supportsSynonymsFolder()) {
+        if (platform.has(PlatformCapability.SUPPORTS_SYNONYMS_FOLDER)) {
             slots.add("");
         }
         slots.add(""); // triggers
-        if (platform.supportsFunctionsFolder()) {
+        if (platform.has(PlatformCapability.SUPPORTS_FUNCTIONS_FOLDER)) {
             slots.add("");
         }
-        if (platform.supportsProceduresFolder()) {
+        if (platform.has(PlatformCapability.SUPPORTS_PROCEDURES_FOLDER)) {
             slots.add("");
         }
-        if (platform.supportsPackages()) {
+        if (platform.has(PlatformCapability.SUPPORTS_PACKAGES)) {
             slots.add("");
         }
-        if (platform.supportsObjectTypesFolder()) {
+        if (platform.has(PlatformCapability.SUPPORTS_OBJECT_TYPES_FOLDER)) {
             slots.add("");
         }
-        if (platform.supportsObjectQueuesFolder()) {
+        if (platform.has(PlatformCapability.SUPPORTS_OBJECT_QUEUES_FOLDER)) {
             slots.add("");
         }
-        if (platform.supportsSchedulerJobsFolder()) {
+        if (platform.has(PlatformCapability.SUPPORTS_SCHEDULER_JOBS_FOLDER)) {
             slots.add("");
         }
-        if (platform.supportsRecycleBinFolder()) {
+        if (platform.has(PlatformCapability.SUPPORTS_RECYCLE_BIN_FOLDER)) {
             slots.add("");
         }
         objectList.setItems(slots);
@@ -499,7 +499,7 @@ public class DatabaseService implements MetaObjectService {
         boolean filterType = repo.hasSysProcTypeColumn(conn);
         var platform = platformResolver.requirePlatform(connect);
 
-        if (platform.supportsSystemTablesFolder()) {
+        if (platform.has(PlatformCapability.SUPPORTS_SYSTEM_TABLES_FOLDER)) {
             int sysCount = repo.getSystemTablesCount(conn, databaseName);
             String sysSize = repo.getSystemTablesSize(conn, databaseName);
             result.add(sysSize == null ? (sysCount + "个") : (sysCount + "个/" + sysSize));
@@ -516,11 +516,11 @@ public class DatabaseService implements MetaObjectService {
         String indexSize = repo.getIndexSize(conn, databaseName);
         result.add(indexSize == null ? (indexCount + "个") : (indexCount + "个/" + indexSize));
 
-        if (platform.supportsSequencesFolder()) {
+        if (platform.has(PlatformCapability.SUPPORTS_SEQUENCES_FOLDER)) {
             result.add(repo.getSequenceCount(conn, databaseName) + "个");
         }
 
-        if (platform.supportsSynonymsFolder()) {
+        if (platform.has(PlatformCapability.SUPPORTS_SYNONYMS_FOLDER)) {
             result.add(repo.getSynonymCount(conn, databaseName) + "个");
         }
 
@@ -533,20 +533,20 @@ public class DatabaseService implements MetaObjectService {
         int procCount = repo.getProcedureCount(conn, filterType, databaseName);
         result.add(procCount + "个");
 
-        if (platform.supportsPackages()) {
+        if (platform.has(PlatformCapability.SUPPORTS_PACKAGES)) {
             int pkgCount = repo.getPackageCount(conn);
             result.add(pkgCount + "个");
         }
-        if (platform.supportsObjectTypesFolder()) {
+        if (platform.has(PlatformCapability.SUPPORTS_OBJECT_TYPES_FOLDER)) {
             result.add(repo.getObjectTypeCount(conn, databaseName) + "个");
         }
-        if (platform.supportsObjectQueuesFolder()) {
+        if (platform.has(PlatformCapability.SUPPORTS_OBJECT_QUEUES_FOLDER)) {
             result.add(repo.getQueueCount(conn, databaseName) + "个");
         }
-        if (platform.supportsSchedulerJobsFolder()) {
+        if (platform.has(PlatformCapability.SUPPORTS_SCHEDULER_JOBS_FOLDER)) {
             result.add(repo.getSchedulerJobCount(conn, databaseName) + "个");
         }
-        if (platform.supportsRecycleBinFolder()) {
+        if (platform.has(PlatformCapability.SUPPORTS_RECYCLE_BIN_FOLDER)) {
             result.add(repo.getRecycleBinCount(conn) + "个");
         }
 

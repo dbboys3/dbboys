@@ -1,5 +1,6 @@
 package com.dbboys.ui.controller.tree;
 
+import com.dbboys.core.PlatformCapability;
 import com.dbboys.app.AppErrorHandler;
 import com.dbboys.core.DatabasePlatform;
 import com.dbboys.core.DatabasePlatformResolver;
@@ -418,7 +419,7 @@ public class TreeObjectCrudHandler {
             connect.setCatalog(parentDb);
             // 模式不能作为连接目标的方言（SQL Server）：拖模式等价于拖所属库，会话目标即库本身
             boolean schemaAsParentDb = resolvePlatformResolver().requirePlatform(connect)
-                    .sqlPanelComboUsesDatabases();
+                    .has(PlatformCapability.SQL_PANEL_COMBO_USES_DATABASES);
             connect.setSessionCatalog(schemaAsParentDb ? parentDb : databaseName);
         } else {
             resolvePlatformResolver().requirePlatform(connect).connection().setSessionCatalog(connect, databaseName);

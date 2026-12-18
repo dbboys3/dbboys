@@ -2,7 +2,6 @@ package com.dbboys.service;
 
 import com.dbboys.core.DatabasePlatformResolver;
 import com.dbboys.core.InstanceAdminRepository;
-import com.dbboys.app.AppContext;
 import com.dbboys.model.SpaceUsage;
 import com.dbboys.core.ConnectionService;
 import com.dbboys.model.Connect;
@@ -14,10 +13,6 @@ import java.util.List;
 public class AdminService {
     private final ConnectionService connectionService;
     private final DatabasePlatformResolver platformResolver;
-
-    public AdminService() {
-        this(resolveConnectionService(), resolvePlatformResolver());
-    }
 
     public AdminService(ConnectionService connectionService, DatabasePlatformResolver platformResolver) {
         this.connectionService = connectionService;
@@ -104,17 +99,5 @@ public class AdminService {
                                                                       String databaseName,
                                                                       String tableName) throws SQLException {
         return adminRepository.getLockSessions(conn, databaseName, tableName);
-    }
-
-    private static ConnectionService resolveConnectionService() {
-        try {
-            return AppContext.get(ConnectionService.class);
-        } catch (IllegalStateException e) {
-            return new com.dbboys.core.ConnectionServiceImpl();
-        }
-    }
-
-    private static DatabasePlatformResolver resolvePlatformResolver() {
-        return DatabasePlatformResolver.getInstance();
     }
 }

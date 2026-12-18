@@ -1,5 +1,6 @@
 package com.dbboys.dialect.mysql;
 
+import com.dbboys.core.PlatformCapability;
 import com.dbboys.core.ChangeDatabaseFailureKind;
 import com.dbboys.core.ConnectionSupport;
 import com.dbboys.core.DatabasePlatform;
@@ -9,9 +10,7 @@ import com.dbboys.core.InstanceTabCapability;
 import com.dbboys.core.MetadataRepository;
 import com.dbboys.core.SqlParser;
 import com.dbboys.core.SqlexeRepository;
-import com.dbboys.app.AppContext;
 import com.dbboys.core.ConnectionService;
-import com.dbboys.core.ConnectionServiceImpl;
 import com.dbboys.ui.icon.IconPaths;
 import com.dbboys.model.CatalogNode;
 import com.dbboys.model.Connect;
@@ -32,7 +31,8 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 
-public final class MysqlDialect implements DatabasePlatform, ConnectionSupport, InstanceTabCapability {
+public final class MysqlDialect implements DatabasePlatform, ConnectionSupport, InstanceTabCapability,
+        com.dbboys.core.ConnectionServiceAware {
     private static final String DB_TYPE = "MYSQL";
     private static final String DRIVER_CLASS = "com.mysql.cj.jdbc.Driver";
     private static final String DEFAULT_DRIVER = "mysql-connector-j-8.0.32.jar";
@@ -316,31 +316,44 @@ public final class MysqlDialect implements DatabasePlatform, ConnectionSupport, 
     private final SqlexeRepository sqlexeRepository = new MysqlSqlexeRepository();
     private final DdlRepository ddlRepository = new MysqlDdlRepository();
     private final InstanceAdminRepository instanceAdminRepository = new MysqlInstanceAdminRepository();
+    private volatile ConnectionService connectionService;
+
+    @Override
+    public void setConnectionService(ConnectionService connectionService) {
+        this.connectionService = connectionService;
+        ((com.dbboys.core.ConnectionServiceAware) instanceAdminRepository).setConnectionService(connectionService);
+    }
+
+    private static final java.util.Set<PlatformCapability> CAPABILITIES = java.util.Set.of(
+            PlatformCapability.CAN_CREATE_DATABASE,
+            PlatformCapability.CAN_DROP_DATABASE,
+            PlatformCapability.CREATE_SCHEMA_WITH_PASSWORD,
+            PlatformCapability.SHOW_METADATA_DESCRIPTIONS,
+            PlatformCapability.SHOW_METADATA_TOOLTIPS,
+            PlatformCapability.SHOW_METADATA_WARNINGS,
+            PlatformCapability.SUPPORTS_CREATE_DATABASE_CHARSET,
+            PlatformCapability.SUPPORTS_DATABASE_EXPORT,
+            PlatformCapability.SUPPORTS_DATABASE_IMPORT,
+            PlatformCapability.SUPPORTS_EDITABLE_AUTO_INCREMENT,
+            PlatformCapability.SUPPORTS_FUNCTIONS_FOLDER,
+            PlatformCapability.SUPPORTS_PROCEDURES_FOLDER,
+            PlatformCapability.SUPPORTS_SCHEMA_EXPORT,
+            PlatformCapability.SUPPORTS_SCHEMA_IMPORT_SCRIPT,
+            PlatformCapability.SUPPORTS_SET_DEFAULT_DATABASE);
+
+    @Override
+    public java.util.Set<PlatformCapability> capabilities() {
+        return CAPABILITIES;
+    }
 
     @Override
     public String getDbType() {
         return DB_TYPE;
     }
 
-    @Override
-    public boolean supportsSystemTablesFolder() {
-        return false;
-    }
 
-    @Override
-    public boolean supportsSequencesFolder() {
-        return false;
-    }
 
-    @Override
-    public boolean supportsSynonymsFolder() {
-        return false;
-    }
 
-    @Override
-    public boolean supportsEditableAutoIncrement() {
-        return true;
-    }
 
     @Override
     public String addColumnsSql(String tableName, List<String> columnDefs) {
@@ -501,10 +514,6 @@ public final class MysqlDialect implements DatabasePlatform, ConnectionSupport, 
         );
     }
 
-    @Override
-    public boolean supportsCreateDatabaseStorageSpace() {
-        return false;
-    }
 
     @Override
     public String createDatabaseSql(String databaseName, String charsetOption, String storageSpace) {
@@ -529,20 +538,8 @@ public final class MysqlDialect implements DatabasePlatform, ConnectionSupport, 
         return "mysql";
     }
 
-    @Override
-    public boolean supportsTableTypeModification() {
-        return false;
-    }
 
-    @Override
-    public boolean supportsTableLoggingToggle() {
-        return false;
-    }
 
-    @Override
-    public boolean supportsRenameDatabaseNode() {
-        return false;
-    }
 
     @Override
     public String metadataTreeDragTableSelectSql(String qualifiedTable) {
@@ -1075,12 +1072,8 @@ public final class MysqlDialect implements DatabasePlatform, ConnectionSupport, 
         return array.toString();
     }
 
-    private static ConnectionService connectionService() {
-        try {
-            return AppContext.get(ConnectionService.class);
-        } catch (IllegalStateException e) {
-            return new ConnectionServiceImpl();
-        }
+    private ConnectionService connectionService() {
+        return connectionService;
     }
 
     private double adminRepositoryMaxUsage(Connection conn) throws SQLException {

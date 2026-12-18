@@ -1,5 +1,6 @@
 package com.dbboys.dialect.sqlserver;
 
+import com.dbboys.core.PlatformCapability;
 import com.dbboys.core.ChangeDatabaseFailureKind;
 import com.dbboys.core.ConnectionSupport;
 import com.dbboys.core.DatabasePlatform;
@@ -120,6 +121,32 @@ public final class SqlserverDialect implements DatabasePlatform, ConnectionSuppo
     private final DdlRepository ddlRepository = new SqlserverDdlRepository();
     private final InstanceAdminRepository instanceAdminRepository = new SqlserverInstanceAdminRepository();
 
+    private static final java.util.Set<PlatformCapability> CAPABILITIES = java.util.Set.of(
+            PlatformCapability.CAN_CREATE_DATABASE,
+            PlatformCapability.CAN_DROP_DATABASE,
+            PlatformCapability.DDL_QUALIFIES_TABLE_WITH_SCHEMA,
+            PlatformCapability.SHOW_METADATA_DESCRIPTIONS,
+            PlatformCapability.SHOW_METADATA_TOOLTIPS,
+            PlatformCapability.SHOW_METADATA_WARNINGS,
+            PlatformCapability.SQL_PANEL_COMBO_USES_DATABASES,
+            PlatformCapability.SUPPORTS_DATABASE_EXPORT,
+            PlatformCapability.SUPPORTS_DATABASE_IMPORT,
+            PlatformCapability.SUPPORTS_DATABASE_IMPORT_SCRIPT,
+            PlatformCapability.SUPPORTS_EDITABLE_AUTO_INCREMENT,
+            PlatformCapability.SUPPORTS_FUNCTIONS_FOLDER,
+            PlatformCapability.SUPPORTS_OBJECT_TYPES_FOLDER,
+            PlatformCapability.SUPPORTS_PROCEDURES_FOLDER,
+            PlatformCapability.SUPPORTS_SCHEMA_EXPORT,
+            PlatformCapability.SUPPORTS_SEQUENCES_FOLDER,
+            PlatformCapability.SUPPORTS_SET_DEFAULT_DATABASE,
+            PlatformCapability.SUPPORTS_SYNONYMS_FOLDER,
+            PlatformCapability.SUPPORTS_SYSTEM_TABLES_FOLDER);
+
+    @Override
+    public java.util.Set<PlatformCapability> capabilities() {
+        return CAPABILITIES;
+    }
+
     @Override
     public String getDbType() { return DB_TYPE; }
 
@@ -207,56 +234,23 @@ public final class SqlserverDialect implements DatabasePlatform, ConnectionSuppo
     @Override
     public CatalogModel catalogModel() { return CatalogModel.DATABASE_SCHEMA; }
 
-    /** T-SQL 无会话级模式切换：面板下拉框列库，拖模式节点等价于拖所属库。 */
-    @Override
-    public boolean sqlPanelComboUsesDatabases() { return true; }
 
-    @Override
-    public boolean supportsPackages() { return false; }
 
-    @Override
-    public boolean supportsSynonymsFolder() { return true; }
 
-    @Override
-    public boolean supportsSequencesFolder() { return true; }
 
-    /** 用户自定义类型（别名类型/表类型）。 */
-    @Override
-    public boolean supportsObjectTypesFolder() { return true; }
 
-    @Override
-    public boolean supportsFunctionsFolder() { return true; }
 
-    @Override
-    public boolean supportsProceduresFolder() { return true; }
 
-    @Override
-    public boolean supportsSystemTablesFolder() { return true; }
 
-    @Override
-    public boolean supportsEditableAutoIncrement() { return true; }
 
-    /** T-SQL 无会话级模式切换：DDL 表名必须显式带模式名，否则落到登录默认模式（dbo）。 */
-    @Override
-    public boolean ddlQualifiesTableWithSchema() { return true; }
 
     @Override
     public String autoIncrementClause() { return "IDENTITY(1,1)"; }
 
-    @Override
-    public boolean createSchemaWithPassword() { return false; }
 
-    @Override
-    public boolean canCreateDatabase() { return true; }
 
-    @Override
-    public boolean canDropDatabase() { return true; }
 
-    @Override
-    public boolean supportsCreateDatabaseStorageSpace() { return false; }
 
-    @Override
-    public boolean supportsCreateDatabaseCharset() { return false; }
 
     @Override
     public String createDatabaseSql(String databaseName, String charsetOption, String storageSpace) {
@@ -267,8 +261,6 @@ public final class SqlserverDialect implements DatabasePlatform, ConnectionSuppo
         return "CREATE DATABASE [" + name.replace("]", "]]" ) + "]";
     }
 
-    @Override
-    public boolean supportsTableTypeModification() { return false; }
 
     @Override
     public String metadataTooltipCatalogLabel() { return "SCHEMA"; }
@@ -412,15 +404,8 @@ public final class SqlserverDialect implements DatabasePlatform, ConnectionSuppo
     @Override
     public String schemaNodeObjectType() { return "schema"; }
 
-    /** T-SQL 不支持重命名模式/库（只能新建后迁移），右键不显示重命名。 */
-    @Override
-    public boolean supportsRenameDatabaseNode() { return false; }
 
-    @Override
-    public boolean supportsSchemaImportScript() { return false; }
 
-    @Override
-    public boolean supportsDatabaseImportScript() { return true; }
 
     @Override
     public String getExportDdlDataMenuI18nKey() { return "metadata.menu.export_ddl_schema"; }

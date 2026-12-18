@@ -1,5 +1,6 @@
 package com.dbboys.ui.controller;
 
+import com.dbboys.core.PlatformCapability;
 import com.dbboys.app.AppContext;
 import com.dbboys.app.AppExecutor;
 import com.dbboys.app.AppState;
@@ -271,7 +272,7 @@ public class SqlConnectionHandler {
             List<CatalogNode> dbNames;
             String initialSchemaName = null;
             if (platform != null && platform.usesCatalogSchemaLevel()
-                    && !platform.sqlPanelComboUsesDatabases()) {
+                    && !platform.has(PlatformCapability.SQL_PANEL_COMBO_USES_DATABASES)) {
                 dbNames = loadCatalogSchemaComboItems();
                 initialSchemaName = resolveInitialSchemaName(dbNames);
             } else {

@@ -5,20 +5,27 @@ import javafx.concurrent.Task;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
+import java.util.concurrent.ThreadFactory;
+import java.util.concurrent.atomic.AtomicInteger;
 
 /**
  * Centralized thread pool for background work.
  * All daemon threads — they won't prevent JVM shutdown.
  */
 public final class AppExecutor {
-    private static final ExecutorService IO_POOL = Executors.newCachedThreadPool(r -> {
-        Thread t = new Thread(r);
-        t.setDaemon(true);
-        t.setName("dbboys-io-" + t.getId());
-        return t;
-    });
+    private static final ExecutorService IO_POOL = Executors.newCachedThreadPool(daemonFactory("dbboys-io-"));
 
     private AppExecutor() {}
+
+    /** 统一的后台线程工厂：daemon + 自增编号命名，便于日志与 jstack 识别。 */
+    public static ThreadFactory daemonFactory(String prefix) {
+        AtomicInteger seq = new AtomicInteger();
+        return r -> {
+            Thread t = new Thread(r, prefix + seq.incrementAndGet());
+            t.setDaemon(true);
+            return t;
+        };
+    }
 
     public static void runAsync(Runnable task) {
         IO_POOL.submit(task);

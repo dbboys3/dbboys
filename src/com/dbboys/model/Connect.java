@@ -10,10 +10,13 @@ import java.sql.Connection;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
+import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.ThreadFactory;
+import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Consumer;
 
 public class Connect extends TreeData{
@@ -66,7 +69,20 @@ public class Connect extends TreeData{
     /** 连接存活检测器，由连接建立方（ConnectionServiceImpl）注入；为 null 时跳过 keepalive 检测。 */
     private volatile ConnectionTester connectionTester;
     //每个连接一个顺序执行线程，对于目录树耗时的加载，顺序执行，避免同一个连接多个任务导致问题
-    public ExecutorService executorService= Executors.newSingleThreadExecutor();
+    //daemon + 空闲超时回收：避免连接树上每个连接常驻一个非守护线程阻碍 JVM 退出
+    private static final AtomicInteger SQL_TASK_THREAD_SEQ = new AtomicInteger();
+    public ExecutorService executorService = newSqlTaskExecutor();
+
+    private static ExecutorService newSqlTaskExecutor() {
+        ThreadPoolExecutor pool = new ThreadPoolExecutor(1, 1, 60L, TimeUnit.SECONDS,
+                new LinkedBlockingQueue<>(), r -> {
+            Thread thread = new Thread(r, "dbboys-conn-sql-" + SQL_TASK_THREAD_SEQ.incrementAndGet());
+            thread.setDaemon(true);
+            return thread;
+        });
+        pool.allowCoreThreadTimeOut(true);
+        return pool;
+    }
 
     /** 连接存活检测，由了解具体方言的连接建立方注入，避免 model 反向依赖 core。 */
     @FunctionalInterface

@@ -52,6 +52,7 @@ public class InstanceSpaceAdminOps {
     private final Connect connect;
     private final AdminService adminService;
     private final DatabasePlatformResolver platformResolver;
+    private final com.dbboys.core.ConnectionService connectionService;
     private final Supplier<List<SpaceUsage>> dbspaceChartListSupplier;
     private final Supplier<List<SpaceUsage>> chunkChartListSupplier;
     private final Runnable refreshCallback;
@@ -60,12 +61,14 @@ public class InstanceSpaceAdminOps {
     public InstanceSpaceAdminOps(Connect connect,
                                  AdminService adminService,
                                  DatabasePlatformResolver platformResolver,
+                                 com.dbboys.core.ConnectionService connectionService,
                                  Supplier<List<SpaceUsage>> dbspaceChartListSupplier,
                                  Supplier<List<SpaceUsage>> chunkChartListSupplier,
                                  Runnable refreshCallback) {
         this.connect = connect;
         this.adminService = adminService;
         this.platformResolver = platformResolver;
+        this.connectionService = connectionService;
         this.dbspaceChartListSupplier = dbspaceChartListSupplier;
         this.chunkChartListSupplier = chunkChartListSupplier;
         this.refreshCallback = refreshCallback;
@@ -611,7 +614,7 @@ public class InstanceSpaceAdminOps {
                 @Override
                 protected Void call() throws Exception {
                     InstanceMutationUtil.createOracleTablespace(
-                            connect, ts, path, finalMb, autoextend, oracleDdlStatementHolder);
+                            connectionService, connect, ts, path, finalMb, autoextend, oracleDdlStatementHolder);
                     return null;
                 }
             };
@@ -791,7 +794,7 @@ public class InstanceSpaceAdminOps {
                 @Override
                 protected Void call() throws Exception {
                     InstanceMutationUtil.addOracleDatafile(
-                            connect, tsName, path, finalMb, autoextend, addOracleDdlStatementHolder);
+                            connectionService, connect, tsName, path, finalMb, autoextend, addOracleDdlStatementHolder);
                     return null;
                 }
             };
@@ -850,7 +853,7 @@ public class InstanceSpaceAdminOps {
         Task<Void> task = new Task<>() {
             @Override
             protected Void call() throws Exception {
-                InstanceMutationUtil.setOracleDatafileAutoextend(connect, ts, path, enable, null);
+                InstanceMutationUtil.setOracleDatafileAutoextend(connectionService, connect, ts, path, enable, null);
                 return null;
             }
         };

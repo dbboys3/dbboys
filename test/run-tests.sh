@@ -38,6 +38,7 @@ src/com/dbboys/ui/component/completion/CompletionKind.java
 src/com/dbboys/ui/component/completion/CompletionContext.java
 src/com/dbboys/ui/component/completion/SqlContextAnalyzer.java
 src/com/dbboys/infra/util/MD5Util.java
+src/com/dbboys/infra/util/SecretCipher.java
 src/com/dbboys/infra/util/SqlErrorUtil.java
 src/com/dbboys/infra/util/ConnectionPropertyUtil.java
 src/com/dbboys/infra/i18n/I18n.java
@@ -57,6 +58,7 @@ src/com/dbboys/core/SqlexeRepository.java
 src/com/dbboys/core/DdlRepository.java
 src/com/dbboys/core/InstanceAdminRepository.java
 src/com/dbboys/infra/db/SqlRunner.java
+src/com/dbboys/infra/db/LobValueReader.java
 src/com/dbboys/dialect/gbase8s/Gbase8sDdlRepository.java
 src/com/dbboys/dialect/gbase8s/Gbase8sSqlModeDdlSupport.java
 src/com/dbboys/dialect/informix/InformixDdlRepository.java
@@ -139,6 +141,7 @@ src/com/dbboys/dialect/gbase8s/inspection/InspectionReport.java
 src/com/dbboys/dialect/gbase8s/inspection/InspectionAnalyzer.java
 src/com/dbboys/dialect/gbase8s/inspection/InspectionHtmlReport.java
 src/com/dbboys/dialect/gbase8s/inspection/InspectionDocxReport.java
+src/com/dbboys/search/DocumentIndexTextExtractor.java
 EOF
 
 find src/com/dbboys/model -name "*.java" -type f >> "$SOURCES"

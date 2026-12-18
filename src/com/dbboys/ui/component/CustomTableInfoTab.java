@@ -1,5 +1,6 @@
 package com.dbboys.ui.component;
-import com.dbboys.ui.util.KeywordsHighlightUtil;
+
+import com.dbboys.core.PlatformCapability;import com.dbboys.ui.util.KeywordsHighlightUtil;
 
 import com.dbboys.core.DatabasePlatformResolver;
 import com.dbboys.core.SqlParserSelector;
@@ -1614,7 +1615,7 @@ private String qualifyTableNameForDdl(String tableName) {
         return tableName;
     }
     try {
-        if (!platformResolver.requirePlatform(connect).ddlQualifiesTableWithSchema()) {
+        if (!platformResolver.requirePlatform(connect).has(PlatformCapability.DDL_QUALIFIES_TABLE_WITH_SCHEMA)) {
             return tableName;
         }
     } catch (Exception ignored) {
@@ -1846,7 +1847,7 @@ private boolean supportsEditableAutoIncrement() {
         return false;
     }
     try {
-        return platformResolver.requirePlatform(connect).supportsEditableAutoIncrement();
+        return platformResolver.requirePlatform(connect).has(PlatformCapability.SUPPORTS_EDITABLE_AUTO_INCREMENT);
     } catch (Exception ignored) {
         return false;
     }

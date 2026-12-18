@@ -1,5 +1,6 @@
 package com.dbboys.service;
 
+import com.dbboys.core.ConnectionService;
 import com.dbboys.core.DatabasePlatformResolver;
 import com.dbboys.core.MetaObjectService;
 import com.dbboys.core.MetaObjectService.DdlFetcher;
@@ -13,14 +14,12 @@ import java.sql.SQLException;
 import java.util.ArrayList;
 import java.util.List;
 
-public class ObjectTypeService implements MetaObjectService {
+public class ObjectTypeService extends AbstractMetaObjectService {
     private final DatabasePlatformResolver platformResolver;
 
-    public ObjectTypeService() {
-        this(com.dbboys.app.AppContext.get(DatabasePlatformResolver.class));
-    }
-
-    public ObjectTypeService(DatabasePlatformResolver platformResolver) {
+    public ObjectTypeService(ConnectionService connectionService, MetadataReferenceService metadataReferenceService,
+                      DatabasePlatformResolver platformResolver) {
+        super(connectionService, metadataReferenceService);
         this.platformResolver = platformResolver;
     }
 

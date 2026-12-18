@@ -48,7 +48,14 @@ public final class MigrationTaskRunner {
     private static final java.text.SimpleDateFormat RUN_TIME_FORMAT =
             new java.text.SimpleDateFormat("yyyy-MM-dd HH:mm:ss");
 
+    private static volatile com.dbboys.service.MetadataReferenceService metadataReferenceService;
+
     private MigrationTaskRunner() {}
+
+    /** 由组合根（AppContext）在启动时注入。 */
+    public static void initMetadataReferenceService(com.dbboys.service.MetadataReferenceService service) {
+        metadataReferenceService = service;
+    }
 
     /** 启动任务；已在运行或连接缺失/通配展开失败时直接返回（后者弹错误提示）。 */
     public static void start(MigrationTask task) {
@@ -603,9 +610,10 @@ public final class MigrationTaskRunner {
         boolean all = kind == MigrationObjectRef.Kind.ALL;
         List<MigrationObjectRef> result = new ArrayList<>();
         try (Connection conn = TableMigrationService.openSessionInitSourceConnection(sessionConnect)) {
-            com.dbboys.service.MetadataReferenceService references =
-                    com.dbboys.app.AppContext.get(
-                            com.dbboys.service.MetadataReferenceService.class);
+            com.dbboys.service.MetadataReferenceService references = metadataReferenceService;
+            if (references == null) {
+                throw new IllegalStateException("MetadataReferenceService not initialized. AppContext.init() must run first.");
+            }
             List<MigrationObjectRef.Kind> requested = all
                     ? List.of(
                     MigrationObjectRef.Kind.TABLE,

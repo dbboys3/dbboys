@@ -1,5 +1,6 @@
 package com.dbboys.ui.controller.tree;
-import com.dbboys.ui.dialog.SqlExportManager;
+
+import com.dbboys.core.PlatformCapability;import com.dbboys.ui.dialog.SqlExportManager;
 
 import com.dbboys.app.AppState;
 import com.dbboys.core.DatabasePlatform;
@@ -387,7 +388,7 @@ public class DatabaseDdlExportHandler {
             return "";
         }
         DatabasePlatform platform = TreeNavigator.resolvePlatformByDbtype(connect.getDbtype());
-        if (platform == null || !platform.canCreateDatabase()) {
+        if (platform == null || !platform.has(PlatformCapability.CAN_CREATE_DATABASE)) {
             return "";
         }
         return platform.buildBootstrapSql(database);

@@ -1,5 +1,6 @@
 package com.dbboys.dialect.genericjdbc;
 
+import com.dbboys.core.PlatformCapability;
 import com.dbboys.core.ConnectionSupport;
 import com.dbboys.core.ConnectionAddressType;
 import com.dbboys.core.DatabasePlatform;
@@ -44,6 +45,26 @@ public final class GeneralJdbcDialect implements DatabasePlatform, ConnectionSup
     private final SqlexeRepository sqlexeRepository = new GeneralJdbcSqlexeRepository();
     private final DdlRepository ddlRepository = new GeneralJdbcDdlRepository();
     private final InstanceAdminRepository instanceAdminRepository = new GeneralJdbcInstanceAdminRepository();
+
+    private static final java.util.Set<PlatformCapability> CAPABILITIES = java.util.Set.of(
+            PlatformCapability.CAN_DROP_DATABASE,
+            PlatformCapability.CREATE_SCHEMA_WITH_PASSWORD,
+            PlatformCapability.SUPPORTS_CREATE_DATABASE_CHARSET,
+            PlatformCapability.SUPPORTS_CREATE_DATABASE_STORAGE_SPACE,
+            PlatformCapability.SUPPORTS_DATABASE_EXPORT,
+            PlatformCapability.SUPPORTS_DATABASE_IMPORT,
+            PlatformCapability.SUPPORTS_FUNCTIONS_FOLDER,
+            PlatformCapability.SUPPORTS_PROCEDURES_FOLDER,
+            PlatformCapability.SUPPORTS_RENAME_DATABASE_NODE,
+            PlatformCapability.SUPPORTS_SCHEMA_EXPORT,
+            PlatformCapability.SUPPORTS_SCHEMA_IMPORT_SCRIPT,
+            PlatformCapability.SUPPORTS_SEQUENCES_FOLDER,
+            PlatformCapability.SUPPORTS_SYNONYMS_FOLDER);
+
+    @Override
+    public java.util.Set<PlatformCapability> capabilities() {
+        return CAPABILITIES;
+    }
 
     @Override
     public String getDbType() {
@@ -119,40 +140,12 @@ public final class GeneralJdbcDialect implements DatabasePlatform, ConnectionSup
         }
     }
 
-    @Override
-    public boolean canCreateDatabase() {
-        return false;
-    }
 
-    @Override
-    public boolean supportsTableTypeModification() {
-        return false;
-    }
 
-    @Override
-    public boolean supportsSetDefaultDatabase() {
-        return false;
-    }
 
-    @Override
-    public boolean showMetadataDescriptions() {
-        return false;
-    }
 
-    @Override
-    public boolean showMetadataWarnings() {
-        return false;
-    }
 
-    @Override
-    public boolean showMetadataTooltips() {
-        return false;
-    }
 
-    @Override
-    public boolean supportsSystemTablesFolder() {
-        return false;
-    }
 
     @Override
     public MetadataRepository metadata() {

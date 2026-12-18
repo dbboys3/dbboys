@@ -1,7 +1,7 @@
 package com.dbboys.dialect.mysql;
 
 import com.dbboys.core.InstanceAdminRepository;
-import com.dbboys.core.ConnectionServiceImpl;
+import com.dbboys.core.ConnectionService;
 import com.dbboys.model.SpaceUsage;
 import com.dbboys.model.Connect;
 
@@ -14,7 +14,13 @@ import java.sql.Statement;
 import java.util.ArrayList;
 import java.util.List;
 
-public final class MysqlInstanceAdminRepository implements InstanceAdminRepository {
+public final class MysqlInstanceAdminRepository implements InstanceAdminRepository, com.dbboys.core.ConnectionServiceAware {
+    private volatile ConnectionService connectionService;
+
+    @Override
+    public void setConnectionService(ConnectionService connectionService) {
+        this.connectionService = connectionService;
+    }
     private static final String SQL_LOCK_SESSIONS_80 = """
             select distinct
                    cast(t.processlist_id as char) as owner,
@@ -253,7 +259,7 @@ public final class MysqlInstanceAdminRepository implements InstanceAdminReposito
     @Override
     public void killLockSession(Connect connect, String owner) throws Exception {
         validateOwner(owner);
-        try (Connection conn = new ConnectionServiceImpl().getConnectionWithSessionInit(connect);
+        try (Connection conn = connectionService.getConnectionWithSessionInit(connect);
              Statement stmt = conn.createStatement()) {
             stmt.execute(killLockSessionCommand(owner));
         }
@@ -278,7 +284,7 @@ public final class MysqlInstanceAdminRepository implements InstanceAdminReposito
         } catch (SQLException ignored) {
             // MySQL 5.7 or restricted accounts may not expose performance_schema statement tables.
         }
-        try (Connection conn = new ConnectionServiceImpl().getConnectionWithSessionInit(connect);
+        try (Connection conn = connectionService.getConnectionWithSessionInit(connect);
              Statement stmt = conn.createStatement();
              ResultSet rs = stmt.executeQuery("SHOW FULL PROCESSLIST")) {
             long targetId = Long.parseLong(sid);
@@ -305,7 +311,7 @@ public final class MysqlInstanceAdminRepository implements InstanceAdminReposito
     }
 
     private String getPerformanceSchemaSessionDetail(Connect connect, String sid) throws Exception {
-        try (Connection conn = new ConnectionServiceImpl().getConnectionWithSessionInit(connect);
+        try (Connection conn = connectionService.getConnectionWithSessionInit(connect);
              PreparedStatement pstmt = conn.prepareStatement(SQL_SESSION_DETAIL_PERFORMANCE_SCHEMA)) {
             pstmt.setLong(1, Long.parseLong(sid));
             try (ResultSet rs = pstmt.executeQuery()) {

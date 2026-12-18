@@ -1,6 +1,7 @@
 package com.dbboys.ui.controller;
 
 import com.dbboys.infra.i18n.I18n;
+import com.dbboys.infra.db.LobValueReader;
 import com.dbboys.ui.dialog.AlertUtil;
 import com.dbboys.infra.util.SqlErrorUtil;
 import javafx.application.Platform;
@@ -24,7 +25,7 @@ import java.util.Map;
 
 public class ResultSetFetchHelper {
     /** 大对象单元格在结果集表格里的预览长度（字符数）；完整内容点击单元格弹框查看。 */
-    public static final int LOB_PREVIEW_CHARS = 100;
+    public static final int LOB_PREVIEW_CHARS = LobValueReader.CHAR_PREVIEW_CHARS;
 
     /** 大对象类别：字符型（CLOB/TEXT 等）/ 字节型（BLOB/BYTE 等），按结果集列类型名识别。 */
     public enum LobKind { NONE, CHAR, BINARY }
@@ -116,13 +117,22 @@ public class ResultSetFetchHelper {
             ObservableList<String> row = FXCollections.observableArrayList();
             row.add(null);
             for (int z = 1; z <= columnCount; z++) {
-                if (lobKinds[z] == LobKind.BINARY) {
-                    // 字节型大对象：表格按字符显示（UTF-8 解码），原始字节留存供弹框显示字节编码
-                    byte[] bytes = resultSet.getBytes(z);
-                    if (bytes == null) {
+                if (lobKinds[z] == LobKind.CHAR) {
+                    // 字符型大对象：行内只存流式预览，完整内容点击弹框时按主键/ROWID 回查
+                    row.add(LobValueReader.readCharPreview(resultSet, z, LobValueReader.CHAR_PREVIEW_CHARS));
+                } else if (lobKinds[z] == LobKind.BINARY) {
+                    // 字节型大对象：行内只存预览字节（UTF-8 解码显示），留存字节供弹框显示字节编码；
+                    // 完整内容点击弹框时按主键/ROWID 回查
+                    byte[] raw = LobValueReader.readCappedBytes(resultSet, z, LobValueReader.BINARY_PREVIEW_BYTES);
+                    if (raw == null) {
                         row.add(null);
                     } else {
-                        row.add(new String(bytes, StandardCharsets.UTF_8));
+                        boolean truncated = raw.length > LobValueReader.BINARY_PREVIEW_BYTES;
+                        byte[] bytes = LobValueReader.capBytes(raw, LobValueReader.BINARY_PREVIEW_BYTES);
+                        String display = new String(bytes, StandardCharsets.UTF_8);
+                        row.add(truncated
+                                ? display + I18n.t("resultset.binary.truncated", " …[仅前100字节]")
+                                : display);
                         binaryCells.computeIfAbsent(row, k -> new HashMap<>()).put(z, bytes);
                     }
                 } else {

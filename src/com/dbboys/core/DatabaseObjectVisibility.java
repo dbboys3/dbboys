@@ -1,5 +1,6 @@
 package com.dbboys.core;
 
+import com.dbboys.core.PlatformCapability;
 import com.dbboys.model.TreeData;
 
 import java.sql.Connection;
@@ -52,31 +53,31 @@ public final class DatabaseObjectVisibility {
         visible.put(Kind.VIEW, names(metadata.getViews(conn, databaseName), TreeData::getName));
         visible.put(Kind.TRIGGER, names(metadata.getTriggers(conn, databaseName), TreeData::getName));
         visible.put(Kind.INDEX, names(metadata.getIndexes(conn, databaseName), TreeData::getName));
-        if (platform == null || platform.supportsSequencesFolder()) {
+        if (platform == null || platform.has(PlatformCapability.SUPPORTS_SEQUENCES_FOLDER)) {
             visible.put(Kind.SEQUENCE, names(metadata.getSequences(conn, databaseName), TreeData::getName));
         }
-        if (platform == null || platform.supportsSynonymsFolder()) {
+        if (platform == null || platform.has(PlatformCapability.SUPPORTS_SYNONYMS_FOLDER)) {
             visible.put(Kind.SYNONYM, names(metadata.getSynonyms(conn, databaseName), TreeData::getName));
         }
         boolean filterProcedureType = metadata.hasSysProcTypeColumn(conn);
-        if (platform == null || platform.supportsFunctionsFolder()) {
+        if (platform == null || platform.has(PlatformCapability.SUPPORTS_FUNCTIONS_FOLDER)) {
             visible.put(Kind.FUNCTION,
                     names(metadata.getFunctions(conn, databaseName, filterProcedureType), TreeData::getName));
         }
-        if (platform == null || platform.supportsProceduresFolder()) {
+        if (platform == null || platform.has(PlatformCapability.SUPPORTS_PROCEDURES_FOLDER)) {
             visible.put(Kind.PROCEDURE,
                     names(metadata.getProcedures(conn, databaseName, filterProcedureType), TreeData::getName));
         }
-        if (platform == null || platform.supportsPackages()) {
+        if (platform == null || platform.has(PlatformCapability.SUPPORTS_PACKAGES)) {
             visible.put(Kind.PACKAGE, names(metadata.getPackages(conn, databaseName), TreeData::getName));
         }
-        if (platform == null || platform.supportsObjectTypesFolder()) {
+        if (platform == null || platform.has(PlatformCapability.SUPPORTS_OBJECT_TYPES_FOLDER)) {
             visible.put(Kind.TYPE, names(metadata.getObjectTypes(conn, databaseName), TreeData::getName));
         }
-        if (platform == null || platform.supportsObjectQueuesFolder()) {
+        if (platform == null || platform.has(PlatformCapability.SUPPORTS_OBJECT_QUEUES_FOLDER)) {
             visible.put(Kind.QUEUE, names(metadata.getQueues(conn, databaseName), TreeData::getName));
         }
-        if (platform == null || platform.supportsSchedulerJobsFolder()) {
+        if (platform == null || platform.has(PlatformCapability.SUPPORTS_SCHEDULER_JOBS_FOLDER)) {
             visible.put(Kind.SCHEDULER_JOB,
                     normalizedStrings(metadata.getSchedulerJobNames(conn, databaseName)));
         }

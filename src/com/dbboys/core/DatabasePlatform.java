@@ -16,6 +16,39 @@ import java.util.Set;
  */
 public interface DatabasePlatform {
 
+    /** 各能力的通用默认值集合；方言通过覆写 {@link #capabilities()} 声明自己的全集。 */
+    java.util.Set<PlatformCapability> DEFAULT_CAPABILITIES = java.util.Set.of(
+            PlatformCapability.SUPPORTS_SYSTEM_TABLES_FOLDER,
+            PlatformCapability.SUPPORTS_SEQUENCES_FOLDER,
+            PlatformCapability.SUPPORTS_SYNONYMS_FOLDER,
+            PlatformCapability.SUPPORTS_FUNCTIONS_FOLDER,
+            PlatformCapability.SUPPORTS_PROCEDURES_FOLDER,
+            PlatformCapability.SUPPORTS_DATABASE_IMPORT,
+            PlatformCapability.SUPPORTS_DATABASE_EXPORT,
+            PlatformCapability.CREATE_SCHEMA_WITH_PASSWORD,
+            PlatformCapability.CAN_CREATE_DATABASE,
+            PlatformCapability.SUPPORTS_CREATE_DATABASE_STORAGE_SPACE,
+            PlatformCapability.SUPPORTS_CREATE_DATABASE_CHARSET,
+            PlatformCapability.SUPPORTS_TABLE_TYPE_MODIFICATION,
+            PlatformCapability.SUPPORTS_SET_DEFAULT_DATABASE,
+            PlatformCapability.SUPPORTS_RENAME_DATABASE_NODE,
+            PlatformCapability.SUPPORTS_SCHEMA_IMPORT_SCRIPT,
+            PlatformCapability.SUPPORTS_SCHEMA_EXPORT,
+            PlatformCapability.CAN_DROP_DATABASE,
+            PlatformCapability.SHOW_METADATA_DESCRIPTIONS,
+            PlatformCapability.SHOW_METADATA_WARNINGS,
+            PlatformCapability.SHOW_METADATA_TOOLTIPS);
+
+    /** 平台声明的能力全集。 */
+    default java.util.Set<PlatformCapability> capabilities() {
+        return DEFAULT_CAPABILITIES;
+    }
+
+    /** 能力判断：对象树渲染、菜单构建等按此方法读取。 */
+    default boolean has(PlatformCapability capability) {
+        return capabilities().contains(capability);
+    }
+
     String getDbType();
 
     ConnectionSupport connection();
@@ -39,86 +72,20 @@ public interface DatabasePlatform {
         return systemDatabaseNames().contains(databaseName.trim().toLowerCase(java.util.Locale.ROOT));
     }
 
-    default boolean supportsPackages() {
-        return false;
-    }
-
-    /**
-     * 是否支持 SQLMODE 兼容模式（GBase 8S、openGauss 系 openGauss/GBase 8c、达梦、人大金仓）；
-     * 与 sqlexe 仓储实现 {@link SqlModeCapability} 对应，供仅需能力判断的调用方使用
-     * （避免为不支持的平台白建探测连接）。
-     */
-    default boolean supportsSqlMode() {
-        return false;
-    }
-
-    /** When true, schema/database object tree shows an object types folder (Oracle / GBase 8S). */
-    default boolean supportsObjectTypesFolder() {
-        return false;
-    }
-
-    /** When true, schema/database object tree shows a queues folder (e.g. Oracle Advanced Queuing). */
-    default boolean supportsObjectQueuesFolder() {
-        return false;
-    }
-
-    /** When true, schema tree shows a scheduler jobs folder (e.g. Oracle {@code USER_SCHEDULER_JOBS}). */
-    default boolean supportsSchedulerJobsFolder() {
-        return false;
-    }
-
-    /** When true, schema tree shows a recycle bin folder (e.g. Oracle {@code USER_RECYCLEBIN}). */
-    default boolean supportsRecycleBinFolder() {
-        return false;
-    }
-
-    /** When true, schema/database object tree shows a system tables/views folder. */
-    default boolean supportsSystemTablesFolder() {
-        return true;
-    }
-
-    /** When true, schema/database object tree shows a sequences folder. */
-    default boolean supportsSequencesFolder() {
-        return true;
-    }
-
-    /** When true, schema/database object tree shows a synonyms folder. */
-    default boolean supportsSynonymsFolder() {
-        return true;
-    }
 
 
-    /** When true, schema/database object tree shows a functions folder. */
-    default boolean supportsFunctionsFolder() {
-        return true;
-    }
-
-    /** When true, schema/database object tree shows a procedures folder. */
-    default boolean supportsProceduresFolder() {
-        return true;
-    }
 
 
-    /** When true, database node context menu shows import DDL & data items. */
-    default boolean supportsDatabaseImport() {
-        return true;
-    }
-    /** When true, database node context menu shows export DDL & data items. */
-    default boolean supportsDatabaseExport() {
-        return true;
-    }
-    /** When true, table designer allows toggling auto-increment on columns. */
-    default boolean supportsEditableAutoIncrement() {
-        return false;
-    }
 
-    /**
-     * 建表/改表等 DDL 语句中的表名是否需要显式携带模式名。
-     * T-SQL 无会话级模式切换，不限定的语句会落到登录默认模式（dbo）。
-     */
-    default boolean ddlQualifiesTableWithSchema() {
-        return false;
-    }
+
+
+
+
+
+
+
+
+
 
     /** SQL fragment appended to a column when auto-increment is toggled on. */
     default String autoIncrementClause() {
@@ -185,21 +152,9 @@ public interface DatabasePlatform {
         return catalogModel() == CatalogModel.DATABASE_SCHEMA;
     }
 
-    /**
-     * SQL 面板的库下拉框直接列数据库而不是模式；同时拖模式节点打开 SQL 面板时
-     * 等价于拖其所属库节点。适用于模式不能作为连接/会话切换目标的方言
-     * （如 SQL Server，T-SQL 无会话级 SET SCHEMA）。
-     */
-    default boolean sqlPanelComboUsesDatabases() {
-        return false;
-    }
 
-    /** 建模式对话框是否需要密码（oracle/dameng 的用户=模式模型需要；PG 的 CREATE SCHEMA 不需要）。 */
-    default boolean createSchemaWithPassword() {
-        return true;
-    }
 
-    /** 无密码建模式的 SQL（{@link #createSchemaWithPassword()} 为 false 的方言使用）。 */
+    /** 无密码建模式的 SQL（{ PlatformCapability#CREATE_SCHEMA_WITH_PASSWORD} 为 false 的方言使用）。 */
     default String createSchemaSql(String schemaName) {
         return "CREATE SCHEMA " + schemaName;
     }
@@ -209,9 +164,6 @@ public interface DatabasePlatform {
         return catalogModel() != CatalogModel.DATABASE;
     }
 
-    default boolean canCreateDatabase() {
-        return true;
-    }
 
     default String getCreateDatabaseMenuI18nKey() {
         return "metadata.menu.create_database";
@@ -275,20 +227,10 @@ public interface DatabasePlatform {
         return options.isEmpty() ? "" : options.get(0);
     }
 
-    default boolean supportsCreateDatabaseStorageSpace() {
-        return true;
-    }
 
-    default boolean supportsCreateDatabaseCharset() {
-        return true;
-    }
 
-    /** 建库时是否提供兼容模式选项（如 openGauss 的 DBCOMPATIBILITY；建库后不可修改）。 */
-    default boolean supportsCreateDatabaseCompatMode() {
-        return false;
-    }
 
-    /** 建库兼容模式选项（仅 {@link #supportsCreateDatabaseCompatMode()} 为 true 时有意义）。 */
+    /** 建库兼容模式选项（仅 { PlatformCapability#SUPPORTS_CREATE_DATABASE_COMPAT_MODE} 为 true 时有意义）。 */
     default List<String> createDatabaseCompatModeOptions() {
         return List.of();
     }
@@ -326,35 +268,10 @@ public interface DatabasePlatform {
         return "sysuser";
     }
 
-    default boolean supportsTableTypeModification() {
-        return true;
-    }
 
-    default boolean supportsSetDefaultDatabase() {
-        return true;
-    }
 
-    default boolean supportsRenameDatabaseNode() {
-        return true;
-    }
 
-    /**
-     * When true, {@link com.dbboys.service.TableService#loadObjects} loads tables via
-     * {@link MetadataRepository#getUserTables} first and uses the list size as the folder row count,
-     * instead of calling {@link MetadataRepository#getUserTablesCount} (saves one round trip when
-     * the list query is always required).
-     */
-    default boolean prefersTableCountFromTableListQuery() {
-        return false;
-    }
 
-    /**
-     * Oracle-style {@code LOGGING} / {@code NOLOGGING} on heap tables. Unrelated to
-     * {@link #supportsTableTypeModification()} (Informix raw/standard).
-     */
-    default boolean supportsTableLoggingToggle() {
-        return false;
-    }
 
     /**
      * @param tableName table identifier for DDL (often schema-qualified)
@@ -391,25 +308,9 @@ public interface DatabasePlatform {
         return "user";
     }
 
-    /** 模式节点右键是否提供“导入SQL脚本”。 */
-    default boolean supportsSchemaImportScript() {
-        return true;
-    }
 
-    /** 数据库节点右键是否提供“导入SQL脚本”（三层目录模型使用）。 */
-    default boolean supportsDatabaseImportScript() {
-        return false;
-    }
 
-    /** 模式节点右键是否提供“导出模式/导出DDL”。 */
-    default boolean supportsSchemaExport() {
-        return true;
-    }
 
-    /** 删除模式时是否同时删除模式内的全部对象。 */
-    default boolean deleteSchemaWithObjects() {
-        return false;
-    }
 
     /** 删除模式时用于建立连接的会话模式，避免删除任务自身依赖目标模式。 */
     default String schemaDeletionSessionCatalog(Connect connect, String schemaName) {
@@ -603,9 +504,6 @@ public interface DatabasePlatform {
         return "update statistics for procedure " + procedureName;
     }
 
-    default boolean canDropDatabase() {
-        return true;
-    }
 
     default Set<String> systemDatabaseNames() {
         return Set.of();
@@ -749,17 +647,8 @@ public interface DatabasePlatform {
         return "DATABASE";
     }
 
-    default boolean showMetadataDescriptions() {
-        return true;
-    }
 
-    default boolean showMetadataWarnings() {
-        return true;
-    }
 
-    default boolean showMetadataTooltips() {
-        return true;
-    }
 
     static String escapeSqlString(String value) {
         return value == null ? "" : value.replace("'", "''");

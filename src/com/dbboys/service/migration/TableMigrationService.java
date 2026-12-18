@@ -1,5 +1,6 @@
 package com.dbboys.service.migration;
 
+import com.dbboys.core.PlatformCapability;
 import com.dbboys.core.DatabasePlatform;
 import com.dbboys.core.DatabasePlatformResolver;
 import com.dbboys.core.DdlRepository;
@@ -1824,7 +1825,7 @@ public class TableMigrationService {
         String targetSchema = blankToNull(ctx.request.targetSchema());
         String targetDatabase = blankToNull(ctx.request.targetDatabase());
         boolean replaceTargetSchema = ctx.targetPlatform != null
-                && ctx.targetPlatform.ddlQualifiesTableWithSchema()
+                && ctx.targetPlatform.has(PlatformCapability.DDL_QUALIFIES_TABLE_WITH_SCHEMA)
                 && targetSchema != null;
         String sourceSchemaCandidate = sourceSchema;
 

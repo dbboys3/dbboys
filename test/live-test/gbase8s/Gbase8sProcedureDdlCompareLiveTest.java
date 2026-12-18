@@ -128,7 +128,7 @@ public final class Gbase8sProcedureDdlCompareLiveTest {
         active.setConn(conn);
         Database databaseNode = new Database(database);
         databaseNode.setDbLocale(locale);
-        String serviceExport = new DatabaseService().exportDatabaseDdl(active, databaseNode);
+        String serviceExport = AppContext.get(DatabaseService.class).exportDatabaseDdl(active, databaseNode);
         System.out.println("modeAfterService="
                 + new Gbase8sSqlexeRepository().currentSqlMode(conn));
         System.out.println("serviceExportTotalLength=" + serviceExport.length());
@@ -136,12 +136,12 @@ public final class Gbase8sProcedureDdlCompareLiveTest {
                 + serviceExport.toLowerCase(Locale.ROOT).indexOf(procedure.toLowerCase(Locale.ROOT)));
         String serviceBlock = extractProcedureBlock(serviceExport, procedure);
         System.out.println("serviceExportLength=" + serviceBlock.length());
-        String uiSingleDdl = new ProcedureService().getDDL(
+        String uiSingleDdl = AppContext.get(ProcedureService.class).getDDL(
                 active, databaseNode, procedure);
         System.out.println("uiSingleLength=" + uiSingleDdl.length());
         StringBuilder streamedPre = new StringBuilder();
         StringBuilder streamedPost = new StringBuilder();
-        new DatabaseService().streamDatabaseDdlParts(
+        AppContext.get(DatabaseService.class).streamDatabaseDdlParts(
                 base, databaseNode, DdlSink.of(streamedPre), DdlSink.of(streamedPost), null);
         String streamedBlock = extractProcedureBlock(
                 streamedPre + "\n" + streamedPost, procedure);

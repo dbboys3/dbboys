@@ -1,5 +1,6 @@
 package com.dbboys.ui.controller.tree;
 
+import com.dbboys.core.PlatformCapability;
 import com.dbboys.app.AppState;
 import com.dbboys.app.AppExecutor;
 import com.dbboys.core.ConnectionServiceImpl;
@@ -711,7 +712,7 @@ public final class TableCopyPasteHandler {
                 src == null ? null : src.getDbtype(),
                 target == null ? null : target.getDbtype(), false);
         try {
-            if (target != null && platform(target).ddlQualifiesTableWithSchema()) {
+            if (target != null && platform(target).has(PlatformCapability.DDL_QUALIFIES_TABLE_WITH_SCHEMA)) {
                 return normalized;
             }
         } catch (Exception ignored) {
@@ -784,7 +785,7 @@ public final class TableCopyPasteHandler {
             return;
         }
         DatabasePlatform targetPlatform = platform(dst);
-        if (targetPlatform.ddlQualifiesTableWithSchema()) {
+        if (targetPlatform.has(PlatformCapability.DDL_QUALIFIES_TABLE_WITH_SCHEMA)) {
             // SQL Server 无法切换当前 schema，DDL 中保留目标模式。
             return;
         }
@@ -851,7 +852,7 @@ public final class TableCopyPasteHandler {
     private static String resolveTargetTableName(Connect dst, String targetSchema, String srcName) {
         String bare = lastSegment(srcName == null ? "" : srcName.trim());
         try {
-            if (bare.isEmpty() || !platform(dst).ddlQualifiesTableWithSchema()
+            if (bare.isEmpty() || !platform(dst).has(PlatformCapability.DDL_QUALIFIES_TABLE_WITH_SCHEMA)
                     || targetSchema == null || targetSchema.isBlank()) {
                 return bare;
             }
@@ -1275,7 +1276,7 @@ public final class TableCopyPasteHandler {
         boolean stripTargetSchema = true;
         try {
             // SQL Server 没有会话级 schema 切换，非默认模式必须保留目标模式限定。
-            stripTargetSchema = !platform(dst).ddlQualifiesTableWithSchema();
+            stripTargetSchema = !platform(dst).has(PlatformCapability.DDL_QUALIFIES_TABLE_WITH_SCHEMA);
         } catch (Exception ignored) {
         }
         if (stripTargetSchema && targetSchema != null && !targetSchema.isBlank()) {

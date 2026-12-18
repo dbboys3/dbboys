@@ -1,5 +1,6 @@
 package com.dbboys.service.migration;
 
+import com.dbboys.core.PlatformCapability;
 import com.dbboys.core.PlatformResolvers;
 import com.dbboys.core.SqlModeCapability;
 import com.dbboys.model.Connect;
@@ -310,7 +311,7 @@ public final class MigrationConnectInfo {
             return null;
         }
         try {
-            if (!PlatformResolvers.get().requirePlatform(connect).supportsSqlMode()) {
+            if (!PlatformResolvers.get().requirePlatform(connect).has(PlatformCapability.SUPPORTS_SQL_MODE)) {
                 return null;
             }
             // 使用轻量迁移连接，直接读取服务器默认或 sysdbopen 生效的 SQLMODE。

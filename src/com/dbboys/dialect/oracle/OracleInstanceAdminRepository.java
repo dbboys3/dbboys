@@ -2,7 +2,7 @@ package com.dbboys.dialect.oracle;
 
 import com.dbboys.core.InstanceAdminRepository;
 import com.dbboys.model.SpaceUsage;
-import com.dbboys.core.ConnectionServiceImpl;
+import com.dbboys.core.ConnectionService;
 import com.dbboys.model.Connect;
 
 import java.sql.Connection;
@@ -18,7 +18,13 @@ import java.util.List;
 /**
  * Oracle 实例管理占位实现。
  */
-public final class OracleInstanceAdminRepository implements InstanceAdminRepository {
+public final class OracleInstanceAdminRepository implements InstanceAdminRepository, com.dbboys.core.ConnectionServiceAware {
+    private volatile ConnectionService connectionService;
+
+    @Override
+    public void setConnectionService(ConnectionService connectionService) {
+        this.connectionService = connectionService;
+    }
 
     private static final String MSG = "Oracle instance admin mutation is not implemented";
     /** 表空间「总大小」= 数据文件当前已分配 {@code sum(df.bytes)}，与数据文件图一致；已用 = 已分配 − 空闲 extent。 */
@@ -214,7 +220,7 @@ public final class OracleInstanceAdminRepository implements InstanceAdminReposit
     @Override
     public void killLockSession(Connect connect, String owner) throws Exception {
         validateSid(owner);
-        try (Connection conn = new ConnectionServiceImpl().getConnectionWithSessionInit(connect);
+        try (Connection conn = connectionService.getConnectionWithSessionInit(connect);
              PreparedStatement serialStmt = conn.prepareStatement(SQL_SESSION_SERIAL)) {
             serialStmt.setLong(1, Long.parseLong(owner));
             try (ResultSet rs = serialStmt.executeQuery()) {
@@ -243,7 +249,7 @@ public final class OracleInstanceAdminRepository implements InstanceAdminReposit
     @Override
     public String getLockSessionDetail(Connect connect, String sid) throws Exception {
         validateSid(sid);
-        try (Connection conn = new ConnectionServiceImpl().getConnectionWithSessionInit(connect);
+        try (Connection conn = connectionService.getConnectionWithSessionInit(connect);
              PreparedStatement pstmt = conn.prepareStatement(SQL_SESSION_DETAIL)) {
             pstmt.setLong(1, Long.parseLong(sid));
             try (ResultSet rs = pstmt.executeQuery()) {

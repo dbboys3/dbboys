@@ -3,7 +3,6 @@ import com.dbboys.ui.util.TabpaneUtil;
 import com.dbboys.ui.util.SshConnectionPicker;
 
 
-import com.dbboys.app.AppContext;
 import com.dbboys.infra.db.LocalDbRepository;
 import com.dbboys.ui.component.CustomInfoCodeArea;
 import com.dbboys.ui.component.CustomLostFocusCommitTableCell;
@@ -72,7 +71,7 @@ import java.util.*;
 public class CreateConnectController {
     private static final Logger log = LogManager.getLogger(CreateConnectController.class);
     private static final String EMPTY_PROPS = "[]";
-    private final ConnectionService connectionService = com.dbboys.app.AppContext.get(ConnectionService.class);
+    private final ConnectionService connectionService;
     private final Map<String, List<String>> discoveredDriverPropertyNames = new HashMap<>();
 
     @FXML
@@ -190,9 +189,8 @@ public class CreateConnectController {
     private Stage dialogStage;
     private boolean initializingDbTypeSelection = true;
 
-    public CreateConnectController(){
-
-
+    public CreateConnectController(ConnectionService connectionService){
+        this.connectionService = connectionService;
     }
     //public AddInstance(String choiceName){
     //    this.choiceName = choiceName;
@@ -1726,9 +1724,9 @@ public class CreateConnectController {
                         String result;
                         if (isEditConnect) {
                             connect.setId(((Connect) treeDataParam).getId());
-                            result = LocalDbRepository.updateConnectLeaf(connect);
+                            result = LocalDbRepository.updateConnectLeaf(connect, connectionService);
                         } else {
-                            result = LocalDbRepository.createConnectLeaf(connect);
+                            result = LocalDbRepository.createConnectLeaf(connect, connectionService);
                         }
                         if(result.equals("")){
                             Platform.runLater(()-> {

@@ -297,7 +297,8 @@ public final class AiAuthClient {
             return "";
         }
         try {
-            return Files.readString(tokenPath, StandardCharsets.UTF_8).trim();
+            return com.dbboys.infra.util.SecretCipher.decryptIfEncrypted(
+                    Files.readString(tokenPath, StandardCharsets.UTF_8).trim());
         } catch (IOException e) {
             log.warn("Read AI API token failed: {}", tokenPath, e);
             return "";
@@ -315,7 +316,7 @@ public final class AiAuthClient {
         }
         Files.writeString(
                 tokenPath,
-                token,
+                com.dbboys.infra.util.SecretCipher.encryptIfPlain(token),
                 StandardCharsets.UTF_8,
                 StandardOpenOption.CREATE,
                 StandardOpenOption.TRUNCATE_EXISTING,

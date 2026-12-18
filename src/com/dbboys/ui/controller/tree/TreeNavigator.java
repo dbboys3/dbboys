@@ -1,5 +1,6 @@
 package com.dbboys.ui.controller.tree;
-import com.dbboys.ui.treemodel.*;
+
+import com.dbboys.core.PlatformCapability;import com.dbboys.ui.treemodel.*;
 
 import com.dbboys.core.DatabasePlatform;
 import com.dbboys.core.DatabasePlatformResolver;
@@ -42,7 +43,7 @@ public class TreeNavigator {
         }
         try {
             DatabasePlatform platform = resolvePlatform(item);
-            if (platform == null || !platform.ddlQualifiesTableWithSchema()) {
+            if (platform == null || !platform.has(PlatformCapability.DDL_QUALIFIES_TABLE_WITH_SCHEMA)) {
                 return objectName;
             }
         } catch (Exception e) {
@@ -321,6 +322,16 @@ public class TreeNavigator {
         try {
             ResourceBundle bundle = ResourceBundle.getBundle("i18n.messages", I18n.getLocale());
             FXMLLoader loader = new FXMLLoader(CreateConnectController.class.getResource("/fxml/CreateConnect.fxml"), bundle);
+            loader.setControllerFactory(clazz -> {
+                if (clazz == CreateConnectController.class) {
+                    return new CreateConnectController(AppContext.get(com.dbboys.core.ConnectionService.class));
+                }
+                try {
+                    return clazz.getDeclaredConstructor().newInstance();
+                } catch (Exception e) {
+                    throw new RuntimeException(e);
+                }
+            });
             DialogPane dialogPane = loader.load();
             CreateConnectController controller = loader.getController();
 
@@ -449,7 +460,7 @@ public class TreeNavigator {
         }
         if (treeData instanceof CatalogNode) {
             DatabasePlatform platform = resolvePlatform(selectedItem);
-            if (platform != null && !platform.canDropDatabase()) {
+            if (platform != null && !platform.has(PlatformCapability.CAN_DROP_DATABASE)) {
                 return false;
             }
         }

@@ -1,5 +1,6 @@
 package com.dbboys.ui.controller.tree;
-import com.dbboys.ui.treemodel.*;
+
+import com.dbboys.core.PlatformCapability;import com.dbboys.ui.treemodel.*;
 
 import com.dbboys.core.ConnectionService;
 import com.dbboys.core.DatabasePlatform;
@@ -11,7 +12,6 @@ import com.dbboys.infra.i18n.I18n;
 import com.dbboys.infra.db.MetadataLoadTimeout;
 import com.dbboys.core.MetaObjectService;
 import com.dbboys.ui.notification.NotificationUtil;
-import com.dbboys.app.AppContext;
 import com.dbboys.app.AppExecutor;
 import com.dbboys.app.AppErrorHandler;
 import com.dbboys.ui.dialog.PopupWindowUtil;
@@ -74,8 +74,8 @@ public class TreeDataLoader {
                     () -> {
                         try{
                               // 获取已经按当前数据库类型初始化过会话的连接
-                              connect.setConnWithKeepAlive(TreeViewUtil.metadataService.getConnectionWithSessionInit(connect));
-                              AppContext.get(ConnectionService.class).refreshRuntimeConnectInfo(connect);
+                              connect.setConnWithKeepAlive(TreeViewUtil.connectionService.getConnectionWithSessionInit(connect));
+                              TreeViewUtil.connectionService.refreshRuntimeConnectInfo(connect);
 
 
                             //TreeItem<TreeData> scanItem=createTreeItem(checkTreeData);
@@ -691,7 +691,7 @@ public class TreeDataLoader {
                     DatabasePlatform p = TreeNavigator.resolvePlatform(treeItem);
                     List<String> items = objectList.getItems();
                     int i = 0;
-                    if (p.supportsSystemTablesFolder()) {
+                    if (p.has(PlatformCapability.SUPPORTS_SYSTEM_TABLES_FOLDER)) {
                         ObjectFolder objectFolder = createObjectFolder(ObjectFolderKind.SYSTEM_TABLE_VIEW, p);
                         objectFolder.setDescription(items.get(i++).toString());
                         treeItem.getChildren().add(TreeViewBuilder.createTreeItem(objectFolder));
@@ -705,12 +705,12 @@ public class TreeDataLoader {
                     objectFolder = createObjectFolder(ObjectFolderKind.INDEXES);
                     objectFolder.setDescription(items.get(i++).toString());
                     treeItem.getChildren().add(TreeViewBuilder.createTreeItem(objectFolder));
-                    if (p.supportsSequencesFolder()) {
+                    if (p.has(PlatformCapability.SUPPORTS_SEQUENCES_FOLDER)) {
                         objectFolder = createObjectFolder(ObjectFolderKind.SEQUENCES);
                         objectFolder.setDescription(items.get(i++).toString());
                         treeItem.getChildren().add(TreeViewBuilder.createTreeItem(objectFolder));
                     }
-                    if (p.supportsSynonymsFolder()) {
+                    if (p.has(PlatformCapability.SUPPORTS_SYNONYMS_FOLDER)) {
                         objectFolder = createObjectFolder(ObjectFolderKind.SYNONYMS);
                         objectFolder.setDescription(items.get(i++).toString());
                         treeItem.getChildren().add(TreeViewBuilder.createTreeItem(objectFolder));
@@ -718,37 +718,37 @@ public class TreeDataLoader {
                     objectFolder = createObjectFolder(ObjectFolderKind.TRIGGERS);
                     objectFolder.setDescription(items.get(i++).toString());
                     treeItem.getChildren().add(TreeViewBuilder.createTreeItem(objectFolder));
-                    if (p.supportsFunctionsFolder()) {
+                    if (p.has(PlatformCapability.SUPPORTS_FUNCTIONS_FOLDER)) {
                         objectFolder = createObjectFolder(ObjectFolderKind.FUNCTIONS);
                         objectFolder.setDescription(items.get(i++).toString());
                         treeItem.getChildren().add(TreeViewBuilder.createTreeItem(objectFolder));
                     }
-                    if (p.supportsProceduresFolder()) {
+                    if (p.has(PlatformCapability.SUPPORTS_PROCEDURES_FOLDER)) {
                         objectFolder = createObjectFolder(ObjectFolderKind.PROCEDURES);
                         objectFolder.setDescription(items.get(i++).toString());
                         treeItem.getChildren().add(TreeViewBuilder.createTreeItem(objectFolder));
                     }
-                    if (p.supportsPackages()) {
+                    if (p.has(PlatformCapability.SUPPORTS_PACKAGES)) {
                         objectFolder = createObjectFolder(ObjectFolderKind.PACKAGES);
                         objectFolder.setDescription(items.get(i++).toString());
                         treeItem.getChildren().add(TreeViewBuilder.createTreeItem(objectFolder));
                     }
-                    if (p.supportsObjectTypesFolder()) {
+                    if (p.has(PlatformCapability.SUPPORTS_OBJECT_TYPES_FOLDER)) {
                         objectFolder = createObjectFolder(ObjectFolderKind.TYPES);
                         objectFolder.setDescription(items.get(i++).toString());
                         treeItem.getChildren().add(TreeViewBuilder.createTreeItem(objectFolder));
                     }
-                    if (p.supportsObjectQueuesFolder()) {
+                    if (p.has(PlatformCapability.SUPPORTS_OBJECT_QUEUES_FOLDER)) {
                         objectFolder = createObjectFolder(ObjectFolderKind.QUEUES);
                         objectFolder.setDescription(items.get(i++).toString());
                         treeItem.getChildren().add(TreeViewBuilder.createTreeItem(objectFolder));
                     }
-                    if (p.supportsSchedulerJobsFolder()) {
+                    if (p.has(PlatformCapability.SUPPORTS_SCHEDULER_JOBS_FOLDER)) {
                         objectFolder = createObjectFolder(ObjectFolderKind.JOBS);
                         objectFolder.setDescription(items.get(i++).toString());
                         treeItem.getChildren().add(TreeViewBuilder.createTreeItem(objectFolder));
                     }
-                    if (p.supportsRecycleBinFolder()) {
+                    if (p.has(PlatformCapability.SUPPORTS_RECYCLE_BIN_FOLDER)) {
                         objectFolder = createObjectFolder(ObjectFolderKind.RECYCLE_BIN);
                         objectFolder.setDescription(items.get(i++).toString());
                         treeItem.getChildren().add(TreeViewBuilder.createTreeItem(objectFolder));

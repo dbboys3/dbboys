@@ -60,7 +60,7 @@ import java.util.regex.Pattern;
 
 public class CustomInstanceTab extends CustomTab {
     private static final Logger log = LogManager.getLogger(CustomInstanceTab.class);
-    private final AdminService adminService = new AdminService();
+    private final AdminService adminService = AppContext.get(AdminService.class);
     private final ConnectionService connectionService = com.dbboys.app.AppContext.get(ConnectionService.class);
     private final DatabasePlatformResolver platformResolver = AppContext.get(DatabasePlatformResolver.class);
     private Connect connect;
@@ -365,6 +365,7 @@ public class CustomInstanceTab extends CustomTab {
                 connect,
                 adminService,
                 platformResolver,
+                connectionService,
                 () -> dbspaceChartList,
                 () -> chunkChartList,
                 () -> refreshButton.fire());
@@ -580,7 +581,7 @@ public class CustomInstanceTab extends CustomTab {
                         @Override
                         protected Void call() throws Exception {
                             InstanceMutationUtil.dropOracleTablespace(
-                                    connect, tsName, includingDatafiles, dropOracleDdlStatementHolder);
+                                    connectionService, connect, tsName, includingDatafiles, dropOracleDdlStatementHolder);
                             return null;
                         }
                     };
@@ -651,7 +652,7 @@ public class CustomInstanceTab extends CustomTab {
                 Task<Void> task = new Task<>() {
                     @Override
                     protected Void call() throws Exception {
-                        InstanceMutationUtil.dropOracleDatafile(connect, ts, path, null);
+                        InstanceMutationUtil.dropOracleDatafile(connectionService, connect, ts, path, null);
                         return null;
                     }
                 };

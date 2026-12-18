@@ -1,5 +1,6 @@
 package com.dbboys.dialect.sqlite;
 
+import com.dbboys.core.PlatformCapability;
 import com.dbboys.core.ChangeDatabaseFailureKind;
 import com.dbboys.core.ConnectionSupport;
 import com.dbboys.core.ConnectionAddressType;
@@ -28,41 +29,25 @@ public final class SqliteDialect implements DatabasePlatform, ConnectionSupport 
     private final DdlRepository ddlRepository = new SqliteDdlRepository();
     private final InstanceAdminRepository instanceAdminRepository = new SqliteInstanceAdminRepository();
 
+    private static final java.util.Set<PlatformCapability> CAPABILITIES = java.util.Set.of(
+            PlatformCapability.CREATE_SCHEMA_WITH_PASSWORD,
+            PlatformCapability.SHOW_METADATA_DESCRIPTIONS,
+            PlatformCapability.SUPPORTS_CREATE_DATABASE_CHARSET,
+            PlatformCapability.SUPPORTS_CREATE_DATABASE_STORAGE_SPACE,
+            PlatformCapability.SUPPORTS_DATABASE_EXPORT,
+            PlatformCapability.SUPPORTS_DATABASE_IMPORT,
+            PlatformCapability.SUPPORTS_EDITABLE_AUTO_INCREMENT,
+            PlatformCapability.SUPPORTS_SCHEMA_EXPORT,
+            PlatformCapability.SUPPORTS_SCHEMA_IMPORT_SCRIPT);
+
+    @Override
+    public java.util.Set<PlatformCapability> capabilities() {
+        return CAPABILITIES;
+    }
+
     @Override
     public String getDbType() { return DB_TYPE; }
 
-    @Override
-    public boolean supportsSystemTablesFolder() { return false; }
-    @Override
-    public boolean supportsSequencesFolder() { return false; }
-    @Override
-    public boolean supportsSynonymsFolder() { return false; }
-    @Override
-    public boolean supportsEditableAutoIncrement() { return true; }
-    @Override
-    public boolean supportsSetDefaultDatabase() { return false; }
-    @Override
-    public boolean supportsRenameDatabaseNode() { return false; }
-    @Override
-    public boolean canCreateDatabase() { return false; }
-    @Override
-    public boolean canDropDatabase() { return false; }
-    @Override
-    public boolean supportsFunctionsFolder() { return false; }
-    @Override
-    public boolean supportsProceduresFolder() { return false; }
-    @Override
-    public boolean supportsDatabaseExport() { return true; }
-    @Override
-    public boolean supportsDatabaseImport() { return true; }
-    @Override
-    public boolean supportsTableTypeModification() { return false; }
-    @Override
-    public boolean showMetadataDescriptions() { return true; }
-    @Override
-    public boolean showMetadataWarnings() { return false; }
-    @Override
-    public boolean showMetadataTooltips() { return false; }
 
     @Override
     public IconInfo iconInfo() {

@@ -236,9 +236,7 @@ public class OnlogParseDialog {
                         + (ex != null ? ex.getMessage() : "") + "\n");
                 resetRunState(runButton, progressBar);
             });
-            Thread thread = new Thread(parseTask);
-            thread.setDaemon(true);
-            thread.start();
+            com.dbboys.app.AppExecutor.runTask(parseTask);
         });
 
         dialog.titleProperty().bind(I18n.bind("onlog.dialog.title", "解析逻辑日志"));

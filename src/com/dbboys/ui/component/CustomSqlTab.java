@@ -32,6 +32,18 @@ public class CustomSqlTab extends CustomTab{
         //加载图形界面
         VBox contentVBox = new VBox();
         FXMLLoader loader = new FXMLLoader(getClass().getResource("/fxml/SqlTab.fxml"));
+        loader.setControllerFactory(clazz -> {
+            if (clazz == com.dbboys.ui.controller.SqlTabController.class) {
+                return new com.dbboys.ui.controller.SqlTabController(
+                        com.dbboys.app.AppContext.get(com.dbboys.core.ConnectionService.class),
+                        com.dbboys.app.AppContext.get(com.dbboys.service.SqlexeService.class));
+            }
+            try {
+                return clazz.getDeclaredConstructor().newInstance();
+            } catch (Exception e) {
+                throw new RuntimeException(e);
+            }
+        });
         try {
             contentVBox = loader.load();
         } catch (IOException e) {

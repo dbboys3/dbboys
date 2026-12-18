@@ -1,5 +1,6 @@
 package com.dbboys.dialect.dameng;
 
+import com.dbboys.core.PlatformCapability;
 import com.dbboys.core.ConnectionSupport;
 import com.dbboys.core.DatabasePlatform;
 import com.dbboys.core.DdlRepository;
@@ -12,9 +13,7 @@ import com.dbboys.ui.icon.IconPaths;
 import com.dbboys.model.CatalogNode;
 import com.dbboys.model.Connect;
 import com.dbboys.model.HealthCheck;
-import com.dbboys.app.AppContext;
 import com.dbboys.core.ConnectionService;
-import com.dbboys.core.ConnectionServiceImpl;
 import com.dbboys.infra.util.SqlIdentifierUtil;
 import org.json.JSONArray;
 import org.json.JSONObject;
@@ -31,7 +30,8 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 
-public final class DamengDialect implements DatabasePlatform, ConnectionSupport, InstanceTabCapability {
+public final class DamengDialect implements DatabasePlatform, ConnectionSupport, InstanceTabCapability,
+        com.dbboys.core.ConnectionServiceAware {
     private static final String DB_TYPE = "DAMENG";
     private static final String DRIVER_CLASS = "dm.jdbc.driver.DmDriver";
     private static final String DEFAULT_DRIVER = "DmJdbcDriver11.jar";
@@ -96,6 +96,42 @@ public final class DamengDialect implements DatabasePlatform, ConnectionSupport,
     private final SqlexeRepository sqlexeRepository = new DamengSqlexeRepository();
     private final DdlRepository ddlRepository = new DamengDdlRepository();
     private final InstanceAdminRepository instanceAdminRepository = new DamengInstanceAdminRepository();
+    private volatile ConnectionService connectionService;
+
+    @Override
+    public void setConnectionService(ConnectionService connectionService) {
+        this.connectionService = connectionService;
+        ((com.dbboys.core.ConnectionServiceAware) instanceAdminRepository).setConnectionService(connectionService);
+    }
+
+    private static final java.util.Set<PlatformCapability> CAPABILITIES = java.util.Set.of(
+            PlatformCapability.CAN_CREATE_DATABASE,
+            PlatformCapability.CAN_DROP_DATABASE,
+            PlatformCapability.CREATE_SCHEMA_WITH_PASSWORD,
+            PlatformCapability.PREFERS_TABLE_COUNT_FROM_TABLE_LIST_QUERY,
+            PlatformCapability.SHOW_METADATA_DESCRIPTIONS,
+            PlatformCapability.SHOW_METADATA_TOOLTIPS,
+            PlatformCapability.SHOW_METADATA_WARNINGS,
+            PlatformCapability.SUPPORTS_CREATE_DATABASE_CHARSET,
+            PlatformCapability.SUPPORTS_CREATE_DATABASE_STORAGE_SPACE,
+            PlatformCapability.SUPPORTS_DATABASE_EXPORT,
+            PlatformCapability.SUPPORTS_DATABASE_IMPORT,
+            PlatformCapability.SUPPORTS_FUNCTIONS_FOLDER,
+            PlatformCapability.SUPPORTS_OBJECT_TYPES_FOLDER,
+            PlatformCapability.SUPPORTS_PACKAGES,
+            PlatformCapability.SUPPORTS_PROCEDURES_FOLDER,
+            PlatformCapability.SUPPORTS_SCHEMA_EXPORT,
+            PlatformCapability.SUPPORTS_SCHEMA_IMPORT_SCRIPT,
+            PlatformCapability.SUPPORTS_SEQUENCES_FOLDER,
+            PlatformCapability.SUPPORTS_SQL_MODE,
+            PlatformCapability.SUPPORTS_SYNONYMS_FOLDER,
+            PlatformCapability.SUPPORTS_SYSTEM_TABLES_FOLDER,
+            PlatformCapability.SUPPORTS_TABLE_LOGGING_TOGGLE);
+
+    @Override
+    public java.util.Set<PlatformCapability> capabilities() {
+        return CAPABILITIES;
+    }
 
     @Override
     public String getDbType() {
@@ -246,10 +282,6 @@ public final class DamengDialect implements DatabasePlatform, ConnectionSupport,
         return CatalogModel.SCHEMA;
     }
 
-    @Override
-    public boolean canCreateDatabase() {
-        return true;
-    }
 
     @Override
     public String getDatabaseFolderI18nKey() {
@@ -311,10 +343,6 @@ public final class DamengDialect implements DatabasePlatform, ConnectionSupport,
         return "导出模式\"%s\"";
     }
 
-    @Override
-    public boolean canDropDatabase() {
-        return true;
-    }
 
     @Override
     public String buildBootstrapSql(CatalogNode database) {
@@ -358,50 +386,14 @@ public final class DamengDialect implements DatabasePlatform, ConnectionSupport,
         return "SCHEMA";
     }
 
-    @Override
-    public boolean supportsPackages() {
-        return true;
-    }
 
-    @Override
-    public boolean supportsSqlMode() {
-        return true;
-    }
 
-    @Override
-    public boolean supportsObjectTypesFolder() {
-        return true;
-    }
 
-    @Override
-    public boolean supportsObjectQueuesFolder() {
-        return false;
-    }
 
-    @Override
-    public boolean supportsSchedulerJobsFolder() {
-        return false;
-    }
 
-    @Override
-    public boolean supportsRecycleBinFolder() {
-        return false;
-    }
 
-    @Override
-    public boolean prefersTableCountFromTableListQuery() {
-        return true;
-    }
 
-    @Override
-    public boolean supportsTableTypeModification() {
-        return false;
-    }
 
-    @Override
-    public boolean supportsTableLoggingToggle() {
-        return true;
-    }
 
     @Override
     public String alterTableLoggingSql(String tableName, boolean logging) {
@@ -430,15 +422,7 @@ public final class DamengDialect implements DatabasePlatform, ConnectionSupport,
                 SqlIdentifierUtil.quoteOraclePath(qualifiedView));
     }
 
-    @Override
-    public boolean supportsSetDefaultDatabase() {
-        return false;
-    }
 
-    @Override
-    public boolean supportsRenameDatabaseNode() {
-        return false;
-    }
 
     @Override
     public String renameObjectSql(String objectType, String oldName, String newName) {
@@ -1000,12 +984,8 @@ public final class DamengDialect implements DatabasePlatform, ConnectionSupport,
 
     // ==================== Shared helpers ====================
 
-    private static ConnectionService connectionService() {
-        try {
-            return AppContext.get(ConnectionService.class);
-        } catch (IllegalStateException e) {
-            return new ConnectionServiceImpl();
-        }
+    private ConnectionService connectionService() {
+        return connectionService;
     }
 
     private static void addCheck(List<HealthCheck> checks, String entry, String cmd, String expected, String current, boolean ok) {

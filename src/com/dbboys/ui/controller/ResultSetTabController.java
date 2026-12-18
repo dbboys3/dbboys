@@ -46,6 +46,7 @@ import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.IdentityHashMap;
 import java.util.List;
@@ -164,10 +165,14 @@ public class ResultSetTabController {
     public List<Integer> resultTablePriNum = new ArrayList<>();
     public String resultFromTable;
     public List<String> resultTableCols = new ArrayList<>();
+    /** 大对象列号（1 基）：行内只存预览，生成 INSERT/UPDATE SQL 时须排除以免写入截断值。 */
+    public final Set<Integer> lobColumnIndices = new HashSet<>();
     public ResultSet priSqlResult;
     public List<Object> sqlParamList = new ArrayList<>();
     /** 字节型大对象单元格的原始字节：行对象 → 列号（1 基）→ 字节，点击单元格弹框显示字节编码用。 */
     public final Map<ObservableList<String>, Map<Integer, byte[]>> binaryLobCells = new IdentityHashMap<>();
+    /** 待保存的二进制编辑：行对象 → 列号（1 基）→ 文件字节，保存提交时按 setBytes 绑定。 */
+    public final Map<ObservableList<String>, Map<Integer, byte[]>> pendingBinaryLobEdits = new IdentityHashMap<>();
     public ResultSetMetaData sqlMetaData;
     public Runnable eventEnd = () -> Platform.runLater(this::finishFetch);
     //最后一次执行的sql
@@ -592,6 +597,39 @@ public class ResultSetTabController {
     }
 
     /**
+     * Local binary cell edit staging (no DB): file bytes loaded in the BLOB popup.
+     * Row cell shows a size marker; the real bytes are bound with setBytes on save.
+     */
+    public void applyBinaryCellEdit(int columnIndex, ObservableList<String> row, byte[] bytes) {
+        if (!resultSetEditAllowed.get() || row == null || bytes == null) {
+            return;
+        }
+        if (!pendingInsertRows.contains(row) && !originalRowSnapshots.containsKey(row)) {
+            originalRowSnapshots.put(row, copyResultRow(row));
+        }
+        pendingBinaryLobEdits.computeIfAbsent(row, k -> new HashMap<>()).put(columnIndex, bytes);
+        row.set(columnIndex, I18n.t("resultset.binary.pending_edit", "[二进制 %d 字节, 待保存]")
+                .formatted(bytes.length));
+        if (!pendingInsertRows.contains(row)) {
+            pendingUpdateRows.add(row);
+            pendingUpdatedCells.computeIfAbsent(row, k -> new HashSet<>()).add(columnIndex);
+        }
+        resultSetTableView.refresh();
+    }
+
+    /** 该行该列是否有待保存的二进制编辑。 */
+    public boolean hasPendingBinaryEdit(ObservableList<String> row, int columnIndex) {
+        Map<Integer, byte[]> edits = pendingBinaryLobEdits.get(row);
+        return edits != null && edits.containsKey(columnIndex);
+    }
+
+    /** 取待保存的二进制编辑内容（无则 null）。 */
+    public byte[] pendingBinaryEdit(ObservableList<String> row, int columnIndex) {
+        Map<Integer, byte[]> edits = pendingBinaryLobEdits.get(row);
+        return edits == null ? null : edits.get(columnIndex);
+    }
+
+    /**
      * Batch paste (Ctrl+V / context menu): Excel-style clipboard text (Tab separates columns,
      * newline separates rows) into editable cells, reusing the local-edit staging path.
      * A single clipboard value fills every selected editable cell; larger grids start at the
@@ -793,6 +831,7 @@ public class ResultSetTabController {
         pendingDeleteRows.clear();
         originalRowSnapshots.clear();
         pendingUpdatedCells.clear();
+        pendingBinaryLobEdits.clear();
         resultSetTableView.refresh();
     }
 
@@ -939,6 +978,7 @@ public class ResultSetTabController {
         sqlFetchedTime = 0;
         sqlFetchedRows = 0;
         binaryLobCells.clear();
+        pendingBinaryLobEdits.clear();
         Platform.runLater(() -> {
             setEditCommitContext(null, null);
             resultSetEditAllowed.set(false);
@@ -1252,6 +1292,7 @@ public class ResultSetTabController {
             resultSetTableView.setPlaceholder(null);
             sqlResultSetList.clear();
             colList.clear();
+            lobColumnIndices.clear();
             resultTablePriNum.clear();
             resultTableCols.clear();
             sqlParamList.clear();
@@ -1417,15 +1458,25 @@ public class ResultSetTabController {
 
         List<Integer> idxs = new ArrayList<>();
         List<String> exprs = new ArrayList<>();
+        List<String> skippedLobCols = new ArrayList<>();
         for (int i = 0; i < cols.size(); i++) {
             String bare = bareCol(cols.get(i));
             if (isRowIdColumn(bare)) continue;
+            // 大对象列行内仅存预览，拼入 SQL 会写入截断值，跳过并在注释中说明
+            if (lobColumnIndices.contains(i + 1)) {
+                skippedLobCols.add(bare);
+                continue;
+            }
             exprs.add(bare);
             idxs.add(i);
         }
         if (exprs.isEmpty()) return "";
 
         StringBuilder sb = new StringBuilder();
+        if (!skippedLobCols.isEmpty()) {
+            sb.append("-- ").append(I18n.t("resultset.sqlgen.lob_skipped", "大对象列只读预览，未包含: "))
+                    .append(String.join(", ", skippedLobCols)).append("\n");
+        }
         for (ObservableList<String> row : rows) {
             sb.append("INSERT INTO ").append(resultFromTable).append(" (");
             sb.append(String.join(", ", exprs)).append(") VALUES (");
@@ -1447,6 +1498,7 @@ public class ResultSetTabController {
         if (cols.isEmpty()) return "";
 
         StringBuilder sb = new StringBuilder();
+        Set<String> skippedLobCols = new TreeSet<>();
         for (ObservableList<String> row : rows) {
             sb.append("UPDATE ").append(resultFromTable).append(" SET ");
             Set<Integer> pkSet = new HashSet<>(resultTablePriNum);
@@ -1455,6 +1507,11 @@ public class ResultSetTabController {
                 if (pkSet.contains(i)) continue;
                 String bare = bareCol(cols.get(i));
                 if (isRowIdColumn(bare)) continue;
+                // 大对象列行内仅存预览，拼入 SQL 会写入截断值，跳过并在注释中说明
+                if (lobColumnIndices.contains(i + 1)) {
+                    skippedLobCols.add(bare);
+                    continue;
+                }
                 setParts.add(bare + "=" + formatSqlValue(row.get(i + 1)));
             }
             if (setParts.isEmpty()) continue;
@@ -1466,6 +1523,10 @@ public class ResultSetTabController {
             }
             if (where.isEmpty()) continue;
             sb.append(String.join(" AND ", where)).append(";\n");
+        }
+        if (!skippedLobCols.isEmpty()) {
+            sb.insert(0, "-- " + I18n.t("resultset.sqlgen.lob_skipped", "大对象列只读预览，未包含: ")
+                    + String.join(", ", skippedLobCols) + "\n");
         }
         return sb.toString().trim();
     }

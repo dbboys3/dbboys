@@ -23,29 +23,40 @@ public final class AppContext {
             var connService = new com.dbboys.core.ConnectionServiceImpl(platforms);
             register(com.dbboys.core.ConnectionService.class, connService);
 
-            register(com.dbboys.service.DatabaseService.class, new com.dbboys.service.DatabaseService(platforms));
-            register(com.dbboys.service.MetadataReferenceService.class,
-                    new com.dbboys.service.MetadataReferenceService(platforms));
-            register(com.dbboys.service.TableService.class, new com.dbboys.service.TableService(platforms));
-            register(com.dbboys.service.IndexService.class, new com.dbboys.service.IndexService(platforms));
-            register(com.dbboys.service.ViewService.class, new com.dbboys.service.ViewService(platforms));
-            register(com.dbboys.service.SequenceService.class, new com.dbboys.service.SequenceService(platforms));
-            register(com.dbboys.service.SynonymService.class, new com.dbboys.service.SynonymService(platforms));
-            register(com.dbboys.service.FunctionService.class, new com.dbboys.service.FunctionService(platforms));
-            register(com.dbboys.service.ProcedureService.class, new com.dbboys.service.ProcedureService(platforms));
-            register(com.dbboys.service.TriggerService.class, new com.dbboys.service.TriggerService(platforms));
-            register(com.dbboys.service.PackageService.class, new com.dbboys.service.PackageService(platforms));
-            register(com.dbboys.service.ObjectTypeService.class, new com.dbboys.service.ObjectTypeService(platforms));
-            register(com.dbboys.service.QueueService.class, new com.dbboys.service.QueueService(platforms));
-            register(com.dbboys.service.SchedulerJobService.class, new com.dbboys.service.SchedulerJobService(platforms));
-            register(com.dbboys.service.RecycleBinService.class, new com.dbboys.service.RecycleBinService(platforms));
-            register(com.dbboys.service.UserService.class, new com.dbboys.service.UserService(platforms));
+            // 两阶段装配：平台先于连接服务创建，此处向需要连接服务的平台组件回注
+            for (com.dbboys.core.DatabasePlatform platform : platforms.allPlatforms()) {
+                if (platform instanceof com.dbboys.core.ConnectionServiceAware aware) {
+                    aware.setConnectionService(connService);
+                }
+            }
+
+            var metadataReferenceService = new com.dbboys.service.MetadataReferenceService(platforms);
+            register(com.dbboys.service.MetadataReferenceService.class, metadataReferenceService);
+
+            register(com.dbboys.service.DatabaseService.class, new com.dbboys.service.DatabaseService(connService, metadataReferenceService, platforms));
+            register(com.dbboys.service.TableService.class, new com.dbboys.service.TableService(connService, metadataReferenceService, platforms));
+            register(com.dbboys.service.IndexService.class, new com.dbboys.service.IndexService(connService, metadataReferenceService, platforms));
+            register(com.dbboys.service.ViewService.class, new com.dbboys.service.ViewService(connService, metadataReferenceService, platforms));
+            register(com.dbboys.service.SequenceService.class, new com.dbboys.service.SequenceService(connService, metadataReferenceService, platforms));
+            register(com.dbboys.service.SynonymService.class, new com.dbboys.service.SynonymService(connService, metadataReferenceService, platforms));
+            register(com.dbboys.service.FunctionService.class, new com.dbboys.service.FunctionService(connService, metadataReferenceService, platforms));
+            register(com.dbboys.service.ProcedureService.class, new com.dbboys.service.ProcedureService(connService, metadataReferenceService, platforms));
+            register(com.dbboys.service.TriggerService.class, new com.dbboys.service.TriggerService(connService, metadataReferenceService, platforms));
+            register(com.dbboys.service.PackageService.class, new com.dbboys.service.PackageService(connService, metadataReferenceService, platforms));
+            register(com.dbboys.service.ObjectTypeService.class, new com.dbboys.service.ObjectTypeService(connService, metadataReferenceService, platforms));
+            register(com.dbboys.service.QueueService.class, new com.dbboys.service.QueueService(connService, metadataReferenceService, platforms));
+            register(com.dbboys.service.SchedulerJobService.class, new com.dbboys.service.SchedulerJobService(connService, metadataReferenceService, platforms));
+            register(com.dbboys.service.RecycleBinService.class, new com.dbboys.service.RecycleBinService(connService, metadataReferenceService, platforms));
+            register(com.dbboys.service.UserService.class, new com.dbboys.service.UserService(connService, metadataReferenceService, platforms));
 
             var dbService = get(com.dbboys.service.DatabaseService.class);
             register(com.dbboys.service.SqlexeService.class, new com.dbboys.service.SqlexeService(connService, dbService, platforms));
             register(com.dbboys.service.AdminService.class, new com.dbboys.service.AdminService(connService, platforms));
 
-            // 组合根向底层注入回调：model 的连接保活配置与异常处理、service 的用户错误通知
+            // 组合根向静态薄层/底层注入：后台 SQL 的连接服务、迁移运行器的引用服务、
+            // model 的连接保活配置与异常处理、service 的用户错误通知
+            com.dbboys.service.BackgroundSqlService.initConnectionService(connService);
+            com.dbboys.service.migration.MigrationTaskRunner.initMetadataReferenceService(metadataReferenceService);
             com.dbboys.model.Connect.initKeepAliveIntervalSeconds(
                     parseLongConfig(com.dbboys.infra.config.ConfigManager.getProperty("CONNECT_KEEPALIVE_SECONDS", "180"), 180));
             com.dbboys.model.Connect.initSqlTaskErrorHandler(AppErrorHandler::handle);

@@ -20,7 +20,14 @@ import java.util.List;
  * product-specific instance/object capabilities.
  */
 public abstract class PostgreSqlFamilyDialect implements DatabasePlatform, ConnectionSupport,
-        InstanceTabCapability, ReconnectFallbackCapability {
+        InstanceTabCapability, ReconnectFallbackCapability, com.dbboys.core.ConnectionServiceAware {
+
+    @Override
+    public void setConnectionService(com.dbboys.core.ConnectionService connectionService) {
+        if (admin() instanceof com.dbboys.core.ConnectionServiceAware aware) {
+            aware.setConnectionService(connectionService);
+        }
+    }
 
     @Override
     public ConnectionSupport connection() {
@@ -90,50 +97,14 @@ public abstract class PostgreSqlFamilyDialect implements DatabasePlatform, Conne
         return "public";
     }
 
-    @Override
-    public boolean supportsObjectQueuesFolder() {
-        return false;
-    }
 
-    @Override
-    public boolean supportsSchedulerJobsFolder() {
-        return false;
-    }
 
-    @Override
-    public boolean supportsRecycleBinFolder() {
-        return false;
-    }
 
-    @Override
-    public boolean supportsSynonymsFolder() {
-        return false;
-    }
 
-    @Override
-    public boolean supportsFunctionsFolder() {
-        return true;
-    }
 
-    @Override
-    public boolean supportsProceduresFolder() {
-        return true;
-    }
 
-    @Override
-    public boolean supportsSequencesFolder() {
-        return true;
-    }
 
-    @Override
-    public boolean supportsSystemTablesFolder() {
-        return true;
-    }
 
-    @Override
-    public boolean supportsEditableAutoIncrement() {
-        return true;
-    }
 
     @Override
     public String autoIncrementClause() {
@@ -170,25 +141,9 @@ public abstract class PostgreSqlFamilyDialect implements DatabasePlatform, Conne
         return PostgreSqlFamilyDialectSql.modifyColumnsSql(tableName, columnDefs);
     }
 
-    @Override
-    public boolean canCreateDatabase() {
-        return true;
-    }
 
-    @Override
-    public boolean canDropDatabase() {
-        return true;
-    }
 
-    @Override
-    public boolean supportsCreateDatabaseStorageSpace() {
-        return false;
-    }
 
-    @Override
-    public boolean supportsCreateDatabaseCharset() {
-        return false;
-    }
 
     @Override
     public List<String> createDatabaseCharsetOptions() {
@@ -213,44 +168,20 @@ public abstract class PostgreSqlFamilyDialect implements DatabasePlatform, Conne
                 || database instanceof com.dbboys.model.Schema) {
             return "";
         }
-        String compatMode = supportsCreateDatabaseCompatMode() ? database.getDbSqlmode() : "";
+        String compatMode = has(com.dbboys.core.PlatformCapability.SUPPORTS_CREATE_DATABASE_COMPAT_MODE) ? database.getDbSqlmode() : "";
         return createDatabaseSql(database.getName(), "", "", compatMode) + ";\n\n";
     }
 
-    @Override
-    public boolean createSchemaWithPassword() {
-        return false;
-    }
 
     @Override
     public String createSchemaSql(String schemaName) {
         return PostgreSqlFamilyDialectSql.createSchemaSql(schemaName);
     }
 
-    @Override
-    public boolean supportsDatabaseExport() {
-        return true;
-    }
 
-    @Override
-    public boolean supportsDatabaseImport() {
-        return true;
-    }
 
-    @Override
-    public boolean supportsDatabaseImportScript() {
-        return true;
-    }
 
-    @Override
-    public boolean supportsTableTypeModification() {
-        return false;
-    }
 
-    @Override
-    public boolean prefersTableCountFromTableListQuery() {
-        return true;
-    }
 
     @Override
     public String getImportDdlDataMenuI18nKey() {

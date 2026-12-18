@@ -1,5 +1,6 @@
 package com.dbboys.ui.controller.tree;
-import com.dbboys.ui.treemodel.*;
+
+import com.dbboys.core.PlatformCapability;import com.dbboys.ui.treemodel.*;
 import com.dbboys.ui.util.TabpaneUtil;
 import com.dbboys.ui.util.MenuItemUtil;
 import com.dbboys.ui.component.CustomContextMenu;
@@ -1225,7 +1226,7 @@ public class TreeContextMenuBuilder {
         setDefaultDatabaseItem.setOnAction(event-> {
             TreeItem<TreeData> selectedItem = treeView.getSelectionModel().getSelectedItem();
             ConnectionService.ChangeDefaultDatabaseResult result =
-                    TreeViewUtil.metadataService.changeDefaultDatabase(TreeNavigator.getMetaConnect(selectedItem),
+                    TreeViewUtil.connectionService.changeDefaultDatabase(TreeNavigator.getMetaConnect(selectedItem),
                             TreeNavigator.getCurrentDatabase(selectedItem));
             if (result.isDisconnected()) {
                 TreeNavigator.connectionDisconnected();
@@ -1555,7 +1556,7 @@ public class TreeContextMenuBuilder {
                         createDatabaseItem.setGraphic(IconFactory.group(IconPaths.METADATA_ADD_USER, 0.5, 0.5));
                         treeview_menu.getItems().add(createDatabaseItem);
                     }
-                    if (schemaFolderPlatform == null || schemaFolderPlatform.supportsDatabaseImport()) {
+                    if (schemaFolderPlatform == null || schemaFolderPlatform.has(PlatformCapability.SUPPORTS_DATABASE_IMPORT)) {
                         importDdlAndDataItem.textProperty().unbind();
                         importDdlAndDataItem.textProperty().bind(I18n.bind("metadata.menu.import_ddl_schema", "导入模式"));
                         treeview_menu.getItems().add(importDdlAndDataItem);
@@ -1565,7 +1566,7 @@ public class TreeContextMenuBuilder {
                 //数据库对象文件夹
                 else if(selectedItem.getValue() instanceof DatabaseFolder){
                     DatabasePlatform dbFolderPlatform = TreeNavigator.resolvePlatform(selectedItem);
-                    if (dbFolderPlatform == null || dbFolderPlatform.canCreateDatabase()) {
+                    if (dbFolderPlatform == null || dbFolderPlatform.has(PlatformCapability.CAN_CREATE_DATABASE)) {
                         createDatabaseItem.textProperty().unbind();
                         String menuKey = dbFolderPlatform != null ? dbFolderPlatform.getCreateDatabaseMenuI18nKey() : "metadata.menu.create_database";
                         String menuDefault = dbFolderPlatform != null ? dbFolderPlatform.getCreateDatabaseMenuDefaultText() : "新建数据库";
@@ -1574,7 +1575,7 @@ public class TreeContextMenuBuilder {
                         treeview_menu.getItems().add(createDatabaseItem);
                     }
 
-                    if (dbFolderPlatform == null || dbFolderPlatform.supportsDatabaseImport()) {
+                    if (dbFolderPlatform == null || dbFolderPlatform.has(PlatformCapability.SUPPORTS_DATABASE_IMPORT)) {
                         importDdlAndDataItem.textProperty().unbind();
                         importDdlAndDataItem.textProperty().bind(I18n.bind("metadata.menu.import_ddl_data", "导入数据库"));
                         treeview_menu.getItems().add(importDdlAndDataItem);
@@ -1609,17 +1610,17 @@ public class TreeContextMenuBuilder {
                     treeview_menu.getItems().add(TreeViewUtil.refreshItem);
 
                     // ---- 重命名 ---- //
-                    if (schemaNodePlatform == null || schemaNodePlatform.supportsRenameDatabaseNode()) {
+                    if (schemaNodePlatform == null || schemaNodePlatform.has(PlatformCapability.SUPPORTS_RENAME_DATABASE_NODE)) {
                         treeview_menu.getItems().add(renameItem);
                     }
 
                     // ---- 导入SQL脚本 ---- //
-                    if (schemaNodePlatform == null || schemaNodePlatform.supportsSchemaImportScript()) {
+                    if (schemaNodePlatform == null || schemaNodePlatform.has(PlatformCapability.SUPPORTS_SCHEMA_IMPORT_SCRIPT)) {
                         treeview_menu.getItems().add(importSqlScriptItem);
                     }
 
                     // ---- 导出模式 ---- //
-                    boolean exportAllowed = schemaNodePlatform == null || schemaNodePlatform.supportsSchemaExport();
+                    boolean exportAllowed = schemaNodePlatform == null || schemaNodePlatform.has(PlatformCapability.SUPPORTS_SCHEMA_EXPORT);
                     if (exportAllowed) {
                         exportDdlAndDataItem.textProperty().unbind();
                         String exportKey = schemaNodePlatform != null
@@ -1634,7 +1635,7 @@ public class TreeContextMenuBuilder {
                     }
 
                     // ---- 删除（置于菜单末尾） ---- //
-                    if (schemaNodePlatform == null || schemaNodePlatform.canDropDatabase()) {
+                    if (schemaNodePlatform == null || schemaNodePlatform.has(PlatformCapability.CAN_DROP_DATABASE)) {
                         treeview_menu.getItems().add(deleteItem);
                     }
                 }
@@ -1645,7 +1646,7 @@ public class TreeContextMenuBuilder {
                     treeview_menu.getItems().add(TreeViewUtil.databaseOpenFileItem);
 
                     // ---- 库节点专有：设为默认库 ---- //
-                    if (dbNodePlatform == null || dbNodePlatform.supportsSetDefaultDatabase()) {
+                    if (dbNodePlatform == null || dbNodePlatform.has(PlatformCapability.SUPPORTS_SET_DEFAULT_DATABASE)) {
                         treeview_menu.getItems().add(setDefaultDatabaseItem);
                     }
                     // 三层模型：库节点下可新建模式
@@ -1672,14 +1673,14 @@ public class TreeContextMenuBuilder {
                     treeview_menu.getItems().add(TreeViewUtil.refreshItem);
 
                     // ---- 重命名 ---- //
-                    if (dbNodePlatform == null || dbNodePlatform.supportsRenameDatabaseNode()) {
+                    if (dbNodePlatform == null || dbNodePlatform.has(PlatformCapability.SUPPORTS_RENAME_DATABASE_NODE)) {
                         treeview_menu.getItems().add(renameItem);
                     }
 
                     // ---- 导入SQL脚本（导入模式前） ---- //
                     boolean databaseSchemaModel = dbNodePlatform != null
                             && dbNodePlatform.catalogModel() == DatabasePlatform.CatalogModel.DATABASE_SCHEMA;
-                    if (!databaseSchemaModel || dbNodePlatform.supportsDatabaseImportScript()) {
+                    if (!databaseSchemaModel || dbNodePlatform.has(PlatformCapability.SUPPORTS_DATABASE_IMPORT_SCRIPT)) {
                         treeview_menu.getItems().add(importSqlScriptItem);
                     }
 
@@ -1692,7 +1693,7 @@ public class TreeContextMenuBuilder {
                     }
 
                     // ---- 导出数据库 ---- //
-                    boolean exportAllowed = dbNodePlatform == null || dbNodePlatform.supportsDatabaseExport();
+                    boolean exportAllowed = dbNodePlatform == null || dbNodePlatform.has(PlatformCapability.SUPPORTS_DATABASE_EXPORT);
                     if (exportAllowed) {
                         exportDdlAndDataItem.textProperty().unbind();
                         exportDdlAndDataItem.textProperty().bind(I18n.bind("metadata.menu.export_ddl_data", "导出数据库"));
@@ -1701,7 +1702,7 @@ public class TreeContextMenuBuilder {
                     }
 
                     // ---- 删除（置于菜单末尾） ---- //
-                    if (dbNodePlatform == null || dbNodePlatform.canDropDatabase()) {
+                    if (dbNodePlatform == null || dbNodePlatform.has(PlatformCapability.CAN_DROP_DATABASE)) {
                         treeview_menu.getItems().add(deleteItem);
                     }
                 }
@@ -1735,8 +1736,8 @@ public class TreeContextMenuBuilder {
                 //表
                 else if(selectedItem.getValue() instanceof Table) {
                     DatabasePlatform tablePlatform = TreeNavigator.resolvePlatform(selectedItem);
-                    boolean canModifyTableType = tablePlatform == null || tablePlatform.supportsTableTypeModification();
-                    boolean canToggleLogging = tablePlatform != null && tablePlatform.supportsTableLoggingToggle();
+                    boolean canModifyTableType = tablePlatform == null || tablePlatform.has(PlatformCapability.SUPPORTS_TABLE_TYPE_MODIFICATION);
+                    boolean canToggleLogging = tablePlatform != null && tablePlatform.has(PlatformCapability.SUPPORTS_TABLE_LOGGING_TOGGLE);
                     boolean canShowLockSession = TreeMenuCapabilities.supportsLockSession(TreeNavigator.getMetaConnect(selectedItem));
                     if(!TreeMenuCapabilities.isTableType(((Table)selectedItem.getValue()).getTableTypeCode(), "external")){
                         treeview_menu.getItems().add(updateStatisticsItem);

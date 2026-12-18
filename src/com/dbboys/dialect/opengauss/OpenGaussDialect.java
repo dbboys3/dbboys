@@ -1,5 +1,6 @@
 package com.dbboys.dialect.opengauss;
 
+import com.dbboys.core.PlatformCapability;
 import com.dbboys.core.DatabasePlatform;
 import com.dbboys.core.DdlRepository;
 import com.dbboys.core.InstanceAdminRepository;
@@ -61,6 +62,33 @@ public final class OpenGaussDialect extends PostgreSqlFamilyDialect {
     private final SqlexeRepository sqlexeRepository = new OpenGaussSqlexeRepository();
     private final DdlRepository ddlRepository = new OpenGaussDdlRepository();
     private final InstanceAdminRepository instanceAdminRepository = new OpenGaussInstanceAdminRepository();
+
+    private static final java.util.Set<PlatformCapability> CAPABILITIES = java.util.Set.of(
+            PlatformCapability.CAN_CREATE_DATABASE,
+            PlatformCapability.CAN_DROP_DATABASE,
+            PlatformCapability.PREFERS_TABLE_COUNT_FROM_TABLE_LIST_QUERY,
+            PlatformCapability.SHOW_METADATA_DESCRIPTIONS,
+            PlatformCapability.SHOW_METADATA_TOOLTIPS,
+            PlatformCapability.SHOW_METADATA_WARNINGS,
+            PlatformCapability.SUPPORTS_CREATE_DATABASE_COMPAT_MODE,
+            PlatformCapability.SUPPORTS_DATABASE_EXPORT,
+            PlatformCapability.SUPPORTS_DATABASE_IMPORT,
+            PlatformCapability.SUPPORTS_DATABASE_IMPORT_SCRIPT,
+            PlatformCapability.SUPPORTS_EDITABLE_AUTO_INCREMENT,
+            PlatformCapability.SUPPORTS_FUNCTIONS_FOLDER,
+            PlatformCapability.SUPPORTS_PROCEDURES_FOLDER,
+            PlatformCapability.SUPPORTS_RENAME_DATABASE_NODE,
+            PlatformCapability.SUPPORTS_SCHEMA_EXPORT,
+            PlatformCapability.SUPPORTS_SCHEMA_IMPORT_SCRIPT,
+            PlatformCapability.SUPPORTS_SEQUENCES_FOLDER,
+            PlatformCapability.SUPPORTS_SET_DEFAULT_DATABASE,
+            PlatformCapability.SUPPORTS_SQL_MODE,
+            PlatformCapability.SUPPORTS_SYSTEM_TABLES_FOLDER);
+
+    @Override
+    public java.util.Set<PlatformCapability> capabilities() {
+        return CAPABILITIES;
+    }
 
     @Override
     public String getDbType() {
@@ -137,15 +165,7 @@ public final class OpenGaussDialect extends PostgreSqlFamilyDialect {
     // DatabasePlatform overrides
     // ==================================================================
 
-    @Override
-    public boolean supportsPackages() {
-        return false;
-    }
 
-    @Override
-    public boolean supportsSqlMode() {
-        return true;
-    }
 
     /** openGauss 的 DROP PROCEDURE/FUNCTION/TRIGGER 不支持 CASCADE 关键字。 */
     @Override
@@ -162,15 +182,7 @@ public final class OpenGaussDialect extends PostgreSqlFamilyDialect {
         return PostgreSqlFamilyDialectSql.dropTriggerSqlNoCascade(triggerName, tableName);
     }
 
-    @Override
-    public boolean supportsObjectTypesFolder() {
-        return false;
-    }
 
-    @Override
-    public boolean supportsCreateDatabaseCompatMode() {
-        return true;
-    }
 
     /** DBCOMPATIBILITY 建库选项与 GBase 8c 一致，统一定义在 {@link OpenGaussCompatModes}。 */
     @Override

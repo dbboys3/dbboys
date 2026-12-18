@@ -1,5 +1,6 @@
 package com.dbboys.core;
 
+import com.dbboys.core.PlatformCapability;
 import com.dbboys.infra.i18n.I18n;
 import com.dbboys.service.BackgroundSqlService;
 import com.dbboys.ui.util.ReadOnlyGuard;
@@ -52,9 +53,11 @@ public interface MetaObjectService {
         return loadObjects(connect, conn, databaseName);
     }
 
-    default ConnectionService connectionService() {
-        return Holder.get();
-    }
+    /** 由实现类注入的连接服务，供各默认方法获取会话。 */
+    ConnectionService connectionService();
+
+    /** 由实现类注入的轻量引用服务，供 {@link #loadObjectReferences} 默认实现使用。 */
+    com.dbboys.service.MetadataReferenceService metadataReferenceService();
 
     default <T> T withMetaSession(Connect connect,
                                   CatalogNode database,
@@ -84,7 +87,7 @@ public interface MetaObjectService {
             if (connect == null || objectName == null || objectName.isBlank() || objectName.contains(".")
                     || !(database instanceof com.dbboys.model.Schema)
                     || !com.dbboys.core.DatabasePlatformResolver.getInstance()
-                            .requirePlatform(connect).ddlQualifiesTableWithSchema()) {
+                            .requirePlatform(connect).has(PlatformCapability.DDL_QUALIFIES_TABLE_WITH_SCHEMA)) {
                 return objectName;
             }
         } catch (Exception e) {
@@ -118,9 +121,7 @@ public interface MetaObjectService {
                                                          String databaseName) throws Exception {
         MetadataObjectKind kind = metadataKind();
         if (kind != null) {
-            return com.dbboys.app.AppContext
-                    .get(com.dbboys.service.MetadataReferenceService.class)
-                    .load(connect, conn, databaseName, kind);
+            return metadataReferenceService().load(connect, conn, databaseName, kind);
         }
         ObjectList list = loadObjects(connect, conn, databaseName);
         List<MetadataObjectRef> result = new ArrayList<>();
@@ -376,27 +377,5 @@ public interface MetaObjectService {
             return trimmed.substring(0, trimmed.length() - 1);
         }
         return trimmed;
-    }
-
-    final class Holder {
-        private static volatile ConnectionService CONNECTION_SERVICE;
-
-        private Holder() {
-        }
-
-        static ConnectionService get() {
-            if (CONNECTION_SERVICE == null) {
-                synchronized (Holder.class) {
-                    if (CONNECTION_SERVICE == null) {
-                        try {
-                            CONNECTION_SERVICE = com.dbboys.app.AppContext.get(ConnectionService.class);
-                        } catch (IllegalStateException e) {
-                            CONNECTION_SERVICE = new com.dbboys.core.ConnectionServiceImpl();
-                        }
-                    }
-                }
-            }
-            return CONNECTION_SERVICE;
-        }
     }
 }
