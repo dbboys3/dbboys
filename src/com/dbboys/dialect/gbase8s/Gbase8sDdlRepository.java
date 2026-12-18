@@ -2,6 +2,7 @@ package com.dbboys.dialect.gbase8s;
 
 import com.dbboys.core.DdlRepository;
 import com.dbboys.core.DdlRepository.DatabaseDdlParts;
+import com.dbboys.core.TemporalDefaultSql;
 import com.dbboys.dialect.common.MysqlDdlSupport;
 
 import java.lang.reflect.Array;
@@ -1110,29 +1111,18 @@ public final class Gbase8sDdlRepository implements DdlRepository {
                                       String sqlmode) {
         String strdef = null;
         if ("C".equals(coldeftype)) {
-            strdef = switch (sqlmode) {
-                case "MySQL", "Oracle" -> "DATE".equals(coltype)
-                        ? "CURRENT_DATE"
-                        : "CURRENT_TIMESTAMP";
-                default -> "CURRENT YEAR TO SECOND";
-            };
+            strdef = TemporalDefaultSql.map(
+                    "DATE".equals(coltype) ? "CURRENT_DATE" : "CURRENT_TIMESTAMP",
+                    sqlmode, "GBASE 8S");
         } else if ("T".equals(coldeftype)) {
-            strdef = switch (sqlmode) {
-                case "MySQL", "Oracle" -> "CURRENT_DATE";
-                default -> "TODAY";
-            };
+            strdef = TemporalDefaultSql.map("TODAY", sqlmode, "GBASE 8S");
         } else if ("E".equals(coldeftype)){
             String expr = coldef == null ? null
                     : coldef.replace("\u0000", "").trim();
-            String lower = expr == null ? "" : expr.toLowerCase();
-            if (lower.startsWith("current_timestamp")) {
-                strdef = "MySQL".equals(sqlmode) || "Oracle".equals(sqlmode)
-                        ? expr.toUpperCase()
-                        : "CURRENT YEAR TO SECOND";
-            } else if (lower.startsWith("current year")) {
-                strdef = "MySQL".equals(sqlmode) || "Oracle".equals(sqlmode)
-                        ? "CURRENT_TIMESTAMP"
-                        : expr.toUpperCase();
+            String temporalDefault = TemporalDefaultSql.map(
+                    expr, sqlmode, "GBASE 8S");
+            if (temporalDefault != null) {
+                strdef = temporalDefault;
             } else if (Pattern.matches(".+\\(.*\\)", expr == null ? "" : expr)){
                 strdef = "(" + expr + ")";
             } else {

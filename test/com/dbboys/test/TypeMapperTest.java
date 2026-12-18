@@ -424,13 +424,13 @@ public class TypeMapperTest {
     }
 
     @Test
-    public void buildCreateTableForSqliteSkipsUnsupported() {
+    public void buildCreateTableForSqliteSkipsUnsupportedMetadata() {
         ColumnsInfo id = col("id", "INT", 0, 0, 0);
         id.setIsNullable(false);
         id.setIsAutoincrement(true);
         ColumnsInfo note = col("note", "VARCHAR", 0, 50, 0);
         note.setColComm("备注");
-        // 复杂默认值表达式应被丢弃并告警
+        // 函数默认值应保留，并按 SQLite 语法加括号
         note.setColDef("upper('x')");
 
         List<String> warnings = new ArrayList<>();
@@ -440,10 +440,10 @@ public class TypeMapperTest {
         Assert.assertContains(sql, "id INTEGER NOT NULL", "SQLite 整数亲和性");
         Assert.assertContains(sql, "note TEXT", "SQLite 文本亲和性");
         Assert.assertNotContains(sql, "COMMENT", "SQLite 不输出注释");
-        Assert.assertNotContains(sql, "DEFAULT upper", "复杂默认值被丢弃");
+        Assert.assertContains(sql, "note TEXT DEFAULT (upper('x'))",
+                "SQLite 函数默认值需要括号包裹");
         assertWarningContains(warnings, "自增", "SQLite 自增应有 warning");
         assertWarningContains(warnings, "注释", "SQLite 注释应有 warning");
-        assertWarningContains(warnings, "默认值", "复杂默认值应有 warning");
     }
 
     @Test
@@ -1156,6 +1156,14 @@ public class TypeMapperTest {
                 "\"CREATED_AT\" DATE DEFAULT CURRENT_TIMESTAMP",
                 "Oracle target must use CURRENT_TIMESTAMP for date-time defaults");
 
+        String gbaseOracle = TypeMapper.buildCreateTableScript(
+                "ORACLE", "ORACLE", "T_DATETIME_DEFAULT", List.of(dateTime),
+                null, null, new ArrayList<>(), Map.of(), false, false,
+                List.of(), "GBASE 8S", "GBASE 8S");
+        Assert.assertContains(gbaseOracle,
+                "CREATED_AT DATETIME YEAR TO SECOND DEFAULT SYSDATE",
+                "GBase Oracle mode must use SYSDATE for a current datetime default");
+
         String mysql = TypeMapper.buildCreateTableScript(
                 "ORACLE", "MYSQL", "t_datetime_default", List.of(dateTime),
                 null, null, new ArrayList<>(), Map.of(), false, false,
@@ -1181,6 +1189,67 @@ public class TypeMapperTest {
         Assert.assertContains(todaySql,
                 "\"CREATED_DAY\" TIMESTAMP DEFAULT CURRENT_DATE",
                 "GBase TODAY must become CURRENT_DATE");
+    }
+
+    @Test
+    public void gbase8sQualifiedSysdateDefaultSurvivesOracleMigration() {
+        ColumnsInfo dateTime = col(
+                "col1", "DATETIME YEAR TO FRACTION(5)", 0, 0, 0);
+        dateTime.setColDef("SYSDATE year to second");
+        List<String> warnings = new ArrayList<>();
+
+        String sql = TypeMapper.buildCreateTableScript(
+                "ORACLE", "ORACLE", "testdefault", List.of(dateTime),
+                null, null, warnings, Map.of(), false, true, List.of(),
+                "GBASE 8S", "ORACLE", false);
+
+        Assert.assertContains(sql, "\"COL1\" DATE DEFAULT SYSDATE",
+                "GBase 8s qualified SYSDATE default must survive Oracle migration");
+        Assert.assertNotContains(sql, "DEFAULT SYSDATE YEAR TO",
+                "Oracle target must receive bare SYSDATE");
+        Assert.assertTrue(warnings.isEmpty(),
+                "a normalized SYSDATE default must not emit a dropped-default warning");
+    }
+
+    @Test
+    public void oracleSysdateDefaultUsesQualifiedCurrentForGbase8s() {
+        ColumnsInfo dateTime = col("COL1", "DATE", 0, 0, 0);
+        dateTime.setColDef("SYSDATE");
+        List<String> warnings = new ArrayList<>();
+
+        String sql = TypeMapper.buildCreateTableScript(
+                "ORACLE", "GBASE 8S", "testdefault", List.of(dateTime),
+                null, null, warnings, Map.of(), false, false, List.of(),
+                "ORACLE", "GBASE 8S");
+
+        Assert.assertContains(sql,
+                "COL1 DATETIME YEAR TO SECOND DEFAULT CURRENT YEAR TO SECOND",
+                "GBase 8s GBase mode must use a qualified CURRENT datetime default");
+        Assert.assertNotContains(sql, "DEFAULT CURRENT_TIMESTAMP",
+                "GBase 8s GBase mode must not use CURRENT_TIMESTAMP as a default");
+        Assert.assertTrue(warnings.isEmpty(),
+                "a valid GBase 8s current default must not emit a warning");
+    }
+
+    @Test
+    public void gbaseMysqlModeUsesCurrentTimestampForQualifiedSysdateDefault() {
+        ColumnsInfo dateTime = col(
+                "col1", "DATETIME YEAR TO FRACTION(5)", 0, 0, 0);
+        dateTime.setColDef("SYSDATE year to second");
+        List<String> warnings = new ArrayList<>();
+
+        String sql = TypeMapper.buildCreateTableScript(
+                "ORACLE", "MYSQL", "testdefault", List.of(dateTime),
+                null, null, warnings, Map.of(), true, false, List.of(),
+                "GBASE 8S", "GBASE 8S", false);
+
+        Assert.assertContains(sql,
+                "`col1` DATETIME DEFAULT CURRENT_TIMESTAMP",
+                "GBase 8s MySQL mode must use CURRENT_TIMESTAMP for a current datetime");
+        Assert.assertNotContains(sql, "YEAR TO SECOND DEFAULT",
+                "GBase 8s MySQL mode must not retain the GBase datetime qualifier in the default");
+        Assert.assertTrue(warnings.isEmpty(),
+                "a translated current datetime default must not emit a warning");
     }
 
     @Test

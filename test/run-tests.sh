@@ -13,6 +13,7 @@ rm -f "$SOURCES"
 
 cat > "$SOURCES" <<'EOF'
 src/com/dbboys/core/SqlParser.java
+  src/com/dbboys/core/TemporalDefaultSql.java
 src/com/dbboys/core/DefaultSqlParser.java
 src/com/dbboys/infra/util/SqlParserUtil.java
 src/com/dbboys/infra/util/SqlFormatter.java

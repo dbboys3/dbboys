@@ -14,6 +14,7 @@ if exist "%SOURCES%" del /f /q "%SOURCES%"
 
 for %%f in (
   src\com\dbboys\core\SqlParser.java
+  src\com\dbboys\core\TemporalDefaultSql.java
   src\com\dbboys\core\DefaultSqlParser.java
   src\com\dbboys\core\SqlParserSelector.java
   src\com\dbboys\infra\util\SqlParserUtil.java

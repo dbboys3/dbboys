@@ -324,17 +324,17 @@ public class OpenGaussDialectTest {
 
     @Test
     public void renameDropAndTriggerSql() {
-        Assert.assertEquals("ALTER TABLE a RENAME TO b", dialect.renameObjectSql("TABLE", "a", "b"),
+        Assert.assertEquals("ALTER TABLE \"a\" RENAME TO b", dialect.renameObjectSql("TABLE", "a", "b"),
                 "rename table");
-        Assert.assertEquals("ALTER SCHEMA a RENAME TO b", dialect.renameObjectSql("SCHEMA", "a", "b"),
+        Assert.assertEquals("ALTER SCHEMA \"a\" RENAME TO b", dialect.renameObjectSql("SCHEMA", "a", "b"),
                 "schema node renames via ALTER SCHEMA");
-        Assert.assertEquals("DROP DATABASE IF EXISTS sales", dialect.dropObjectSql("DATABASE", "sales"),
+        Assert.assertEquals("DROP DATABASE IF EXISTS \"sales\"", dialect.dropObjectSql("DATABASE", "sales"),
                 "drop database has no cascade");
-        Assert.assertEquals("DROP SCHEMA IF EXISTS hr CASCADE", dialect.dropObjectSql("SCHEMA", "hr"),
+        Assert.assertEquals("DROP SCHEMA IF EXISTS \"hr\" CASCADE", dialect.dropObjectSql("SCHEMA", "hr"),
                 "drop schema cascades");
-        Assert.assertEquals("DROP TRIGGER IF EXISTS trg ON t CASCADE",
+        Assert.assertEquals("DROP TRIGGER IF EXISTS \"trg\" ON \"t\"",
                 dialect.dropTriggerSql("trg", "t"), "drop trigger on table");
-        Assert.assertEquals("TRUNCATE TABLE t CASCADE", dialect.truncateTableSql("t"), "truncate");
+        Assert.assertEquals("TRUNCATE TABLE \"t\" CASCADE", dialect.truncateTableSql("t"), "truncate");
 
         String toggle = dialect.toggleTriggerSql("trg_audit", false);
         Assert.assertContains(toggle, "DO $$", "toggle trigger uses a DO block");
@@ -357,7 +357,8 @@ public class OpenGaussDialectTest {
         Assert.assertTrue(dialect.supportsDatabaseExport(), "database export");
         Assert.assertTrue(dialect.supportsDatabaseImportScript(), "database import script");
         Assert.assertEquals("SCHEMA", dialect.metadataTooltipCatalogLabel(), "tooltip catalog label");
-        Assert.assertEquals("select * from hr.t;", dialect.metadataTreeDragTableSelectSql("hr.t"),
+        Assert.assertEquals("select * from \"hr\".\"t\";",
+                dialect.metadataTreeDragTableSelectSql("hr.t"),
                 "drag select sql");
     }
 

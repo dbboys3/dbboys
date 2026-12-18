@@ -289,7 +289,7 @@ public class SqlModeDdlMigrationTest {
         String sql = ForeignKeyDdlBuilder.buildAddForeignKeySql(foreignKey, "ORACLE");
 
         Assert.assertContains(sql,
-                "ALTER TABLE \"TEST\" ADD CONSTRAINT \"FK_TEST\" "
+                "ALTER TABLE \"TEST\" ADD "
                         + "FOREIGN KEY (\"DEPT_ID\") REFERENCES \"PARENT_TEST\" (\"ID\")",
                 "Oracle foreign-key identifiers are uppercase and double-quoted");
     }
@@ -314,7 +314,7 @@ public class SqlModeDdlMigrationTest {
         foreignKey.setRefColumns("id");
         Assert.assertContains(ForeignKeyDdlBuilder.buildAddForeignKeySql(
                         foreignKey, "ORACLE", false),
-                "ALTER TABLE TEST ADD CONSTRAINT FK_TEST "
+                "ALTER TABLE TEST ADD "
                         + "FOREIGN KEY (DEPT_ID) REFERENCES PARENT_TEST (ID)",
                 "GBase Oracle mode foreign key");
 

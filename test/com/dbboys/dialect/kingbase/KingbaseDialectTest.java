@@ -366,36 +366,36 @@ public class KingbaseDialectTest {
 
     @Test
     public void renameAndDropObjectSql() {
-        Assert.assertEquals("ALTER TABLE a RENAME TO b", dialect.renameObjectSql("TABLE", "a", "b"),
+        Assert.assertEquals("ALTER TABLE \"a\" RENAME TO b", dialect.renameObjectSql("TABLE", "a", "b"),
                 "rename table");
-        Assert.assertEquals("ALTER INDEX a RENAME TO b", dialect.renameObjectSql("INDEX", "a", "b"),
+        Assert.assertEquals("ALTER INDEX \"a\" RENAME TO b", dialect.renameObjectSql("INDEX", "a", "b"),
                 "rename index");
-        Assert.assertEquals("ALTER VIEW a RENAME TO b", dialect.renameObjectSql("VIEW", "a", "b"),
+        Assert.assertEquals("ALTER VIEW \"a\" RENAME TO b", dialect.renameObjectSql("VIEW", "a", "b"),
                 "rename view");
-        Assert.assertEquals("ALTER SEQUENCE a RENAME TO b", dialect.renameObjectSql("SEQUENCE", "a", "b"),
+        Assert.assertEquals("ALTER SEQUENCE \"a\" RENAME TO b", dialect.renameObjectSql("SEQUENCE", "a", "b"),
                 "rename sequence");
-        Assert.assertEquals("ALTER SCHEMA a RENAME TO b", dialect.renameObjectSql("SCHEMA", "a", "b"),
+        Assert.assertEquals("ALTER SCHEMA \"a\" RENAME TO b", dialect.renameObjectSql("SCHEMA", "a", "b"),
                 "schema node renames via ALTER SCHEMA");
-        Assert.assertEquals("ALTER SCHEMA a RENAME TO b", dialect.renameObjectSql("USER", "a", "b"),
+        Assert.assertEquals("ALTER SCHEMA \"a\" RENAME TO b", dialect.renameObjectSql("USER", "a", "b"),
                 "user node is a schema in kingbase");
 
-        Assert.assertEquals("DROP DATABASE IF EXISTS sales", dialect.dropObjectSql("DATABASE", "sales"),
+        Assert.assertEquals("DROP DATABASE IF EXISTS \"sales\"", dialect.dropObjectSql("DATABASE", "sales"),
                 "drop database has no cascade");
-        Assert.assertEquals("DROP SCHEMA IF EXISTS hr CASCADE", dialect.dropObjectSql("SCHEMA", "hr"),
+        Assert.assertEquals("DROP SCHEMA IF EXISTS \"hr\" CASCADE", dialect.dropObjectSql("SCHEMA", "hr"),
                 "drop schema cascades");
-        Assert.assertEquals("DROP SCHEMA IF EXISTS hr CASCADE", dialect.dropObjectSql("USER", "hr"),
+        Assert.assertEquals("DROP SCHEMA IF EXISTS \"hr\" CASCADE", dialect.dropObjectSql("USER", "hr"),
                 "drop user node drops schema");
-        Assert.assertEquals("DROP TABLE IF EXISTS t CASCADE", dialect.dropObjectSql("TABLE", "t"),
+        Assert.assertEquals("DROP TABLE IF EXISTS \"t\" CASCADE", dialect.dropObjectSql("TABLE", "t"),
                 "drop table cascades");
     }
 
     @Test
     public void triggerAndTableMaintenanceSql() {
-        Assert.assertEquals("DROP TRIGGER IF EXISTS trg ON t CASCADE",
+        Assert.assertEquals("DROP TRIGGER IF EXISTS \"trg\" ON \"t\" CASCADE",
                 dialect.dropTriggerSql("trg", "t"), "drop trigger on table");
-        Assert.assertEquals("DROP TRIGGER IF EXISTS trg CASCADE",
+        Assert.assertEquals("DROP TRIGGER IF EXISTS \"trg\" CASCADE",
                 dialect.dropTriggerSql("trg", "  "), "drop trigger without table");
-        Assert.assertEquals("TRUNCATE TABLE t CASCADE", dialect.truncateTableSql("t"), "truncate");
+        Assert.assertEquals("TRUNCATE TABLE \"t\" CASCADE", dialect.truncateTableSql("t"), "truncate");
 
         Assert.assertEquals("ANALYZE", dialect.gatherSchemaSql("hr"), "gather schema");
         Assert.assertEquals("ANALYZE", dialect.gatherTableFolderSql("hr"), "gather table folder");
@@ -455,7 +455,8 @@ public class KingbaseDialectTest {
         Assert.assertFalse(dialect.supportsTableTypeModification(), "no table type modification");
         Assert.assertTrue(dialect.prefersTableCountFromTableListQuery(), "table count from list query");
         Assert.assertEquals("SCHEMA", dialect.metadataTooltipCatalogLabel(), "tooltip catalog label");
-        Assert.assertEquals("select * from hr.t;", dialect.metadataTreeDragTableSelectSql("hr.t"),
+        Assert.assertEquals("select * from \"hr\".\"t\";",
+                dialect.metadataTreeDragTableSelectSql("hr.t"),
                 "drag select sql");
     }
 }
