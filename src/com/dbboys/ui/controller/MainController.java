@@ -413,7 +413,11 @@ public class MainController {
     }
 
     private static Group sidebarActionGroup(String path) {
-        SVGPath icon = IconFactory.create(path, 0.65);
+        return sidebarActionGroup(path, 0.65);
+    }
+
+    private static Group sidebarActionGroup(String path, double scale) {
+        SVGPath icon = IconFactory.create(path, scale);
         icon.getStyleClass().add("sidebar-action-icon");
         return new Group(icon);
     }
@@ -1023,12 +1027,14 @@ public class MainController {
             scriptsTreeStackPane.setVisible(false);
             scriptsTreeStackPane.setManaged(false);
             connectSplitPane.setDividerPositions(1.0);
-            scriptsToggleButton.setGraphic(IconFactory.group(IconPaths.SEARCH_REPLACE_TOGGLE_UP, 0.5));
+            scriptsToggleButton.setGraphic(
+                    sidebarActionGroup(IconPaths.SEARCH_REPLACE_TOGGLE_UP, 0.5));
         } else {
             scriptsTreeStackPane.setVisible(true);
             scriptsTreeStackPane.setManaged(true);
             connectSplitPane.setDividerPositions(0.7);
-            scriptsToggleButton.setGraphic(IconFactory.group(IconPaths.SEARCH_REPLACE_TOGGLE_DOWN, 0.5));
+            scriptsToggleButton.setGraphic(
+                    sidebarActionGroup(IconPaths.SEARCH_REPLACE_TOGGLE_DOWN, 0.5));
         }
     }
 
@@ -1042,13 +1048,15 @@ public class MainController {
                 scriptsTreeStackPane.setVisible(false);
                 scriptsTreeStackPane.setManaged(false);
                 scriptsToggleButton.setGraphic(
-                        IconFactory.group(IconPaths.SEARCH_REPLACE_TOGGLE_UP, 0.5));
+                        sidebarActionGroup(
+                                IconPaths.SEARCH_REPLACE_TOGGLE_UP, 0.5));
             }
         } else if (!scriptsTreeStackPane.isVisible()) {
             scriptsTreeStackPane.setVisible(true);
             scriptsTreeStackPane.setManaged(true);
             scriptsToggleButton.setGraphic(
-                    IconFactory.group(IconPaths.SEARCH_REPLACE_TOGGLE_DOWN, 0.5));
+                    sidebarActionGroup(
+                            IconPaths.SEARCH_REPLACE_TOGGLE_DOWN, 0.5));
             refreshScriptsTreeViewIfChanged();
         }
     }
@@ -1061,14 +1069,15 @@ public class MainController {
         scriptsTreeView.setCellFactory(treeView -> new CustomScriptTreeCell());
         refreshScriptsTreeView();
         //右下角悬浮刷新按钮
-        scriptsRefreshButton.setGraphic(IconFactory.group(IconPaths.METADATA_REFRESH_ITEM, 0.5));
+        scriptsRefreshButton.setGraphic(
+                sidebarActionGroup(IconPaths.METADATA_REFRESH_ITEM, 0.5));
         scriptsRefreshButton.setOnAction(event -> refreshScriptsTreeView());
         //标题栏按钮：展开面板到0.7，收起面板拉到最下1.0（仅保留标题栏）
         //分隔符位置接近底部说明上次退出时是收起状态，按收起初始化
         boolean scriptsCollapsed = AppState.getSplit3Pos() >= 0.95;
         scriptsTreeStackPane.setVisible(!scriptsCollapsed);
         scriptsTreeStackPane.setManaged(!scriptsCollapsed);
-        scriptsToggleButton.setGraphic(IconFactory.group(scriptsCollapsed
+        scriptsToggleButton.setGraphic(sidebarActionGroup(scriptsCollapsed
                 ? IconPaths.SEARCH_REPLACE_TOGGLE_UP
                 : IconPaths.SEARCH_REPLACE_TOGGLE_DOWN, 0.5));
         scriptsToggleButton.setOnAction(event -> toggleScriptsPanel());

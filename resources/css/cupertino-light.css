@@ -69,7 +69,8 @@
   -color-neutral-emphasis: #6b7280;
   -color-neutral-muted: #d7dce3;
   -color-neutral-subtle: #f3f5f7;
-  -color-accent-fg: #1f6feb;
+  /* -color-accent-fg: #1f6feb; */
+  -color-accent-fg: -color-accent-7;
   -color-accent-emphasis: #1f6feb;
   -color-accent-muted: #dbe7ff;
   -color-accent-subtle: #eff5ff;
@@ -85,7 +86,7 @@
   -color-danger-emphasis: rgb(255, 59, 48);
   -color-danger-muted: rgb(255, 177, 172);
   -color-danger-subtle: rgb(255, 226, 224);
-  -color-button-default: #1f6feb;
+  -color-button-default: -color-accent-7;
   -color-button-bg-hover: #f1f3f5;
   -color-hover-bg: #f1f3f5;
   -color-custom-button-hover-bg: -color-button-bg-hover;
@@ -103,7 +104,7 @@
   -color-table-null-fg: #8a94a3;
   -color-side-tab-border: -color-border-subtle;
   -color-badge-type: -color-fg-muted;
-  -color-badge-primary: #1f6feb;
+  -color-badge-primary: -color-accent-7;
   -color-badge-rowid: #8a6a3d;
   -color-badge-type-bg: rgba(0, 0, 0, 0.04);
   -color-badge-primary-bg: rgba(31, 111, 235, 0.09);
@@ -115,7 +116,7 @@
   -color-popup-border: -color-border-muted;
   -color-table-header-fg: #475467;
   -color-table-header-hover-bg: #f1f4f8;
-  -color-sql-header-icon-connected: #1f6feb;
+  -color-sql-header-icon-connected: -color-accent-7;
   -color-sql-header-icon-disconnected: #8a94a3;
   -color-context-focused-label-fg: -color-fg-default;
   -color-context-checked-label-fg: -color-fg-default;
