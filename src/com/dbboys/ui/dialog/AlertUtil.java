@@ -100,6 +100,16 @@ public final class AlertUtil {
 
     public static ContentDialog createContentDialog(String title, Node content, double width, double height, Window owner, ButtonType... buttonTypes) {
         boolean autoHeight = height <= 0 || height == Region.USE_COMPUTED_SIZE;
+        if (!autoHeight) {
+            CustomWindowFrameUtil.PopupSize popupSize =
+                    CustomWindowFrameUtil.fitToScreen(
+                            width, height,
+                            Math.min(width, 280),
+                            Math.min(height, 180),
+                            owner);
+            width = popupSize.width();
+            height = popupSize.height();
+        }
         Stage stage = new Stage();
         stage.setTitle(title == null ? "" : title);
 

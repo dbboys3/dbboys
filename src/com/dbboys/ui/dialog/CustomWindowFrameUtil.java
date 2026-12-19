@@ -39,6 +39,43 @@ public final class CustomWindowFrameUtil {
     private CustomWindowFrameUtil() {
     }
 
+    public record PopupSize(
+            double width, double height,
+            double minWidth, double minHeight) {
+    }
+
+    public static PopupSize fitToScreen(
+            double preferredWidth,
+            double preferredHeight,
+            double preferredMinWidth,
+            double preferredMinHeight,
+            Window owner) {
+        Rectangle2D bounds = visualBounds(owner);
+        double availableWidth = Math.max(320, bounds.getWidth() - 32);
+        double availableHeight = Math.max(280, bounds.getHeight() - 32);
+        double width = Math.min(preferredWidth, availableWidth);
+        double height = Math.min(preferredHeight, availableHeight);
+        return new PopupSize(
+                width,
+                height,
+                Math.min(preferredMinWidth, width),
+                Math.min(preferredMinHeight, height));
+    }
+
+    private static Rectangle2D visualBounds(Window owner) {
+        Window resolved = owner != null && owner.isShowing()
+                ? owner : AppState.getWindow();
+        if (resolved != null && resolved.isShowing()) {
+            List<Screen> screens = Screen.getScreensForRectangle(
+                    resolved.getX(), resolved.getY(),
+                    resolved.getWidth(), resolved.getHeight());
+            if (!screens.isEmpty()) {
+                return screens.get(0).getVisualBounds();
+            }
+        }
+        return Screen.getPrimary().getVisualBounds();
+    }
+
     public static Frame create(Stage stage,
                                ObservableValue<String> titleBinding,
                                Node content,

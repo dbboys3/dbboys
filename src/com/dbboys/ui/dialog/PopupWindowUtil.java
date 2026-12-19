@@ -394,19 +394,22 @@ public class PopupWindowUtil {
         sqlTaskTableView.getStyleClass().add("edge-to-edge-table");
 
         //初始化ddl显示面板
+        CustomWindowFrameUtil.PopupSize ddlPopupSize =
+                CustomWindowFrameUtil.fitToScreen(
+                        DDL_POPUP_WIDTH, DDL_POPUP_HEIGHT, 320, 240, null);
         CustomWindowFrameUtil.Frame ddlFrame = CustomWindowFrameUtil.createModalPopup(
                 ddlPopupStage,
                 ddlTitleBinding,
                 ddlPopupStageStackPane,
-                DDL_POPUP_WIDTH,
-                DDL_POPUP_HEIGHT,
+                ddlPopupSize.width(),
+                ddlPopupSize.height(),
                 true
         );
         ddlPopupStageScene = ddlFrame.scene;
         ddlPopupStage.titleProperty().bind(ddlTitleBinding);
         ddlPopupStage.setResizable(true);
-        ddlPopupStage.setMinWidth(DDL_POPUP_WIDTH);
-        ddlPopupStage.setMinHeight(DDL_POPUP_HEIGHT);
+        ddlPopupStage.setMinWidth(ddlPopupSize.minWidth());
+        ddlPopupStage.setMinHeight(ddlPopupSize.minHeight());
         ddlPopupStageStackPane.showNoticeInMain=false;
         ImageView loadingImage = new ImageView(new Image(IconPaths.LOADING_GIF));
         loadingImage.setFitWidth(13);
@@ -486,19 +489,26 @@ public class PopupWindowUtil {
                 compatibilityFeaturesColumn
         );
 
+        CustomWindowFrameUtil.PopupSize compatibilityPopupSize =
+                CustomWindowFrameUtil.fitToScreen(
+                        COMPATIBILITY_POPUP_WIDTH,
+                        COMPATIBILITY_POPUP_HEIGHT,
+                        700, 360, null);
         CustomWindowFrameUtil.Frame compatibilityFrame = CustomWindowFrameUtil.createModalPopup(
                 compatibilityPopupStage,
                 compatibilityTitleBinding,
                 compatibilityPopupStageStackPane,
-                COMPATIBILITY_POPUP_WIDTH,
-                COMPATIBILITY_POPUP_HEIGHT,
+                compatibilityPopupSize.width(),
+                compatibilityPopupSize.height(),
                 true
         );
         compatibilityPopupStage.titleProperty().bind(compatibilityTitleBinding);
         compatibilityFrame.scene.setFill(Color.TRANSPARENT);
         compatibilityPopupStage.setResizable(true);
-        compatibilityPopupStage.setMinWidth(COMPATIBILITY_POPUP_WIDTH);
-        compatibilityPopupStage.setMinHeight(COMPATIBILITY_POPUP_HEIGHT);
+        compatibilityPopupStage.setMinWidth(
+                compatibilityPopupSize.minWidth());
+        compatibilityPopupStage.setMinHeight(
+                compatibilityPopupSize.minHeight());
 
 
     }

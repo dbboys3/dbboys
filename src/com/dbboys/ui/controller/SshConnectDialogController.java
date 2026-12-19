@@ -83,13 +83,18 @@ public class SshConnectDialogController {
         DialogPane dialogPane = buildDialogPane();
 
         dialogStage = new Stage();
-        int dialogW = 460;
-        int dialogH = 285;
+        CustomWindowFrameUtil.PopupSize popupSize =
+                CustomWindowFrameUtil.fitToScreen(
+                        460, 285, 380, 250, null);
+        double dialogW = popupSize.width();
+        double dialogH = popupSize.height();
         int titleBarHeight = 28;
-        int contentH = dialogH - titleBarHeight;
-        dialogPane.setMinSize(dialogW, contentH);
-        dialogPane.setPrefSize(dialogW, contentH);
-        dialogPane.setMaxSize(dialogW, contentH);
+        dialogPane.setMinSize(
+                popupSize.minWidth(),
+                Math.max(220, popupSize.minHeight() - titleBarHeight));
+        dialogPane.setPrefSize(
+                dialogW, Math.max(220, dialogH - titleBarHeight));
+        dialogPane.setMaxSize(Double.MAX_VALUE, Double.MAX_VALUE);
 
         SimpleStringProperty titleProp = new SimpleStringProperty(title);
         CustomWindowFrameUtil.createModalPopup(

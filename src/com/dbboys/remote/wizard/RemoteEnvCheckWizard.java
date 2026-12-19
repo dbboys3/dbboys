@@ -79,9 +79,14 @@ public class RemoteEnvCheckWizard {
         mainDialogPane = new DialogPane();
         mainDialogPane.getButtonTypes().setAll(ButtonType.PREVIOUS, ButtonType.NEXT, ButtonType.FINISH, ButtonType.CANCEL);
         mainDialogPane.setHeader(null);
-        mainDialogPane.setMinSize(DIALOG_WIDTH, DIALOG_HEIGHT - 28);
-        mainDialogPane.setPrefSize(DIALOG_WIDTH, DIALOG_HEIGHT - 28);
-        mainDialogPane.setMaxSize(DIALOG_WIDTH, DIALOG_HEIGHT - 28);
+        CustomWindowFrameUtil.PopupSize popupSize =
+                CustomWindowFrameUtil.fitToScreen(
+                        DIALOG_WIDTH, DIALOG_HEIGHT, 500, 340, parent);
+        mainDialogPane.setMinSize(
+                popupSize.minWidth(), popupSize.minHeight() - 28);
+        mainDialogPane.setPrefSize(
+                popupSize.width(), popupSize.height() - 28);
+        mainDialogPane.setMaxSize(Double.MAX_VALUE, Double.MAX_VALUE);
 
         Button previousBtn = (Button) mainDialogPane.lookupButton(ButtonType.PREVIOUS);
         Button nextBtn = (Button) mainDialogPane.lookupButton(ButtonType.NEXT);
@@ -134,8 +139,8 @@ public class RemoteEnvCheckWizard {
                 mainDialog,
                 mainDialog.titleProperty(),
                 mainDialogPane,
-                DIALOG_WIDTH,
-                DIALOG_HEIGHT,
+                popupSize.width(),
+                popupSize.height(),
                 false,
                 parent
         );
