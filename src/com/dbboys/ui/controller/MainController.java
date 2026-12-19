@@ -515,25 +515,17 @@ public class MainController {
             }
         });
         // tooltip is bound in initI18nBindings
-        markdownTab.titleToggleIcon.setContent(IconPaths.SIDEBAR_FILE_ICON);
-        markdownTab.titleToggleIcon.setScaleX(IconPaths.SIDEBAR_FILE_SCALE);
-        markdownTab.titleToggleIcon.setScaleY(IconPaths.SIDEBAR_FILE_SCALE);
+        markdownTab.titleToggleIcon.setContent(IconPaths.MARKDOWN_TAB_TOGGLE);
 
-        connectTab.titleToggleIcon.setContent(IconPaths.SIDEBAR_DATABASE_ICON);
-        connectTab.titleToggleIcon.setScaleX(IconPaths.SIDEBAR_DATABASE_SCALE);
-        connectTab.titleToggleIcon.setScaleY(IconPaths.SIDEBAR_DATABASE_SCALE);
+        sshTab.titleToggleIcon.setContent(IconPaths.SSH_TAB_TOGGLE);
+        sshTab.titleToggleIcon.setScaleX(0.66);
+        sshTab.titleToggleIcon.setScaleY(0.66);
 
-        sshTab.titleToggleIcon.setContent(IconPaths.SIDEBAR_COMPUTE_ICON);
-        sshTab.titleToggleIcon.setScaleX(IconPaths.SIDEBAR_COMPUTE_SCALE);
-        sshTab.titleToggleIcon.setScaleY(IconPaths.SIDEBAR_COMPUTE_SCALE);
+        aiTab.titleToggleIcon.setContent(IconPaths.AI_TAB_TOGGLE);
 
-        aiTab.titleToggleIcon.setContent(IconPaths.SIDEBAR_TALK_ICON);
-        aiTab.titleToggleIcon.setScaleX(IconPaths.SIDEBAR_TALK_SCALE);
-        aiTab.titleToggleIcon.setScaleY(IconPaths.SIDEBAR_TALK_SCALE);
-
-        migrationTab.titleToggleIcon.setContent(IconPaths.SIDEBAR_SWITCH_ICON);
-        migrationTab.titleToggleIcon.setScaleX(IconPaths.SIDEBAR_SWITCH_SCALE);
-        migrationTab.titleToggleIcon.setScaleY(IconPaths.SIDEBAR_SWITCH_SCALE);
+        migrationTab.titleToggleIcon.setContent(IconPaths.MIGRATION_TAB_TOGGLE);
+        migrationTab.titleToggleIcon.setScaleX(0.82);
+        migrationTab.titleToggleIcon.setScaleY(0.82);
 
 
 

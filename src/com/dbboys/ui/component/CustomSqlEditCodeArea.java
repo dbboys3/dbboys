@@ -119,9 +119,7 @@ public class CustomSqlEditCodeArea extends CodeArea {
         // AI submenu
         aiMenu = new CustomMenu();
         aiMenu.textProperty().bind(I18n.bind("sql.ai.menu", "AI"));
-        aiMenu.setGraphic(IconFactory.group(
-                IconPaths.SIDEBAR_TALK_ICON,
-                IconPaths.SIDEBAR_TALK_SCALE));
+        aiMenu.setGraphic(IconFactory.group(IconPaths.AI_TAB_TOGGLE, 0.55));
 
         aiFormatSqlItem = MenuItemUtil.createMenuItemI18n("sql.ai.menu.formatSql", null);
         aiOptimizeSqlItem = MenuItemUtil.createMenuItemI18n("sql.ai.menu.optimizeSql", null);

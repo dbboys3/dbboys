@@ -26,8 +26,7 @@ public class CustomSqlTab extends CustomTab{
 
     public CustomSqlTab(String title) {
         super(title);
-        setTabIcon(IconPaths.SIDEBAR_DATABASE_ICON,
-                IconPaths.FEATURE_DATABASE_SCALE);
+        setTabIcon(IconPaths.DATABASE_CONNECT_TOGGLE, 0.45);
         refreshTooltip();
 
         //加载图形界面

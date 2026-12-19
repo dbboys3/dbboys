@@ -258,8 +258,7 @@ public class CustomMigrationTaskTab extends CustomTab {
         this.task = task;
         // 与 TabpaneUtil.addCustomMigrationTaskTab 的去重键一致
         setUserData("migration_task_" + task.getId());
-        setTabIcon(IconPaths.SIDEBAR_SWITCH_ICON,
-                IconPaths.FEATURE_SWITCH_SCALE);
+        setTabIcon(IconPaths.MIGRATION_TAB_TOGGLE, 0.6);
         textProperty().bind(task.nameProperty());
 
         // ---- 头部信息区 ----
