@@ -10,12 +10,17 @@ import com.dbboys.infra.util.SqlParserUtil;
 import com.dbboys.model.ColumnsInfo;
 import com.dbboys.model.Connect;
 import com.dbboys.model.Sql;
+import com.dbboys.model.Table;
+import com.dbboys.model.TreeData;
+import com.dbboys.model.View;
 import com.dbboys.service.export.DataMaskConfig;
 import com.dbboys.service.export.DataMaskRule;
 import com.dbboys.service.export.DataMaskSpec;
 import com.dbboys.service.export.SqlInsertWriter;
+import com.dbboys.service.ddl.TableDataDdlSplitter;
 import com.dbboys.test.Assert;
 import com.dbboys.test.Test;
+import javafx.scene.control.TreeItem;
 
 import java.io.IOException;
 import java.io.StringWriter;
@@ -30,6 +35,8 @@ import java.sql.Statement;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.CancellationException;
 import java.util.concurrent.atomic.AtomicLong;
 
@@ -64,6 +71,85 @@ public class TableDdlDataExportHandlerTest {
         TableDdlDataExportHandler.writeDdlSection(out, null);
         TableDdlDataExportHandler.writeDdlSection(out, "  \n\t ");
         Assert.assertEquals("", out.toString(), "blank DDL writes nothing");
+    }
+
+    @Test
+    public void tableItemsInSelectionOrderPreservesOrderAndFiltersNonTables() {
+        TreeItem<TreeData> second = new TreeItem<>(new Table("second_table"));
+        TreeItem<TreeData> view = new TreeItem<>(new View("not_a_table"));
+        TreeItem<TreeData> first = new TreeItem<>(new Table("first_table"));
+
+        List<TreeItem<TreeData>> result = TableDdlDataExportHandler.tableItemsInSelectionOrder(
+                List.of(second, view, first));
+
+        Assert.assertEquals(2, result.size(), "non-table nodes filtered");
+        Assert.assertEquals("second_table", result.get(0).getValue().getName(),
+                "first selected table stays first");
+        Assert.assertEquals("first_table", result.get(1).getValue().getName(),
+                "second selected table stays second");
+    }
+
+    @Test
+    public void multiTableScriptWritesTablesSequentiallyWithMasking() throws Exception {
+        try (Connection conn = DriverManager.getConnection("jdbc:sqlite::memory:")) {
+            try (Statement st = conn.createStatement()) {
+                st.execute("CREATE TABLE customers (id INTEGER, name VARCHAR(40), phone VARCHAR(20))");
+                st.execute("CREATE TABLE orders (id INTEGER, customer_id INTEGER, note VARCHAR(40))");
+                st.execute("INSERT INTO customers VALUES (1, 'Alice', '13812345678')");
+                st.execute("INSERT INTO orders VALUES (1, 1, 'secret')");
+            }
+            Connect connect = new Connect();
+            connect.setDbtype("SQLITE");
+            String customers = SqlIdentifierUtil.qualifiedTable(connect, null, "customers");
+            String orders = SqlIdentifierUtil.qualifiedTable(connect, null, "orders");
+            TableDdlDataExportHandler.TableExportPlan customerPlan =
+                    new TableDdlDataExportHandler.TableExportPlan(
+                            new Table("customers"), null, null, connect,
+                            customers, Set.of(), 1);
+            TableDdlDataExportHandler.TableExportPlan orderPlan =
+                    new TableDdlDataExportHandler.TableExportPlan(
+                            new Table("orders"), null, null, connect,
+                            orders, Set.of(), 1);
+            DataMaskConfig maskConfig = new DataMaskConfig(Map.of(
+                    "name", new DataMaskSpec(DataMaskRule.NAME, ""),
+                    "phone", new DataMaskSpec(DataMaskRule.PHONE, ""),
+                    "note", new DataMaskSpec(DataMaskRule.NULL, "")));
+            StringWriter script = new StringWriter();
+            TableDataDdlSplitter.Parts customerParts = TableDataDdlSplitter.splitForExport(
+                    "SQLITE",
+                    "CREATE TABLE customers (id INTEGER, name VARCHAR(40), phone VARCHAR(20))",
+                    "CREATE INDEX idx_customers_name ON customers(name);");
+            TableDataDdlSplitter.Parts orderParts = TableDataDdlSplitter.splitForExport(
+                    "SQLITE",
+                    "CREATE TABLE orders (id INTEGER, customer_id INTEGER, note VARCHAR(40))",
+                    "CREATE INDEX idx_orders_customer ON orders(customer_id);\n"
+                            + "CREATE TRIGGER trg_orders AFTER INSERT ON orders BEGIN SELECT 1; END;");
+
+            TableDdlDataExportHandler.writeDdlSection(script, customerParts.preDataSql());
+            TableDdlDataExportHandler.writeDdlSection(script, orderParts.preDataSql());
+            TableDdlDataExportHandler.writeTableData(conn, script, customerPlan, maskConfig, null, null);
+            TableDdlDataExportHandler.writeTableData(conn, script, orderPlan, maskConfig, null, null);
+            TableDdlDataExportHandler.writePostDdlSection(script, customerParts.postDataSql());
+            TableDdlDataExportHandler.writePostDdlSection(script, orderParts.postDataSql());
+
+            String sql = script.toString();
+            int customerDdl = sql.indexOf("CREATE TABLE customers");
+            int customerData = sql.indexOf("insert into " + customers);
+            int orderDdl = sql.indexOf("CREATE TABLE orders");
+            int orderData = sql.indexOf("insert into " + orders);
+            int firstIndex = sql.indexOf("CREATE INDEX");
+            int trigger = sql.indexOf("CREATE TRIGGER");
+            Assert.assertTrue(customerDdl >= 0 && customerDdl < orderDdl
+                            && orderDdl < customerData && customerData < orderData,
+                    "all table DDL is written before any table data");
+            Assert.assertTrue(orderData < firstIndex && firstIndex < trigger,
+                    "all indexes and triggers follow every INSERT");
+            Assert.assertContains(sql, "'138****5678'", "phone masking is applied to generated INSERTs");
+            Assert.assertNotContains(sql, "13812345678", "original phone value is not exported");
+            Assert.assertNotContains(sql, "Alice", "name masking is applied");
+            Assert.assertNotContains(sql, "secret", "NULL mask clears configured string column");
+            Assert.assertContains(sql, "NULL);", "masked NULL value is written as SQL NULL");
+        }
     }
 
     @Test

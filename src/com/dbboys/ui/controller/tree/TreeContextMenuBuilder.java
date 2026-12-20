@@ -89,7 +89,7 @@ public class TreeContextMenuBuilder {
         CustomShortcutMenuItem updateStatisticsItem = MenuItemUtil.createMenuItemI18n("metadata.menu.update_statistics",
                 IconFactory.group(IconPaths.METADATA_UPDATE_STATISTICS_ITEM, 0.66, 0.66));
         CustomShortcutMenuItem truncateItem = MenuItemUtil.createMenuItemI18n("metadata.menu.truncate",
-                IconFactory.group(IconPaths.METADATA_TRUNCATE_ITEM, 0.7, 0.7));
+                IconFactory.group(IconPaths.METADATA_TRUNCATE_ITEM, 0.63, 0.63, IconFactory.dangerColor()));
         CustomShortcutMenuItem lockSessionItem = MenuItemUtil.createMenuItemI18n("metadata.menu.lock_session",
                 IconFactory.group(IconPaths.METADATA_LOCK_SESSION_ITEM, 0.675, 0.675));
         CustomShortcutMenuItem enableItem = MenuItemUtil.createMenuItemI18n("metadata.menu.enable",
@@ -1396,11 +1396,11 @@ public class TreeContextMenuBuilder {
                     deleteItem.setDisable(disableByReadOnly);
                     treeview_menu.getItems().add(copyItem);
                     treeview_menu.getItems().add(updateStatisticsItem);
-                    treeview_menu.getItems().add(truncateItem);
-                    treeview_menu.getItems().add(deleteItem);
                     treeview_menu.getItems().add(exportMenu);
                     treeview_menu.getItems().add(ddlMenu);
-                    moveDeleteItemToEnd(treeview_menu, deleteItem);
+                    treeview_menu.getItems().add(exportTableDdlDataItem);
+                    treeview_menu.getItems().add(truncateItem);
+                    treeview_menu.getItems().add(deleteItem);
                     treeview_menu.show(treeView, event.getScreenX(), event.getScreenY());
                     return;
                 }
@@ -1748,7 +1748,6 @@ public class TreeContextMenuBuilder {
                             treeview_menu.getItems().add(tableLoggingItem);
                             treeview_menu.getItems().add(tableNologgingItem);
                         }
-                        treeview_menu.getItems().add(truncateItem);
                     }
                     if (canShowLockSession) {
                         treeview_menu.getItems().add(lockSessionItem);
@@ -1778,11 +1777,14 @@ public class TreeContextMenuBuilder {
                     treeview_menu.getItems().add(TreeViewUtil.refreshItem);
                     treeview_menu.getItems().add(renameItem);
                     treeview_menu.getItems().add(generateDataItem);
-                    treeview_menu.getItems().add(deleteItem);
                     treeview_menu.getItems().add(importDataItem);
                     treeview_menu.getItems().add(exportMenu);
                     treeview_menu.getItems().add(ddlMenu);
                     treeview_menu.getItems().add(exportTableDdlDataItem);
+                    if(!TreeMenuCapabilities.isTableType(((Table)selectedItem.getValue()).getTableTypeCode(), "external")){
+                        treeview_menu.getItems().add(truncateItem);
+                    }
+                    treeview_menu.getItems().add(deleteItem);
 
                 }
                 //视图

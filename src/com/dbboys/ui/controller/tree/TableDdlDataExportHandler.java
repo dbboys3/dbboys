@@ -14,6 +14,7 @@ import com.dbboys.model.Table;
 import com.dbboys.model.TreeData;
 import com.dbboys.service.export.DataMaskConfig;
 import com.dbboys.service.export.SqlInsertWriter;
+import com.dbboys.service.ddl.TableDataDdlSplitter;
 import com.dbboys.ui.dialog.AlertUtil;
 import com.dbboys.ui.dialog.SqlExportManager;
 import com.dbboys.ui.notification.NotificationUtil;
@@ -36,15 +37,30 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.sql.Connection;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
 import java.util.concurrent.CancellationException;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.BiConsumer;
+import java.util.function.BooleanSupplier;
 
-/** 表右键“导出为SQL脚本”：将单表前置 DDL、INSERT 数据与后置触发器 DDL 流式写入同一个 UTF-8 .sql 文件。 */
+/** 表右键“导出为SQL脚本”：按顺序将前置 DDL、INSERT 数据与后置 DDL 流式写入同一个 UTF-8 .sql 文件。 */
 public final class TableDdlDataExportHandler {
     private static final Logger log = LogManager.getLogger(TableDdlDataExportHandler.class);
+
+    record TableExportPlan(Table table,
+                           CatalogNode database,
+                           Connect metaConnect,
+                           Connect connect,
+                           String exportTable,
+                           Set<String> lobNullColumns,
+                           long totalRowsHint) {
+        String selectSql() {
+            return "select * from " + exportTable;
+        }
+    }
 
     private TableDdlDataExportHandler() {
     }
@@ -53,30 +69,31 @@ public final class TableDdlDataExportHandler {
         if (treeView == null) {
             return;
         }
-        TreeItem<TreeData> tableItem = treeView.getSelectionModel().getSelectedItem();
-        if (tableItem == null || !(tableItem.getValue() instanceof Table table)) {
+        List<TreeItem<TreeData>> selectedItems = treeView.getSelectionModel().getSelectedItems();
+        if ((selectedItems == null || selectedItems.isEmpty())
+                && treeView.getSelectionModel().getSelectedItem() != null) {
+            selectedItems = List.of(treeView.getSelectionModel().getSelectedItem());
+        }
+        List<TreeItem<TreeData>> tableItems = tableItemsInSelectionOrder(selectedItems);
+        if (tableItems.isEmpty()) {
             return;
         }
-        CatalogNode database = TreeNavigator.getCurrentDatabase(tableItem);
-        Connect metaConnect = TreeNavigator.getMetaConnect(tableItem);
-        if (database == null || metaConnect == null) {
-            AlertUtil.CustomAlert(
-                    I18n.t("common.error", "错误"),
-                    I18n.t("metadata.notice.database_not_found", "未找到当前数据库，数据库已被删除！")
-            );
-            return;
-        }
-        Connect connect = TreeObjectCrudHandler.buildObjectConnect(tableItem, false);
-
-        List<ColumnsInfo> columns;
+        boolean multiTable = tableItems.size() > 1;
+        List<TableExportPlan> plans = new ArrayList<>();
         try {
-            columns = TreeViewUtil.tableService.getColumns(metaConnect, database, table.getName());
+            for (TreeItem<TreeData> tableItem : tableItems) {
+                TableExportPlan plan = buildExportPlan(tableItem);
+                if (plan == null) {
+                    return;
+                }
+                plans.add(plan);
+            }
         } catch (Exception e) {
             AppErrorHandler.handle(e);
             return;
         }
-        boolean containsLob = columns != null
-                && columns.stream().anyMatch(TableDataTransferHandler::isLobColumnForSqlExport);
+        boolean containsLob = plans.stream()
+                .anyMatch(plan -> plan.lobNullColumns() != null && !plan.lobNullColumns().isEmpty());
         if (containsLob && !AlertUtil.CustomAlertConfirm(
                 I18n.t("common.hint", "提示"),
                 I18n.t("metadata.export.confirm.lob_loss_sql",
@@ -87,21 +104,30 @@ public final class TableDdlDataExportHandler {
         FileChooser chooser = new FileChooser();
         chooser.setTitle(I18n.t("metadata.menu.export_table_ddl_data", "导出为SQL脚本"));
         chooser.getExtensionFilters().add(new FileChooser.ExtensionFilter("SQL", "*.sql"));
-        chooser.setInitialFileName(table.getName() + ".sql");
+        chooser.setInitialFileName(multiTable ? "tables.sql" : plans.get(0).table().getName() + ".sql");
         chooser.setInitialDirectory(BrowsePathUtil.defaultDesktopDirectory());
         File file = chooser.showSaveDialog(AppState.getWindow());
         if (file == null) {
             return;
         }
 
-        DataMaskConfig maskConfig = TableDataTransferHandler.promptDataMaskSettings(List.of(tableItem));
-        if (maskConfig == null) {
-            return;
+        final DataMaskConfig fixedMaskConfig;
+        final boolean autoMask;
+        if (multiTable) {
+            Boolean choice = TableDataTransferHandler.promptBulkAutoMaskChoice();
+            if (choice == null) {
+                return;
+            }
+            fixedMaskConfig = DataMaskConfig.none();
+            autoMask = choice;
+        } else {
+            DataMaskConfig selected = TableDataTransferHandler.promptDataMaskSettings(List.of(tableItems.get(0)));
+            if (selected == null) {
+                return;
+            }
+            fixedMaskConfig = selected;
+            autoMask = false;
         }
-
-        String exportTable = SqlIdentifierUtil.qualifiedTable(connect, table.getTableOwner(), table.getName());
-        String selectSql = "select * from " + exportTable;
-        Set<String> lobNullColumns = TableDataTransferHandler.lobNullColumnNames(columns);
 
         AtomicBoolean cancelRequested = new AtomicBoolean(false);
         AtomicReference<Connection> activeConnection = new AtomicReference<>();
@@ -113,56 +139,112 @@ public final class TableDdlDataExportHandler {
 
         File tempFile = new File(file.getAbsolutePath() + ".download");
         String ddlMessage = I18n.t("metadata.menu.ddl.loading.message", "正在导出DDL...");
-        long totalRowsHint = table.getNrows();
+        int totalTables = plans.size();
+        String tableProgressPattern = I18n.t("metadata.export.multi.progress.tables", "表 %d/%d");
 
         Task<Void> exportTask = new Task<>() {
             @Override
             protected Void call() throws Exception {
                 boolean moved = false;
+                String currentTableName = "";
                 try {
-                    updateProgress(-1, 1);
-                    updateMessage(ddlMessage);
-                    checkCancelled(this, cancelRequested);
-                    DdlRepository.TableDdlParts ddlParts =
-                            TreeViewUtil.tableService.getTableDdlParts(metaConnect, database, table.getName());
-                    checkCancelled(this, cancelRequested);
-
-                    Connection conn = AppContext.get(ConnectionService.class)
-                            .getConnectionWithSessionInit(new Connect(connect));
-                    activeConnection.set(conn);
-                    try (Connection tracked = conn;
-                         BufferedWriter writer = Files.newBufferedWriter(tempFile.toPath(), StandardCharsets.UTF_8)) {
-                        if (cancelRequested.get() || isCancelled()) {
-                            throw new CancellationException("Table DDL and data export cancelled");
+                    double progressUnits = Math.max(1d, totalTables * 3d);
+                    updateProgress(0, progressUnits);
+                    try (BufferedWriter writer = Files.newBufferedWriter(tempFile.toPath(), StandardCharsets.UTF_8)) {
+                        List<TableDataDdlSplitter.Parts> ddlPartsList = new ArrayList<>(plans.size());
+                        // 第一阶段：所有表结构先创建，不夹带索引、外键和触发器。
+                        for (int i = 0; i < plans.size(); i++) {
+                            TableExportPlan plan = plans.get(i);
+                            currentTableName = plan.table().getName();
+                            int tableNumber = i + 1;
+                            String tableProgress = tableProgressPattern.formatted(tableNumber, totalTables);
+                            updateMessage(multiTable ? ddlMessage + "（" + tableProgress + "）" : ddlMessage);
+                            checkCancelled(this, cancelRequested);
+                            DdlRepository.TableDdlParts ddlParts = TreeViewUtil.tableService.getTableDdlParts(
+                                    plan.metaConnect(), plan.database(), plan.table().getName());
+                            checkCancelled(this, cancelRequested);
+                            TableDataDdlSplitter.Parts exportParts = TableDataDdlSplitter.splitForExport(
+                                    plan.connect().getDbtype(),
+                                    ddlParts.preDataSql(),
+                                    ddlParts.postDataSql());
+                            ddlPartsList.add(exportParts);
+                            writeDdlSection(writer, exportParts.preDataSql());
+                            updateProgress(tableNumber, progressUnits);
                         }
-                        writeDdlSection(writer, ddlParts.preDataSql());
-                        checkCancelled(this, cancelRequested);
-                        updateProgress(-1, 1);
-                        updateMessage(totalRowsHint > 0 ? "0/" + totalRowsHint : "0/?");
-                        SqlInsertWriter.writeFromQuery(
-                                tracked,
-                                selectSql,
-                                writer,
-                                totalRowsHint,
-                                (done, total) -> {
-                                    if (total > 0) {
-                                        updateProgress(done, total);
-                                        updateMessage(done + "/" + total);
-                                    } else {
-                                        updateProgress(-1, 1);
-                                        updateMessage(done + "/?");
-                                    }
-                                },
-                                () -> cancelRequested.get() || isCancelled(),
-                                exportTable,
-                                null,
-                                maskConfig,
-                                lobNullColumns
-                        );
-                        writePostDdlSection(writer, ddlParts.postDataSql());
                         writer.flush();
-                    } finally {
-                        activeConnection.compareAndSet(conn, null);
+
+                        // 第二阶段：按选择顺序导入全部表数据并应用脱敏。
+                        Connection exportConnection = null;
+                        String activeConnectionKey = null;
+                        try {
+                            for (int i = 0; i < plans.size(); i++) {
+                                final int planIndex = i;
+                                TableExportPlan plan = plans.get(i);
+                                currentTableName = plan.table().getName();
+                                int tableNumber = planIndex + 1;
+                                String tableProgress = tableProgressPattern.formatted(tableNumber, totalTables);
+                                checkCancelled(this, cancelRequested);
+                                String planConnectionKey = connectionKey(plan.connect());
+                                if (exportConnection == null
+                                        || !planConnectionKey.equals(activeConnectionKey)) {
+                                    Connection previous = activeConnection.getAndSet(null);
+                                    closeQuietly(previous);
+                                    exportConnection = AppContext.get(ConnectionService.class)
+                                            .getConnectionWithSessionInit(new Connect(plan.connect()));
+                                    activeConnectionKey = planConnectionKey;
+                                    activeConnection.set(exportConnection);
+                                }
+                                DataMaskConfig effectiveMaskConfig = autoMask
+                                        ? TableDataTransferHandler.buildAutoMaskConfig(
+                                        exportConnection, plan.selectSql(),
+                                        () -> cancelRequested.get() || isCancelled())
+                                        : fixedMaskConfig;
+                                checkCancelled(this, cancelRequested);
+                                writeTableData(
+                                        exportConnection,
+                                        writer,
+                                        plan,
+                                        effectiveMaskConfig,
+                                        (done, total) -> {
+                                            String progressText = total > 0
+                                                    ? done + "/" + total : done + "/?";
+                                            if (multiTable) {
+                                                updateMessage(tableProgress + " " + progressText);
+                                                double fraction = total > 0
+                                                        ? Math.min(1d, (double) done / total) : 0d;
+                                                updateProgress(totalTables + planIndex + fraction, progressUnits);
+                                            } else {
+                                                updateMessage(progressText);
+                                                if (total > 0) {
+                                                    updateProgress(1d + (double) done / total, progressUnits);
+                                                }
+                                            }
+                                        },
+                                        () -> cancelRequested.get() || isCancelled()
+                                );
+                                updateProgress(totalTables + tableNumber, progressUnits);
+                            }
+                        } finally {
+                            closeQuietly(activeConnection.getAndSet(null));
+                        }
+                        writer.flush();
+
+                        // 第三阶段：全部 INSERT 完成后再创建索引、外键和触发器。
+                        String dependencyMessage = I18n.t(
+                                "metadata.export.multi.progress.post_ddl",
+                                "正在导出索引/外键/触发器...");
+                        for (int i = 0; i < plans.size(); i++) {
+                            TableExportPlan plan = plans.get(i);
+                            currentTableName = plan.table().getName();
+                            String tableProgress = tableProgressPattern.formatted(i + 1, totalTables);
+                            updateMessage(multiTable
+                                    ? dependencyMessage + "（" + tableProgress + "）"
+                                    : dependencyMessage);
+                            checkCancelled(this, cancelRequested);
+                            writePostDdlSection(writer, ddlPartsList.get(i).postDataSql());
+                            updateProgress(totalTables * 2d + i + 1, progressUnits);
+                        }
+                        writer.flush();
                     }
 
                     checkCancelled(this, cancelRequested);
@@ -183,7 +265,7 @@ public final class TableDdlDataExportHandler {
                         throw new CancellationException("Table DDL and data export cancelled");
                     }
                     log.error("Export table DDL and data failed, table={}, file={}",
-                            table.getName(), file.getAbsolutePath(), e);
+                            currentTableName, file.getAbsolutePath(), e);
                     throw e;
                 } finally {
                     if (!moved) {
@@ -193,6 +275,87 @@ public final class TableDdlDataExportHandler {
             }
         };
         SqlExportManager.addCustomExportTask(file.getName(), file, true, exportTask, cancelAction);
+    }
+
+    private static TableExportPlan buildExportPlan(TreeItem<TreeData> tableItem) throws Exception {
+        if (tableItem == null || !(tableItem.getValue() instanceof Table table)) {
+            return null;
+        }
+        CatalogNode database = TreeNavigator.getCurrentDatabase(tableItem);
+        Connect metaConnect = TreeNavigator.getMetaConnect(tableItem);
+        if (database == null || metaConnect == null) {
+            AlertUtil.CustomAlert(
+                    I18n.t("common.error", "错误"),
+                    I18n.t("metadata.notice.database_not_found", "未找到当前数据库，数据库已被删除！")
+            );
+            return null;
+        }
+        Connect connect = TreeObjectCrudHandler.buildObjectConnect(tableItem, false);
+        if (connect == null) {
+            return null;
+        }
+        List<ColumnsInfo> columns = TreeViewUtil.tableService.getColumns(metaConnect, database, table.getName());
+        String exportTable = SqlIdentifierUtil.qualifiedTable(connect, table.getTableOwner(), table.getName());
+        return new TableExportPlan(
+                table,
+                database,
+                metaConnect,
+                connect,
+                exportTable,
+                TableDataTransferHandler.lobNullColumnNames(columns),
+                table.getNrows()
+        );
+    }
+
+    private static String connectionKey(Connect connect) {
+        if (connect == null) {
+            return "";
+        }
+        return String.join("|",
+                String.valueOf(connect.getId()),
+                value(connect.getDbtype()),
+                value(connect.getIp()),
+                value(connect.getPort()),
+                value(connect.getUsername()),
+                value(connect.getCatalog()),
+                value(connect.getSessionCatalog()),
+                value(connect.getProps()));
+    }
+
+    private static String value(String text) {
+        return text == null ? "" : text;
+    }
+
+    static List<TreeItem<TreeData>> tableItemsInSelectionOrder(List<TreeItem<TreeData>> selectedItems) {
+        List<TreeItem<TreeData>> result = new ArrayList<>();
+        if (selectedItems != null) {
+            for (TreeItem<TreeData> item : selectedItems) {
+                if (item != null && item.getValue() instanceof Table) {
+                    result.add(item);
+                }
+            }
+        }
+        return List.copyOf(result);
+    }
+
+    static long writeTableData(Connection conn,
+                               Writer writer,
+                               TableExportPlan plan,
+                               DataMaskConfig maskConfig,
+                               BiConsumer<Long, Long> progressUpdater,
+                               BooleanSupplier cancelChecker) throws Exception {
+        return SqlInsertWriter.writeFromQuery(
+                conn,
+                plan.selectSql(),
+                writer,
+                plan.totalRowsHint(),
+                progressUpdater,
+                cancelChecker,
+                plan.exportTable(),
+                null,
+                maskConfig,
+                plan.lobNullColumns()
+        );
     }
 
     private static boolean cancelRequestedByUser(Task<?> task, AtomicBoolean cancelRequested) {
