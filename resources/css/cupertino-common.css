@@ -6310,6 +6310,10 @@ o6XsZown0t5sfo/4K+vj7PuXPn6i9evDgGGKFQyOjp6Qm3t7d/RDcBGmUYEP7jgoKCzYsWLfJYa7quU2
   -fx-fill: -color-button-default;
 }
 
+.context-menu .icon-button-default {
+  -fx-fill: -color-tree-cell-icon;
+}
+
 .icon-success {
   -fx-fill: -color-success-fg;
 }
