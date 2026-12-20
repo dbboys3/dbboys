@@ -25,6 +25,12 @@ public final class SqlIdentifierUtil {
         return quoteIdentifier(connect, ownerName) + "." + quoteIdentifier(connect, tableName);
     }
 
+    public static String sqlInsertPrefix(String tableName, String insertColumnsSql) {
+        String target = tableName == null || tableName.isBlank() ? "dbboys_unknown_table" : tableName.trim();
+        String columns = insertColumnsSql == null ? "" : insertColumnsSql.trim();
+        return "insert into " + target + (columns.isEmpty() ? "" : " (" + columns + ")") + " values";
+    }
+
     private static boolean isInformixFamilyProduct(Connect connect) {
         if (connect == null || connect.getDbtype() == null) {
             return false;

@@ -11,6 +11,7 @@ import com.dbboys.infra.i18n.I18n;
 import com.dbboys.ui.icon.IconFactory;
 import com.dbboys.ui.icon.IconPaths;
 import com.dbboys.model.Connect;
+import com.dbboys.infra.util.SqlIdentifierUtil;
 import com.dbboys.service.migration.MigrationConnections;
 
 import javafx.application.Platform;
@@ -200,8 +201,10 @@ public class SqlExportManager {
         public final String format;
         public final ExecutorService executor;
         public final long totalRowsHint;
-        /** 非空时用于 SQL 导出 {@code insert into <此名> values(...)}（JDBC 元数据常拿不到表名） */
+        /** 非空时作为 SQL 导出的 insert 目标表名（JDBC 元数据常拿不到表名）；列清单由 {@link #sqlInsertColumnsSql} 指定 */
         public final String sqlInsertTargetTable;
+        /** 非空时写出 {@code insert into <表> (<列清单>) values(...)}，与 SELECT 投影列保持一致 */
+        public final String sqlInsertColumnsSql;
 
         public SqlExportSource(Connect connect, String sql, String format, ExecutorService executor) {
             this(connect, sql, format, executor, -1, null);
@@ -221,6 +224,16 @@ public class SqlExportManager {
                                ExecutorService executor,
                                long totalRowsHint,
                                String sqlInsertTargetTable) {
+            this(connect, sql, format, executor, totalRowsHint, sqlInsertTargetTable, null);
+        }
+
+        public SqlExportSource(Connect connect,
+                               String sql,
+                               String format,
+                               ExecutorService executor,
+                               long totalRowsHint,
+                               String sqlInsertTargetTable,
+                               String sqlInsertColumnsSql) {
             this.connect = connect;
             this.sql = sql;
             this.format = format;
@@ -229,6 +242,9 @@ public class SqlExportManager {
             this.sqlInsertTargetTable = (sqlInsertTargetTable == null || sqlInsertTargetTable.isBlank())
                     ? null
                     : sqlInsertTargetTable.trim();
+            this.sqlInsertColumnsSql = (sqlInsertColumnsSql == null || sqlInsertColumnsSql.isBlank())
+                    ? null
+                    : sqlInsertColumnsSql.trim();
         }
     }
 
@@ -319,6 +335,23 @@ public class SqlExportManager {
                                           java.util.function.BiConsumer<Long, Long> progressUpdater,
                                           BooleanSupplier cancelChecker,
                                           String sqlInsertTargetTable) throws Exception {
+        return exportSqlToFile(conn, sql, file, format, totalRowsHint, progressUpdater, cancelChecker,
+                sqlInsertTargetTable, null);
+    }
+
+    /**
+     * @param sqlInsertTargetTable 非空时用于 {@code insert into} 目标表名；可为 null
+     * @param sqlInsertColumnsSql 非空时指定 insert 列清单（如 {@code "ID", "NAME"}），与 SELECT 投影列对应；可为 null
+     */
+    public static boolean exportSqlToFile(Connection conn,
+                                          String sql,
+                                          File file,
+                                          String format,
+                                          long totalRowsHint,
+                                          java.util.function.BiConsumer<Long, Long> progressUpdater,
+                                          BooleanSupplier cancelChecker,
+                                          String sqlInsertTargetTable,
+                                          String sqlInsertColumnsSql) throws Exception {
         throwIfExportCancelled(cancelChecker);
         long queryTotalRows = totalRowsHint > 0 ? totalRowsHint : -1;
         if (queryTotalRows <= 0 && progressUpdater != null) {
@@ -356,7 +389,8 @@ public class SqlExportManager {
                                 queryTotalRows,
                                 progressUpdater,
                                 cancelChecker,
-                                resolveSqlInsertTableName(meta, sqlInsertTargetTable, sql)
+                                resolveSqlInsertTableName(meta, sqlInsertTargetTable, sql),
+                                sqlInsertColumnsSql
                         );
                         yield true;
                     }
@@ -498,12 +532,10 @@ public class SqlExportManager {
                                      long totalRows,
                                      java.util.function.BiConsumer<Long, Long> progressUpdater,
                                      BooleanSupplier cancelChecker,
-                                     String insertTableName) throws Exception {
+                                     String insertTableName,
+                                     String insertColumnsSql) throws Exception {
         int columnCount = meta.getColumnCount();
-        String tableName = insertTableName == null || insertTableName.isBlank()
-                ? "dbboys_unknown_table"
-                : insertTableName.trim();
-        String prefix = "insert into " + tableName + " values";
+        String prefix = SqlIdentifierUtil.sqlInsertPrefix(insertTableName, insertColumnsSql);
         throwIfExportCancelled(cancelChecker);
         try (BufferedWriter writer = new BufferedWriter(new OutputStreamWriter(new FileOutputStream(file), StandardCharsets.UTF_8))) {
             long row = 0;
@@ -824,8 +856,20 @@ public class SqlExportManager {
                                         boolean autoCloseOnComplete,
                                         long totalRowsHint,
                                         String sqlInsertTargetTable) {
+        addSqlExportTask(sqlConnect, sql, file, format, autoCloseOnComplete, totalRowsHint, sqlInsertTargetTable, null);
+    }
+
+    public static void addSqlExportTask(Connect sqlConnect,
+                                        String sql,
+                                        File file,
+                                        String format,
+                                        boolean autoCloseOnComplete,
+                                        long totalRowsHint,
+                                        String sqlInsertTargetTable,
+                                        String sqlInsertColumnsSql) {
         addDownloadInternal(
-                new SqlExportSource(new Connect(sqlConnect), sql, format, SQL_EXPORT_POOL, totalRowsHint, sqlInsertTargetTable),
+                new SqlExportSource(new Connect(sqlConnect), sql, format, SQL_EXPORT_POOL,
+                        totalRowsHint, sqlInsertTargetTable, sqlInsertColumnsSql),
                 file,
                 autoCloseOnComplete,
                 null,

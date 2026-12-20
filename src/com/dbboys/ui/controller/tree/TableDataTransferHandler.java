@@ -8,6 +8,7 @@ import com.dbboys.infra.i18n.I18n;
 import com.dbboys.infra.util.SqlIdentifierUtil;
 import com.dbboys.model.*;
 import com.dbboys.service.migration.MigrationConnections;
+import com.dbboys.ui.controller.ResultSetFetchHelper;
 import com.dbboys.ui.treemodel.*;
 import com.dbboys.ui.dialog.AlertUtil;
 import com.dbboys.ui.notification.NotificationUtil;
@@ -21,8 +22,10 @@ import org.apache.logging.log4j.Logger;
 import java.io.File;
 import java.sql.Connection;
 import java.util.ArrayList;
+import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.CancellationException;
 import java.util.concurrent.ConcurrentHashMap;
@@ -48,6 +51,7 @@ public class TableDataTransferHandler {
         private final String sql;
         private final long totalRowsHint;
         private final String sqlInsertTableName;
+        private final String sqlInsertColumnsSql;
 
         TableDataExportRequest(String tableName,
                                String databaseName,
@@ -65,6 +69,17 @@ public class TableDataTransferHandler {
                                String sql,
                                long totalRowsHint,
                                String sqlInsertTableName) {
+            this(tableName, databaseName, connect, file, sql, totalRowsHint, sqlInsertTableName, null);
+        }
+
+        TableDataExportRequest(String tableName,
+                               String databaseName,
+                               Connect connect,
+                               File file,
+                               String sql,
+                               long totalRowsHint,
+                               String sqlInsertTableName,
+                               String sqlInsertColumnsSql) {
             this.tableName = tableName;
             this.databaseName = databaseName;
             this.connect = connect;
@@ -72,6 +87,7 @@ public class TableDataTransferHandler {
             this.sql = sql;
             this.totalRowsHint = totalRowsHint;
             this.sqlInsertTableName = sqlInsertTableName;
+            this.sqlInsertColumnsSql = sqlInsertColumnsSql;
         }
     }
 
@@ -105,13 +121,14 @@ public class TableDataTransferHandler {
         if (tableItems.isEmpty()) {
             return;
         }
+        Map<TreeItem<TreeData>, List<ColumnsInfo>> sqlColumnsByTable = new IdentityHashMap<>();
         if (format == ExportFormat.SQL) {
             try {
-                if (containsUnsupportedLobForSqlExport(tableItems)) {
-                    AlertUtil.CustomAlert(
-                            I18n.t("common.error", "错误"),
-                            I18n.t("metadata.export.error.lob_not_supported_sql", "表包含大对象不支持导出为sql！")
-                    );
+                if (collectSqlExportColumns(tableItems, sqlColumnsByTable)
+                        && !AlertUtil.CustomAlertConfirm(
+                                I18n.t("common.hint", "提示"),
+                                I18n.t("metadata.export.confirm.lob_loss_sql",
+                                        "所选表包含大对象，导出为 SQL 时大对象会丢失，是否继续导出？"))) {
                     return;
                 }
             } catch (Exception e) {
@@ -152,15 +169,17 @@ public class TableDataTransferHandler {
 
             String exportTable = SqlIdentifierUtil.qualifiedTable(
                     connect, table.getTableOwner(), table.getName());
-            String exportSql = "select * from " + exportTable;
+            SqlExportProjection projection = sqlExportProjection(
+                    tableItem, connect, exportTable, format, sqlColumnsByTable);
             SqlExportManager.addSqlExportTask(
                     connect,
-                    exportSql,
+                    projection.selectSql(),
                     file,
                     format.name().toLowerCase(),
                     true,
                     table.getNrows(),
-                    exportTable
+                    projection.insertTableName(),
+                    projection.insertColumnsSql()
             );
             return;
         }
@@ -190,14 +209,17 @@ public class TableDataTransferHandler {
             File file = new File(dir, table.getName() + extension);
             String exportTable = SqlIdentifierUtil.qualifiedTable(
                     connect, table.getTableOwner(), table.getName());
+            SqlExportProjection projection = sqlExportProjection(
+                    tableItem, connect, exportTable, format, sqlColumnsByTable);
             exportRequests.add(new TableDataExportRequest(
                     table.getName(),
                     databaseName,
                     new Connect(connect),
                     file,
-                    "select * from " + exportTable,
+                    projection.selectSql(),
                     table.getNrows(),
-                    exportTable
+                    projection.insertTableName(),
+                    projection.insertColumnsSql()
             ));
         }
         if (exportRequests.isEmpty()) {
@@ -319,7 +341,8 @@ public class TableDataTransferHandler {
                                         request.totalRowsHint,
                                         null,
                                         cancelChecker,
-                                        request.sqlInsertTableName
+                                        request.sqlInsertTableName,
+                                        request.sqlInsertColumnsSql
                                 );
                                 if (!exported) {
                                     deleteFileQuietly(request.file);
@@ -474,39 +497,84 @@ public class TableDataTransferHandler {
         }
     }
 
-    private static boolean containsUnsupportedLobForSqlExport(List<TreeItem<TreeData>> tableItems) throws Exception {
-        for (TreeItem<TreeData> tableItem : tableItems) {
-            if (tableContainsUnsupportedLobForSqlExport(tableItem)) {
-                return true;
-            }
-        }
-        return false;
+    record SqlExportProjection(String selectSql, String insertTableName, String insertColumnsSql) {
     }
 
-    private static boolean tableContainsUnsupportedLobForSqlExport(TreeItem<TreeData> tableItem) throws Exception {
-        if (tableItem == null || !(tableItem.getValue() instanceof Table table)) {
-            return false;
+    private static SqlExportProjection sqlExportProjection(
+            TreeItem<TreeData> tableItem,
+            Connect connect,
+            String exportTable,
+            ExportFormat format,
+            Map<TreeItem<TreeData>, List<ColumnsInfo>> sqlColumnsByTable) {
+        List<ColumnsInfo> columns = format == ExportFormat.SQL ? sqlColumnsByTable.get(tableItem) : null;
+        return buildSqlExportProjection(columns, connect, exportTable);
+    }
+
+    static SqlExportProjection buildSqlExportProjection(List<ColumnsInfo> columns,
+                                                        Connect connect,
+                                                        String exportTable) {
+        if (columns == null || columns.stream().noneMatch(TableDataTransferHandler::isLobColumnForSqlExport)) {
+            return new SqlExportProjection("select * from " + exportTable, exportTable, null);
         }
-        CatalogNode database = TreeNavigator.getCurrentDatabase(tableItem);
-        Connect connect = TreeNavigator.getMetaConnect(tableItem);
-        if (database == null || connect == null) {
-            return false;
-        }
-        List<ColumnsInfo> columns = TreeViewUtil.tableService.getColumns(connect, database, table.getName());
+        List<String> quotedColumns = new ArrayList<>();
         for (ColumnsInfo column : columns) {
-            if (column != null && isUnsupportedLobTypeForSqlExport(column.getColType())) {
-                return true;
+            if (column != null && !isLobColumnForSqlExport(column)
+                    && column.getColName() != null && !column.getColName().isBlank()) {
+                quotedColumns.add(SqlIdentifierUtil.quoteIdentifier(connect, column.getColName()));
             }
         }
-        return false;
+        if (quotedColumns.isEmpty()) {
+            return new SqlExportProjection(
+                    "select * from " + exportTable + " where 1 = 0", exportTable, null);
+        }
+        String columnList = String.join(", ", quotedColumns);
+        return new SqlExportProjection(
+                "select " + columnList + " from " + exportTable, exportTable, columnList);
     }
 
-    private static boolean isUnsupportedLobTypeForSqlExport(String columnType) {
+    private static boolean collectSqlExportColumns(
+            List<TreeItem<TreeData>> tableItems,
+            Map<TreeItem<TreeData>, List<ColumnsInfo>> columnsByTable) throws Exception {
+        boolean containsLob = false;
+        for (TreeItem<TreeData> tableItem : tableItems) {
+            if (tableItem == null || !(tableItem.getValue() instanceof Table table)) {
+                continue;
+            }
+            CatalogNode database = TreeNavigator.getCurrentDatabase(tableItem);
+            Connect connect = TreeNavigator.getMetaConnect(tableItem);
+            if (database == null || connect == null) {
+                continue;
+            }
+            List<ColumnsInfo> columns = TreeViewUtil.tableService.getColumns(connect, database, table.getName());
+            columnsByTable.put(tableItem, columns);
+            if (columns != null && columns.stream().anyMatch(TableDataTransferHandler::isLobColumnForSqlExport)) {
+                containsLob = true;
+            }
+        }
+        return containsLob;
+    }
+
+    static boolean isLobColumnForSqlExport(ColumnsInfo column) {
+        if (column == null) {
+            return false;
+        }
+        String columnType = column.getColType();
+        if (isLobTypeForSqlExport(columnType)) {
+            return true;
+        }
         String normalized = normalizeColumnType(columnType);
-        return normalized.equals("byte")
-                || normalized.endsWith("text")
-                || normalized.contains("blob")
-                || normalized.contains("clob");
+        return column.getColLength() < 0
+                && (normalized.equals("varchar")
+                    || normalized.equals("nvarchar")
+                    || normalized.equals("varbinary"));
+    }
+
+    static boolean isLobTypeForSqlExport(String columnType) {
+        if (ResultSetFetchHelper.lobKindOf(columnType) != ResultSetFetchHelper.LobKind.NONE) {
+            return true;
+        }
+        String normalized = normalizeColumnType(columnType);
+        return normalized.equals("bfile") || normalized.equals("clob2");
     }
 
     private static String normalizeColumnType(String columnType) {

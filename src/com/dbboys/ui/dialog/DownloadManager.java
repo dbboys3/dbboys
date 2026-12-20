@@ -9,6 +9,7 @@ import com.dbboys.app.AppState;
 import com.dbboys.ui.component.CustomUserTextField;
 import com.dbboys.infra.i18n.I18n;
 import com.dbboys.core.ConnectionService;
+import com.dbboys.infra.util.SqlIdentifierUtil;
 import com.dbboys.ui.icon.IconFactory;
 import com.dbboys.ui.icon.IconPaths;
 import com.dbboys.model.Connect;
@@ -569,7 +570,8 @@ public class DownloadManager {
                                                 meta,
                                                 source.sqlInsertTargetTable,
                                                 source.sql
-                                        )
+                                        ),
+                                        source.sqlInsertColumnsSql
                                 );
                                 default -> throw new IllegalArgumentException("Unknown format: " + source.format);
                             }
@@ -734,11 +736,17 @@ public class DownloadManager {
                                    java.util.function.Consumer<String> messageUpdater,
                                    long totalRows,
                                    String insertTableName) throws Exception {
+        writeSqlStreaming(rs, meta, file, progressUpdater, messageUpdater, totalRows, insertTableName, null);
+    }
+
+    private void writeSqlStreaming(ResultSet rs, ResultSetMetaData meta, File file,
+                                   java.util.function.BiConsumer<Long, Long> progressUpdater,
+                                   java.util.function.Consumer<String> messageUpdater,
+                                   long totalRows,
+                                   String insertTableName,
+                                   String insertColumnsSql) throws Exception {
         int columnCount = meta.getColumnCount();
-        String tableName = insertTableName == null || insertTableName.isBlank()
-                ? "dbboys_unknown_table"
-                : insertTableName.trim();
-        String prefix = "insert into " + tableName + " values";
+        String prefix = SqlIdentifierUtil.sqlInsertPrefix(insertTableName, insertColumnsSql);
 
         try (BufferedWriter writer = new BufferedWriter(new OutputStreamWriter(new FileOutputStream(file), StandardCharsets.UTF_8))) {
             long row = 0;
