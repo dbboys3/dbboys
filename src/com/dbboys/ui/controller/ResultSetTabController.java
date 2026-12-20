@@ -1,5 +1,11 @@
 package com.dbboys.ui.controller;
 import com.dbboys.ui.dialog.SqlExportManager;
+import com.dbboys.service.export.DataMaskConfig;
+import com.dbboys.service.export.DataMasker;
+import com.dbboys.service.export.ExportColumnFilter;
+import com.dbboys.service.export.MaskColumnInfo;
+import com.dbboys.ui.dialog.DataMaskSettingsDialog;
+import com.dbboys.ui.component.CustomContextMenu;
 
 import com.dbboys.app.AppExecutor;
 import com.dbboys.app.AppState;
@@ -52,6 +58,7 @@ import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.TreeMap;
 import java.util.TreeSet;
 
 public class ResultSetTabController {
@@ -491,8 +498,36 @@ public class ResultSetTabController {
             AppExecutor.runTask(sqlTask);
         });
         resultSetExportButton.setOnAction(event -> {
-            String sqlText = lastSqlTextField.getText();
             if (!hasResultRows()) {
+                AlertUtil.CustomAlert(I18n.t("common.error", "错误"),
+                        I18n.t("resultset.export.empty_sql", "没有可以导出的结果集！"));
+                return;
+            }
+            MenuItem csvItem = new MenuItem("CSV (*.csv)");
+            MenuItem jsonItem = new MenuItem("JSON (*.json)");
+            MenuItem sqlItem = new MenuItem("SQL (*.sql)");
+            MenuItem xlsxItem = new MenuItem("Excel (*.xlsx)");
+            csvItem.setOnAction(e -> Platform.runLater(() -> exportResultSetInFormat("csv", "csv", "CSV")));
+            jsonItem.setOnAction(e -> Platform.runLater(() -> exportResultSetInFormat("json", "json", "JSON")));
+            sqlItem.setOnAction(e -> Platform.runLater(() -> exportResultSetInFormat("sql", "sql", "SQL")));
+            xlsxItem.setOnAction(e -> Platform.runLater(() -> exportResultSetInFormat("xlsx", "xlsx", "Excel")));
+
+            CustomContextMenu formatMenu = new CustomContextMenu(csvItem, jsonItem, sqlItem, xlsxItem);
+            javafx.geometry.Bounds bounds = resultSetExportButton.localToScreen(
+                    resultSetExportButton.getBoundsInLocal());
+            if (bounds != null) {
+                formatMenu.show(resultSetExportButton, bounds.getMinX(), bounds.getMaxY());
+            }
+        });
+    }
+
+    private void exportResultSetInFormat(String format, String ext, String filterLabel) {
+        try {
+            String sqlText = lastSqlTextField.getText();
+            if (sqlText == null || sqlText.isBlank()) {
+                sqlText = lastSqlTextField.getTooltip() != null ? lastSqlTextField.getTooltip().getText() : null;
+            }
+            if (sqlText == null || sqlText.isBlank()) {
                 AlertUtil.CustomAlert(I18n.t("common.error", "错误"),
                         I18n.t("resultset.export.empty_sql", "没有可以导出的结果集！"));
                 return;
@@ -500,25 +535,159 @@ public class ResultSetTabController {
             String exportSql = sqlText.trim();
             if (exportSql.endsWith(";")) exportSql = exportSql.substring(0, exportSql.length() - 1);
 
+            final Set<Integer> lobColumnIndicesForSql = "sql".equalsIgnoreCase(format)
+                    ? collectLobColumnIndices() : Set.of();
+            if (!lobColumnIndicesForSql.isEmpty()
+                    && !AlertUtil.CustomAlertConfirm(
+                            I18n.t("common.hint", "提示"),
+                            I18n.t("resultset.export.confirm.lob_loss_sql",
+                                    "结果集包含大对象，导出为 SQL 时大对象会丢失，是否继续导出？"))) {
+                return;
+            }
+
             FileChooser fileChooser = new FileChooser();
             File desktopDir = new File(System.getProperty("user.home") + File.separator + "Desktop");
             if (desktopDir.exists()) fileChooser.setInitialDirectory(desktopDir);
             fileChooser.setTitle(I18n.t("resultset.export.title", "结果集导出"));
+            fileChooser.getExtensionFilters().add(new FileChooser.ExtensionFilter(filterLabel, "*." + ext));
             String defaultName = I18n.t("resultset.export.filename_prefix", "结果集导出")
                     + "_"
                     + LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyy-MM-dd_HH-mm-ss"))
-                    + ".csv";
-            fileChooser.getExtensionFilters().add(new FileChooser.ExtensionFilter("CSV", "*.csv"));
+                    + "." + ext;
             fileChooser.setInitialFileName(defaultName);
             File file = fileChooser.showSaveDialog(AppState.getWindow());
             if (file == null) return;
-            if (file.exists()) file.delete();
+
+            DataMaskConfig maskConfig = promptDataMaskSettings();
+            if (maskConfig == null) return;
+            if (file.exists() && !file.delete()) {
+                AlertUtil.CustomAlert(I18n.t("common.error", "错误"), file.getAbsolutePath());
+                return;
+            }
 
             final String finalExportSql = exportSql;
-
+            final Set<Integer> excludedRowIdColumns = collectRowIdColumnIndices();
+            String insertColumnsSql = null;
+            if (!lobColumnIndicesForSql.isEmpty()) {
+                excludedRowIdColumns.addAll(lobColumnIndicesForSql);
+                insertColumnsSql = buildIncludedInsertColumnsSql(excludedRowIdColumns);
+            }
             // 复用 SqlExportManager 统一的 SQL 导出入口，在内部获取连接并流式写出
-            SqlExportManager.addSqlExportTask(sqlConnect, finalExportSql, file, "csv", true);
-        });
+            SqlExportManager.addSqlExportTask(sqlConnect, finalExportSql, file, format, true,
+                    -1, null, insertColumnsSql, maskConfig, excludedRowIdColumns);
+        } catch (Exception ex) {
+            log.error("Result set export failed to start, format={}", format, ex);
+            String detail = ex.getMessage() == null || ex.getMessage().isBlank() ? ex.toString() : ex.getMessage();
+            AlertUtil.CustomAlert(I18n.t("common.error", "错误"), detail);
+        }
+    }
+
+    private Set<Integer> collectRowIdColumnIndices() {
+        Set<Integer> indices = new HashSet<>();
+        if (sqlMetaData != null) {
+            try {
+                int count = sqlMetaData.getColumnCount();
+                for (int i = 1; i <= count; i++) {
+                    if (ExportColumnFilter.isRowIdColumn(sqlMetaData, i)) {
+                        indices.add(i);
+                    }
+                }
+            } catch (Exception ignored) {
+            }
+        }
+        List<String> names = colNames();
+        for (int i = 0; i < names.size(); i++) {
+            if (ExportColumnFilter.isRowIdColumnName(names.get(i))) {
+                indices.add(i + 1);
+            }
+        }
+        return indices;
+    }
+
+    private Set<Integer> collectLobColumnIndices() {
+        Set<Integer> indices = new HashSet<>();
+        if (sqlMetaData != null) {
+            try {
+                int count = sqlMetaData.getColumnCount();
+                for (int i = 1; i <= count; i++) {
+                    if (lobColumnIndices.contains(i) || DataMasker.isLargeObjectColumn(sqlMetaData, i)) {
+                        indices.add(i);
+                    }
+                }
+            } catch (Exception ignored) {
+            }
+        }
+        List<String> names = colNames();
+        for (int i = 0; i < names.size(); i++) {
+            if (lobColumnIndices.contains(i + 1)) {
+                indices.add(i + 1);
+            }
+        }
+        return indices;
+    }
+
+    private String buildIncludedInsertColumnsSql(Set<Integer> excludedColumns) {
+        if (sqlMetaData == null) return null;
+        try {
+            int[] included = ExportColumnFilter.includedColumnIndices(sqlMetaData, excludedColumns);
+            List<String> quoted = new ArrayList<>();
+            for (int i : included) {
+                String colName = sqlMetaData.getColumnName(i);
+                if (colName == null || colName.isBlank()) colName = sqlMetaData.getColumnLabel(i);
+                if (colName == null || colName.isBlank()) continue;
+                quoted.add(com.dbboys.infra.util.SqlIdentifierUtil.quoteIdentifier(sqlConnect, colName));
+            }
+            return quoted.isEmpty() ? null : String.join(", ", quoted);
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    private DataMaskConfig promptDataMaskSettings() {
+        List<String> names = colNames();
+        List<MaskColumnInfo> columns = new ArrayList<>();
+        Map<String, List<String>> samples = new TreeMap<>(String.CASE_INSENSITIVE_ORDER);
+        for (int i = 0; i < names.size(); i++) {
+            String name = names.get(i);
+            int columnIndex = i + 1;
+            if (name == null || name.isBlank()) continue;
+            if (ExportColumnFilter.isRowIdColumn(sqlMetaData, columnIndex)
+                    || ExportColumnFilter.isRowIdColumnName(name)) {
+                continue;
+            }
+            boolean lob = lobColumnIndices.contains(columnIndex)
+                    || DataMasker.isLargeObjectColumn(sqlMetaData, columnIndex);
+            columns.add(new MaskColumnInfo(name, lob));
+            if (!lob) {
+                List<String> colSamples = new ArrayList<>();
+                for (Object item : resultSetTableView.getItems()) {
+                    if (!(item instanceof ObservableList<?> row) || item == emptyResultPlaceholderRow
+                            || columnIndex >= row.size()) {
+                        continue;
+                    }
+                    Object rawValue = row.get(columnIndex);
+                    String value = rawValue == null ? null : rawValue.toString();
+                    if (value != null && !value.isBlank()) {
+                        colSamples.add(value);
+                        if (colSamples.size() >= 200) break;
+                    }
+                }
+                samples.compute(name, (k, old) -> {
+                    if (old == null) return colSamples;
+                    for (String v : colSamples) {
+                        if (old.size() >= 200) break;
+                        old.add(v);
+                    }
+                    return old;
+                });
+            }
+        }
+        if (columns.isEmpty()) {
+            AlertUtil.CustomAlert(I18n.t("export.mask.settings.title", "脱敏设置"),
+                    I18n.t("export.mask.no_columns", "未获取到可配置的导出列信息"));
+            return null;
+        }
+        return DataMaskSettingsDialog.showDialog(columns, samples);
     }
 
     private void setupResultSetEditToolbar() {

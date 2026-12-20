@@ -157,18 +157,30 @@ public class CustomTableView<S> extends TableView<S> {
                 return;
             }
             ScrollBar vertical = findVerticalScrollBar();
+            double range = vertical == null ? 0 : vertical.getMax() - vertical.getMin();
             if (vertical == null
                     || !vertical.isVisible()
-                    || vertical.getVisibleAmount() >= vertical.getMax()) {
+                    || range <= 0
+                    || vertical.getVisibleAmount() >= range) {
                 event.consume();
             }
         });
     }
 
     private ScrollBar findVerticalScrollBar() {
+        javafx.scene.Node virtualFlow = lookup(".virtual-flow");
+        if (virtualFlow instanceof javafx.scene.Parent vf) {
+            for (javafx.scene.Node child : vf.getChildrenUnmodifiable()) {
+                if (child instanceof ScrollBar bar
+                        && bar.getOrientation() == javafx.geometry.Orientation.VERTICAL) {
+                    return bar;
+                }
+            }
+        }
         for (javafx.scene.Node node : lookupAll(".scroll-bar")) {
             if (node instanceof ScrollBar bar
-                    && bar.getOrientation() == javafx.geometry.Orientation.VERTICAL) {
+                    && bar.getOrientation() == javafx.geometry.Orientation.VERTICAL
+                    && node.getParent() == virtualFlow) {
                 return bar;
             }
         }

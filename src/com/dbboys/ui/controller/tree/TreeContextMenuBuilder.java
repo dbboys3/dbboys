@@ -148,7 +148,8 @@ public class TreeContextMenuBuilder {
         CustomShortcutMenuItem exportCsvItem = MenuItemUtil.createMenuItemI18n("metadata.menu.export.csv",null);
         CustomShortcutMenuItem exportJsonItem = MenuItemUtil.createMenuItemI18n("metadata.menu.export.json",null);
         CustomShortcutMenuItem exportSqlItem = MenuItemUtil.createMenuItemI18n("metadata.menu.export.sql",null);
-        exportMenu.getItems().setAll(exportCsvItem, exportJsonItem, exportSqlItem);
+        CustomShortcutMenuItem exportXlsxItem = MenuItemUtil.createMenuItemI18n("metadata.menu.export.xlsx",null);
+        exportMenu.getItems().setAll(exportCsvItem, exportJsonItem, exportSqlItem, exportXlsxItem);
  // 第一个分隔线
         CustomShortcutMenuItem healthCheckItem = MenuItemUtil.createMenuItemI18n("metadata.menu.health_check",
                 IconFactory.group(IconPaths.METADATA_HEALTH_CHECK_ITEM, 0.65, 0.65));
@@ -216,6 +217,7 @@ public class TreeContextMenuBuilder {
         exportCsvItem.setOnAction(ev -> TableDataTransferHandler.exportTableData(treeView.getSelectionModel().getSelectedItems(), TableDataTransferHandler.ExportFormat.CSV));
         exportJsonItem.setOnAction(ev -> TableDataTransferHandler.exportTableData(treeView.getSelectionModel().getSelectedItems(), TableDataTransferHandler.ExportFormat.JSON));
         exportSqlItem.setOnAction(ev -> TableDataTransferHandler.exportTableData(treeView.getSelectionModel().getSelectedItems(), TableDataTransferHandler.ExportFormat.SQL));
+        exportXlsxItem.setOnAction(ev -> TableDataTransferHandler.exportTableData(treeView.getSelectionModel().getSelectedItems(), TableDataTransferHandler.ExportFormat.XLSX));
         importDataItem.setOnAction(ev -> TableDataTransferHandler.importTableData(treeView.getSelectionModel().getSelectedItem()));
         generateDataItem.setOnAction(ev -> TableDataGeneratorDialog.show(treeView.getSelectionModel().getSelectedItem()));
         importSqlScriptItem.setOnAction(event -> {

@@ -71,6 +71,7 @@ public class ResultSetColumnBuilder {
                              ChoiceBox<?> commitmode) throws SQLException {
         ctrl.setEditCommitContext(sqlTransactionText, commitmode);
         ctrl.colList.clear();
+        ctrl.lobColumnIndices.clear();
         int columnCount = metaData.getColumnCount();
         double avgColWidth = (ctrl.resultSetTableView.getWidth() - 30) / columnCount;
         for (int j = 1; j <= columnCount; j++) {

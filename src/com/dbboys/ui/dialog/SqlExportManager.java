@@ -12,6 +12,9 @@ import com.dbboys.ui.icon.IconFactory;
 import com.dbboys.ui.icon.IconPaths;
 import com.dbboys.model.Connect;
 import com.dbboys.infra.util.SqlIdentifierUtil;
+import com.dbboys.service.export.DataMaskConfig;
+import com.dbboys.service.export.DataMaskSpec;
+import com.dbboys.service.export.DataMasker;
 import com.dbboys.service.migration.MigrationConnections;
 
 import javafx.application.Platform;
@@ -175,10 +178,12 @@ public class SqlExportManager {
     public static class ResultSetExportSource {
         public final ResultSet resultSet;
         public final ResultSetMetaData metaData;
-        /** csv | json | sql */
+        /** csv | json | sql | xlsx */
         public final String format;
         public final long totalRows;
         public final ExecutorService executor;
+        public final DataMaskConfig maskConfig;
+
         public ResultSetExportSource(ResultSet resultSet, ResultSetMetaData metaData, String format, long totalRows) {
             this(resultSet, metaData, format, totalRows, null);
         }
@@ -187,11 +192,20 @@ public class SqlExportManager {
                                      String format,
                                      long totalRows,
                                      ExecutorService executor) {
+            this(resultSet, metaData, format, totalRows, executor, null);
+        }
+        public ResultSetExportSource(ResultSet resultSet,
+                                     ResultSetMetaData metaData,
+                                     String format,
+                                     long totalRows,
+                                     ExecutorService executor,
+                                     DataMaskConfig maskConfig) {
             this.resultSet = resultSet;
             this.metaData = metaData;
             this.format = format;
             this.totalRows = totalRows;
             this.executor = executor;
+            this.maskConfig = maskConfig;
         }
     }
 
@@ -205,6 +219,9 @@ public class SqlExportManager {
         public final String sqlInsertTargetTable;
         /** 非空时写出 {@code insert into <表> (<列清单>) values(...)}，与 SELECT 投影列保持一致 */
         public final String sqlInsertColumnsSql;
+        public final DataMaskConfig maskConfig;
+        /** 1 基 ResultSet 列号，导出时跳过（如结果集导出排除 ROWID）；空集合表示不跳过任何列 */
+        public final java.util.Set<Integer> excludedColumnIndices;
 
         public SqlExportSource(Connect connect, String sql, String format, ExecutorService executor) {
             this(connect, sql, format, executor, -1, null);
@@ -234,6 +251,29 @@ public class SqlExportManager {
                                long totalRowsHint,
                                String sqlInsertTargetTable,
                                String sqlInsertColumnsSql) {
+            this(connect, sql, format, executor, totalRowsHint, sqlInsertTargetTable, sqlInsertColumnsSql, null);
+        }
+
+        public SqlExportSource(Connect connect,
+                               String sql,
+                               String format,
+                               ExecutorService executor,
+                               long totalRowsHint,
+                               String sqlInsertTargetTable,
+                               String sqlInsertColumnsSql,
+                               DataMaskConfig maskConfig) {
+            this(connect, sql, format, executor, totalRowsHint, sqlInsertTargetTable, sqlInsertColumnsSql, maskConfig, null);
+        }
+
+        public SqlExportSource(Connect connect,
+                               String sql,
+                               String format,
+                               ExecutorService executor,
+                               long totalRowsHint,
+                               String sqlInsertTargetTable,
+                               String sqlInsertColumnsSql,
+                               DataMaskConfig maskConfig,
+                               java.util.Set<Integer> excludedColumnIndices) {
             this.connect = connect;
             this.sql = sql;
             this.format = format;
@@ -245,6 +285,10 @@ public class SqlExportManager {
             this.sqlInsertColumnsSql = (sqlInsertColumnsSql == null || sqlInsertColumnsSql.isBlank())
                     ? null
                     : sqlInsertColumnsSql.trim();
+            this.maskConfig = maskConfig;
+            this.excludedColumnIndices = (excludedColumnIndices == null || excludedColumnIndices.isEmpty())
+                    ? java.util.Set.of()
+                    : java.util.Set.copyOf(excludedColumnIndices);
         }
     }
 
@@ -352,6 +396,20 @@ public class SqlExportManager {
                                           BooleanSupplier cancelChecker,
                                           String sqlInsertTargetTable,
                                           String sqlInsertColumnsSql) throws Exception {
+        return exportSqlToFile(conn, sql, file, format, totalRowsHint, progressUpdater, cancelChecker,
+                sqlInsertTargetTable, sqlInsertColumnsSql, null);
+    }
+
+    public static boolean exportSqlToFile(Connection conn,
+                                          String sql,
+                                          File file,
+                                          String format,
+                                          long totalRowsHint,
+                                          java.util.function.BiConsumer<Long, Long> progressUpdater,
+                                          BooleanSupplier cancelChecker,
+                                          String sqlInsertTargetTable,
+                                          String sqlInsertColumnsSql,
+                                          DataMaskConfig maskConfig) throws Exception {
         throwIfExportCancelled(cancelChecker);
         long queryTotalRows = totalRowsHint > 0 ? totalRowsHint : -1;
         if (queryTotalRows <= 0 && progressUpdater != null) {
@@ -376,11 +434,13 @@ public class SqlExportManager {
                 ResultSetMetaData meta = rs.getMetaData();
                 logExportColumnMetadata(meta, "exportSqlToFile format=" + format + " sql=" + sql);
                 return switch (format == null ? "" : format.toLowerCase(Locale.ROOT)) {
-                    case "csv" -> writeCsvFile(rs, meta, file, queryTotalRows, progressUpdater, cancelChecker);
+                    case "csv" -> writeCsvFile(rs, meta, file, queryTotalRows, progressUpdater, cancelChecker, maskConfig);
                     case "json" -> {
-                        writeJsonFile(rs, meta, file, queryTotalRows, progressUpdater, cancelChecker);
+                        writeJsonFile(rs, meta, file, queryTotalRows, progressUpdater, cancelChecker, maskConfig);
                         yield true;
                     }
+                    case "xlsx" -> XlsxExportWriter.writeXlsx(
+                            rs, meta, file, queryTotalRows, progressUpdater, cancelChecker, maskConfig);
                     case "sql" -> {
                         writeSqlFile(
                                 rs,
@@ -390,7 +450,8 @@ public class SqlExportManager {
                                 progressUpdater,
                                 cancelChecker,
                                 resolveSqlInsertTableName(meta, sqlInsertTargetTable, sql),
-                                sqlInsertColumnsSql
+                                sqlInsertColumnsSql,
+                                maskConfig
                         );
                         yield true;
                     }
@@ -404,7 +465,7 @@ public class SqlExportManager {
                                 ResultSetMetaData meta,
                                 File file,
                                 BooleanSupplier cancelChecker) throws Exception {
-        return writeCsvFile(rs, meta, file, -1, null, cancelChecker);
+        return writeCsvFile(rs, meta, file, -1, null, cancelChecker, null);
     }
 
     private static boolean writeCsvFile(ResultSet rs,
@@ -412,7 +473,8 @@ public class SqlExportManager {
                                         File file,
                                         long totalRows,
                                         java.util.function.BiConsumer<Long, Long> progressUpdater,
-                                        BooleanSupplier cancelChecker) throws Exception {
+                                        BooleanSupplier cancelChecker,
+                                        DataMaskConfig maskConfig) throws Exception {
         throwIfExportCancelled(cancelChecker);
         if (!rs.next()) {
             return false;
@@ -429,11 +491,11 @@ public class SqlExportManager {
             }
             writer.newLine();
             throwIfExportCancelled(cancelChecker);
-            writeCsvDataRow(writer, rs, meta, columnCount);
+            writeCsvDataRow(writer, rs, meta, columnCount, maskConfig);
             updateExportProgress(progressUpdater, row, totalRows);
             while (rs.next()) {
                 throwIfExportCancelled(cancelChecker);
-                writeCsvDataRow(writer, rs, meta, columnCount);
+                writeCsvDataRow(writer, rs, meta, columnCount, maskConfig);
                 row++;
                 updateExportProgress(progressUpdater, row, totalRows);
             }
@@ -441,18 +503,24 @@ public class SqlExportManager {
         return true;
     }
 
-    private static void writeCsvDataRow(BufferedWriter writer, ResultSet rs, ResultSetMetaData meta, int columnCount) throws Exception {
+    private static void writeCsvDataRow(BufferedWriter writer, ResultSet rs, ResultSetMetaData meta,
+                                        int columnCount, DataMaskConfig maskConfig) throws Exception {
         for (int i = 1; i <= columnCount; i++) {
             if (i > 1) {
                 writer.write(",");
             }
-            String val = readCsvExportValue(rs, meta, i);
+            String val = readCsvExportValue(rs, meta, i, maskConfig);
             writer.write(val == null ? "" : escapeCsvValue(val));
         }
         writer.newLine();
     }
 
-    private static String readCsvExportValue(ResultSet rs, ResultSetMetaData meta, int columnIndex) throws Exception {
+    private static String readCsvExportValue(ResultSet rs, ResultSetMetaData meta,
+                                             int columnIndex, DataMaskConfig maskConfig) throws Exception {
+        DataMaskSpec maskSpec = DataMasker.activeSpecAt(maskConfig, meta, columnIndex);
+        if (maskSpec != null) {
+            return DataMasker.readMaskedText(rs, columnIndex, maskSpec);
+        }
         String columnType = normalizeExportColumnType(meta.getColumnTypeName(columnIndex));
         if (columnType.startsWith("BYTE") || columnType.startsWith("BLOB")) {
             byte[] bytes = rs.getBytes(columnIndex);
@@ -487,7 +555,8 @@ public class SqlExportManager {
                                       File file,
                                       long totalRows,
                                       java.util.function.BiConsumer<Long, Long> progressUpdater,
-                                      BooleanSupplier cancelChecker) throws Exception {
+                                      BooleanSupplier cancelChecker,
+                                      DataMaskConfig maskConfig) throws Exception {
         int columnCount = meta.getColumnCount();
         throwIfExportCancelled(cancelChecker);
         try (BufferedWriter writer = new BufferedWriter(new OutputStreamWriter(new FileOutputStream(file), StandardCharsets.UTF_8))) {
@@ -504,7 +573,7 @@ public class SqlExportManager {
                         writer.write(",");
                     }
                     String key = meta.getColumnLabel(i);
-                    Object value = readJsonExportValue(rs, meta, i);
+                    Object value = readJsonExportValue(rs, meta, i, maskConfig);
                     writer.write("\"");
                     writer.write(escapeJsonValue(key));
                     writer.write("\":");
@@ -533,7 +602,8 @@ public class SqlExportManager {
                                      java.util.function.BiConsumer<Long, Long> progressUpdater,
                                      BooleanSupplier cancelChecker,
                                      String insertTableName,
-                                     String insertColumnsSql) throws Exception {
+                                     String insertColumnsSql,
+                                     DataMaskConfig maskConfig) throws Exception {
         int columnCount = meta.getColumnCount();
         String prefix = SqlIdentifierUtil.sqlInsertPrefix(insertTableName, insertColumnsSql);
         throwIfExportCancelled(cancelChecker);
@@ -547,7 +617,7 @@ public class SqlExportManager {
                     if (i > 1) {
                         writer.write(", ");
                     }
-                    writer.write(readSqlExportValue(rs, meta, i));
+                    writer.write(readSqlExportValue(rs, meta, i, maskConfig));
                 }
                 writer.write(");\n");
                 row++;
@@ -556,7 +626,12 @@ public class SqlExportManager {
         }
     }
 
-    private static Object readJsonExportValue(ResultSet rs, ResultSetMetaData meta, int columnIndex) throws Exception {
+    private static Object readJsonExportValue(ResultSet rs, ResultSetMetaData meta,
+                                               int columnIndex, DataMaskConfig maskConfig) throws Exception {
+        DataMaskSpec maskSpec = DataMasker.activeSpecAt(maskConfig, meta, columnIndex);
+        if (maskSpec != null) {
+            return DataMasker.readMaskedText(rs, columnIndex, maskSpec);
+        }
         String columnType = normalizeExportColumnType(meta.getColumnTypeName(columnIndex));
         if (columnType.startsWith("BYTE") || columnType.startsWith("BLOB")) {
             byte[] bytes = rs.getBytes(columnIndex);
@@ -574,7 +649,12 @@ public class SqlExportManager {
         return value;
     }
 
-    private static String readSqlExportValue(ResultSet rs, ResultSetMetaData meta, int columnIndex) throws Exception {
+    private static String readSqlExportValue(ResultSet rs, ResultSetMetaData meta,
+                                              int columnIndex, DataMaskConfig maskConfig) throws Exception {
+        DataMaskSpec maskSpec = DataMasker.activeSpecAt(maskConfig, meta, columnIndex);
+        if (maskSpec != null) {
+            return DataMasker.toSqlLiteral(DataMasker.readMaskedText(rs, columnIndex, maskSpec));
+        }
         Object rawValue = rs.getObject(columnIndex);
         if (rawValue == null && rs.wasNull()) {
             return "NULL";
@@ -592,7 +672,7 @@ public class SqlExportManager {
             }
             return rawValue == null ? "NULL" : rawValue.toString();
         }
-        String value = readCsvExportValue(rs, meta, columnIndex);
+        String value = readCsvExportValue(rs, meta, columnIndex, null);
         if (value == null) {
             return "NULL";
         }
@@ -867,9 +947,36 @@ public class SqlExportManager {
                                         long totalRowsHint,
                                         String sqlInsertTargetTable,
                                         String sqlInsertColumnsSql) {
+        addSqlExportTask(sqlConnect, sql, file, format, autoCloseOnComplete, totalRowsHint,
+                sqlInsertTargetTable, sqlInsertColumnsSql, null);
+    }
+
+    public static void addSqlExportTask(Connect sqlConnect,
+                                        String sql,
+                                        File file,
+                                        String format,
+                                        boolean autoCloseOnComplete,
+                                        long totalRowsHint,
+                                        String sqlInsertTargetTable,
+                                        String sqlInsertColumnsSql,
+                                        DataMaskConfig maskConfig) {
+        addSqlExportTask(sqlConnect, sql, file, format, autoCloseOnComplete, totalRowsHint,
+                sqlInsertTargetTable, sqlInsertColumnsSql, maskConfig, null);
+    }
+
+    public static void addSqlExportTask(Connect sqlConnect,
+                                        String sql,
+                                        File file,
+                                        String format,
+                                        boolean autoCloseOnComplete,
+                                        long totalRowsHint,
+                                        String sqlInsertTargetTable,
+                                        String sqlInsertColumnsSql,
+                                        DataMaskConfig maskConfig,
+                                        java.util.Set<Integer> excludedColumnIndices) {
         addDownloadInternal(
                 new SqlExportSource(new Connect(sqlConnect), sql, format, SQL_EXPORT_POOL,
-                        totalRowsHint, sqlInsertTargetTable, sqlInsertColumnsSql),
+                        totalRowsHint, sqlInsertTargetTable, sqlInsertColumnsSql, maskConfig, excludedColumnIndices),
                 file,
                 autoCloseOnComplete,
                 null,

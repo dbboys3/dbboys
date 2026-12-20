@@ -1,5 +1,9 @@
 package com.dbboys.ui.controller.tree;
 import com.dbboys.ui.dialog.SqlExportManager;
+import com.dbboys.service.export.DataMaskConfig;
+import com.dbboys.service.export.MaskColumnInfo;
+import com.dbboys.ui.dialog.DataMaskSettingsDialog;
+import java.util.LinkedHashMap;
 
 import com.dbboys.app.AppContext;
 import com.dbboys.app.AppErrorHandler;
@@ -22,11 +26,15 @@ import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 import java.io.File;
 import java.sql.Connection;
+import java.sql.PreparedStatement;
+import java.sql.ResultSet;
+import java.sql.ResultSetMetaData;
 import java.util.ArrayList;
 import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.TreeMap;
 import java.util.Set;
 import java.util.concurrent.CancellationException;
 import java.util.concurrent.ConcurrentHashMap;
@@ -42,7 +50,7 @@ import java.util.concurrent.atomic.AtomicReference;
 public class TableDataTransferHandler {
     private static final Logger log = LogManager.getLogger(TableDataTransferHandler.class);
 
-    public enum ExportFormat {CSV, JSON, SQL}
+    public enum ExportFormat {CSV, JSON, SQL, XLSX}
 
     static final class TableDataExportRequest {
         private final String tableName;
@@ -53,6 +61,7 @@ public class TableDataTransferHandler {
         private final long totalRowsHint;
         private final String sqlInsertTableName;
         private final String sqlInsertColumnsSql;
+        private final DataMaskConfig maskConfig;
 
         TableDataExportRequest(String tableName,
                                String databaseName,
@@ -81,6 +90,18 @@ public class TableDataTransferHandler {
                                long totalRowsHint,
                                String sqlInsertTableName,
                                String sqlInsertColumnsSql) {
+            this(tableName, databaseName, connect, file, sql, totalRowsHint, sqlInsertTableName, sqlInsertColumnsSql, null);
+        }
+
+        TableDataExportRequest(String tableName,
+                               String databaseName,
+                               Connect connect,
+                               File file,
+                               String sql,
+                               long totalRowsHint,
+                               String sqlInsertTableName,
+                               String sqlInsertColumnsSql,
+                               DataMaskConfig maskConfig) {
             this.tableName = tableName;
             this.databaseName = databaseName;
             this.connect = connect;
@@ -89,6 +110,7 @@ public class TableDataTransferHandler {
             this.totalRowsHint = totalRowsHint;
             this.sqlInsertTableName = sqlInsertTableName;
             this.sqlInsertColumnsSql = sqlInsertColumnsSql;
+            this.maskConfig = maskConfig;
         }
     }
 
@@ -161,9 +183,15 @@ public class TableDataTransferHandler {
                     chooser.getExtensionFilters().add(new FileChooser.ExtensionFilter("SQL", "*.sql"));
                     chooser.setInitialFileName(baseName + ".sql");
                 }
+                case XLSX -> {
+                    chooser.getExtensionFilters().add(new FileChooser.ExtensionFilter("Excel", "*.xlsx"));
+                    chooser.setInitialFileName(baseName + ".xlsx");
+                }
             }
             File file = chooser.showSaveDialog(AppState.getWindow());
             if (file == null) return;
+            DataMaskConfig maskConfig = promptDataMaskSettings(tableItems);
+            if (maskConfig == null) return;
             if (file.exists()) {
                 file.delete();
             }
@@ -180,7 +208,8 @@ public class TableDataTransferHandler {
                     true,
                     table.getNrows(),
                     projection.insertTableName(),
-                    projection.insertColumnsSql()
+                    projection.insertColumnsSql(),
+                    maskConfig
             );
             return;
         }
@@ -197,7 +226,11 @@ public class TableDataTransferHandler {
             case CSV -> ".csv";
             case JSON -> ".json";
             case SQL -> ".sql";
+            case XLSX -> ".xlsx";
         };
+
+        DataMaskConfig maskConfig = promptDataMaskSettings(tableItems);
+        if (maskConfig == null) return;
 
         List<TableDataExportRequest> exportRequests = new ArrayList<>();
         for (TreeItem<TreeData> tableItem : tableItems) {
@@ -220,7 +253,8 @@ public class TableDataTransferHandler {
                     projection.selectSql(),
                     table.getNrows(),
                     projection.insertTableName(),
-                    projection.insertColumnsSql()
+                    projection.insertColumnsSql(),
+                    maskConfig
             ));
         }
         if (exportRequests.isEmpty()) {
@@ -343,7 +377,8 @@ public class TableDataTransferHandler {
                                         null,
                                         cancelChecker,
                                         request.sqlInsertTableName,
-                                        request.sqlInsertColumnsSql
+                                        request.sqlInsertColumnsSql,
+                                        request.maskConfig
                                 );
                                 if (!exported) {
                                     deleteFileQuietly(request.file);
@@ -496,6 +531,121 @@ public class TableDataTransferHandler {
             connection.close();
         } catch (Exception ignored) {
         }
+    }
+
+    private static DataMaskConfig promptDataMaskSettings(List<TreeItem<TreeData>> tableItems) {
+        List<MaskColumnInfo> columns;
+        Map<String, List<String>> samples;
+        try {
+            columns = loadExportMaskColumns(tableItems);
+            samples = loadExportSampleValues(tableItems);
+        } catch (Exception e) {
+            String detail = e.getMessage() == null || e.getMessage().isBlank() ? e.toString() : e.getMessage();
+            AlertUtil.CustomAlert(I18n.t("common.error", "错误"),
+                    I18n.t("export.mask.load_columns_failed", "获取导出列信息失败：%s").formatted(detail));
+            return null;
+        }
+        if (columns.isEmpty()) {
+            AlertUtil.CustomAlert(I18n.t("export.mask.settings.title", "脱敏设置"),
+                    I18n.t("export.mask.no_columns", "未获取到可配置的导出列信息"));
+            return null;
+        }
+        return DataMaskSettingsDialog.showDialog(columns, samples);
+    }
+
+    private static Map<String, List<String>> loadExportSampleValues(List<TreeItem<TreeData>> tableItems) {
+        Map<String, List<String>> samples = new TreeMap<>(String.CASE_INSENSITIVE_ORDER);
+        for (TreeItem<TreeData> item : tableItems) {
+            if (item == null || !(item.getValue() instanceof Table table)) {
+                continue;
+            }
+            CatalogNode database = TreeNavigator.getCurrentDatabase(item);
+            Connect metaConnect = TreeNavigator.getMetaConnect(item);
+            Connect connect = TreeObjectCrudHandler.buildObjectConnect(item, false);
+            if (database == null || metaConnect == null || connect == null) {
+                continue;
+            }
+            String exportTable = SqlIdentifierUtil.qualifiedTable(
+                    connect, table.getTableOwner(), table.getName());
+            try {
+                List<ColumnsInfo> columns = TreeViewUtil.tableService.getColumns(metaConnect, database, table.getName());
+                if (columns == null || columns.isEmpty()) {
+                    continue;
+                }
+                List<String> selectParts = new ArrayList<>();
+                for (ColumnsInfo column : columns) {
+                    if (column != null && !isLobColumnForSqlExport(column)
+                            && column.getColName() != null && !column.getColName().isBlank()) {
+                        selectParts.add(SqlIdentifierUtil.quoteIdentifier(connect, column.getColName()));
+                    }
+                }
+                if (selectParts.isEmpty()) {
+                    continue;
+                }
+                String sampleSql = "select " + String.join(", ", selectParts) + " from " + exportTable;
+                try (Connection conn = MigrationConnections.create(connect);
+                     PreparedStatement ps = conn.prepareStatement(sampleSql)) {
+                    ps.setMaxRows(200);
+                    try {
+                        ps.setFetchSize(200);
+                    } catch (Exception ignored) {
+                    }
+                    try (ResultSet rs = ps.executeQuery()) {
+                        ResultSetMetaData meta = rs.getMetaData();
+                        int columnCount = meta.getColumnCount();
+                        while (rs.next()) {
+                            for (int i = 1; i <= columnCount; i++) {
+                                String label = meta.getColumnLabel(i);
+                                if (label == null || label.isBlank()) {
+                                    continue;
+                                }
+                                List<String> colSamples = samples.computeIfAbsent(label, k -> new ArrayList<>());
+                                if (colSamples.size() >= 200) {
+                                    continue;
+                                }
+                                String value = rs.getString(i);
+                                if (value != null && !value.isBlank()) {
+                                    colSamples.add(value);
+                                }
+                            }
+                        }
+                    }
+                }
+            } catch (Exception e) {
+                log.warn("Failed to sample table data for mask auto-detect, table={}: {}", table.getName(), e.getMessage());
+            }
+        }
+        return samples;
+    }
+
+    private static List<MaskColumnInfo> loadExportMaskColumns(List<TreeItem<TreeData>> tableItems) throws Exception {
+        Map<String, Boolean> lobByName = new LinkedHashMap<>();
+        for (TreeItem<TreeData> item : tableItems) {
+            if (item == null || !(item.getValue() instanceof Table table)) {
+                continue;
+            }
+            CatalogNode database = TreeNavigator.getCurrentDatabase(item);
+            Connect metaConnect = TreeNavigator.getMetaConnect(item);
+            if (database == null || metaConnect == null) {
+                continue;
+            }
+            List<ColumnsInfo> columns = TreeViewUtil.tableService.getColumns(metaConnect, database, table.getName());
+            if (columns == null) {
+                continue;
+            }
+            for (ColumnsInfo column : columns) {
+                if (column == null || column.getColName() == null || column.getColName().isBlank()) {
+                    continue;
+                }
+                boolean lob = isLobTypeForSqlExport(column.getColType());
+                lobByName.merge(column.getColName(), lob, (a, b) -> a || b);
+            }
+        }
+        List<MaskColumnInfo> result = new ArrayList<>();
+        for (Map.Entry<String, Boolean> entry : lobByName.entrySet()) {
+            result.add(new MaskColumnInfo(entry.getKey(), Boolean.TRUE.equals(entry.getValue())));
+        }
+        return result;
     }
 
     record SqlExportProjection(String selectSql, String insertTableName, String insertColumnsSql) {

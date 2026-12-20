@@ -10,6 +10,10 @@ import com.dbboys.ui.component.CustomUserTextField;
 import com.dbboys.infra.i18n.I18n;
 import com.dbboys.core.ConnectionService;
 import com.dbboys.infra.util.SqlIdentifierUtil;
+import com.dbboys.service.export.DataMaskConfig;
+import com.dbboys.service.export.DataMaskSpec;
+import com.dbboys.service.export.DataMasker;
+import com.dbboys.service.export.ExportColumnFilter;
 import com.dbboys.ui.icon.IconFactory;
 import com.dbboys.ui.icon.IconPaths;
 import com.dbboys.model.Connect;
@@ -67,6 +71,8 @@ public class DownloadManager {
     private ResultSetMetaData metaData;
     private ResultSet streamingResultSet;
     private String streamingFormat;
+    private DataMaskConfig maskConfig;
+    private java.util.Set<Integer> excludedColumnIndices = java.util.Set.of();
     private long totalRows = -1;
     private SqlExportManager.SqlExportSource sqlExportSource;
     private ExecutorService taskExecutor;
@@ -119,10 +125,13 @@ public class DownloadManager {
             this.metaData = s.metaData;
             this.totalRows = s.totalRows;
             this.taskExecutor = s.executor;
+            this.maskConfig = s.maskConfig;
         } else if (source instanceof SqlExportManager.SqlExportSource s) {
             this.sqlExportSource = s;
             this.streamingFormat = s.format;
             this.taskExecutor = s.executor;
+            this.maskConfig = s.maskConfig;
+            this.excludedColumnIndices = s.excludedColumnIndices == null ? java.util.Set.of() : s.excludedColumnIndices;
         } else if (source instanceof SqlExportManager.CustomExportSource s) {
             this.customExportSource = s;
         }
@@ -467,6 +476,10 @@ public class DownloadManager {
                     switch (format.toLowerCase()) {
                         case "csv" -> writeCsvStreaming(rs, meta, file, progressCb, msg, totalRows);
                         case "json" -> writeJsonStreaming(rs, meta, file, progressCb, msg, totalRows);
+                        case "xlsx" -> {
+                            XlsxExportWriter.writeXlsx(rs, meta, file, totalRows, progressCb,
+                                    () -> cancelled || isCancelled() || Thread.currentThread().isInterrupted(), maskConfig);
+                        }
                         case "sql" -> writeSqlStreaming(
                                 rs,
                                 meta,
@@ -559,6 +572,10 @@ public class DownloadManager {
                                     }
                                 }
                                 case "json" -> writeJsonStreaming(rs, meta, file, progressCb, msg, queryTotalRows);
+                                case "xlsx" -> {
+                                    XlsxExportWriter.writeXlsx(rs, meta, file, queryTotalRows, progressCb,
+                                            () -> cancelled || isCancelled() || Thread.currentThread().isInterrupted(), maskConfig);
+                                }
                                 case "sql" -> writeSqlStreaming(
                                         rs,
                                         meta,
@@ -609,15 +626,15 @@ public class DownloadManager {
         }
         try (BufferedWriter writer = new BufferedWriter(new OutputStreamWriter(new FileOutputStream(file), StandardCharsets.UTF_8))) {
             writer.write('\uFEFF');
-            int columnCount = meta.getColumnCount();
-            for (int i = 1; i <= columnCount; i++) {
-                if (i > 1) writer.write(",");
-                writer.write(escapeCsv(meta.getColumnLabel(i)));
+            int[] included = ExportColumnFilter.includedColumnIndices(meta, excludedColumnIndices);
+            for (int k = 0; k < included.length; k++) {
+                if (k > 0) writer.write(",");
+                writer.write(escapeCsv(meta.getColumnLabel(included[k])));
             }
             writer.newLine();
             long row = 1;
             SqlExportManager.throwIfExportCancelled(cancelChecker);
-            writeCsvStreamingRow(writer, rs, meta, columnCount);
+            writeCsvStreamingRow(writer, rs, meta, included);
             writer.newLine();
             if (progressUpdater != null) progressUpdater.accept(row, totalRows);
             while (!cancelled) {
@@ -625,7 +642,7 @@ public class DownloadManager {
                 if (!rs.next()) {
                     break;
                 }
-                writeCsvStreamingRow(writer, rs, meta, columnCount);
+                writeCsvStreamingRow(writer, rs, meta, included);
                 writer.newLine();
                 row++;
                 if (progressUpdater != null) progressUpdater.accept(row, totalRows);
@@ -638,6 +655,10 @@ public class DownloadManager {
     }
 
     private String readCsvCellValue(ResultSet rs, ResultSetMetaData meta, int columnIndex) throws Exception {
+        DataMaskSpec maskSpec = DataMasker.activeSpecAt(maskConfig, meta, columnIndex);
+        if (maskSpec != null) {
+            return DataMasker.readMaskedText(rs, columnIndex, maskSpec);
+        }
         String columnType = normalizeColumnType(meta.getColumnTypeName(columnIndex));
         if (isBinaryExportColumnType(columnType)) {
             byte[] bytes = rs.getBytes(columnIndex);
@@ -646,15 +667,19 @@ public class DownloadManager {
         return rs.getString(columnIndex);
     }
 
-    private void writeCsvStreamingRow(BufferedWriter writer, ResultSet rs, ResultSetMetaData meta, int columnCount) throws Exception {
-        for (int i = 1; i <= columnCount; i++) {
-            if (i > 1) writer.write(",");
-            String val = readCsvCellValue(rs, meta, i);
+    private void writeCsvStreamingRow(BufferedWriter writer, ResultSet rs, ResultSetMetaData meta, int[] included) throws Exception {
+        for (int k = 0; k < included.length; k++) {
+            if (k > 0) writer.write(",");
+            String val = readCsvCellValue(rs, meta, included[k]);
             writer.write(val == null ? "" : escapeCsv(val));
         }
     }
 
     private Object readJsonCellValue(ResultSet rs, ResultSetMetaData meta, int columnIndex) throws Exception {
+        DataMaskSpec maskSpec = DataMasker.activeSpecAt(maskConfig, meta, columnIndex);
+        if (maskSpec != null) {
+            return DataMasker.readMaskedText(rs, columnIndex, maskSpec);
+        }
         String columnType = normalizeColumnType(meta.getColumnTypeName(columnIndex));
         if (isBinaryExportColumnType(columnType)) {
             byte[] bytes = rs.getBytes(columnIndex);
@@ -696,15 +721,16 @@ public class DownloadManager {
                                     java.util.function.BiConsumer<Long, Long> progressUpdater,
                                     java.util.function.Consumer<String> messageUpdater,
                                     long totalRows) throws Exception {
-        int columnCount = meta.getColumnCount();
+        int[] included = ExportColumnFilter.includedColumnIndices(meta, excludedColumnIndices);
         try (BufferedWriter writer = new BufferedWriter(new OutputStreamWriter(new FileOutputStream(file), StandardCharsets.UTF_8))) {
             writer.write("[");
             long row = 0;
             while (!cancelled && rs.next()) {
                 if (row > 0) writer.write(",\n");
                 writer.write("{");
-                for (int i = 1; i <= columnCount; i++) {
-                    if (i > 1) writer.write(",");
+                for (int k = 0; k < included.length; k++) {
+                    int i = included[k];
+                    if (k > 0) writer.write(",");
                     String key = meta.getColumnLabel(i);
                     Object val = readJsonCellValue(rs, meta, i);
                     writer.write("\"");
@@ -745,7 +771,7 @@ public class DownloadManager {
                                    long totalRows,
                                    String insertTableName,
                                    String insertColumnsSql) throws Exception {
-        int columnCount = meta.getColumnCount();
+        int[] included = ExportColumnFilter.includedColumnIndices(meta, excludedColumnIndices);
         String prefix = SqlIdentifierUtil.sqlInsertPrefix(insertTableName, insertColumnsSql);
 
         try (BufferedWriter writer = new BufferedWriter(new OutputStreamWriter(new FileOutputStream(file), StandardCharsets.UTF_8))) {
@@ -753,9 +779,9 @@ public class DownloadManager {
             while (!cancelled && rs.next()) {
                 writer.write(prefix);
                 writer.write("(");
-                for (int i = 1; i <= columnCount; i++) {
-                    if (i > 1) writer.write(", ");
-                    writer.write(readSqlCellLiteral(rs, meta, i));
+                for (int k = 0; k < included.length; k++) {
+                    if (k > 0) writer.write(", ");
+                    writer.write(readSqlCellLiteral(rs, meta, included[k]));
                 }
                 writer.write(");\n");
                 row++;
@@ -768,6 +794,10 @@ public class DownloadManager {
     }
 
     private String readSqlCellLiteral(ResultSet rs, ResultSetMetaData meta, int columnIndex) throws Exception {
+        DataMaskSpec maskSpec = DataMasker.activeSpecAt(maskConfig, meta, columnIndex);
+        if (maskSpec != null) {
+            return DataMasker.toSqlLiteral(DataMasker.readMaskedText(rs, columnIndex, maskSpec));
+        }
         Object rawValue = rs.getObject(columnIndex);
         if (rawValue == null && rs.wasNull()) {
             return "NULL";
