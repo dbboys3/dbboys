@@ -11,6 +11,10 @@ import com.dbboys.infra.db.LocalDbRepository;
 import com.dbboys.infra.i18n.I18n;
 import com.dbboys.infra.util.SqlIdentifierUtil;
 import com.dbboys.service.BackgroundSqlService;
+import com.dbboys.service.datagen.ColumnGenerationSpec;
+import com.dbboys.service.datagen.DataGenRule;
+import com.dbboys.service.datagen.GeneratedValueBinder;
+import com.dbboys.service.datagen.RandomDataGenerator;
 import com.dbboys.model.*;
 import javafx.concurrent.Task;
 import org.json.JSONArray;
@@ -28,6 +32,7 @@ import java.sql.BatchUpdateException;
 import java.sql.Connection;
 import java.sql.Date;
 import java.sql.PreparedStatement;
+import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Statement;
 import java.sql.Time;
@@ -39,10 +44,13 @@ import java.time.LocalTime;
 import java.time.format.DateTimeParseException;
 import java.util.ArrayList;
 import java.util.Base64;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Random;
+import java.util.Set;
 import java.util.concurrent.CancellationException;
 import java.util.function.Consumer;
 import java.util.function.IntConsumer;
@@ -358,6 +366,230 @@ public class TableService extends AbstractMetaObjectService {
 
         BackgroundSqlTask effectiveTask = backSqlTask == null ? new BackgroundSqlTask() : backSqlTask;
         return executeStreamImport(connect, database, tableName, file, effectiveTask);
+    }
+
+    public ArrayList<ColumnsInfo> getColumnsForDataGeneration(Connect connect,
+                                                             CatalogNode database,
+                                                             String tableName) throws Exception {
+        if (connect == null || tableName == null || tableName.isBlank()) {
+            return new ArrayList<>();
+        }
+        String qualified = qualifyForSchema(connect, database, tableName);
+        try (Connection conn = connectionService().getConnectionWithSessionInit(connect)) {
+            if (conn == null) {
+                return new ArrayList<>();
+            }
+            ArrayList<ColumnsInfo> columns = new ArrayList<>(
+                    platformResolver.metadata(connect).getColumns(conn, qualified));
+            applyDataGenIdentityFlags(conn, connect, tableName, columns);
+            return columns;
+        }
+    }
+
+    public int generateTableDataSync(Connect connect,
+                                     CatalogNode database,
+                                     String tableName,
+                                     List<ColumnGenerationSpec> specs,
+                                     int rowCount,
+                                     BackgroundSqlTask backSqlTask,
+                                     IntConsumer progressCallback) throws Exception {
+        if (rowCount <= 0 || rowCount > RandomDataGenerator.MAX_ROWS) {
+            throw new IllegalArgumentException(I18n.t("metadata.datagen.error.invalid_row_count",
+                    "生成行数须为 1 ~ %d 之间的整数").formatted(RandomDataGenerator.MAX_ROWS));
+        }
+        Map<String, ColumnGenerationSpec> specByName = new LinkedHashMap<>();
+        if (specs != null) {
+            for (ColumnGenerationSpec spec : specs) {
+                if (spec != null && spec.rule() != DataGenRule.SKIP && !spec.columnName().isBlank()) {
+                    specByName.putIfAbsent(normalizeFieldName(spec.columnName()), spec);
+                }
+            }
+        }
+        if (specByName.isEmpty()) {
+            throw new TableImportException(I18n.t("metadata.datagen.error.no_columns", "请至少为一列配置生成规则"));
+        }
+
+        String effectiveTableName = qualifyForSchema(connect, database, tableName);
+        BackgroundSqlTask task = backSqlTask == null ? new BackgroundSqlTask() : backSqlTask;
+        checkImportCancelled(task);
+        return executeStreamingImport(connect, database, task, (conn, noLogDatabase) -> {
+            ArrayList<ColumnsInfo> allColumns = new ArrayList<>(
+                    platformResolver.metadata(connect).getColumns(conn, effectiveTableName));
+            applyDataGenIdentityFlags(conn, connect, tableName, allColumns);
+
+            List<ColumnsInfo> targetColumns = new ArrayList<>();
+            List<ColumnGenerationSpec> targetSpecs = new ArrayList<>();
+            for (ColumnsInfo column : allColumns) {
+                ColumnGenerationSpec spec = specByName.get(normalizeFieldName(column.getColName()));
+                if (spec != null && spec.rule() != DataGenRule.SKIP
+                        && !RandomDataGenerator.isDatabaseGenerated(column)) {
+                    targetColumns.add(column);
+                    targetSpecs.add(spec);
+                }
+            }
+            if (targetColumns.isEmpty()) {
+                throw new TableImportException(I18n.t("metadata.datagen.error.no_columns", "请至少为一列配置生成规则"));
+            }
+
+            Set<String> includedNames = new HashSet<>();
+            for (ColumnsInfo column : targetColumns) {
+                includedNames.add(normalizeFieldName(column.getColName()));
+            }
+            for (ColumnsInfo column : allColumns) {
+                if (!RandomDataGenerator.isDatabaseGenerated(column)
+                        && !column.isIsNullable() && !RandomDataGenerator.hasDefaultValue(column)
+                        && !includedNames.contains(normalizeFieldName(column.getColName()))) {
+                    throw new TableImportException(I18n.t("metadata.datagen.error.missing_required",
+                            "必填列\"%s\"未配置生成规则").formatted(column.getColName()));
+                }
+            }
+            for (int i = 0; i < targetColumns.size(); i++) {
+                ColumnsInfo column = targetColumns.get(i);
+                ColumnGenerationSpec spec = targetSpecs.get(i);
+                String paramError = RandomDataGenerator.validateParameter(spec.rule(), spec.parameter(), column);
+                if (paramError != null) {
+                    throw new TableImportException(I18n.t("metadata.datagen.error.invalid_param",
+                            "列\"%s\"的参数无效：%s").formatted(column.getColName(), paramError));
+                }
+            }
+
+            String insertSql = buildInsertSql(connect, effectiveTableName, targetColumns);
+            boolean postgresFamily = isPostgresFamilyForDataGen(connect);
+            Random random = new Random();
+            int generatedRows = 0;
+            int batchCount = 0;
+            int batchStartRowNumber = 1;
+            try (PreparedStatement ps = conn.prepareStatement(insertSql)) {
+                task.setStmt(ps);
+                try {
+                    for (int row = 1; row <= rowCount; row++) {
+                        checkImportCancelled(task);
+                        try {
+                            for (int i = 0; i < targetColumns.size(); i++) {
+                                ColumnsInfo column = targetColumns.get(i);
+                                ColumnGenerationSpec spec = targetSpecs.get(i);
+                                Object value = RandomDataGenerator.generate(
+                                        spec.rule(), column, row, spec.parameter(), random);
+                                GeneratedValueBinder.bind(
+                                        ps, i + 1, column.getColType(), value, postgresFamily);
+                            }
+                        } catch (SQLException e) {
+                            checkImportCancelled(task);
+                            throw new TableImportException(I18n.t("metadata.datagen.error.bind",
+                                    "表\"%s\"第 %d 行数据绑定失败：%s")
+                                    .formatted(tableName, row, buildImportErrorMessage(e)), e);
+                        }
+                        ps.addBatch();
+                        generatedRows++;
+                        batchCount++;
+                        if (generatedRows == rowCount || generatedRows % 50 == 0) {
+                            if (progressCallback != null) {
+                                progressCallback.accept(generatedRows);
+                            }
+                        }
+                        if (batchCount >= IMPORT_BATCH_SIZE) {
+                            executeImportBatch(ps, tableName, batchStartRowNumber, task);
+                            if (!noLogDatabase) {
+                                conn.commit();
+                            }
+                            batchStartRowNumber = generatedRows + 1;
+                            batchCount = 0;
+                        }
+                    }
+                    if (batchCount > 0) {
+                        executeImportBatch(ps, tableName, batchStartRowNumber, task);
+                        if (!noLogDatabase) {
+                            conn.commit();
+                        }
+                    }
+                    checkImportCancelled(task);
+                    if (progressCallback != null) {
+                        progressCallback.accept(generatedRows);
+                    }
+                    return generatedRows;
+                } finally {
+                    task.setStmt(null);
+                }
+            }
+        });
+    }
+
+    private void applyDataGenIdentityFlags(Connection conn,
+                                           Connect connect,
+                                           String rawTableName,
+                                           List<ColumnsInfo> columns) {
+        if (conn == null || connect == null || rawTableName == null || columns == null || columns.isEmpty()) {
+            return;
+        }
+        String dbType;
+        try {
+            dbType = platformResolver.requirePlatform(connect).getDbType();
+        } catch (Exception e) {
+            dbType = connect.getDbtype();
+        }
+        String product = dbType == null ? "" : dbType.trim().toUpperCase(Locale.ROOT);
+        if (product.equals("ORACLE") || product.equals("DAMENG")) {
+            Set<String> identityColumns = new HashSet<>();
+            String sql = "select column_name from all_tab_columns "
+                    + "where owner = sys_context('USERENV','CURRENT_SCHEMA') "
+                    + "and table_name = ? and identity_column = 'YES'";
+            try (PreparedStatement ps = conn.prepareStatement(sql)) {
+                ps.setString(1, rawTableName);
+                try (ResultSet rs = ps.executeQuery()) {
+                    while (rs.next()) {
+                        String name = rs.getString(1);
+                        if (name != null) {
+                            identityColumns.add(name.trim().toLowerCase(Locale.ROOT));
+                        }
+                    }
+                }
+            } catch (Exception ignored) {
+                // 11g 或部分兼容库没有 identity_column 列，忽略即可
+            }
+            for (ColumnsInfo column : columns) {
+                if (column != null && identityColumns.contains(normalizeFieldName(column.getColName()))) {
+                    column.setIsAutoincrement(true);
+                }
+            }
+            return;
+        }
+        if (isPostgresFamilyName(product)) {
+            Set<String> alwaysGenerated = new HashSet<>();
+            String sql = "select a.attname, a.attidentity::text as attidentity, a.attgenerated::text as attgenerated "
+                    + "from pg_attribute a join pg_class c on c.oid = a.attrelid "
+                    + "where c.relname = ? and pg_table_is_visible(c.oid) and a.attnum > 0 and not a.attisdropped "
+                    + "and (a.attidentity::text <> '' or a.attgenerated::text <> '')";
+            try (PreparedStatement ps = conn.prepareStatement(sql)) {
+                ps.setString(1, rawTableName);
+                try (ResultSet rs = ps.executeQuery()) {
+                    while (rs.next()) {
+                        String name = rs.getString("attname");
+                        String identity = rs.getString("attidentity");
+                        String generated = rs.getString("attgenerated");
+                        if (name != null && ("a".equals(identity) || "s".equals(generated))) {
+                            alwaysGenerated.add(name.trim().toLowerCase(Locale.ROOT));
+                        }
+                    }
+                }
+            } catch (Exception ignored) {
+                // 非标准 PG 系统视图或权限受限时保留原有元数据标记
+            }
+            for (ColumnsInfo column : columns) {
+                if (column != null && alwaysGenerated.contains(normalizeFieldName(column.getColName()))) {
+                    column.setIsAutoincrement(true);
+                }
+            }
+        }
+    }
+
+    private static boolean isPostgresFamilyForDataGen(Connect connect) {
+        return isPostgresFamilyName(connect == null || connect.getDbtype() == null
+                ? "" : connect.getDbtype().trim().toUpperCase(Locale.ROOT));
+    }
+
+    private static boolean isPostgresFamilyName(String product) {
+        return product.equals("POSTGRESQL") || product.equals("KINGBASE")
+                || product.equals("OPENGAUSS") || product.equals("GBASE 8C");
     }
 
     private int executeStreamImport(Connect connect,

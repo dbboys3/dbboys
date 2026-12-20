@@ -1,0 +1,782 @@
+package com.dbboys.service.datagen;
+
+import com.dbboys.infra.i18n.I18n;
+import com.dbboys.model.ColumnsInfo;
+import org.json.JSONObject;
+
+import java.math.BigDecimal;
+import java.math.BigInteger;
+import java.math.RoundingMode;
+import java.nio.charset.StandardCharsets;
+import java.time.LocalDate;
+import java.time.LocalTime;
+import java.time.format.DateTimeFormatter;
+import java.time.format.ResolverStyle;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Locale;
+import java.util.Random;
+import java.util.Set;
+
+public final class RandomDataGenerator {
+    public static final int MAX_ROWS = 1_000_000;
+    public static final int MAX_STRING_LENGTH_PARAM = 4000;
+    public static final int MAX_BYTES_PARAM = 65536;
+
+    private static final DateTimeFormatter DATE_FORMAT =
+            DateTimeFormatter.ofPattern("uuuu-MM-dd").withResolverStyle(ResolverStyle.STRICT);
+    private static final DateTimeFormatter ID_BIRTH_FORMAT =
+            DateTimeFormatter.ofPattern("uuuuMMdd").withResolverStyle(ResolverStyle.STRICT);
+
+    private static final char[] ID_WEIGHTS_CODE = "10X98765432".toCharArray();
+    private static final int[] ID_WEIGHTS = {7, 9, 10, 5, 8, 4, 2, 1, 6, 3, 7, 9, 10, 5, 8, 4, 2};
+
+    private static final String[] SURNAMES = {
+            "王", "李", "张", "刘", "陈", "杨", "黄", "赵", "吴", "周", "徐", "孙", "马", "朱", "胡", "郭",
+            "何", "高", "林", "罗", "郑", "梁", "谢", "宋", "唐", "许", "韩", "冯", "邓", "曹", "彭", "曾",
+            "田", "董", "袁", "潘", "于", "蒋", "蔡", "余", "杜", "叶", "程", "苏", "魏", "吕", "丁", "任",
+            "沈", "姚", "卢", "姜", "崔", "钟", "谭", "陆", "汪", "范", "金", "石", "廖", "贾", "夏", "方",
+            "白", "邹", "孟", "熊", "秦", "邱", "江", "尹", "薛", "段", "雷", "侯", "龙", "史", "陶", "黎"
+    };
+
+    private static final String[] GIVEN_CHARS = {
+            "伟", "芳", "娜", "敏", "静", "丽", "强", "磊", "军", "洋", "勇", "艳", "杰", "娟", "涛", "明",
+            "超", "秀", "霞", "平", "刚", "英", "华", "玉", "梅", "鑫", "宇", "浩", "凯", "欣", "怡", "涵",
+            "晨", "曦", "雨", "桐", "梦", "琪", "思", "远", "文", "博", "雅", "宁", "安", "乐", "然", "佳",
+            "俊", "智", "慧", "建", "国", "志", "鹏", "飞", "雪", "春", "秋", "天", "云", "风", "清", "正",
+            "诚", "信", "仁", "书", "琴", "诗", "岚", "舟", "阳", "星", "月", "林", "森", "禾", "泽", "宁"
+    };
+
+    private static final String[] EN_FIRST = {
+            "James", "Mary", "Robert", "Patricia", "John", "Jennifer", "Michael", "Linda", "David", "Elizabeth",
+            "William", "Barbara", "Richard", "Susan", "Joseph", "Jessica", "Thomas", "Sarah", "Charles", "Karen",
+            "Daniel", "Nancy", "Matthew", "Lisa", "Anthony", "Betty", "Mark", "Margaret", "Donald", "Sandra"
+    };
+
+    private static final String[] EN_LAST = {
+            "Smith", "Johnson", "Williams", "Brown", "Jones", "Garcia", "Miller", "Davis", "Rodriguez", "Martinez",
+            "Hernandez", "Lopez", "Gonzalez", "Wilson", "Anderson", "Thomas", "Taylor", "Moore", "Jackson", "Martin"
+    };
+
+    private static final String[] PINYIN = {
+            "zhang", "wang", "li", "zhao", "chen", "liu", "yang", "huang", "zhou", "wu", "xu", "sun", "hu",
+            "zhu", "gao", "lin", "he", "guo", "ma", "luo", "liang", "song", "zheng", "xie", "han", "tang",
+            "deng", "cao", "peng", "tian", "dong", "pan", "yuan", "jiang", "cai", "du", "wei", "cheng", "shen",
+            "yao", "lu", "cui", "tan", "fan", "jin", "shi", "qian", "yan", "qin"
+    };
+
+    private static final String[] ID_REGION_CODES = {
+            "110101", "110105", "310101", "310104", "440103", "440106", "440305", "440304",
+            "330102", "330106", "320102", "320105", "510104", "510107", "420102", "420106",
+            "500103", "500105", "610113", "610102", "350102", "350203", "370202", "370211",
+            "210102", "210202", "230102", "230103", "430102", "430104", "410105", "410103",
+            "120101", "120104", "340111", "340104", "360102", "360111", "530102", "530103"
+    };
+
+    private static final String[][] ADDRESS_PLACES = {
+            {"北京市海淀区", "中关村大街"}, {"北京市朝阳区", "望京街"}, {"上海市浦东新区", "世纪大道"},
+            {"上海市徐汇区", "漕溪北路"}, {"广州市天河区", "体育西路"}, {"深圳市南山区", "科技园南路"},
+            {"杭州市西湖区", "文三路"}, {"宁波市海曙区", "中山西路"}, {"南京市玄武区", "珠江路"},
+            {"苏州市姑苏区", "干将东路"}, {"成都市武侯区", "天府大道"}, {"武汉市洪山区", "光谷大道"},
+            {"西安市雁塔区", "小寨西路"}, {"重庆市渝中区", "民生路"}, {"厦门市思明区", "湖滨南路"},
+            {"青岛市市南区", "香港中路"}, {"长沙市岳麓区", "麓山南路"}, {"合肥市蜀山区", "黄山路"},
+            {"郑州市金水区", "花园路"}, {"济南市历下区", "经十路"}, {"沈阳市和平区", "南京南街"},
+            {"大连市中山区", "人民路"}, {"福州市鼓楼区", "五四路"}, {"昆明市五华区", "东风西路"}
+    };
+
+    private static final String[] CITY_NAMES = {
+            "北京", "上海", "广州", "深圳", "杭州", "南京", "成都", "武汉", "西安", "苏州", "厦门", "长沙"
+    };
+
+    private static final String[] TEXT_WORDS = {
+            "产品", "订单", "用户", "系统", "测试", "数据", "生成", "备注", "信息", "记录", "任务", "状态",
+            "完成", "正常", "有效", "审核", "通过", "处理", "服务", "接口", "请求", "响应", "参数", "配置",
+            "更新", "创建", "内容", "描述", "示例", "临时", "业务", "流程", "模块", "功能", "性能", "稳定"
+    };
+
+    private static final char[] ALNUM =
+            "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789".toCharArray();
+
+    private RandomDataGenerator() {
+    }
+
+    public static boolean isDatabaseGenerated(ColumnsInfo column) {
+        if (column == null) return false;
+        if (column.isIsAutoincrement()) return true;
+        String expr = column.getGenerationExpression();
+        return expr != null && !expr.isBlank();
+    }
+
+    public static boolean hasDefaultValue(ColumnsInfo column) {
+        if (column == null) return false;
+        String defType = column.getColDefType();
+        if (defType != null && !defType.isBlank()) return true;
+        String def = column.getColDef();
+        return def != null && !def.isBlank();
+    }
+
+    public static List<DataGenRule> rulesForColumn(ColumnsInfo column) {
+        if (column == null) return List.of();
+        if (isDatabaseGenerated(column)) return List.of(DataGenRule.SKIP);
+
+        LinkedHashSet<DataGenRule> rules = new LinkedHashSet<>();
+        String type = column.getColType();
+        if (isJsonType(type)) {
+            rules.add(DataGenRule.JSON_OBJECT);
+        } else if (isUuidType(type)) {
+            rules.add(DataGenRule.UUID);
+        } else if (isCharacterType(type)) {
+            rules.add(DataGenRule.NAME);
+            rules.add(DataGenRule.ID_CARD);
+            rules.add(DataGenRule.ADDRESS);
+            rules.add(DataGenRule.PHONE);
+            rules.add(DataGenRule.EMAIL);
+            rules.add(DataGenRule.ENGLISH_NAME);
+            rules.add(DataGenRule.USERNAME);
+            rules.add(DataGenRule.UUID);
+            rules.add(DataGenRule.RANDOM_STRING);
+            rules.add(DataGenRule.DIGIT_STRING);
+            rules.add(DataGenRule.RANDOM_TEXT);
+            rules.add(DataGenRule.JSON_OBJECT);
+            rules.add(DataGenRule.SEQUENCE);
+            rules.add(DataGenRule.RANDOM_INT);
+            rules.add(DataGenRule.RANDOM_DECIMAL);
+        } else if (isBooleanType(type)) {
+            rules.add(DataGenRule.BOOL);
+        } else if (isTimestampType(type)) {
+            rules.add(DataGenRule.DATETIME);
+            rules.add(DataGenRule.DATE);
+        } else if (isDateType(type)) {
+            rules.add(DataGenRule.DATE);
+            rules.add(DataGenRule.DATETIME);
+        } else if (isTimeOnlyType(type)) {
+            rules.add(DataGenRule.TIME);
+        } else if (isNumericType(type)) {
+            rules.add(DataGenRule.RANDOM_INT);
+            rules.add(DataGenRule.RANDOM_DECIMAL);
+            rules.add(DataGenRule.SEQUENCE);
+            rules.add(DataGenRule.BOOL);
+        } else if ("BFILE".equals(baseType(type))) {
+            rules.add(DataGenRule.FIXED);
+        } else if (isBinaryType(type)) {
+            rules.add(DataGenRule.RANDOM_BYTES);
+        } else {
+            rules.add(DataGenRule.NAME);
+            rules.add(DataGenRule.ID_CARD);
+            rules.add(DataGenRule.ADDRESS);
+            rules.add(DataGenRule.PHONE);
+            rules.add(DataGenRule.EMAIL);
+            rules.add(DataGenRule.RANDOM_STRING);
+        }
+        if (rules.stream().noneMatch(r -> r == DataGenRule.FIXED)) {
+            rules.add(DataGenRule.FIXED);
+        }
+        if (column.isIsNullable() || hasDefaultValue(column)) {
+            rules.add(DataGenRule.SKIP);
+        }
+        if (column.isIsNullable()) {
+            rules.add(DataGenRule.NULL);
+        }
+        return List.copyOf(rules);
+    }
+
+    public static DataGenRule suggestRule(ColumnsInfo column) {
+        if (column == null || isDatabaseGenerated(column)) return DataGenRule.SKIP;
+        String type = column.getColType();
+        String rawName = cleanColumnName(column.getColName()).toLowerCase(Locale.ROOT);
+        String compact = rawName.replace("_", "");
+        boolean sequenceDefault = isSerialType(type) || containsNextval(column.getColDef());
+        if (sequenceDefault) return DataGenRule.SKIP;
+
+        if (isJsonType(type)) return DataGenRule.JSON_OBJECT;
+        if (isUuidType(type) || rawName.equals("uuid") || rawName.endsWith("_uuid")) return DataGenRule.UUID;
+        if (isBooleanType(type)) return DataGenRule.BOOL;
+        if (isTimestampType(type)) return DataGenRule.DATETIME;
+        if (isDateType(type)) return DataGenRule.DATE;
+        if (isTimeOnlyType(type)) return DataGenRule.TIME;
+
+        if (isCharacterType(type) || !isNumericType(type)) {
+            if (!isNumericType(type) && !isBinaryType(type) && !"BFILE".equals(baseType(type))) {
+                if (compact.equals("idcard") || compact.equals("idnumber") || compact.equals("certno")
+                        || compact.equals("sfz") || compact.equals("sfzh") || compact.equals("identitycard")) {
+                    return DataGenRule.ID_CARD;
+                }
+                if (compact.equals("mobile") || compact.equals("mobilephone") || compact.equals("phoneno")
+                        || compact.equals("telephone") || compact.equals("telno") || compact.equals("phone")
+                        || compact.equals("sjh")) {
+                    return DataGenRule.PHONE;
+                }
+                if (compact.equals("email") || compact.equals("emailaddress") || compact.equals("mailaddress")) {
+                    return DataGenRule.EMAIL;
+                }
+                if (compact.equals("address") || compact.equals("addr") || compact.equals("address1")
+                        || compact.equals("address2") || compact.equals("addr1") || compact.equals("addr2")) {
+                    return DataGenRule.ADDRESS;
+                }
+                if (compact.equals("username") || compact.equals("loginname") || compact.equals("loginid")) {
+                    return DataGenRule.USERNAME;
+                }
+                if (compact.equals("englishname") || compact.equals("enname")
+                        || compact.equals("firstname") || compact.equals("lastname")) {
+                    return DataGenRule.ENGLISH_NAME;
+                }
+                if (compact.equals("name") || compact.equals("realname") || compact.equals("fullname")
+                        || compact.equals("xingming") || compact.equals("xm") || compact.equals("custname")
+                        || compact.equals("customername") || compact.equals("personname")
+                        || compact.equals("employeename") || compact.equals("empname")
+                        || (rawName.endsWith("_name") && !rawName.equals("file_name") && !rawName.equals("table_name"))) {
+                    return DataGenRule.NAME;
+                }
+                if (column.isIsPK() || rawName.equals("id")) return DataGenRule.UUID;
+            }
+        }
+        if (isNumericType(type)) {
+            if (column.isIsPK() || rawName.equals("id")) return DataGenRule.SEQUENCE;
+            return isIntegerType(type) ? DataGenRule.RANDOM_INT : DataGenRule.RANDOM_DECIMAL;
+        }
+        if (isBinaryType(type)) return DataGenRule.RANDOM_BYTES;
+        return DataGenRule.FIXED;
+    }
+
+    public static String defaultParameter(DataGenRule rule, ColumnsInfo column, Random random) {
+        Random r = random == null ? new Random() : random;
+        if (rule == null) return "";
+        return switch (rule) {
+            case RANDOM_STRING -> {
+                int max = maxStringLength(column);
+                yield String.valueOf(Math.max(1, max > 0 ? Math.min(10, max) : 10));
+            }
+            case DIGIT_STRING -> {
+                int max = maxStringLength(column);
+                yield String.valueOf(Math.max(1, max > 0 ? Math.min(8, max) : 8));
+            }
+            case RANDOM_TEXT -> {
+                int max = maxStringLength(column);
+                yield String.valueOf(Math.max(1, max > 0 ? Math.min(30, max) : 30));
+            }
+            case RANDOM_BYTES -> {
+                int max = maxBinaryLength(column);
+                yield String.valueOf(Math.max(1, max > 0 ? Math.min(16, max) : 16));
+            }
+            case RANDOM_INT -> {
+                String base = baseType(column == null ? "" : column.getColType());
+                if (base.equals("TINYINT")) yield "1,100";
+                if (base.equals("SMALLINT")) yield "1,1000";
+                yield "1,10000";
+            }
+            case RANDOM_DECIMAL -> "1,10000";
+            case SEQUENCE -> {
+                if (isCharacterType(column == null ? null : column.getColType())) yield "1";
+                String name = column == null ? "" : cleanColumnName(column.getColName()).toLowerCase(Locale.ROOT);
+                if (column != null && (column.isIsPK() || name.equals("id"))) {
+                    yield String.valueOf(1_000_000L + Math.floorMod(r.nextInt(), 90_000_000L));
+                }
+                yield "1";
+            }
+            case FIXED -> defaultFixedParameter(column);
+            default -> "";
+        };
+    }
+
+    private static String defaultFixedParameter(ColumnsInfo column) {
+        if (column == null) return "";
+        String type = column.getColType();
+        if (isJsonType(type)) return "{}";
+        if (isBooleanType(type)) return "true";
+        if (isTimestampType(type)) return "2024-01-01 12:00:00";
+        if (isDateType(type)) return "2024-01-01";
+        if (isTimeOnlyType(type)) return "12:00:00";
+        if (isNumericType(type)) return "1";
+        if (isBinaryType(type)) return "data";
+        return "fixed";
+    }
+
+    public static String validateParameter(DataGenRule rule, String parameter, ColumnsInfo column) {
+        if (rule == null || rule == DataGenRule.SKIP || rule == DataGenRule.NULL
+                || rule.paramKind() == DataGenRule.ParamKind.NONE) {
+            return null;
+        }
+        String raw = parameter == null ? "" : parameter;
+        String trimmed = raw.trim();
+        switch (rule.paramKind()) {
+            case LENGTH -> {
+                if (trimmed.isEmpty()) return null;
+                try {
+                    int n = Integer.parseInt(trimmed);
+                    if (n < 1 || n > MAX_STRING_LENGTH_PARAM) {
+                        return I18n.t("metadata.datagen.validate.length",
+                                "长度应为 1~%d 的整数").formatted(MAX_STRING_LENGTH_PARAM);
+                    }
+                    return null;
+                } catch (NumberFormatException e) {
+                    return I18n.t("metadata.datagen.validate.length",
+                            "长度应为 1~%d 的整数").formatted(MAX_STRING_LENGTH_PARAM);
+                }
+            }
+            case BYTES -> {
+                if (trimmed.isEmpty()) return null;
+                try {
+                    int n = Integer.parseInt(trimmed);
+                    if (n < 1 || n > MAX_BYTES_PARAM) {
+                        return I18n.t("metadata.datagen.validate.bytes",
+                                "字节数应为 1~%d 的整数").formatted(MAX_BYTES_PARAM);
+                    }
+                    return null;
+                } catch (NumberFormatException e) {
+                    return I18n.t("metadata.datagen.validate.bytes",
+                            "字节数应为 1~%d 的整数").formatted(MAX_BYTES_PARAM);
+                }
+            }
+            case INT_RANGE -> {
+                if (trimmed.isEmpty()) return null;
+                BigInteger[] range = parseIntegerRange(trimmed);
+                if (range == null || range[0].compareTo(range[1]) > 0) {
+                    return I18n.t("metadata.datagen.validate.int_range",
+                            "整数范围应为“最小整数,最大整数”，且最小值不大于最大值");
+                }
+                return null;
+            }
+            case DECIMAL_RANGE -> {
+                if (trimmed.isEmpty()) return null;
+                BigDecimal[] range = parseDecimalRange(trimmed);
+                if (range == null || range[0].compareTo(range[1]) > 0) {
+                    return I18n.t("metadata.datagen.validate.decimal_range",
+                            "小数范围应为“最小值,最大值”（数字），且最小值不大于最大值");
+                }
+                return null;
+            }
+            case SEQUENCE -> {
+                if (trimmed.isEmpty()) return null;
+                try {
+                    new BigInteger(trimmed);
+                    return null;
+                } catch (NumberFormatException e) {
+                    return I18n.t("metadata.datagen.validate.sequence", "起始值应为整数");
+                }
+            }
+            case DATE_RANGE -> {
+                if (trimmed.isEmpty()) return null;
+                LocalDate[] range = parseDateRange(trimmed);
+                if (range == null) {
+                    return I18n.t("metadata.datagen.validate.date_range",
+                            "日期范围应为 yyyy-MM-dd,yyyy-MM-dd，且开始日期不晚于结束日期");
+                }
+                return null;
+            }
+            case FIXED -> {
+                if (trimmed.isEmpty() && (column == null || !column.isIsNullable()
+                        || !isCharacterType(column.getColType()))) {
+                    return I18n.t("metadata.datagen.validate.fixed_required", "该类型列的固定值不能为空");
+                }
+                return null;
+            }
+            default -> {
+                return null;
+            }
+        }
+    }
+
+    public static Object generate(DataGenRule rule,
+                                  ColumnsInfo column,
+                                  long rowIndex,
+                                  String parameter,
+                                  Random random) {
+        Random r = random == null ? new Random() : random;
+        if (rule == null || rule == DataGenRule.NULL || rule == DataGenRule.SKIP) return null;
+        Object value = switch (rule) {
+            case NAME -> chineseName(r);
+            case ENGLISH_NAME -> EN_FIRST[r.nextInt(EN_FIRST.length)] + " " + EN_LAST[r.nextInt(EN_LAST.length)];
+            case ID_CARD -> idCard(r);
+            case ADDRESS -> address(r);
+            case PHONE -> phone(r);
+            case EMAIL -> email(r);
+            case USERNAME -> username(r);
+            case UUID -> new java.util.UUID(r.nextLong(), r.nextLong()).toString();
+            case RANDOM_STRING -> randomChars(ALNUM, stringLengthParam(parameter, defaultLen(column, 10), MAX_STRING_LENGTH_PARAM), r);
+            case DIGIT_STRING -> digitString(stringLengthParam(parameter, defaultLen(column, 8), MAX_STRING_LENGTH_PARAM), r);
+            case RANDOM_TEXT -> chineseText(stringLengthParam(parameter, defaultLen(column, 30), MAX_STRING_LENGTH_PARAM), r);
+            case RANDOM_INT -> randomIntValue(column, parameter, r);
+            case RANDOM_DECIMAL -> randomDecimalValue(column, parameter, r);
+            case SEQUENCE -> sequenceValue(parameter, rowIndex);
+            case DATE -> java.sql.Date.valueOf(randomLocalDate(parameter, r));
+            case DATETIME -> {
+                LocalDate[] dateRange = dateRangeOrDefault(parameter);
+                LocalDate start = dateRange[0];
+                LocalDate end = dateRange[1];
+                long days = end.toEpochDay() - start.toEpochDay() + 1;
+                LocalDate day = LocalDate.ofEpochDay(start.toEpochDay() + Math.floorMod(r.nextLong(), days));
+                long seconds = Math.floorMod(r.nextLong(), 86_400L);
+                yield java.sql.Timestamp.valueOf(day.atStartOfDay().plusSeconds(seconds));
+            }
+            case TIME -> java.sql.Time.valueOf(LocalTime.ofSecondOfDay(Math.floorMod(r.nextLong(), 86_400L)));
+            case BOOL -> r.nextBoolean();
+            case RANDOM_BYTES -> randomBytes(parameter, column, r);
+            case JSON_OBJECT -> new JSONObject()
+                    .put("name", chineseName(r))
+                    .put("age", 18 + r.nextInt(50))
+                    .put("city", CITY_NAMES[r.nextInt(CITY_NAMES.length)])
+                    .toString();
+            case FIXED -> parameter == null ? "" : parameter;
+            default -> null;
+        };
+
+        String type = column == null ? "" : column.getColType();
+        if (isCharacterType(type) && maxStringLength(column) > 0) {
+            if (value instanceof String s) {
+                String fitted = fitUtf8(s, maxStringLength(column));
+                return fitted.isEmpty() && !s.isEmpty() ? "x" : fitted;
+            }
+            if (value instanceof Number n) return fitUtf8(numberText(n), maxStringLength(column));
+        }
+        return value;
+    }
+
+    public static boolean isValidIdCard(String id) {
+        if (id == null || !id.matches("[0-9]{17}[0-9Xx]")) return false;
+        try {
+            LocalDate.parse(id.substring(6, 14), ID_BIRTH_FORMAT);
+        } catch (RuntimeException e) {
+            return false;
+        }
+        return idCardCheckChar(id.substring(0, 17)) == Character.toUpperCase(id.charAt(17));
+    }
+
+    public static String fitUtf8(String value, int maxByteLength) {
+        if (value == null || maxByteLength <= 0) return value;
+        int used = 0;
+        int end = 0;
+        while (end < value.length()) {
+            int cp = value.codePointAt(end);
+            int bytes = utf8Length(cp);
+            if (used + bytes > maxByteLength) break;
+            used += bytes;
+            end += Character.charCount(cp);
+        }
+        return value.substring(0, end);
+    }
+
+    public static String previewText(Object value) {
+        if (value == null) return "NULL";
+        if (value instanceof byte[] bytes) {
+            StringBuilder sb = new StringBuilder("0x");
+            int limit = Math.min(bytes.length, 12);
+            for (int i = 0; i < limit; i++) {
+                sb.append(String.format(Locale.ROOT, "%02X", bytes[i]));
+            }
+            if (bytes.length > limit) sb.append("…");
+            return sb + " (" + bytes.length + ")";
+        }
+        String s = value instanceof BigDecimal bd ? bd.toPlainString() : String.valueOf(value);
+        return s.length() <= 80 ? s : s.substring(0, 80) + "…";
+    }
+
+    public static boolean isCharacterType(String type) {
+        String b = baseType(type);
+        return b.startsWith("CHAR") || b.startsWith("NCHAR") || b.startsWith("VARCHAR")
+                || b.startsWith("NVARCHAR") || b.startsWith("LVARCHAR")
+                || b.equals("NATIONAL CHARACTER") || b.startsWith("NATIONAL CHARACTER ")
+                || b.startsWith("CHARACTER") || b.startsWith("TEXT") || b.startsWith("NTEXT")
+                || b.equals("TINYTEXT") || b.equals("MEDIUMTEXT") || b.equals("LONGTEXT")
+                || b.startsWith("CLOB") || b.startsWith("NCLOB") || b.startsWith("DBCLOB")
+                || b.equals("STRING") || b.equals("LONG");
+    }
+
+    public static boolean isNumericType(String type) {
+        if (isIntegerType(type)) return true;
+        String b = baseType(type);
+        return b.startsWith("NUMBER") || b.startsWith("NUMERIC") || b.startsWith("DECIMAL")
+                || b.equals("DEC") || b.startsWith("FLOAT") || b.startsWith("DOUBLE")
+                || b.equals("REAL") || b.equals("SMALLFLOAT") || b.equals("BINARY_FLOAT")
+                || b.equals("BINARY_DOUBLE") || b.equals("MONEY") || b.equals("SMALLMONEY");
+    }
+
+    public static boolean isIntegerType(String type) {
+        String b = baseType(type);
+        return Set.of("INT", "INTEGER", "BIGINT", "SMALLINT", "TINYINT", "MEDIUMINT",
+                "INT2", "INT4", "INT8", "SERIAL", "BIGSERIAL", "SMALLSERIAL", "SERIAL8").contains(b);
+    }
+
+    public static boolean isBooleanType(String type) {
+        String b = baseType(type);
+        return b.equals("BOOLEAN") || b.equals("BOOL") || b.equals("BIT");
+    }
+
+    public static boolean isTimestampType(String type) {
+        String b = baseType(type);
+        return b.startsWith("TIMESTAMP") || b.startsWith("DATETIME");
+    }
+
+    public static boolean isDateType(String type) {
+        String b = baseType(type);
+        return b.startsWith("DATE") && !isTimestampType(type);
+    }
+
+    public static boolean isTimeOnlyType(String type) {
+        String b = baseType(type);
+        return b.startsWith("TIME") && !b.startsWith("TIMESTAMP");
+    }
+
+    public static boolean isBinaryType(String type) {
+        String b = baseType(type);
+        return b.equals("BYTE") || b.startsWith("BLOB") || b.equals("BYTEA") || b.equals("RAW")
+                || b.equals("LONG RAW") || b.equals("BINARY") || b.equals("VARBINARY")
+                || b.equals("IMAGE");
+    }
+
+    public static boolean isJsonType(String type) {
+        String b = baseType(type);
+        return b.startsWith("JSON") || b.equals("JSONB") || b.equals("BSON");
+    }
+
+    public static boolean isUuidType(String type) {
+        return baseType(type).equals("UUID");
+    }
+
+    public static int maxStringLength(ColumnsInfo column) {
+        if (column == null || !isCharacterType(column.getColType())) return 0;
+        int len = column.getColLength() > 0 ? column.getColLength() : column.getTypeP();
+        return len > 0 && len < 1_000_000 ? len : 0;
+    }
+
+    private static int maxBinaryLength(ColumnsInfo column) {
+        if (column == null || !isBinaryType(column.getColType())) return 0;
+        int len = column.getColLength() > 0 ? column.getColLength() : column.getTypeP();
+        return len > 0 && len < 1_000_000 ? len : 0;
+    }
+
+    private static String baseType(String type) {
+        String t = type == null ? "" : type.trim().toUpperCase(Locale.ROOT).replaceAll("\\s+", " ");
+        int paren = t.indexOf('(');
+        if (paren >= 0) t = t.substring(0, paren).trim();
+        return t;
+    }
+
+    private static boolean isSerialType(String type) {
+        String b = baseType(type);
+        return b.equals("SERIAL") || b.equals("BIGSERIAL") || b.equals("SMALLSERIAL") || b.equals("SERIAL8");
+    }
+
+    private static boolean containsNextval(String def) {
+        return def != null && def.toLowerCase(Locale.ROOT).contains("nextval(");
+    }
+
+    private static String cleanColumnName(String name) {
+        if (name == null) return "";
+        String t = name.trim();
+        if ((t.startsWith("\"") && t.endsWith("\"") && t.length() >= 2)
+                || (t.startsWith("`") && t.endsWith("`") && t.length() >= 2)
+                || (t.startsWith("[") && t.endsWith("]") && t.length() >= 2)) {
+            return t.substring(1, t.length() - 1);
+        }
+        return t;
+    }
+
+    private static String chineseName(Random r) {
+        String surname = SURNAMES[r.nextInt(SURNAMES.length)];
+        String given1 = GIVEN_CHARS[r.nextInt(GIVEN_CHARS.length)];
+        String given2 = r.nextBoolean() ? GIVEN_CHARS[r.nextInt(GIVEN_CHARS.length)] : "";
+        return surname + given1 + given2;
+    }
+
+    private static String idCard(Random r) {
+        String region = ID_REGION_CODES[r.nextInt(ID_REGION_CODES.length)];
+        LocalDate start = LocalDate.of(1950, 1, 1);
+        LocalDate end = LocalDate.of(2008, 12, 31);
+        long days = end.toEpochDay() - start.toEpochDay() + 1;
+        LocalDate birth = LocalDate.ofEpochDay(start.toEpochDay() + Math.floorMod(r.nextLong(), days));
+        String seq = String.format(Locale.ROOT, "%03d", r.nextInt(1000));
+        String first17 = region + birth.format(ID_BIRTH_FORMAT) + seq;
+        return first17 + idCardCheckChar(first17);
+    }
+
+    static char idCardCheckChar(String first17) {
+        int sum = 0;
+        for (int i = 0; i < 17; i++) {
+            sum += (first17.charAt(i) - '0') * ID_WEIGHTS[i];
+        }
+        return ID_WEIGHTS_CODE[sum % 11];
+    }
+
+    private static String address(Random r) {
+        String[] place = ADDRESS_PLACES[r.nextInt(ADDRESS_PLACES.length)];
+        return place[0] + place[1] + (1 + r.nextInt(999)) + "号";
+    }
+
+    private static String phone(Random r) {
+        char second = "3456789".charAt(r.nextInt(7));
+        return "1" + second + String.format(Locale.ROOT, "%09d", r.nextInt(1_000_000_000));
+    }
+
+    private static String username(Random r) {
+        return PINYIN[r.nextInt(PINYIN.length)] + PINYIN[r.nextInt(PINYIN.length)]
+                + String.format(Locale.ROOT, "%03d", r.nextInt(1000));
+    }
+
+    private static String email(Random r) {
+        String[] domains = {"example.com", "test.com", "163.com", "qq.com", "126.com"};
+        return username(r) + "@" + domains[r.nextInt(domains.length)];
+    }
+
+    private static String randomChars(char[] pool, int length, Random r) {
+        StringBuilder sb = new StringBuilder(length);
+        for (int i = 0; i < length; i++) sb.append(pool[r.nextInt(pool.length)]);
+        return sb.toString();
+    }
+
+    private static String digitString(int length, Random r) {
+        StringBuilder sb = new StringBuilder(length);
+        for (int i = 0; i < length; i++) sb.append(r.nextInt(10));
+        return sb.toString();
+    }
+
+    private static String chineseText(int targetChars, Random r) {
+        StringBuilder sb = new StringBuilder();
+        while (sb.length() < targetChars) {
+            sb.append(TEXT_WORDS[r.nextInt(TEXT_WORDS.length)]);
+        }
+        return sb.substring(0, targetChars);
+    }
+
+    private static byte[] randomBytes(String parameter, ColumnsInfo column, Random r) {
+        int len = positiveIntOrDefault(parameter, 16);
+        len = Math.min(len, MAX_BYTES_PARAM);
+        int max = maxBinaryLength(column);
+        if (max > 0) len = Math.min(len, max);
+        byte[] bytes = new byte[Math.max(1, len)];
+        r.nextBytes(bytes);
+        return bytes;
+    }
+
+    private static Object sequenceValue(String parameter, long rowIndex) {
+        String p = parameter == null ? "" : parameter.trim();
+        BigInteger start;
+        try {
+            start = p.isEmpty() ? BigInteger.ONE : new BigInteger(p);
+        } catch (NumberFormatException e) {
+            start = BigInteger.ONE;
+        }
+        return new BigDecimal(start.add(BigInteger.valueOf(Math.max(1, rowIndex) - 1)));
+    }
+
+    private static BigDecimal randomIntValue(ColumnsInfo column, String parameter, Random r) {
+        String base = baseType(column == null ? null : column.getColType());
+        BigDecimal defaultMin = BigDecimal.ONE;
+        BigDecimal defaultMax = base.equals("TINYINT") ? new BigDecimal(100)
+                : base.equals("SMALLINT") ? new BigDecimal(1000) : new BigDecimal(10000);
+        BigDecimal[] range = parseDecimalRange(parameter);
+        if (range == null || range[0].compareTo(range[1]) > 0) range = new BigDecimal[]{defaultMin, defaultMax};
+        return randomInRange(range[0], range[1], 0, r);
+    }
+
+    private static BigDecimal randomDecimalValue(ColumnsInfo column, String parameter, Random r) {
+        BigDecimal[] range = parseDecimalRange(parameter);
+        if (range == null || range[0].compareTo(range[1]) > 0) {
+            range = new BigDecimal[]{BigDecimal.ONE, new BigDecimal(10000)};
+        }
+        int scale = 2;
+        if (column != null) {
+            int s = column.getTypeS();
+            if (s >= 0 && s <= 18) scale = s;
+        }
+        if (column != null && isIntegerType(column.getColType())) scale = 0;
+        return randomInRange(range[0], range[1], scale, r);
+    }
+
+    private static BigDecimal randomInRange(BigDecimal min, BigDecimal max, int scale, Random r) {
+        if (min.compareTo(max) == 0) return min.setScale(scale, RoundingMode.DOWN);
+        BigDecimal span = max.subtract(min);
+        BigDecimal value = min.add(span.multiply(BigDecimal.valueOf(r.nextDouble()))).setScale(scale, RoundingMode.DOWN);
+        if (value.compareTo(max) > 0) return max;
+        if (value.compareTo(min) < 0) return min;
+        return value;
+    }
+
+    private static LocalDate randomLocalDate(String parameter, Random r) {
+        LocalDate[] range = dateRangeOrDefault(parameter);
+        long days = range[1].toEpochDay() - range[0].toEpochDay() + 1;
+        long offset = Math.floorMod(r.nextLong(), days);
+        return LocalDate.ofEpochDay(range[0].toEpochDay() + offset);
+    }
+
+    private static LocalDate[] dateRangeOrDefault(String parameter) {
+        LocalDate[] range = parseDateRange(parameter);
+        if (range != null) return range;
+        LocalDate end = LocalDate.now();
+        return new LocalDate[]{end.minusYears(5), end};
+    }
+
+    private static String numberText(Number n) {
+        return n instanceof BigDecimal bd ? bd.toPlainString() : n.toString();
+    }
+
+    private static int defaultLen(ColumnsInfo column, int fallback) {
+        int max = maxStringLength(column);
+        return Math.max(1, max > 0 ? Math.min(fallback, max) : fallback);
+    }
+
+    private static int stringLengthParam(String parameter, int defaultLen, int maxAllowed) {
+        int n = positiveIntOrDefault(parameter, defaultLen);
+        return Math.max(1, Math.min(n, maxAllowed));
+    }
+
+    private static int positiveIntOrDefault(String parameter, int defaultValue) {
+        if (parameter == null || parameter.isBlank()) return defaultValue;
+        try {
+            int n = Integer.parseInt(parameter.trim());
+            return n > 0 ? n : defaultValue;
+        } catch (NumberFormatException e) {
+            return defaultValue;
+        }
+    }
+
+    private static BigInteger[] parseIntegerRange(String parameter) {
+        String[] parts = splitPair(parameter);
+        if (parts == null) return null;
+        try {
+            return new BigInteger[]{new BigInteger(parts[0]), new BigInteger(parts[1])};
+        } catch (NumberFormatException e) {
+            return null;
+        }
+    }
+
+    private static BigDecimal[] parseDecimalRange(String parameter) {
+        if (parameter == null || parameter.isBlank()) return null;
+        String[] parts = splitPair(parameter);
+        if (parts == null) return null;
+        try {
+            return new BigDecimal[]{new BigDecimal(parts[0]), new BigDecimal(parts[1])};
+        } catch (NumberFormatException e) {
+            return null;
+        }
+    }
+
+    private static LocalDate[] parseDateRange(String parameter) {
+        if (parameter == null || parameter.isBlank()) return null;
+        String[] parts = splitPair(parameter);
+        if (parts == null) return null;
+        try {
+            LocalDate start = LocalDate.parse(parts[0], DATE_FORMAT);
+            LocalDate end = LocalDate.parse(parts[1], DATE_FORMAT);
+            return start.isAfter(end) ? null : new LocalDate[]{start, end};
+        } catch (RuntimeException e) {
+            return null;
+        }
+    }
+
+    private static String[] splitPair(String value) {
+        if (value == null) return null;
+        String t = value.trim();
+        String[] parts = t.contains("~") ? t.split("~", -1) : t.split("[,，]", -1);
+        if (parts.length != 2) return null;
+        String a = parts[0].trim();
+        String b = parts[1].trim();
+        return a.isEmpty() || b.isEmpty() ? null : new String[]{a, b};
+    }
+
+    private static int utf8Length(int codePoint) {
+        if (codePoint <= 0x7F) return 1;
+        if (codePoint <= 0x7FF) return 2;
+        if (codePoint <= 0xFFFF) return 3;
+        return 4;
+    }
+}

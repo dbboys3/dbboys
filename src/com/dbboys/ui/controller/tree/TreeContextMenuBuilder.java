@@ -24,6 +24,7 @@ import com.dbboys.infra.util.*;
 import com.dbboys.ui.notification.NotificationUtil;
 import com.dbboys.ui.dialog.PopupWindowUtil;
 import com.dbboys.ui.dialog.AlertUtil;
+import com.dbboys.ui.dialog.TableDataGeneratorDialog;
 import com.dbboys.model.*;
 import com.dbboys.service.ddl.DdlTextSupport;
 import javafx.collections.FXCollections;
@@ -141,6 +142,8 @@ public class TreeContextMenuBuilder {
         exportMenu.setGraphic(IconFactory.group(IconPaths.RESULTSET_EXPORT, 0.6, 0.6));
         CustomShortcutMenuItem importDataItem = MenuItemUtil.createMenuItemI18n("metadata.menu.import_data",
                 IconFactory.group(IconPaths.METADATA_IMPORT_DATA_ITEM, 0.6, 0.6));
+        CustomShortcutMenuItem generateDataItem = MenuItemUtil.createMenuItemI18n("metadata.menu.generate_data",
+                IconFactory.group(IconPaths.RESULTSET_EDITABLE, 0.6, 0.6));
         CustomShortcutMenuItem exportCsvItem = MenuItemUtil.createMenuItemI18n("metadata.menu.export.csv",null);
         CustomShortcutMenuItem exportJsonItem = MenuItemUtil.createMenuItemI18n("metadata.menu.export.json",null);
         CustomShortcutMenuItem exportSqlItem = MenuItemUtil.createMenuItemI18n("metadata.menu.export.sql",null);
@@ -213,6 +216,7 @@ public class TreeContextMenuBuilder {
         exportJsonItem.setOnAction(ev -> TableDataTransferHandler.exportTableData(treeView.getSelectionModel().getSelectedItems(), TableDataTransferHandler.ExportFormat.JSON));
         exportSqlItem.setOnAction(ev -> TableDataTransferHandler.exportTableData(treeView.getSelectionModel().getSelectedItems(), TableDataTransferHandler.ExportFormat.SQL));
         importDataItem.setOnAction(ev -> TableDataTransferHandler.importTableData(treeView.getSelectionModel().getSelectedItem()));
+        generateDataItem.setOnAction(ev -> TableDataGeneratorDialog.show(treeView.getSelectionModel().getSelectedItem()));
         importSqlScriptItem.setOnAction(event -> {
             TreeItem<TreeData> selectedItem = treeView.getSelectionModel().getSelectedItem();
             if (selectedItem == null || !(selectedItem.getValue() instanceof CatalogNode database)) {
@@ -1339,6 +1343,7 @@ public class TreeContextMenuBuilder {
                 tableNologgingItem.setDisable(false);
                 createTableItem.setDisable(false);
                 importDataItem.setDisable(false);
+                generateDataItem.setDisable(false);
                 importSqlScriptItem.setDisable(false);
                 importUsersItem.setDisable(false);
                 importDdlAndDataItem.setDisable(false);
@@ -1420,6 +1425,7 @@ public class TreeContextMenuBuilder {
                         createDatabaseItem.setDisable(true);
                         createTableItem.setDisable(true);
                         importDataItem.setDisable(true);
+                        generateDataItem.setDisable(true);
                         importSqlScriptItem.setDisable(true);
                         importUsersItem.setDisable(true);
                         importDdlAndDataItem.setDisable(true);
@@ -1458,6 +1464,7 @@ public class TreeContextMenuBuilder {
                         tableLoggingItem.setDisable(true);
                         tableNologgingItem.setDisable(true);
                         importDataItem.setDisable(true);
+                        generateDataItem.setDisable(true);
                     }
                 }
 
@@ -1770,6 +1777,7 @@ public class TreeContextMenuBuilder {
                     }
                     if(TreeMenuCapabilities.isTableType(((Table)selectedItem.getValue()).getTableTypeCode(), "external")){
                         importDataItem.setDisable(true);
+                        generateDataItem.setDisable(true);
                     }
                     treeview_menu.getItems().add(copyItem);
                     // 表节点：粘贴 = 把复制的表数据后台追加到该表（仅复制的源对象为表时可用）
@@ -1777,6 +1785,7 @@ public class TreeContextMenuBuilder {
                     treeview_menu.getItems().add(pasteItem);
                     treeview_menu.getItems().add(TreeViewUtil.refreshItem);
                     treeview_menu.getItems().add(renameItem);
+                    treeview_menu.getItems().add(generateDataItem);
                     treeview_menu.getItems().add(deleteItem);
                     treeview_menu.getItems().add(importDataItem);
                     treeview_menu.getItems().add(exportMenu);
