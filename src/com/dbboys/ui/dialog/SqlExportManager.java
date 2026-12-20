@@ -123,7 +123,7 @@ public class SqlExportManager {
                 return inferred;
             }
         }
-        return "dbboys_unknown_table";
+        return "dbboys_resultset_table";
     }
 
     static String tryInferTableFromSelectSql(String sql) {

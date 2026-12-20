@@ -108,7 +108,7 @@ public final class SqlInsertWriter {
                 if (targetTable == null || targetTable.isBlank()) {
                     String metaTable = meta.getTableName(1);
                     targetTable = (metaTable == null || metaTable.isBlank())
-                            ? "dbboys_unknown_table"
+                            ? "dbboys_resultset_table"
                             : metaTable.trim();
                 }
                 return writeRows(rs, meta, writer, queryTotalRows, progressUpdater, cancelChecker,

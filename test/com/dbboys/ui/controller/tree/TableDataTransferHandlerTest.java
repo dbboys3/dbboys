@@ -113,7 +113,7 @@ public class TableDataTransferHandlerTest {
         Assert.assertTrue(TableDataTransferHandler.lobNullColumnNames(null).isEmpty(), "null columns gives empty set");
         Assert.assertTrue(TableDataTransferHandler.lobNullColumnNames(List.of(namedColumn("ID", "INT", 10))).isEmpty(),
                 "non-LOB columns give empty set");
-        Assert.assertEquals("insert into dbboys_unknown_table values",
+        Assert.assertEquals("insert into dbboys_resultset_table values",
                 SqlIdentifierUtil.sqlInsertPrefix(null, "  "), "fallback target when table name missing");
     }
 

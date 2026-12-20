@@ -1,7 +1,6 @@
 package com.dbboys.infra.util;
 
 import com.dbboys.model.Connect;
-
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
@@ -26,7 +25,7 @@ public final class SqlIdentifierUtil {
     }
 
     public static String sqlInsertPrefix(String tableName, String insertColumnsSql) {
-        String target = tableName == null || tableName.isBlank() ? "dbboys_unknown_table" : tableName.trim();
+        String target = tableName == null || tableName.isBlank() ? "dbboys_resultset_table" : tableName.trim();
         String columns = insertColumnsSql == null ? "" : insertColumnsSql.trim();
         return "insert into " + target + (columns.isEmpty() ? "" : " (" + columns + ")") + " values";
     }
