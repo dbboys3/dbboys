@@ -455,6 +455,31 @@ public final class RandomDataGenerator {
         return value.substring(0, end);
     }
 
+    public static String formatColumnType(ColumnsInfo column) {
+        if (column == null) {
+            return "";
+        }
+        String type = column.getColType() == null ? "" : column.getColType().trim();
+        if (type.isEmpty() || type.contains("(")) {
+            return type;
+        }
+        if (isCharacterType(type)) {
+            int length = column.getColLength() > 0 ? column.getColLength() : column.getTypeP();
+            return length > 0 && length < 1_000_000 ? type + "(" + length + ")" : type;
+        }
+        String base = baseType(type);
+        if (base.startsWith("DECIMAL") || base.startsWith("NUMERIC")
+                || base.startsWith("NUMBER") || base.equals("DEC")) {
+            int precision = column.getTypeP();
+            if (precision > 0) {
+                return column.getTypeS() > 0
+                        ? type + "(" + precision + "," + column.getTypeS() + ")"
+                        : type + "(" + precision + ")";
+            }
+        }
+        return type;
+    }
+
     public static String previewText(Object value) {
         if (value == null) return "NULL";
         if (value instanceof byte[] bytes) {

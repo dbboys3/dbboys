@@ -11,7 +11,9 @@ import com.dbboys.model.Table;
 import com.dbboys.model.TreeData;
 import com.dbboys.service.datagen.ColumnGenerationSpec;
 import com.dbboys.service.datagen.DataGenRule;
+import com.dbboys.service.TableService;
 import com.dbboys.service.datagen.RandomDataGenerator;
+import com.dbboys.ui.component.CustomTableView;
 import com.dbboys.ui.component.CustomUserTextField;
 import com.dbboys.ui.controller.tree.TreeNavigator;
 import com.dbboys.ui.controller.tree.TreeObjectCrudHandler;
@@ -64,8 +66,19 @@ public class TableDataGeneratorDialog {
     private final String tableName;
     private final List<RowConfig> rows = new ArrayList<>();
 
-    private final TableView<RowConfig> tableView = new TableView<>();
+    private final CustomTableView<RowConfig> tableView = new CustomTableView<>() {
+        @Override
+        public void copySelectionToClipboard() {
+            Node focusOwner = getScene() == null ? null : getScene().getFocusOwner();
+            if (focusOwner instanceof TextField textField) {
+                textField.copy();
+                return;
+            }
+            super.copySelectionToClipboard();
+        }
+    };
     private final CustomUserTextField rowCountField = new CustomUserTextField();
+    private final CustomUserTextField threadCountField = new CustomUserTextField();
     private final ProgressBar progressBar = new ProgressBar(0);
     private final Label progressLabel = new Label();
     private final VBox progressBox = new VBox(4, progressBar, progressLabel);
@@ -73,6 +86,7 @@ public class TableDataGeneratorDialog {
     private final Label paramHintLabel = new Label();
     private final Label constraintHintLabel = new Label();
     private final Label rowCountLabel = new Label();
+    private final Label threadCountLabel = new Label();
     private final Button resetButton = new Button();
     private final Button refreshPreviewButton = new Button();
 
@@ -139,11 +153,21 @@ public class TableDataGeneratorDialog {
 
         Label targetLabel = new Label(I18n.t("metadata.datagen.target_table", "目标表：%s").formatted(tableName));
         targetLabel.setStyle("-fx-font-weight: bold;");
+        targetLabel.setPrefWidth(160);
+        targetLabel.setMinWidth(80);
+        targetLabel.setMaxWidth(220);
         rowCountLabel.textProperty().bind(I18n.bind("metadata.datagen.row_count", "生成行数"));
         rowCountField.setText("100");
-        rowCountField.setPrefWidth(90);
+        rowCountField.setPrefWidth(80);
         rowCountField.setTextFormatter(new TextFormatter<>(change ->
                 change.getControlNewText().matches("\\d{0,7}") ? change : null));
+
+        threadCountLabel.textProperty().bind(I18n.bind(
+                "tablecopy.dialog.write_threads_brief", "写入线程数(1-32)"));
+        threadCountField.setText(String.valueOf(TableService.MIN_WRITE_THREADS));
+        threadCountField.setPrefWidth(65);
+        threadCountField.setTextFormatter(new TextFormatter<>(change ->
+                change.getControlNewText().matches("\\d{0,2}") ? change : null));
 
         resetButton.textProperty().bind(I18n.bind("metadata.datagen.reset_rules", "重置默认规则"));
         resetButton.setOnAction(e -> resetDefaultRules());
@@ -157,7 +181,8 @@ public class TableDataGeneratorDialog {
 
         Region spacer = new Region();
         HBox.setHgrow(spacer, Priority.ALWAYS);
-        HBox topBar = new HBox(8, targetLabel, spacer, rowCountLabel, rowCountField, resetButton, refreshPreviewButton);
+        HBox topBar = new HBox(8, targetLabel, spacer, rowCountLabel, rowCountField,
+                threadCountLabel, threadCountField, resetButton, refreshPreviewButton);
         topBar.setAlignment(Pos.CENTER_LEFT);
 
         statusLabel.setWrapText(true);
@@ -188,7 +213,7 @@ public class TableDataGeneratorDialog {
         closeButton = dialog.getButton(closeType);
         generateButton.textProperty().bind(I18n.bind("metadata.datagen.generate", "生成"));
         closeButton.textProperty().bind(I18n.bind("common.close", "关闭"));
-        generateButton.setDefaultButton(false);
+        generateButton.setDefaultButton(true);
         generateButton.setDisable(true);
         closeButton.setCancelButton(false);
 
@@ -212,35 +237,44 @@ public class TableDataGeneratorDialog {
     }
 
     private void buildTableColumns() {
+        tableView.setContextMenu(null);
+        tableView.setColumnResizePolicy(TableView.CONSTRAINED_RESIZE_POLICY);
+        tableView.setSortPolicy(param -> false);
+        tableView.setPlaceholder(new Label(""));
+
         TableColumn<RowConfig, String> nameCol = new TableColumn<>();
         nameCol.textProperty().bind(I18n.bind("metadata.datagen.column.name", "列名"));
         nameCol.setCellValueFactory(cd -> new SimpleStringProperty(cd.getValue().column.getColName()));
-        nameCol.setPrefWidth(140);
+        nameCol.setPrefWidth(130);
 
         TableColumn<RowConfig, String> typeCol = new TableColumn<>();
         typeCol.textProperty().bind(I18n.bind("metadata.datagen.column.type", "类型"));
-        typeCol.setCellValueFactory(cd -> new SimpleStringProperty(formatType(cd.getValue().column)));
-        typeCol.setPrefWidth(120);
+        typeCol.setCellValueFactory(cd -> new SimpleStringProperty(
+                RandomDataGenerator.formatColumnType(cd.getValue().column)));
+        typeCol.setPrefWidth(115);
 
         TableColumn<RowConfig, Node> ruleCol = new TableColumn<>();
         ruleCol.textProperty().bind(I18n.bind("metadata.datagen.column.rule", "生成规则"));
         ruleCol.setCellValueFactory(cd -> new SimpleObjectProperty<>(cd.getValue().ruleBox));
         ruleCol.setCellFactory(col -> graphicCell());
-        ruleCol.setPrefWidth(185);
+        ruleCol.setPrefWidth(180);
 
         TableColumn<RowConfig, Node> paramCol = new TableColumn<>();
         paramCol.textProperty().bind(I18n.bind("metadata.datagen.column.param", "参数"));
         paramCol.setCellValueFactory(cd -> new SimpleObjectProperty<>(cd.getValue().paramField));
         paramCol.setCellFactory(col -> graphicCell());
-        paramCol.setPrefWidth(175);
+        paramCol.setPrefWidth(170);
 
         TableColumn<RowConfig, String> previewCol = new TableColumn<>();
         previewCol.textProperty().bind(I18n.bind("metadata.datagen.column.preview", "示例"));
         previewCol.setCellValueFactory(cd -> cd.getValue().preview);
-        previewCol.setPrefWidth(260);
+        previewCol.setPrefWidth(250);
 
-        tableView.getColumns().setAll(nameCol, typeCol, ruleCol, paramCol, previewCol);
-        tableView.setColumnResizePolicy(TableView.CONSTRAINED_RESIZE_POLICY);
+        tableView.getColumns().addAll(nameCol, typeCol, ruleCol, paramCol, previewCol);
+        tableView.getColumns().forEach(column -> {
+            column.setReorderable(false);
+            column.setSortable(false);
+        });
     }
 
     private static TableCell<RowConfig, Node> graphicCell() {
@@ -249,7 +283,7 @@ public class TableDataGeneratorDialog {
             protected void updateItem(Node item, boolean empty) {
                 super.updateItem(item, empty);
                 setText(null);
-                setGraphic(empty ? null : item);
+                setGraphic(empty || item == null ? null : item);
             }
         };
     }
@@ -389,6 +423,19 @@ public class TableDataGeneratorDialog {
             rowCountField.requestFocus();
             return;
         }
+        int writeThreads;
+        try {
+            String threadText = threadCountField.getText();
+            writeThreads = threadText == null ? -1 : Integer.parseInt(threadText.trim());
+        } catch (Exception e) {
+            writeThreads = -1;
+        }
+        if (writeThreads < TableService.MIN_WRITE_THREADS || writeThreads > TableService.MAX_WRITE_THREADS) {
+            AlertUtil.showAlert(dialogTitle, I18n.t("metadata.datagen.error.invalid_thread_count",
+                    "写入线程数须为 1 ~ %d 之间的整数").formatted(TableService.MAX_WRITE_THREADS), dialog.getStage());
+            threadCountField.requestFocus();
+            return;
+        }
 
         List<ColumnGenerationSpec> specs = new ArrayList<>();
         for (RowConfig row : rows) {
@@ -417,13 +464,14 @@ public class TableDataGeneratorDialog {
 
         activeBackSqlTask = new BackgroundSqlTask();
         final int totalRows = rowCount;
+        final int selectedWriteThreads = writeThreads;
         generateTask = new Task<>() {
             @Override
             protected Integer call() throws Exception {
                 updateProgress(0, totalRows);
                 updateMessage(I18n.t("metadata.datagen.progress", "已生成 %d / %d 行").formatted(0, totalRows));
                 return TreeViewUtil.tableService.generateTableDataSync(
-                        connect, database, tableName, specs, totalRows, activeBackSqlTask, done -> {
+                        connect, database, tableName, specs, totalRows, selectedWriteThreads, activeBackSqlTask, done -> {
                             updateProgress(done, totalRows);
                             updateMessage(I18n.t("metadata.datagen.progress", "已生成 %d / %d 行")
                                     .formatted(done, totalRows));
@@ -482,6 +530,7 @@ public class TableDataGeneratorDialog {
         resetButton.setDisable(value);
         refreshPreviewButton.setDisable(value);
         rowCountField.setDisable(value);
+        threadCountField.setDisable(value);
         tableView.setDisable(value);
         closeButton.textProperty().unbind();
         closeButton.setText(I18n.t(value ? "common.cancel" : "common.close",
@@ -514,20 +563,4 @@ public class TableDataGeneratorDialog {
         }
         return best;
     }
-
-    private static String formatType(ColumnsInfo column) {
-        String type = column.getColType() == null ? "" : column.getColType().trim();
-        if (type.contains("(")) {
-            return type;
-        }
-        int precision = column.getTypeP() > 0 ? column.getTypeP() : column.getColLength();
-        if (precision <= 0 || precision >= 1_000_000) {
-            return type;
-        }
-        return column.getTypeS() > 0
-                ? type + "(" + precision + "," + column.getTypeS() + ")"
-                : type + "(" + precision + ")";
-    }
 }
-
-

@@ -16,40 +16,59 @@ import java.lang.reflect.InvocationHandler;
 import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Proxy;
 import java.math.BigDecimal;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.sql.Connection;
 import java.sql.DriverManager;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.Statement;
+import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
+import java.util.Set;
 import java.util.concurrent.CancellationException;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
 
 public class TableServiceDataGenerationTest {
 
     private static final class DbFixture implements AutoCloseable {
-        final Connection realConn;
-        final Connection proxyConn;
+        final Path dbFile;
+        final String jdbcUrl;
+        final Connection adminConn;
         final TableService service;
         final Connect connect;
         final DatabasePlatforms platforms;
 
+        final AtomicInteger sessionConnectionOpens = new AtomicInteger();
+        final AtomicInteger activeSessions = new AtomicInteger();
+        final AtomicInteger peakActiveSessions = new AtomicInteger();
+        final Set<Long> batchThreads = ConcurrentHashMap.newKeySet();
+
         DbFixture() throws Exception {
-            realConn = DriverManager.getConnection("jdbc:sqlite::memory:");
-            InvocationHandler connHandler = (p, m, a) -> {
-                if (m.getName().equals("close") || m.getName().equals("abort")) {
-                    return null;
-                }
-                return invokeReal(realConn, m, a);
-            };
-            proxyConn = (Connection) Proxy.newProxyInstance(
-                    getClass().getClassLoader(), new Class<?>[]{Connection.class}, connHandler);
+            dbFile = Files.createTempFile("dbboys-datagen-test-", ".sqlite");
+            jdbcUrl = "jdbc:sqlite:" + dbFile.toAbsolutePath();
+            adminConn = DriverManager.getConnection(jdbcUrl);
+            try (Statement st = adminConn.createStatement()) {
+                st.execute("PRAGMA journal_mode=WAL");
+                st.execute("PRAGMA busy_timeout=10000");
+            }
 
             ConnectionService cs = (ConnectionService) Proxy.newProxyInstance(
                     getClass().getClassLoader(), new Class<?>[]{ConnectionService.class},
                     (p, m, a) -> {
                         if (m.getName().equals("getConnectionWithSessionInit")
                                 || m.getName().equals("createConnection")) {
-                            return proxyConn;
+                            sessionConnectionOpens.incrementAndGet();
+                            Connection realSession = DriverManager.getConnection(jdbcUrl);
+                            try (Statement st = realSession.createStatement()) {
+                                st.execute("PRAGMA busy_timeout=10000");
+                            }
+                            activeSessions.incrementAndGet();
+                            peakActiveSessions.accumulateAndGet(activeSessions.get(), Math::max);
+                            return wrapSessionConnection(realSession);
                         }
                         return defaultValue(m.getReturnType());
                     });
@@ -60,15 +79,61 @@ public class TableServiceDataGenerationTest {
             connect.setDbtype("SQLITE");
         }
 
+        private Connection wrapSessionConnection(Connection realSession) {
+            AtomicBoolean closed = new AtomicBoolean(false);
+            InvocationHandler handler = (p, m, a) -> {
+                String name = m.getName();
+                if (name.equals("close") || name.equals("abort")) {
+                    if (closed.compareAndSet(false, true)) {
+                        try {
+                            realSession.close();
+                        } finally {
+                            activeSessions.decrementAndGet();
+                        }
+                    }
+                    return null;
+                }
+                if (name.equals("isClosed")) {
+                    return closed.get() || realSession.isClosed();
+                }
+                Object result = invokeReal(realSession, m, a);
+                if (name.equals("prepareStatement") && result instanceof PreparedStatement ps) {
+                    return wrapPreparedStatement(ps);
+                }
+                return result;
+            };
+            return (Connection) Proxy.newProxyInstance(
+                    getClass().getClassLoader(), new Class<?>[]{Connection.class}, handler);
+        }
+
+        private PreparedStatement wrapPreparedStatement(PreparedStatement realPs) {
+            InvocationHandler handler = (p, m, a) -> {
+                if (m.getName().equals("executeBatch")) {
+                    batchThreads.add(Thread.currentThread().getId());
+                }
+                return invokeReal(realPs, m, a);
+            };
+            return (PreparedStatement) Proxy.newProxyInstance(
+                    getClass().getClassLoader(), new Class<?>[]{PreparedStatement.class}, handler);
+        }
+
         void executeSql(String sql) throws Exception {
-            try (Statement st = realConn.createStatement()) {
+            try (Statement st = adminConn.createStatement()) {
                 st.execute(sql);
             }
         }
 
         long countRows(String table) throws Exception {
-            try (Statement st = realConn.createStatement();
+            try (Statement st = adminConn.createStatement();
                  ResultSet rs = st.executeQuery("select count(*) from " + table)) {
+                rs.next();
+                return rs.getLong(1);
+            }
+        }
+
+        long queryLong(String sql) throws Exception {
+            try (Statement st = adminConn.createStatement();
+                 ResultSet rs = st.executeQuery(sql)) {
                 rs.next();
                 return rs.getLong(1);
             }
@@ -76,7 +141,15 @@ public class TableServiceDataGenerationTest {
 
         @Override
         public void close() throws Exception {
-            realConn.close();
+            try {
+                adminConn.close();
+            } finally {
+                Files.deleteIfExists(dbFile);
+                Path wal = dbFile.resolveSibling(dbFile.getFileName() + "-wal");
+                Path shm = dbFile.resolveSibling(dbFile.getFileName() + "-shm");
+                Files.deleteIfExists(wal);
+                Files.deleteIfExists(shm);
+            }
         }
     }
 
@@ -120,8 +193,9 @@ public class TableServiceDataGenerationTest {
                     db.connect, null, "gen_user", specs, 120, new BackgroundSqlTask(), null);
             Assert.assertEquals(120, inserted, "inserted row count returned");
             Assert.assertEquals(120L, db.countRows("gen_user"), "rows persisted and committed in SQLite");
+            Assert.assertEquals(0, db.activeSessions.get(), "all worker sessions closed after generation");
 
-            try (Statement st = db.realConn.createStatement();
+            try (Statement st = db.adminConn.createStatement();
                  ResultSet rs = st.executeQuery("select * from gen_user order by id")) {
                 int seen = 0;
                 while (rs.next()) {
@@ -174,12 +248,14 @@ public class TableServiceDataGenerationTest {
             );
             boolean failed = false;
             try {
-                db.service.generateTableDataSync(db.connect, null, "gen_fail", specs, 20, new BackgroundSqlTask(), null);
+                db.service.generateTableDataSync(db.connect, null, "gen_fail", specs, 20, 4,
+                        new BackgroundSqlTask(), null);
             } catch (Exception expected) {
                 failed = true;
             }
             Assert.assertTrue(failed, "CHECK constraint violation must fail generation");
             Assert.assertEquals(0L, db.countRows("gen_fail"), "failed batch rolled back, no partial rows left");
+            Assert.assertEquals(0, db.activeSessions.get(), "failed parallel workers closed all connections");
         }
     }
 
@@ -205,12 +281,96 @@ public class TableServiceDataGenerationTest {
                 db.service.generateTableDataSync(db.connect, null, "gen_req",
                         List.of(new ColumnGenerationSpec("id", DataGenRule.SEQUENCE, "1"),
                                 new ColumnGenerationSpec("name", DataGenRule.NAME, "")),
-                        5, cancelled, null);
+                        5, 8, cancelled, null);
             } catch (CancellationException expected) {
                 cancelledThrown = true;
             }
             Assert.assertTrue(cancelledThrown, "pre-cancelled task throws CancellationException");
             Assert.assertEquals(0L, db.countRows("gen_req"), "cancelled task inserts no rows");
+        }
+    }
+
+    @Test
+    public void parallelWriteUsesIndependentConnectionsAndGlobalUniqueSequences() throws Exception {
+        try (DbFixture db = new DbFixture()) {
+            db.executeSql("create table gen_par (seq_val integer not null unique, payload varchar(80) not null)");
+            List<ColumnGenerationSpec> specs = List.of(
+                    new ColumnGenerationSpec("seq_val", DataGenRule.SEQUENCE, "1000"),
+                    new ColumnGenerationSpec("payload", DataGenRule.RANDOM_TEXT, "40")
+            );
+            List<Integer> progress = Collections.synchronizedList(new ArrayList<>());
+
+            int inserted = db.service.generateTableDataSync(
+                    db.connect, null, "gen_par", specs, 6000, 4, new BackgroundSqlTask(), progress::add);
+
+            Assert.assertEquals(6000, inserted, "parallel insert returns exact row count");
+            Assert.assertEquals(6000L, db.countRows("gen_par"), "all parallel rows persisted");
+            Assert.assertEquals(6000L, db.queryLong("select count(distinct seq_val) from gen_par"),
+                    "sequence values globally unique across threads");
+            Assert.assertEquals(1000L, db.queryLong("select min(seq_val) from gen_par"), "minimum sequence value");
+            Assert.assertEquals(6999L, db.queryLong("select max(seq_val) from gen_par"), "maximum sequence value");
+            Assert.assertEquals(5, db.sessionConnectionOpens.get(),
+                    "one metadata session plus four independent worker sessions");
+            Assert.assertEquals(4, db.batchThreads.size(), "all four worker threads executed batches");
+            Assert.assertTrue(db.peakActiveSessions.get() >= 2, "worker sessions overlapped in time");
+            Assert.assertEquals(0, db.activeSessions.get(), "no worker connection leaked");
+
+            int previous = 0;
+            for (Integer p : progress) {
+                Assert.assertTrue(p != null && p > previous, "progress callbacks strictly monotonic");
+                previous = p;
+            }
+            Assert.assertFalse(progress.isEmpty(), "progress callbacks emitted");
+            Assert.assertEquals(Integer.valueOf(6000), progress.get(progress.size() - 1),
+                    "last progress reaches total row count");
+        }
+    }
+
+    @Test
+    public void smallRowCountStillDistributesWorkAcrossSelectedThreadsAndCapsAtRowCount() throws Exception {
+        try (DbFixture db = new DbFixture()) {
+            db.executeSql("create table gen_small (seq_val integer primary key)");
+            List<ColumnGenerationSpec> specs = List.of(
+                    new ColumnGenerationSpec("seq_val", DataGenRule.SEQUENCE, "1"));
+
+            Assert.assertEquals(6, db.service.generateTableDataSync(
+                    db.connect, null, "gen_small", specs, 6, 32, new BackgroundSqlTask(), null),
+                    "six rows inserted with capped workers");
+            Assert.assertEquals(6, db.batchThreads.size(),
+                    "six rows with 32 threads are distributed to six worker threads");
+            Assert.assertEquals(7, db.sessionConnectionOpens.get(),
+                    "worker count capped to row count (1 metadata + 6 worker sessions)");
+            Assert.assertEquals(6L, db.queryLong("select count(distinct seq_val) from gen_small"),
+                    "all rows distinct");
+            Assert.assertEquals(0, db.activeSessions.get(), "capped workers all closed connections");
+
+            db.batchThreads.clear();
+            db.sessionConnectionOpens.set(0);
+            db.executeSql("create table gen_small2 (seq_val integer primary key)");
+            Assert.assertEquals(40, db.service.generateTableDataSync(
+                    db.connect, null, "gen_small2", specs, 40, 8, new BackgroundSqlTask(), null),
+                    "forty rows inserted with eight workers");
+            Assert.assertEquals(8, db.batchThreads.size(), "all eight selected threads wrote batches");
+            Assert.assertEquals(9, db.sessionConnectionOpens.get(), "eight workers each reused one session");
+        }
+    }
+
+    @Test
+    public void writeThreadCountOutsideOneToThirtyTwoRejectedBeforeConnecting() throws Exception {
+        for (int invalid : new int[]{-1, 0, 33, 100}) {
+            try (DbFixture db = new DbFixture()) {
+                db.executeSql("create table gen_th (seq_val integer)");
+                boolean rejected = false;
+                try {
+                    db.service.generateTableDataSync(db.connect, null, "gen_th",
+                            List.of(new ColumnGenerationSpec("seq_val", DataGenRule.SEQUENCE, "1")),
+                            10, invalid, new BackgroundSqlTask(), null);
+                } catch (IllegalArgumentException expected) {
+                    rejected = true;
+                }
+                Assert.assertTrue(rejected, "invalid writeThreads rejected: " + invalid);
+                Assert.assertEquals(0, db.sessionConnectionOpens.get(), "no DB session opened for invalid threads");
+            }
         }
     }
 

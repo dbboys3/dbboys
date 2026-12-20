@@ -750,7 +750,7 @@ Text {
   -fx-border-radius: 6px, 5px;
   -fx-background-radius: 6px, 5px;
   -fx-padding: 5px 5px 5px 5px;
-  -fx-effect: dropshadow(three-pass-box, -color-shadow-default, 8px, 0.6, 0, 2);
+  -fx-effect: none;
 }
 .combo-box-popup > .list-view > .virtual-flow > .clipped-container > .sheet > .list-cell {
   -fx-cell-size: 0;

@@ -52,6 +52,15 @@ import java.util.Map;
 import java.util.Random;
 import java.util.Set;
 import java.util.concurrent.CancellationException;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Consumer;
 import java.util.function.IntConsumer;
 
@@ -386,6 +395,9 @@ public class TableService extends AbstractMetaObjectService {
         }
     }
 
+    public static final int MIN_WRITE_THREADS = 1;
+    public static final int MAX_WRITE_THREADS = 32;
+
     public int generateTableDataSync(Connect connect,
                                      CatalogNode database,
                                      String tableName,
@@ -393,9 +405,25 @@ public class TableService extends AbstractMetaObjectService {
                                      int rowCount,
                                      BackgroundSqlTask backSqlTask,
                                      IntConsumer progressCallback) throws Exception {
+        return generateTableDataSync(connect, database, tableName, specs, rowCount, MIN_WRITE_THREADS,
+                backSqlTask, progressCallback);
+    }
+
+    public int generateTableDataSync(Connect connect,
+                                     CatalogNode database,
+                                     String tableName,
+                                     List<ColumnGenerationSpec> specs,
+                                     int rowCount,
+                                     int writeThreads,
+                                     BackgroundSqlTask backSqlTask,
+                                     IntConsumer progressCallback) throws Exception {
         if (rowCount <= 0 || rowCount > RandomDataGenerator.MAX_ROWS) {
             throw new IllegalArgumentException(I18n.t("metadata.datagen.error.invalid_row_count",
                     "生成行数须为 1 ~ %d 之间的整数").formatted(RandomDataGenerator.MAX_ROWS));
+        }
+        if (writeThreads < MIN_WRITE_THREADS || writeThreads > MAX_WRITE_THREADS) {
+            throw new IllegalArgumentException(I18n.t("metadata.datagen.error.invalid_thread_count",
+                    "写入线程数须为 1 ~ %d 之间的整数").formatted(MAX_WRITE_THREADS));
         }
         Map<String, ColumnGenerationSpec> specByName = new LinkedHashMap<>();
         if (specs != null) {
@@ -412,13 +440,19 @@ public class TableService extends AbstractMetaObjectService {
         String effectiveTableName = qualifyForSchema(connect, database, tableName);
         BackgroundSqlTask task = backSqlTask == null ? new BackgroundSqlTask() : backSqlTask;
         checkImportCancelled(task);
-        return executeStreamingImport(connect, database, task, (conn, noLogDatabase) -> {
-            ArrayList<ColumnsInfo> allColumns = new ArrayList<>(
-                    platformResolver.metadata(connect).getColumns(conn, effectiveTableName));
-            applyDataGenIdentityFlags(conn, connect, tableName, allColumns);
+        boolean noLogDatabase = isNoLogDatabase(database);
 
-            List<ColumnsInfo> targetColumns = new ArrayList<>();
-            List<ColumnGenerationSpec> targetSpecs = new ArrayList<>();
+        List<ColumnsInfo> targetColumns = new ArrayList<>();
+        List<ColumnGenerationSpec> targetSpecs = new ArrayList<>();
+        String insertSql;
+        try (Connection metaConn = connectionService().getConnectionWithSessionInit(connect)) {
+            if (metaConn == null) {
+                throw new SQLException(I18n.t("metadata.import.error.unknown", "导入失败，请检查文件内容或数据库连接"));
+            }
+            ArrayList<ColumnsInfo> allColumns = new ArrayList<>(
+                    platformResolver.metadata(connect).getColumns(metaConn, effectiveTableName));
+            applyDataGenIdentityFlags(metaConn, connect, tableName, allColumns);
+
             for (ColumnsInfo column : allColumns) {
                 ColumnGenerationSpec spec = specByName.get(normalizeFieldName(column.getColName()));
                 if (spec != null && spec.rule() != DataGenRule.SKIP
@@ -452,66 +486,304 @@ public class TableService extends AbstractMetaObjectService {
                             "列\"%s\"的参数无效：%s").formatted(column.getColName(), paramError));
                 }
             }
+            insertSql = buildInsertSql(connect, effectiveTableName, targetColumns);
+        }
 
-            String insertSql = buildInsertSql(connect, effectiveTableName, targetColumns);
-            boolean postgresFamily = isPostgresFamilyForDataGen(connect);
-            Random random = new Random();
-            int generatedRows = 0;
-            int batchCount = 0;
-            int batchStartRowNumber = 1;
-            try (PreparedStatement ps = conn.prepareStatement(insertSql)) {
-                task.setStmt(ps);
-                try {
-                    for (int row = 1; row <= rowCount; row++) {
-                        checkImportCancelled(task);
-                        try {
-                            for (int i = 0; i < targetColumns.size(); i++) {
-                                ColumnsInfo column = targetColumns.get(i);
-                                ColumnGenerationSpec spec = targetSpecs.get(i);
-                                Object value = RandomDataGenerator.generate(
-                                        spec.rule(), column, row, spec.parameter(), random);
-                                GeneratedValueBinder.bind(
-                                        ps, i + 1, column.getColType(), value, postgresFamily);
-                            }
-                        } catch (SQLException e) {
-                            checkImportCancelled(task);
-                            throw new TableImportException(I18n.t("metadata.datagen.error.bind",
-                                    "表\"%s\"第 %d 行数据绑定失败：%s")
-                                    .formatted(tableName, row, buildImportErrorMessage(e)), e);
-                        }
-                        ps.addBatch();
-                        generatedRows++;
-                        batchCount++;
-                        if (generatedRows == rowCount || generatedRows % 50 == 0) {
-                            if (progressCallback != null) {
-                                progressCallback.accept(generatedRows);
-                            }
-                        }
-                        if (batchCount >= IMPORT_BATCH_SIZE) {
-                            executeImportBatch(ps, tableName, batchStartRowNumber, task);
-                            if (!noLogDatabase) {
-                                conn.commit();
-                            }
-                            batchStartRowNumber = generatedRows + 1;
-                            batchCount = 0;
-                        }
+        int workerCount = Math.min(writeThreads, rowCount);
+        DataGenWriteContext context = new DataGenWriteContext(
+                connect, tableName, insertSql, List.copyOf(targetColumns), List.copyOf(targetSpecs),
+                isPostgresFamilyForDataGen(connect), noLogDatabase, rowCount, workerCount, task, progressCallback);
+        task.setCancelAction(context::cancelResourcesAsync);
+        ExecutorService pool = Executors.newFixedThreadPool(workerCount, r -> {
+            Thread thread = new Thread(r);
+            thread.setDaemon(true);
+            thread.setName("dbboys-datagen-write-" + thread.getId());
+            return thread;
+        });
+        List<Future<?>> futures = new ArrayList<>();
+        for (int i = 0; i < workerCount; i++) {
+            final int workerIndex = i;
+            futures.add(pool.submit(() -> context.runWorkerSafely(workerIndex)));
+        }
+
+        boolean interrupted = false;
+        try {
+            for (Future<?> future : futures) {
+                while (!future.isDone()) {
+                    try {
+                        future.get(100, TimeUnit.MILLISECONDS);
+                    } catch (TimeoutException ignored) {
+                    } catch (InterruptedException e) {
+                        interrupted = true;
+                        task.cancel();
+                    } catch (ExecutionException e) {
+                        context.recordFailure(e.getCause() == null ? e : e.getCause());
                     }
-                    if (batchCount > 0) {
-                        executeImportBatch(ps, tableName, batchStartRowNumber, task);
-                        if (!noLogDatabase) {
-                            conn.commit();
-                        }
-                    }
-                    checkImportCancelled(task);
-                    if (progressCallback != null) {
-                        progressCallback.accept(generatedRows);
-                    }
-                    return generatedRows;
-                } finally {
-                    task.setStmt(null);
                 }
             }
-        });
+        } finally {
+            task.setCancelAction(null);
+            pool.shutdownNow();
+            context.closeRemainingConnections();
+        }
+        if (interrupted) {
+            Thread.currentThread().interrupt();
+        }
+        if (task.isCancelled() || interrupted) {
+            throw new CancellationException("data generation cancelled");
+        }
+        Throwable failure = context.firstFailure.get();
+        if (failure != null) {
+            if (failure instanceof Exception exception) {
+                throw exception;
+            }
+            throw new RuntimeException(failure);
+        }
+        return context.completedRowsSnapshot();
+    }
+
+    private class DataGenWriteContext {
+        final Connect connect;
+        final String tableName;
+        final String insertSql;
+        final List<ColumnsInfo> targetColumns;
+        final List<ColumnGenerationSpec> targetSpecs;
+        final boolean postgresFamily;
+        final boolean noLogDatabase;
+        final int rowCount;
+        final int sliceBase;
+        final int sliceExtra;
+        final BackgroundSqlTask task;
+        final IntConsumer progressCallback;
+        final AtomicBoolean stopRequested = new AtomicBoolean(false);
+        final AtomicReference<Throwable> firstFailure = new AtomicReference<>();
+        final Set<Connection> activeConnections = ConcurrentHashMap.newKeySet();
+        final Set<Statement> activeStatements = ConcurrentHashMap.newKeySet();
+        final Object progressLock = new Object();
+        int completedRows;
+
+        DataGenWriteContext(Connect connect,
+                            String tableName,
+                            String insertSql,
+                            List<ColumnsInfo> targetColumns,
+                            List<ColumnGenerationSpec> targetSpecs,
+                            boolean postgresFamily,
+                            boolean noLogDatabase,
+                            int rowCount,
+                            int workerCount,
+                            BackgroundSqlTask task,
+                            IntConsumer progressCallback) {
+            this.connect = connect;
+            this.tableName = tableName;
+            this.insertSql = insertSql;
+            this.targetColumns = targetColumns;
+            this.targetSpecs = targetSpecs;
+            this.postgresFamily = postgresFamily;
+            this.noLogDatabase = noLogDatabase;
+            this.rowCount = rowCount;
+            this.sliceBase = rowCount / workerCount;
+            this.sliceExtra = rowCount % workerCount;
+            this.task = task;
+            this.progressCallback = progressCallback;
+        }
+
+        boolean isStopped() {
+            return task.isCancelled() || stopRequested.get() || Thread.currentThread().isInterrupted();
+        }
+
+        void throwIfStopped() {
+            if (isStopped()) {
+                throw new CancellationException("data generation cancelled");
+            }
+        }
+
+        void runWorkerSafely(int workerIndex) {
+            try {
+                runWorker(workerIndex);
+            } catch (CancellationException ignored) {
+                // 外部取消或兄弟线程失败触发的停止，不覆盖根因
+            } catch (Throwable t) {
+                recordFailure(t);
+            }
+        }
+
+        void runWorker(int workerIndex) throws Exception {
+            if (isStopped()) {
+                return;
+            }
+            Connection conn = connectionService().getConnectionWithSessionInit(new Connect(connect));
+            if (conn == null) {
+                throw new SQLException(I18n.t("metadata.import.error.unknown", "导入失败，请检查文件内容或数据库连接"));
+            }
+            activeConnections.add(conn);
+            boolean originalAutoCommit = true;
+            boolean autoCommitChanged = false;
+            try {
+                originalAutoCommit = conn.getAutoCommit();
+                if (noLogDatabase) {
+                    if (!originalAutoCommit) {
+                        conn.setAutoCommit(true);
+                        autoCommitChanged = true;
+                    }
+                } else if (originalAutoCommit) {
+                    conn.setAutoCommit(false);
+                    autoCommitChanged = true;
+                }
+                if (isStopped()) {
+                    return;
+                }
+                try (PreparedStatement ps = conn.prepareStatement(insertSql)) {
+                    activeStatements.add(ps);
+                    try {
+                        Random random = new Random();
+                        int startRow = workerIndex * sliceBase + Math.min(workerIndex, sliceExtra) + 1;
+                        int endRow = startRow + sliceBase + (workerIndex < sliceExtra ? 1 : 0) - 1;
+                        for (int batchStart = startRow; batchStart <= endRow && !isStopped();
+                             batchStart += IMPORT_BATCH_SIZE) {
+                            int batchEnd = Math.min(endRow, batchStart + IMPORT_BATCH_SIZE - 1);
+                            runWorkerBatch(conn, ps, batchStart, batchEnd, random);
+                        }
+                    } finally {
+                        activeStatements.remove(ps);
+                    }
+                }
+            } finally {
+                if (autoCommitChanged) {
+                    restoreAutoCommitQuietly(conn, originalAutoCommit);
+                }
+                try {
+                    conn.close();
+                } catch (Exception ignored) {
+                }
+                activeConnections.remove(conn);
+            }
+        }
+
+        private void runWorkerBatch(Connection conn,
+                                    PreparedStatement ps,
+                                    int startRow,
+                                    int endRow,
+                                    Random random) throws Exception {
+            int batchSize = endRow - startRow + 1;
+            List<Object[]> batchValues = new ArrayList<>(batchSize);
+            for (int row = startRow; row <= endRow; row++) {
+                throwIfStopped();
+                Object[] values = new Object[targetColumns.size()];
+                for (int i = 0; i < targetColumns.size(); i++) {
+                    ColumnGenerationSpec spec = targetSpecs.get(i);
+                    values[i] = RandomDataGenerator.generate(
+                            spec.rule(), targetColumns.get(i), row, spec.parameter(), random);
+                }
+                batchValues.add(values);
+            }
+            throwIfStopped();
+            try {
+                for (int r = 0; r < batchValues.size(); r++) {
+                    Object[] values = batchValues.get(r);
+                    try {
+                        for (int i = 0; i < targetColumns.size(); i++) {
+                            GeneratedValueBinder.bind(
+                                    ps, i + 1, targetColumns.get(i).getColType(), values[i], postgresFamily);
+                        }
+                        ps.addBatch();
+                    } catch (SQLException e) {
+                        throwIfStopped();
+                        throw new TableImportException(I18n.t("metadata.datagen.error.bind",
+                                "表\"%s\"第 %d 行数据绑定失败：%s")
+                                .formatted(tableName, startRow + r, buildImportErrorMessage(e)), e);
+                    }
+                }
+                executeImportBatch(ps, tableName, startRow, task);
+                if (!noLogDatabase) {
+                    conn.commit();
+                }
+            } catch (Exception e) {
+                rollbackQuietly(conn);
+                try {
+                    ps.clearBatch();
+                } catch (Exception ignored) {
+                }
+                throw e;
+            }
+            synchronized (progressLock) {
+                completedRows += batchSize;
+                if (progressCallback != null) {
+                    progressCallback.accept(completedRows);
+                }
+            }
+        }
+
+        void recordFailure(Throwable failure) {
+            if (failure == null) {
+                return;
+            }
+            if (firstFailure.compareAndSet(null, failure)) {
+                stopRequested.set(true);
+                cancelStatementsAsync();
+            }
+        }
+
+        void cancelResourcesAsync() {
+            List<Statement> statementCopy = new ArrayList<>(activeStatements);
+            List<Connection> connectionCopy = new ArrayList<>(activeConnections);
+            AppExecutor.runAsync(() -> {
+                for (Statement statement : statementCopy) {
+                    try {
+                        if (statement != null) {
+                            statement.cancel();
+                        }
+                    } catch (Exception ignored) {
+                    }
+                }
+                for (Connection connection : connectionCopy) {
+                    try {
+                        if (connection != null) {
+                            connection.abort(AppExecutor.getPool());
+                        }
+                    } catch (Exception e) {
+                        try {
+                            if (connection != null) {
+                                connection.close();
+                            }
+                        } catch (Exception ignored) {
+                        }
+                    }
+                }
+            });
+        }
+
+        private void cancelStatementsAsync() {
+            List<Statement> statementCopy = new ArrayList<>(activeStatements);
+            if (statementCopy.isEmpty()) {
+                return;
+            }
+            AppExecutor.runAsync(() -> {
+                for (Statement statement : statementCopy) {
+                    try {
+                        if (statement != null) {
+                            statement.cancel();
+                        }
+                    } catch (Exception ignored) {
+                    }
+                }
+            });
+        }
+
+        void closeRemainingConnections() {
+            for (Connection connection : new ArrayList<>(activeConnections)) {
+                try {
+                    connection.close();
+                } catch (Exception ignored) {
+                }
+            }
+            activeConnections.clear();
+        }
+
+        int completedRowsSnapshot() {
+            synchronized (progressLock) {
+                return completedRows;
+            }
+        }
     }
 
     private void applyDataGenIdentityFlags(Connection conn,

@@ -236,6 +236,32 @@ public class RandomDataGeneratorTest {
         }
     }
 
+    @Test
+    public void columnTypeDisplayOmitsLengthForGbaseMysqlTimestampAndIntegers() {
+        ColumnsInfo gbTimestamp = column("ts_col", "TIMESTAMP", 26);
+        gbTimestamp.setTypeP(26);
+        Assert.assertEquals("TIMESTAMP", RandomDataGenerator.formatColumnType(gbTimestamp),
+                "GBase 8s MySQL TIMESTAMP display length must not be appended");
+
+        ColumnsInfo dt = column("dt_col", "DATETIME", 19);
+        dt.setTypeP(0);
+        Assert.assertEquals("DATETIME", RandomDataGenerator.formatColumnType(dt), "DATETIME length omitted");
+        Assert.assertEquals("DATE", RandomDataGenerator.formatColumnType(column("d_col", "DATE", 10)),
+                "DATE length omitted");
+        Assert.assertEquals("INT", RandomDataGenerator.formatColumnType(column("n", "INT", 4)),
+                "INT storage length omitted");
+
+        Assert.assertEquals("VARCHAR2(50)", RandomDataGenerator.formatColumnType(column("vc", "VARCHAR2", 50)),
+                "VARCHAR length kept");
+        ColumnsInfo dec = column("amt", "DECIMAL", 0);
+        dec.setTypeP(10);
+        dec.setTypeS(2);
+        Assert.assertEquals("DECIMAL(10,2)", RandomDataGenerator.formatColumnType(dec), "DECIMAL precision/scale kept");
+        Assert.assertEquals("timestamp(3)", RandomDataGenerator.formatColumnType(column("t2", "timestamp(3)", 4)),
+                "explicit type definition precision preserved");
+        Assert.assertEquals("", RandomDataGenerator.formatColumnType(null), "null column type empty");
+    }
+
     private static ColumnsInfo column(String name, String type, int length) {
         ColumnsInfo c = new ColumnsInfo();
         c.setColName(name);
