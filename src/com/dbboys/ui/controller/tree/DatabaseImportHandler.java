@@ -13,6 +13,7 @@ import com.dbboys.core.SqlParserSelector;
 import com.dbboys.ui.treemodel.*;
 import com.dbboys.ui.dialog.AlertUtil;
 import com.dbboys.ui.notification.NotificationUtil;
+import com.dbboys.ui.util.ReadOnlyGuard;
 import javafx.application.Platform;
 import javafx.concurrent.Task;
 import javafx.scene.control.TreeItem;
@@ -161,6 +162,9 @@ public class DatabaseImportHandler {
                     I18n.t("metadata.import_ddl_data.error.title", "导入数据库失败"),
                     I18n.t("metadata.import_ddl_data.error.connection_missing", "未找到可用连接，无法导入数据库")
             );
+            return;
+        }
+        if (ReadOnlyGuard.showBlockedAlertIfReadOnly(metaConnect)) {
             return;
         }
 

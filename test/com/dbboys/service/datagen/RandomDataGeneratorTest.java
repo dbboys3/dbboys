@@ -262,6 +262,102 @@ public class RandomDataGeneratorTest {
         Assert.assertEquals("", RandomDataGenerator.formatColumnType(null), "null column type empty");
     }
 
+    @Test
+    public void oracleNumberDefaultRuleAndRangeRespectPrecisionAndScale() {
+        ColumnsInfo n3 = oracleNumber(3, 0);
+        Assert.assertEquals(DataGenRule.RANDOM_INT, RandomDataGenerator.suggestRule(n3),
+                "NUMBER(3) defaults to integer rule");
+        String n3IntDefault = RandomDataGenerator.defaultParameter(DataGenRule.RANDOM_INT, n3, new Random(1));
+        Assert.assertEquals("0,999", n3IntDefault, "NUMBER(3) default int range max is 999");
+        assertSamplesFitOracleNumber(DataGenRule.RANDOM_INT, n3, n3IntDefault, 3, 0, 3000);
+        String n3DecimalRuleDefault = RandomDataGenerator.defaultParameter(DataGenRule.RANDOM_DECIMAL, n3, new Random(1));
+        Assert.assertEquals("0,999", n3DecimalRuleDefault, "manual decimal rule on NUMBER(3) also capped to 999");
+        assertSamplesFitOracleNumber(DataGenRule.RANDOM_DECIMAL, n3, n3DecimalRuleDefault, 3, 0, 2000);
+        assertSamplesFitOracleNumber(DataGenRule.RANDOM_INT, n3, "", 3, 0, 1000);
+
+        ColumnsInfo n5_2 = oracleNumber(5, 2);
+        Assert.assertEquals(DataGenRule.RANDOM_DECIMAL, RandomDataGenerator.suggestRule(n5_2),
+                "NUMBER(5,2) defaults to decimal rule");
+        String n5Default = RandomDataGenerator.defaultParameter(DataGenRule.RANDOM_DECIMAL, n5_2, new Random(1));
+        Assert.assertEquals("0.00,999.99", n5Default, "NUMBER(5,2) default decimal range");
+        assertSamplesFitOracleNumber(DataGenRule.RANDOM_DECIMAL, n5_2, n5Default, 5, 2, 3000);
+
+        ColumnsInfo n3_2 = oracleNumber(3, 2);
+        String n3_2Default = RandomDataGenerator.defaultParameter(DataGenRule.RANDOM_DECIMAL, n3_2, new Random(1));
+        Assert.assertEquals("0.00,9.99", n3_2Default, "NUMBER(3,2) decimal max is 9.99");
+        assertSamplesFitOracleNumber(DataGenRule.RANDOM_DECIMAL, n3_2, n3_2Default, 3, 2, 2000);
+        String n3_2IntDefault = RandomDataGenerator.defaultParameter(DataGenRule.RANDOM_INT, n3_2, new Random(1));
+        Assert.assertEquals("0,9", n3_2IntDefault, "integer values fitting NUMBER(3,2) max out at 9");
+        assertSamplesFitOracleNumber(DataGenRule.RANDOM_INT, n3_2, n3_2IntDefault, 3, 2, 2000);
+
+        ColumnsInfo n2_2 = oracleNumber(2, 2);
+        String n2_2Default = RandomDataGenerator.defaultParameter(DataGenRule.RANDOM_DECIMAL, n2_2, new Random(1));
+        Assert.assertEquals("0.00,0.99", n2_2Default, "NUMBER(2,2) has zero integer digits and max 0.99");
+        assertSamplesFitOracleNumber(DataGenRule.RANDOM_DECIMAL, n2_2, n2_2Default, 2, 2, 2000);
+        String n2_2IntDefault = RandomDataGenerator.defaultParameter(DataGenRule.RANDOM_INT, n2_2, new Random(1));
+        Assert.assertEquals("0,0", n2_2IntDefault, "only integer fitting NUMBER(2,2) is 0");
+        assertSamplesFitOracleNumber(DataGenRule.RANDOM_INT, n2_2, n2_2IntDefault, 2, 2, 100);
+
+        String n1Default = RandomDataGenerator.defaultParameter(DataGenRule.RANDOM_INT, oracleNumber(1, 0), new Random(1));
+        Assert.assertEquals("0,9", n1Default, "NUMBER(1) default range 0..9");
+        assertSamplesFitOracleNumber(DataGenRule.RANDOM_INT, oracleNumber(1, 0), n1Default, 1, 0, 1000);
+
+        ColumnsInfo unconstrained = oracleNumber(0, 0);
+        Assert.assertEquals(DataGenRule.RANDOM_INT, RandomDataGenerator.suggestRule(unconstrained),
+                "unconstrained NUMBER with scale 0 defaults to integer rule");
+        String unconstrainedDefault = RandomDataGenerator.defaultParameter(DataGenRule.RANDOM_INT, unconstrained, new Random(1));
+        assertSamplesFitOracleNumber(DataGenRule.RANDOM_INT, unconstrained, unconstrainedDefault, 38, 0, 500);
+
+        ColumnsInfo decimal = column("amount", "DECIMAL", 0);
+        decimal.setTypeP(4);
+        decimal.setTypeS(1);
+        String decDefault = RandomDataGenerator.defaultParameter(DataGenRule.RANDOM_DECIMAL, decimal, new Random(1));
+        Assert.assertEquals("0.0,999.9", decDefault, "DECIMAL(4,1) default range fits precision");
+        assertSamplesFitOracleNumber(DataGenRule.RANDOM_DECIMAL, decimal, decDefault, 4, 1, 1000);
+    }
+
+    @Test
+    public void sequenceDefaultStartFitsSmallPrecisionPrimaryKeys() {
+        ColumnsInfo pkN3 = oracleNumber(3, 0);
+        pkN3.setIsPK(true);
+        String startN3 = RandomDataGenerator.defaultParameter(DataGenRule.SEQUENCE, pkN3, new Random(5));
+        assertSamplesFitOracleNumber(DataGenRule.SEQUENCE, pkN3, startN3, 3, 0, 500);
+
+        ColumnsInfo pkSmall = column("id", "SMALLINT", 2);
+        pkSmall.setIsPK(true);
+        Assert.assertEquals("1", RandomDataGenerator.defaultParameter(DataGenRule.SEQUENCE, pkSmall, new Random(5)),
+                "SMALLINT PK sequence starts at 1 instead of exceeding capacity");
+
+        ColumnsInfo pkBig = column("id", "BIGINT", 8);
+        pkBig.setIsPK(true);
+        String startBig = RandomDataGenerator.defaultParameter(DataGenRule.SEQUENCE, pkBig, new Random(5));
+        long bigStart = Long.parseLong(startBig);
+        Assert.assertTrue(bigStart >= 1 && bigStart <= 90_000_000L, "BIGINT PK random start stays in safe range");
+        BigDecimal lastSeq = (BigDecimal) RandomDataGenerator.generate(DataGenRule.SEQUENCE, pkBig, 100000, startBig, new Random(1));
+        Assert.assertTrue(lastSeq.compareTo(BigDecimal.valueOf(Long.MAX_VALUE)) < 0, "sequence within BIGINT capacity");
+    }
+
+    private static ColumnsInfo oracleNumber(int precision, int scale) {
+        ColumnsInfo c = column("num_col", "NUMBER", 22);
+        c.setTypeP(precision);
+        c.setTypeS(scale);
+        return c;
+    }
+
+    private static void assertSamplesFitOracleNumber(DataGenRule rule, ColumnsInfo column,
+                                                     String parameter, int precision, int scale, int count) {
+        Random random = new Random(20261220L);
+        java.math.BigDecimal bound = java.math.BigDecimal.ONE.scaleByPowerOfTen(precision - scale);
+        for (int i = 0; i < count; i++) {
+            Object raw = RandomDataGenerator.generate(rule, column, i + 1, parameter, random);
+            Assert.assertTrue(raw instanceof java.math.BigDecimal, "numeric rule returns BigDecimal");
+            java.math.BigDecimal value = (java.math.BigDecimal) raw;
+            java.math.BigDecimal scaled = value.setScale(scale, java.math.RoundingMode.UNNECESSARY);
+            Assert.assertTrue(scaled.abs().compareTo(bound) < 0,
+                    "value " + value + " must fit NUMBER(" + precision + "," + scale + ")");
+        }
+    }
+
     private static ColumnsInfo column(String name, String type, int length) {
         ColumnsInfo c = new ColumnsInfo();
         c.setColName(name);

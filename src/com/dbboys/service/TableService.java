@@ -417,6 +417,9 @@ public class TableService extends AbstractMetaObjectService {
                                      int writeThreads,
                                      BackgroundSqlTask backSqlTask,
                                      IntConsumer progressCallback) throws Exception {
+        if (connect != null && Boolean.TRUE.equals(connect.getReadonly())) {
+            throw new IllegalStateException(I18n.t("readonly.error.write_disabled", "当前连接为只读，禁止执行变更操作。"));
+        }
         if (rowCount <= 0 || rowCount > RandomDataGenerator.MAX_ROWS) {
             throw new IllegalArgumentException(I18n.t("metadata.datagen.error.invalid_row_count",
                     "生成行数须为 1 ~ %d 之间的整数").formatted(RandomDataGenerator.MAX_ROWS));

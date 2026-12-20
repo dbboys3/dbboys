@@ -374,6 +374,25 @@ public class TableServiceDataGenerationTest {
         }
     }
 
+    @Test
+    public void readOnlyConnectGenerationRejectedBeforeAnySessionOpened() throws Exception {
+        try (DbFixture db = new DbFixture()) {
+            db.executeSql("create table gen_ro (seq_val integer)");
+            db.connect.setReadonly(true);
+            boolean rejected = false;
+            try {
+                db.service.generateTableDataSync(db.connect, null, "gen_ro",
+                        List.of(new ColumnGenerationSpec("seq_val", DataGenRule.SEQUENCE, "1")),
+                        10, 4, new BackgroundSqlTask(), null);
+            } catch (IllegalStateException expected) {
+                rejected = true;
+            }
+            Assert.assertTrue(rejected, "read-only connect must reject generation at service layer");
+            Assert.assertEquals(0, db.sessionConnectionOpens.get(), "no session opened for read-only generation");
+            Assert.assertEquals(0L, db.countRows("gen_ro"), "no rows written on read-only connect");
+        }
+    }
+
     private static Object invokeReal(Object target, java.lang.reflect.Method method, Object[] args) throws Throwable {
         try {
             return method.invoke(target, args);

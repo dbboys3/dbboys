@@ -421,7 +421,7 @@ public class TreeNavigator {
                 return false;
             }
         }
-        if (isReadOnlyObject(selectedItem) || isSystemDatabaseObject(selectedItem)) {
+        if (isReadOnlyObject(selectedItem)) {
             return false;
         }
         
@@ -461,7 +461,7 @@ public class TreeNavigator {
                 return false;
             }
         }
-        if (isReadOnlyObject(selectedItem) || isSystemDatabaseObject(selectedItem)) {
+        if (isReadOnlyObject(selectedItem)) {
             return false;
         }
         if (treeData instanceof CatalogNode) {
@@ -483,38 +483,6 @@ public class TreeNavigator {
         }
         Connect connect = getMetaConnect(selectedItem);
         return connect.getReadonly() != null && connect.getReadonly();
-    }
-
-    public static boolean isSystemDatabaseObject(TreeItem<TreeData> selectedItem) {
-        TreeData treeData = selectedItem.getValue();
-        if (!(treeData instanceof CatalogNode
-                || treeData instanceof ObjectFolder
-                || treeData instanceof SysTable
-                || treeData instanceof Table
-                || treeData instanceof View
-                || treeData instanceof Index
-                || treeData instanceof Sequence
-                || treeData instanceof Synonym
-                || treeData instanceof Trigger
-                || treeData instanceof Function
-                || treeData instanceof Procedure
-                || treeData instanceof DBPackage
-                || treeData instanceof Type
-                || treeData instanceof Queue
-                || treeData instanceof SchedulerJob
-                || treeData instanceof RecycleBinObject)) {
-            return false;
-        }
-        Connect connect = getMetaConnect(selectedItem);
-        String database = getCurrentDatabase(selectedItem).getName();
-        if ("sysuser".equals(database)) {
-            return true;
-        }
-        try {
-            return resolvePlatformResolver().requirePlatform(connect).isSystemDatabase(database);
-        } catch (Exception ignored) {
-            return false;
-        }
     }
 
     public static boolean isDatabaseMenuObject(TreeData treeData) {

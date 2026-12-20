@@ -12,6 +12,7 @@ import com.dbboys.ui.controller.ResultSetFetchHelper;
 import com.dbboys.ui.treemodel.*;
 import com.dbboys.ui.dialog.AlertUtil;
 import com.dbboys.ui.notification.NotificationUtil;
+import com.dbboys.ui.util.ReadOnlyGuard;
 import javafx.application.Platform;
 import javafx.concurrent.Task;
 import javafx.scene.control.TreeItem;
@@ -591,6 +592,9 @@ public class TableDataTransferHandler {
 
     public static void importTableData(TreeItem<TreeData> selectedItem) {
         if (selectedItem == null || !(selectedItem.getValue() instanceof Table table)) {
+            return;
+        }
+        if (ReadOnlyGuard.showBlockedAlertIfReadOnly(TreeNavigator.getMetaConnect(selectedItem))) {
             return;
         }
 

@@ -232,7 +232,9 @@ public final class RandomDataGenerator {
         }
         if (isNumericType(type)) {
             if (column.isIsPK() || rawName.equals("id")) return DataGenRule.SEQUENCE;
-            return isIntegerType(type) ? DataGenRule.RANDOM_INT : DataGenRule.RANDOM_DECIMAL;
+            if (isIntegerType(type)) return DataGenRule.RANDOM_INT;
+            if (isFixedDecimalType(type) && column.getTypeS() <= 0) return DataGenRule.RANDOM_INT;
+            return DataGenRule.RANDOM_DECIMAL;
         }
         if (isBinaryType(type)) return DataGenRule.RANDOM_BYTES;
         return DataGenRule.FIXED;
@@ -258,18 +260,16 @@ public final class RandomDataGenerator {
                 int max = maxBinaryLength(column);
                 yield String.valueOf(Math.max(1, max > 0 ? Math.min(16, max) : 16));
             }
-            case RANDOM_INT -> {
-                String base = baseType(column == null ? "" : column.getColType());
-                if (base.equals("TINYINT")) yield "1,100";
-                if (base.equals("SMALLINT")) yield "1,1000";
-                yield "1,10000";
-            }
-            case RANDOM_DECIMAL -> "1,10000";
+            case RANDOM_INT, RANDOM_DECIMAL -> defaultNumericParameter(rule, column);
             case SEQUENCE -> {
                 if (isCharacterType(column == null ? null : column.getColType())) yield "1";
                 String name = column == null ? "" : cleanColumnName(column.getColName()).toLowerCase(Locale.ROOT);
                 if (column != null && (column.isIsPK() || name.equals("id"))) {
-                    yield String.valueOf(1_000_000L + Math.floorMod(r.nextInt(), 90_000_000L));
+                    BigInteger capacity = numericIntegerCapacity(column);
+                    if (capacity.compareTo(BigInteger.valueOf(2_000_000L)) >= 0) {
+                        long span = Math.min(90_000_000L, capacity.divide(BigInteger.valueOf(2)).longValue());
+                        yield String.valueOf(1L + Math.floorMod(r.nextInt(), (int) span));
+                    }
                 }
                 yield "1";
             }
@@ -289,6 +289,67 @@ public final class RandomDataGenerator {
         if (isNumericType(type)) return "1";
         if (isBinaryType(type)) return "data";
         return "fixed";
+    }
+
+    private static String defaultNumericParameter(DataGenRule rule, ColumnsInfo column) {
+        boolean integerRule = rule == DataGenRule.RANDOM_INT;
+        int scale = integerRule ? 0 : decimalRuleScale(column);
+        BigDecimal min = BigDecimal.ZERO.setScale(scale);
+        BigDecimal desiredCap = new BigDecimal(10000).setScale(scale, RoundingMode.DOWN);
+        BigDecimal max;
+
+        if (column != null && isIntegerType(column.getColType())) {
+            String base = baseType(column.getColType());
+            BigDecimal friendlyMax = base.equals("TINYINT") ? new BigDecimal(100)
+                    : base.equals("SMALLINT") ? new BigDecimal(1000) : desiredCap;
+            max = friendlyMax.min(desiredCap).setScale(scale, RoundingMode.DOWN);
+        } else if (column != null && isFixedDecimalType(column.getColType()) && column.getTypeP() > 0) {
+            int precision = Math.min(column.getTypeP(), 1000);
+            int integerDigits = Math.max(0, precision - Math.max(0, column.getTypeS()));
+            BigDecimal unit = BigDecimal.ONE.scaleByPowerOfTen(-scale);
+            BigDecimal maxAllowed = BigDecimal.TEN.pow(integerDigits).subtract(unit);
+            max = maxAllowed.min(desiredCap).setScale(scale, RoundingMode.DOWN);
+        } else {
+            max = desiredCap;
+        }
+        if (max.compareTo(min) < 0) {
+            max = min;
+        }
+        return min.toPlainString() + "," + max.toPlainString();
+    }
+
+    private static int decimalRuleScale(ColumnsInfo column) {
+        if (column == null) {
+            return 2;
+        }
+        if (isIntegerType(column.getColType())) {
+            return 0;
+        }
+        int s = column.getTypeS();
+        if (s >= 0 && s <= 18) {
+            return s;
+        }
+        return isFixedDecimalType(column.getColType()) ? 0 : 2;
+    }
+
+    private static BigInteger numericIntegerCapacity(ColumnsInfo column) {
+        if (column == null) {
+            return BigInteger.valueOf(100_000_000L);
+        }
+        String type = column.getColType();
+        if (isIntegerType(type)) {
+            String base = baseType(type);
+            if (base.equals("TINYINT")) return BigInteger.valueOf(120);
+            if (base.equals("SMALLINT")) return BigInteger.valueOf(30_000);
+            if (base.equals("MEDIUMINT")) return BigInteger.valueOf(8_000_000);
+            return BigInteger.valueOf(2_000_000_000L);
+        }
+        if (isFixedDecimalType(type) && column.getTypeP() > 0) {
+            int precision = Math.min(column.getTypeP(), 30);
+            int digits = Math.max(0, precision - Math.max(0, column.getTypeS()));
+            return BigInteger.TEN.pow(digits).subtract(BigInteger.ONE);
+        }
+        return BigInteger.valueOf(100_000_000L);
     }
 
     public static String validateParameter(DataGenRule rule, String parameter, ColumnsInfo column) {
@@ -521,6 +582,12 @@ public final class RandomDataGenerator {
                 "INT2", "INT4", "INT8", "SERIAL", "BIGSERIAL", "SMALLSERIAL", "SERIAL8").contains(b);
     }
 
+    private static boolean isFixedDecimalType(String type) {
+        String b = baseType(type);
+        return b.startsWith("NUMBER") || b.startsWith("NUMERIC")
+                || b.startsWith("DECIMAL") || b.equals("DEC");
+    }
+
     public static boolean isBooleanType(String type) {
         String b = baseType(type);
         return b.equals("BOOLEAN") || b.equals("BOOL") || b.equals("BIT");
@@ -684,26 +751,25 @@ public final class RandomDataGenerator {
     }
 
     private static BigDecimal randomIntValue(ColumnsInfo column, String parameter, Random r) {
-        String base = baseType(column == null ? null : column.getColType());
-        BigDecimal defaultMin = BigDecimal.ONE;
-        BigDecimal defaultMax = base.equals("TINYINT") ? new BigDecimal(100)
-                : base.equals("SMALLINT") ? new BigDecimal(1000) : new BigDecimal(10000);
         BigDecimal[] range = parseDecimalRange(parameter);
-        if (range == null || range[0].compareTo(range[1]) > 0) range = new BigDecimal[]{defaultMin, defaultMax};
+        if (range == null || range[0].compareTo(range[1]) > 0) {
+            range = parseDecimalRange(defaultNumericParameter(DataGenRule.RANDOM_INT, column));
+        }
+        if (range == null) {
+            range = new BigDecimal[]{BigDecimal.ZERO, new BigDecimal(10000)};
+        }
         return randomInRange(range[0], range[1], 0, r);
     }
 
     private static BigDecimal randomDecimalValue(ColumnsInfo column, String parameter, Random r) {
+        int scale = decimalRuleScale(column);
         BigDecimal[] range = parseDecimalRange(parameter);
         if (range == null || range[0].compareTo(range[1]) > 0) {
-            range = new BigDecimal[]{BigDecimal.ONE, new BigDecimal(10000)};
+            range = parseDecimalRange(defaultNumericParameter(DataGenRule.RANDOM_DECIMAL, column));
         }
-        int scale = 2;
-        if (column != null) {
-            int s = column.getTypeS();
-            if (s >= 0 && s <= 18) scale = s;
+        if (range == null) {
+            range = new BigDecimal[]{BigDecimal.ZERO, new BigDecimal(10000)};
         }
-        if (column != null && isIntegerType(column.getColType())) scale = 0;
         return randomInRange(range[0], range[1], scale, r);
     }
 

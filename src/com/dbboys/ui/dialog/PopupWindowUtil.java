@@ -666,22 +666,17 @@ public class PopupWindowUtil {
         hbox.setId("modifyProps");
         hbox.setAlignment(Pos.CENTER_LEFT);
 
-        CustomTableView tableView = new CustomTableView();
+        CustomTableView<ObservableList<String>> tableView = new CustomTableView<>();
         TableColumn<ObservableList<String>, Object> paramcol = new TableColumn<>();
         paramcol.textProperty().bind(I18n.bind("popup.param_window.column.value", "参数值"));
         paramcol.setCellValueFactory(data -> Bindings.createObjectBinding(() ->
                 data.getValue().size() > 1 ? data.getValue().get(1) : null
         ));
         paramcol.setPrefWidth(350);
-        paramcol.setCellFactory(col -> new CustomLostFocusCommitTableCell<>());
-        paramcol.setOnEditCommit(event -> {
-            ObservableList<String> rowData = event.getRowValue();
-            Object newValue = event.getNewValue();
-            if (rowData.size() > 1) {
-                rowData.set(1, newValue.equals("[NULL]") ? null : newValue.toString());
-                tableView.refresh();
-            }
-        });
+        paramcol.setCellFactory(col -> new InlineEditTextTableCell(1));
+        paramcol.setEditable(true);
+        paramcol.setReorderable(false);
+        paramcol.setSortable(false);
 
         tableView.getColumns().add(paramcol);
         tableView.setEditable(true);
@@ -707,13 +702,10 @@ public class PopupWindowUtil {
         );
         if(clicked==buttonTypeOk){
             for (ObservableList<String> row : observableData) {
-                // 确保行数据不为null，且至少有2列（索引1存在）
                 if (row != null && row.size() > 1) {
-                    String secondColumn = row.get(1);
-                    returnList.add(secondColumn);
+                    returnList.add(InlineTableEditSupport.paramResultValue(row, 1));
                 }
             }
-
         }
 
         //sb.append("]");

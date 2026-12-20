@@ -24,6 +24,7 @@ import com.dbboys.infra.util.*;
 import com.dbboys.ui.notification.NotificationUtil;
 import com.dbboys.ui.dialog.PopupWindowUtil;
 import com.dbboys.ui.dialog.AlertUtil;
+import com.dbboys.ui.util.ReadOnlyGuard;
 import com.dbboys.ui.dialog.TableDataGeneratorDialog;
 import com.dbboys.model.*;
 import com.dbboys.service.ddl.DdlTextSupport;
@@ -220,6 +221,9 @@ public class TreeContextMenuBuilder {
         importSqlScriptItem.setOnAction(event -> {
             TreeItem<TreeData> selectedItem = treeView.getSelectionModel().getSelectedItem();
             if (selectedItem == null || !(selectedItem.getValue() instanceof CatalogNode database)) {
+                return;
+            }
+            if (ReadOnlyGuard.showBlockedAlertIfReadOnly(TreeNavigator.getMetaConnect(selectedItem))) {
                 return;
             }
             FileChooser fileChooser = new FileChooser();
@@ -661,6 +665,9 @@ public class TreeContextMenuBuilder {
         //创建用户
         addUserItem.setOnAction(event -> {
             TreeItem<TreeData> selectedItem = treeView.getSelectionModel().getSelectedItem();
+            if (ReadOnlyGuard.showBlockedAlertIfReadOnly(TreeNavigator.getMetaConnect(selectedItem))) {
+                return;
+            }
             GridPane grid = new GridPane();
             grid.setHgap(10);
             grid.setVgap(5);
@@ -745,6 +752,9 @@ public class TreeContextMenuBuilder {
         //创建用户
         modifyUserItem.setOnAction(event -> {
             TreeItem<TreeData> selectedItem = treeView.getSelectionModel().getSelectedItem();
+            if (ReadOnlyGuard.showBlockedAlertIfReadOnly(TreeNavigator.getMetaConnect(selectedItem))) {
+                return;
+            }
             GridPane grid = new GridPane();
             grid.setHgap(10);
             grid.setVgap(5);
@@ -1345,6 +1355,8 @@ public class TreeContextMenuBuilder {
                 importDataItem.setDisable(false);
                 generateDataItem.setDisable(false);
                 importSqlScriptItem.setDisable(false);
+                addUserItem.setDisable(false);
+                modifyUserItem.setDisable(false);
                 importUsersItem.setDisable(false);
                 importDdlAndDataItem.setDisable(false);
 
@@ -1359,19 +1371,19 @@ public class TreeContextMenuBuilder {
                     return;
                 }
                 if (TreeNavigator.isMultiTableSelection(selectedItems)) {
-                    boolean disableByReadOnlyOrSystem = TreeNavigator.isReadOnlyConnectionSelection(selectedItems);
+                    boolean disableByReadOnly = TreeNavigator.isReadOnlyConnectionSelection(selectedItems);
                     boolean disableTruncateByExternal = false;
                     for (TreeItem<TreeData> item : selectedItems) {
-                        if (TreeNavigator.isReadOnlyObject(item) || TreeNavigator.isSystemDatabaseObject(item)) {
-                            disableByReadOnlyOrSystem = true;
+                        if (TreeNavigator.isReadOnlyObject(item)) {
+                            disableByReadOnly = true;
                         }
                         if (TreeMenuCapabilities.isTableType(((Table) item.getValue()).getTableTypeCode(), "external")) {
                             disableTruncateByExternal = true;
                         }
                     }
-                    updateStatisticsItem.setDisable(disableByReadOnlyOrSystem);
-                    truncateItem.setDisable(disableByReadOnlyOrSystem || disableTruncateByExternal);
-                    deleteItem.setDisable(disableByReadOnlyOrSystem);
+                    updateStatisticsItem.setDisable(disableByReadOnly);
+                    truncateItem.setDisable(disableByReadOnly || disableTruncateByExternal);
+                    deleteItem.setDisable(disableByReadOnly);
                     treeview_menu.getItems().add(copyItem);
                     treeview_menu.getItems().add(updateStatisticsItem);
                     treeview_menu.getItems().add(truncateItem);
@@ -1428,44 +1440,14 @@ public class TreeContextMenuBuilder {
                         generateDataItem.setDisable(true);
                         importSqlScriptItem.setDisable(true);
                         importUsersItem.setDisable(true);
+                        addUserItem.setDisable(true);
+                        modifyUserItem.setDisable(true);
+                        pasteItem.setDisable(true);
                         importDdlAndDataItem.setDisable(true);
                     }
                 }
                 if(selectedItem.getValue() instanceof Connect&&((Connect) selectedItem.getValue()).getReadonly()){
                     sqlHisItem.setDisable(true);
-                }
-
-                //如果是系统库，禁用变更操作
-                if(selectedItem.getValue() instanceof CatalogNode||
-                        selectedItem.getValue() instanceof ObjectFolder||
-                        selectedItem.getValue() instanceof SysTable||
-                        selectedItem.getValue() instanceof Table||
-                        selectedItem.getValue() instanceof View||
-                        selectedItem.getValue() instanceof Index||
-                        selectedItem.getValue() instanceof Sequence||
-                        selectedItem.getValue() instanceof Synonym||
-                        selectedItem.getValue() instanceof Trigger||
-                        selectedItem.getValue() instanceof Function||
-                        selectedItem.getValue() instanceof Procedure||
-                        selectedItem.getValue() instanceof DBPackage||
-                        selectedItem.getValue() instanceof Type||
-                        selectedItem.getValue() instanceof Queue||
-                        selectedItem.getValue() instanceof SchedulerJob||
-                        selectedItem.getValue() instanceof RecycleBinObject
-                ) {
-                    if (TreeNavigator.isSystemDatabaseObject(selectedItem)) {
-                        truncateItem.setDisable(true);
-                        deleteItem.setDisable(true);
-                        renameItem.setDisable(true);
-                        enableItem.setDisable(true);
-                        disableItem.setDisable(true);
-                        modifyToRawItem.setDisable(true);
-                        modifyToStandardItem.setDisable(true);
-                        tableLoggingItem.setDisable(true);
-                        tableNologgingItem.setDisable(true);
-                        importDataItem.setDisable(true);
-                        generateDataItem.setDisable(true);
-                    }
                 }
 
                 //连接分类

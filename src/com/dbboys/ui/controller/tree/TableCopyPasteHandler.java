@@ -39,6 +39,7 @@ import com.dbboys.ui.icon.DatabaseConnectionIcons;
 import com.dbboys.ui.icon.IconFactory;
 import com.dbboys.ui.icon.IconPaths;
 import com.dbboys.ui.notification.NotificationUtil;
+import com.dbboys.ui.util.ReadOnlyGuard;
 import javafx.application.Platform;
 import javafx.collections.ListChangeListener;
 import javafx.geometry.Pos;
@@ -205,6 +206,9 @@ public final class TableCopyPasteHandler {
         if (target == null) {
             return;
         }
+        if (ReadOnlyGuard.showBlockedAlertIfReadOnly(target)) {
+            return;
+        }
         DatabasePlatform targetPlatform = platform(target);
         String[] cs = catalogSchemaOf(item, targetPlatform);
         // buildTargetSessionConnect 的语义：DATABASE→targetDatabase；SCHEMA→targetSchema；DATABASE_SCHEMA→两者
@@ -227,6 +231,9 @@ public final class TableCopyPasteHandler {
         }
         Connect target = TreeObjectCrudHandler.buildObjectConnect(item, false);
         if (target == null) {
+            return;
+        }
+        if (ReadOnlyGuard.showBlockedAlertIfReadOnly(target)) {
             return;
         }
         DatabasePlatform targetPlatform = platform(target);

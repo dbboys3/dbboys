@@ -19,6 +19,7 @@ import com.dbboys.ui.controller.tree.TreeNavigator;
 import com.dbboys.ui.controller.tree.TreeObjectCrudHandler;
 import com.dbboys.ui.controller.tree.TreeViewUtil;
 import com.dbboys.ui.notification.NotificationUtil;
+import com.dbboys.ui.util.ReadOnlyGuard;
 import javafx.beans.property.SimpleObjectProperty;
 import javafx.beans.property.SimpleStringProperty;
 import javafx.beans.property.StringProperty;
@@ -139,6 +140,9 @@ public class TableDataGeneratorDialog {
             AlertUtil.CustomAlert(
                     I18n.t("common.error", "错误"),
                     I18n.t("metadata.notice.database_not_found", "未找到当前数据库，数据库已被删除！"));
+            return;
+        }
+        if (ReadOnlyGuard.showBlockedAlertIfReadOnly(connect)) {
             return;
         }
 

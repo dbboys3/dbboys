@@ -5,7 +5,8 @@ import com.dbboys.ui.util.SshConnectionPicker;
 
 import com.dbboys.infra.db.LocalDbRepository;
 import com.dbboys.ui.component.CustomInfoCodeArea;
-import com.dbboys.ui.component.CustomLostFocusCommitTableCell;
+import com.dbboys.ui.component.InlineEditTextTableCell;
+import com.dbboys.ui.component.InlineTableEditSupport;
 import com.dbboys.ui.component.CustomTableView;
 import com.dbboys.ui.component.CustomUserTextField;
 import com.dbboys.core.ConnectionService;
@@ -1229,65 +1230,30 @@ public class CreateConnectController {
         tableView.setSortPolicy((param) -> false);//禁用排序
 
         TableColumn<ObservableList<String>, Object> nameColumn = new TableColumn<ObservableList<String>, Object>(I18n.t("createconnect.table.prop_name"));
-        nameColumn.setCellFactory(col -> new CustomLostFocusCommitTableCell<ObservableList<String>, Object>() {
+        nameColumn.setCellFactory(col -> new InlineEditTextTableCell(1, InlineTableEditSupport::isCustomPropRow) {
             @Override
-            public void startEdit() {
-                TableRow<ObservableList<String>> tableRow = getTableRow();
-                if (tableRow == null || tableRow.getItem() == null) {
-                    return;
-                }
-                ObservableList<String> row = tableRow.getItem();
-                if (row.size() <= 0 || !"true".equals(row.get(0))) {
-                    return;
-                }
-                super.startEdit();
-            }
-
-            @Override
-            public void updateItem(Object item, boolean empty) {
+            protected void updateItem(Object item, boolean empty) {
                 super.updateItem(item, empty);
                 updateCustomPropStyle(this, empty);
             }
         });
         nameColumn.setCellValueFactory(data -> Bindings.createObjectBinding(() -> data.getValue().get(1)));
-        nameColumn.setReorderable(false); // 禁用拖动
+        nameColumn.setReorderable(false);
         nameColumn.setEditable(true);
         nameColumn.setPrefWidth(220);
-        nameColumn.setOnEditCommit(event -> {
-            ObservableList<String> rowData = event.getRowValue();
-            Object newValue = event.getNewValue();
-            if (rowData.size() > 1 && newValue != null) {
-                rowData.set(1, newValue.toString());
-            }
-            tableView.refresh();
-        });
+
         TableColumn<ObservableList<String>, Object> valueColumn = new TableColumn<ObservableList<String>, Object>(I18n.t("createconnect.table.prop_value"));
-        valueColumn.setCellFactory(col -> new CustomLostFocusCommitTableCell<ObservableList<String>, Object>() {
+        valueColumn.setCellFactory(col -> new InlineEditTextTableCell(2) {
             @Override
-            public void updateItem(Object item, boolean empty) {
+            protected void updateItem(Object item, boolean empty) {
                 super.updateItem(item, empty);
                 updateCustomPropStyle(this, empty);
             }
         });
         valueColumn.setCellValueFactory(data -> Bindings.createObjectBinding(() -> data.getValue().get(2)));
-        valueColumn.setReorderable(false); // 禁用拖动
-        valueColumn.setEditable(true);
         valueColumn.setReorderable(false);
+        valueColumn.setEditable(true);
         valueColumn.setPrefWidth(120);
-
-        valueColumn.setOnEditCommit(event -> {
-            // 获取当前行的模型数据（ObservableList<String>�?
-            ObservableList<String> rowData = event.getRowValue();
-
-            // 获取编辑后的新�?
-            Object newValue = event.getNewValue();
-            // 更新ObservableList中索�?的位置（与cellValueFactory对应�?
-            if (rowData.size() > 2) {  // 确保索引有效
-                // 转换为字符串（根据实际需求调整类型）
-                rowData.set(2,  newValue.toString());
-                tableView.refresh();
-            }
-        });
         tableView.getColumns().addAll(nameColumn, valueColumn);
         tableView.setItems(datalist);
         tableView.setColumnResizePolicy(TableView.CONSTRAINED_RESIZE_POLICY);
@@ -1328,7 +1294,6 @@ public class CreateConnectController {
             javafx.application.Platform.runLater(() -> {
                 tableView.getSelectionModel().clearAndSelect(newRowIndex);
                 tableView.scrollTo(newRowIndex);
-                tableView.edit(newRowIndex, nameColumn);
             });
         });
 
