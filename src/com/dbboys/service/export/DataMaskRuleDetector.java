@@ -4,7 +4,9 @@ import java.time.LocalDate;
 import java.time.format.DateTimeFormatter;
 import java.time.format.ResolverStyle;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.regex.Pattern;
 
@@ -63,6 +65,20 @@ public final class DataMaskRuleDetector {
             }
         }
         return best;
+    }
+
+    public static DataMaskConfig autoConfigFromSamples(Map<String, List<String>> samplesByColumn) {
+        Map<String, DataMaskSpec> specs = new LinkedHashMap<>();
+        if (samplesByColumn != null) {
+            for (Map.Entry<String, List<String>> entry : samplesByColumn.entrySet()) {
+                String columnName = entry.getKey();
+                if (columnName == null || columnName.isBlank()) continue;
+                DataMaskRule rule = detect(entry.getValue());
+                if (rule == null || rule == DataMaskRule.NONE) continue;
+                specs.put(columnName, new DataMaskSpec(rule, DataMasker.defaultParameter(rule)));
+            }
+        }
+        return specs.isEmpty() ? DataMaskConfig.none() : new DataMaskConfig(specs);
     }
 
     private static boolean matchesRule(DataMaskRule rule, String value) {

@@ -55,6 +55,12 @@ public class DatabaseDdlExportHandler {
             return;
         }
 
+        Boolean bulkMaskChoice = TableDataTransferHandler.promptBulkAutoMaskChoice();
+        if (bulkMaskChoice == null) {
+            return;
+        }
+        final boolean autoMask = bulkMaskChoice;
+
         Connect exportBaseConnect = TreeObjectCrudHandler.buildObjectConnect(selectedItem, false);
         boolean databaseSchemaBundle = isDatabaseSchemaDatabaseLevelExport(selectedItem);
         File exportDir = new File(dir, database.getName() + ".dbb");
@@ -90,7 +96,7 @@ public class DatabaseDdlExportHandler {
                             updateProgress(progress, 1.0);
                             updateMessage(message);
                         };
-                        exportDatabaseSchemaBundle(exportBaseConnect, database, exportDir, this, runtime, reporter);
+                        exportDatabaseSchemaBundle(exportBaseConnect, database, exportDir, this, runtime, reporter, autoMask);
                         DatabasePlatform exportPlatform = TreeNavigator.resolvePlatform(selectedItem);
                         String exportNoticeKey = exportPlatform != null ? exportPlatform.getExportNoticeI18nKey() : "metadata.export.ddl_data.notice.completed";
                         String exportNoticeDefault = exportPlatform != null ? exportPlatform.getExportNoticeDefaultText() : "数据库已导出到：%s";
@@ -143,7 +149,8 @@ public class DatabaseDdlExportHandler {
                                 updateMessage(exportingTablesPattern.formatted(completed, totalTables));
                             },
                             () -> TableDataTransferHandler.isDatabaseExportCancelled(this, runtime),
-                            runtime
+                            runtime,
+                                autoMask
                     );
                     if (!failures.isEmpty()) {
                         throw new Exception(buildDatabaseExportFailureMessage(failures));
@@ -189,7 +196,8 @@ public class DatabaseDdlExportHandler {
                                                        List<Table> tables,
                                                        java.util.function.IntConsumer progressUpdater,
                                                        java.util.function.BooleanSupplier cancelChecker,
-                                                       DatabaseExportRuntime runtime) throws Exception {
+                                                       DatabaseExportRuntime runtime,
+                                                       boolean autoMask) throws Exception {
         List<TableDataExportRequest> exportRequests = new ArrayList<>();
         if (tables != null) {
             for (Table table : tables) {
@@ -200,7 +208,8 @@ public class DatabaseDdlExportHandler {
                             new Connect(baseConnect),
                             new File(dir, table.getName() + ".csv"),
                             "select * from " + qualifiedExportTableName(baseConnect, table),
-                            table.getNrows()
+                            table.getNrows(),
+                            autoMask
                     ));
                 }
             }
@@ -236,7 +245,8 @@ public class DatabaseDdlExportHandler {
                                                    File exportDir,
                                                    Task<Void> task,
                                                    DatabaseExportRuntime runtime,
-                                                   ExportProgressReporter reporter) throws Exception {
+                                                   ExportProgressReporter reporter,
+                                                   boolean autoMask) throws Exception {
         DatabasePlatform platform = TreeNavigator.resolvePlatformByDbtype(exportBaseConnect.getDbtype());
         File createDatabaseFile = new File(exportDir, "00_create_database.sql");
         if (createDatabaseFile.exists()) {
@@ -322,7 +332,8 @@ public class DatabaseDdlExportHandler {
                                 (currentSchemaIndex - 1 + (double) completed / Math.max(1, tables.size())) / totalSchemas,
                                 loadingSchemaPattern.formatted(currentSchemaIndex, totalSchemas, schema.getName())),
                         () -> TableDataTransferHandler.isDatabaseExportCancelled(task, runtime),
-                        runtime
+                        runtime,
+                        autoMask
                 );
                 if (!failures.isEmpty()) {
                     throw new Exception(buildDatabaseExportFailureMessage(failures));

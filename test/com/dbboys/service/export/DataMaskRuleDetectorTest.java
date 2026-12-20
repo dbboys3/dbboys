@@ -5,6 +5,7 @@ import com.dbboys.test.Test;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 
 public class DataMaskRuleDetectorTest {
 
@@ -58,6 +59,27 @@ public class DataMaskRuleDetectorTest {
         List<String> mixedBelowThreshold = new ArrayList<>(List.of(
                 "13812345678", "13912345678", "111", "222", "333"));
         Assert.assertEquals(DataMaskRule.NONE, DataMaskRuleDetector.detect(mixedBelowThreshold), "2/5 match ratio below threshold");
+    }
+
+    @Test
+    public void autoConfigFromSamplesBuildsActiveRulesAndSkipsNoneAndEmpty() {
+        Map<String, List<String>> samples = new java.util.LinkedHashMap<>();
+        samples.put("user_name", List.of("孟娟", "陶晨岚", "曾桐刚"));
+        samples.put("mobile", List.of("13812345678", "18919122010", "15586136381"));
+        samples.put("memo", List.of("uuid-1", "abc-def-ghi", "123"));
+        samples.put("empty_col", List.of());
+
+        DataMaskConfig config = DataMaskRuleDetector.autoConfigFromSamples(samples);
+        Assert.assertTrue(config.hasActiveRules(), "auto config has active rules for matched columns");
+        Assert.assertEquals(DataMaskRule.NAME, config.findSpec("user_name", "user_name").rule(), "name column auto rule");
+        Assert.assertEquals(DataMaskRule.PHONE, config.findSpec("mobile", "mobile").rule(), "phone column auto rule");
+        Assert.assertNull(config.findSpec("memo", "memo"), "unrecognized column has no spec");
+        Assert.assertNull(config.findSpec("empty_col", "empty_col"), "empty sample column has no spec");
+
+        Assert.assertEquals("孟*", DataMasker.applyMask("孟娟", config.findSpec("user_name", "user_name")), "auto name rule masks value with star");
+        Assert.assertEquals("138****5678", DataMasker.applyMask("13812345678", config.findSpec("mobile", "mobile")), "auto phone rule masks value");
+        Assert.assertFalse(DataMaskRuleDetector.autoConfigFromSamples(Map.of()).hasActiveRules(), "empty samples map yields inactive config");
+        Assert.assertFalse(DataMaskRuleDetector.autoConfigFromSamples(null).hasActiveRules(), "null samples map yields inactive config");
     }
 
     @Test

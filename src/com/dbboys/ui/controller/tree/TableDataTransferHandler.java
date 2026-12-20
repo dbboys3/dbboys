@@ -1,6 +1,8 @@
 package com.dbboys.ui.controller.tree;
 import com.dbboys.ui.dialog.SqlExportManager;
 import com.dbboys.service.export.DataMaskConfig;
+import com.dbboys.service.export.DataMaskRuleDetector;
+import com.dbboys.service.export.DataMasker;
 import com.dbboys.service.export.MaskColumnInfo;
 import com.dbboys.ui.dialog.DataMaskSettingsDialog;
 import java.util.LinkedHashMap;
@@ -62,6 +64,8 @@ public class TableDataTransferHandler {
         private final String sqlInsertTableName;
         private final String sqlInsertColumnsSql;
         private final DataMaskConfig maskConfig;
+        /** true 时后台 worker 在导出该表前按采样数据特征自动识别脱敏规则（忽略 maskConfig） */
+        private final boolean autoMask;
 
         TableDataExportRequest(String tableName,
                                String databaseName,
@@ -70,6 +74,16 @@ public class TableDataTransferHandler {
                                String sql,
                                long totalRowsHint) {
             this(tableName, databaseName, connect, file, sql, totalRowsHint, tableName);
+        }
+
+        TableDataExportRequest(String tableName,
+                               String databaseName,
+                               Connect connect,
+                               File file,
+                               String sql,
+                               long totalRowsHint,
+                               boolean autoMask) {
+            this(tableName, databaseName, connect, file, sql, totalRowsHint, tableName, null, null, autoMask);
         }
 
         TableDataExportRequest(String tableName,
@@ -102,6 +116,19 @@ public class TableDataTransferHandler {
                                String sqlInsertTableName,
                                String sqlInsertColumnsSql,
                                DataMaskConfig maskConfig) {
+            this(tableName, databaseName, connect, file, sql, totalRowsHint, sqlInsertTableName, sqlInsertColumnsSql, maskConfig, false);
+        }
+
+        TableDataExportRequest(String tableName,
+                               String databaseName,
+                               Connect connect,
+                               File file,
+                               String sql,
+                               long totalRowsHint,
+                               String sqlInsertTableName,
+                               String sqlInsertColumnsSql,
+                               DataMaskConfig maskConfig,
+                               boolean autoMask) {
             this.tableName = tableName;
             this.databaseName = databaseName;
             this.connect = connect;
@@ -111,6 +138,7 @@ public class TableDataTransferHandler {
             this.sqlInsertTableName = sqlInsertTableName;
             this.sqlInsertColumnsSql = sqlInsertColumnsSql;
             this.maskConfig = maskConfig;
+            this.autoMask = autoMask;
         }
     }
 
@@ -229,8 +257,10 @@ public class TableDataTransferHandler {
             case XLSX -> ".xlsx";
         };
 
-        DataMaskConfig maskConfig = promptDataMaskSettings(tableItems);
-        if (maskConfig == null) return;
+        Boolean bulkMaskChoice = promptBulkAutoMaskChoice();
+        if (bulkMaskChoice == null) return;
+        boolean autoMask = bulkMaskChoice;
+        DataMaskConfig maskConfig = DataMaskConfig.none();
 
         List<TableDataExportRequest> exportRequests = new ArrayList<>();
         for (TreeItem<TreeData> tableItem : tableItems) {
@@ -254,7 +284,8 @@ public class TableDataTransferHandler {
                     table.getNrows(),
                     projection.insertTableName(),
                     projection.insertColumnsSql(),
-                    maskConfig
+                    maskConfig,
+                    autoMask
             ));
         }
         if (exportRequests.isEmpty()) {
@@ -368,6 +399,9 @@ public class TableDataTransferHandler {
                             deleteFileQuietly(request.file);
                             try {
                                 Connection conn = getOrCreateExportConnection(request.connect, connectionCache, runtime);
+                                DataMaskConfig effectiveMaskConfig = request.autoMask
+                                        ? buildAutoMaskConfig(conn, request.sql, cancelChecker)
+                                        : request.maskConfig;
                                 boolean exported = SqlExportManager.exportSqlToFile(
                                         conn,
                                         request.sql,
@@ -378,7 +412,7 @@ public class TableDataTransferHandler {
                                         cancelChecker,
                                         request.sqlInsertTableName,
                                         request.sqlInsertColumnsSql,
-                                        request.maskConfig
+                                        effectiveMaskConfig
                                 );
                                 if (!exported) {
                                     deleteFileQuietly(request.file);
@@ -531,6 +565,74 @@ public class TableDataTransferHandler {
             connection.close();
         } catch (Exception ignored) {
         }
+    }
+
+    /**
+     * 多表/库/模式导出前询问是否脱敏。
+     *
+     * @return TRUE=按数据特征自动脱敏，FALSE=不脱敏，null=取消导出
+     */
+    static Boolean promptBulkAutoMaskChoice() {
+        String message = I18n.t("export.mask.bulk_prompt.message",
+                "是否对导出数据进行脱敏？选择“自动脱敏”将按数据特征自动识别各列适用规则并脱敏导出；选择“不脱敏”按原始数据导出。");
+        javafx.scene.control.Label label = new javafx.scene.control.Label(message);
+        label.setWrapText(true);
+        label.getStyleClass().add("alert-message-label");
+        javafx.scene.control.ButtonType maskButton = new javafx.scene.control.ButtonType(
+                I18n.t("export.mask.bulk_prompt.auto", "自动脱敏"), javafx.scene.control.ButtonBar.ButtonData.OK_DONE);
+        javafx.scene.control.ButtonType rawButton = new javafx.scene.control.ButtonType(
+                I18n.t("export.mask.bulk_prompt.none", "不脱敏"), javafx.scene.control.ButtonBar.ButtonData.NO);
+        javafx.scene.control.ButtonType cancelButton = new javafx.scene.control.ButtonType(
+                I18n.t("common.cancel", "取消"), javafx.scene.control.ButtonBar.ButtonData.CANCEL_CLOSE);
+        javafx.scene.control.ButtonType result = AlertUtil.createContentDialog(
+                I18n.t("export.mask.bulk_prompt.title", "数据脱敏"),
+                label,
+                520,
+                javafx.scene.layout.Region.USE_COMPUTED_SIZE,
+                AppState.getWindow(),
+                maskButton, rawButton, cancelButton).showAndWait();
+        if (result == maskButton) return Boolean.TRUE;
+        if (result == rawButton) return Boolean.FALSE;
+        return null;
+    }
+
+    /** 在后台导出 worker 线程内执行：对即将导出的查询采样最多 200 行，按数据特征自动识别各非大对象列规则。 */
+    static DataMaskConfig buildAutoMaskConfig(Connection conn,
+                                              String sql,
+                                              java.util.function.BooleanSupplier cancelChecker) throws Exception {
+        Map<String, List<String>> samples = new LinkedHashMap<>();
+        try (PreparedStatement ps = conn.prepareStatement(sql)) {
+            ps.setMaxRows(200);
+            try {
+                ps.setFetchSize(200);
+            } catch (Exception ignored) {
+            }
+            try (ResultSet rs = ps.executeQuery()) {
+                ResultSetMetaData meta = rs.getMetaData();
+                int columnCount = meta.getColumnCount();
+                boolean[] skip = new boolean[columnCount + 1];
+                for (int i = 1; i <= columnCount; i++) {
+                    skip[i] = DataMasker.isLargeObjectColumn(meta, i);
+                }
+                while (rs.next()) {
+                    if (cancelChecker != null && cancelChecker.getAsBoolean()) {
+                        throw new CancellationException("auto mask sampling cancelled");
+                    }
+                    for (int i = 1; i <= columnCount; i++) {
+                        if (skip[i]) continue;
+                        String label = meta.getColumnLabel(i);
+                        if (label == null || label.isBlank()) continue;
+                        List<String> colSamples = samples.computeIfAbsent(label, k -> new ArrayList<>());
+                        if (colSamples.size() >= 200) continue;
+                        String value = rs.getString(i);
+                        if (value != null && !value.isBlank()) {
+                            colSamples.add(value);
+                        }
+                    }
+                }
+            }
+        }
+        return DataMaskRuleDetector.autoConfigFromSamples(samples);
     }
 
     private static DataMaskConfig promptDataMaskSettings(List<TreeItem<TreeData>> tableItems) {
