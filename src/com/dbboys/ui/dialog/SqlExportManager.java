@@ -203,6 +203,8 @@ public class SqlExportManager {
         public final DataMaskConfig maskConfig;
         /** 1 基 ResultSet 列号，导出时跳过（如结果集导出排除 ROWID）；空集合表示不跳过任何列 */
         public final java.util.Set<Integer> excludedColumnIndices;
+        /** 非 null 时表数据 SQL 导出将大对象列在 values 对应位置写 NULL（不指定列清单） */
+        public final java.util.Set<String> lobNullColumnNames;
 
         public SqlExportSource(Connect connect, String sql, String format, ExecutorService executor) {
             this(connect, sql, format, executor, -1, null);
@@ -255,6 +257,20 @@ public class SqlExportManager {
                                String sqlInsertColumnsSql,
                                DataMaskConfig maskConfig,
                                java.util.Set<Integer> excludedColumnIndices) {
+            this(connect, sql, format, executor, totalRowsHint, sqlInsertTargetTable, sqlInsertColumnsSql,
+                    maskConfig, excludedColumnIndices, null);
+        }
+
+        public SqlExportSource(Connect connect,
+                               String sql,
+                               String format,
+                               ExecutorService executor,
+                               long totalRowsHint,
+                               String sqlInsertTargetTable,
+                               String sqlInsertColumnsSql,
+                               DataMaskConfig maskConfig,
+                               java.util.Set<Integer> excludedColumnIndices,
+                               java.util.Set<String> lobNullColumnNames) {
             this.connect = connect;
             this.sql = sql;
             this.format = format;
@@ -270,6 +286,9 @@ public class SqlExportManager {
             this.excludedColumnIndices = (excludedColumnIndices == null || excludedColumnIndices.isEmpty())
                     ? java.util.Set.of()
                     : java.util.Set.copyOf(excludedColumnIndices);
+            this.lobNullColumnNames = lobNullColumnNames == null
+                    ? null
+                    : java.util.Set.copyOf(lobNullColumnNames);
         }
     }
 
@@ -391,6 +410,21 @@ public class SqlExportManager {
                                           String sqlInsertTargetTable,
                                           String sqlInsertColumnsSql,
                                           DataMaskConfig maskConfig) throws Exception {
+        return exportSqlToFile(conn, sql, file, format, totalRowsHint, progressUpdater, cancelChecker,
+                sqlInsertTargetTable, sqlInsertColumnsSql, maskConfig, null);
+    }
+
+    public static boolean exportSqlToFile(Connection conn,
+                                          String sql,
+                                          File file,
+                                          String format,
+                                          long totalRowsHint,
+                                          java.util.function.BiConsumer<Long, Long> progressUpdater,
+                                          BooleanSupplier cancelChecker,
+                                          String sqlInsertTargetTable,
+                                          String sqlInsertColumnsSql,
+                                          DataMaskConfig maskConfig,
+                                          java.util.Set<String> lobNullColumnNames) throws Exception {
         throwIfExportCancelled(cancelChecker);
         long queryTotalRows = totalRowsHint > 0 ? totalRowsHint : -1;
         if (queryTotalRows <= 0 && progressUpdater != null) {
@@ -432,7 +466,8 @@ public class SqlExportManager {
                                 cancelChecker,
                                 resolveSqlInsertTableName(meta, sqlInsertTargetTable, sql),
                                 sqlInsertColumnsSql,
-                                maskConfig
+                                maskConfig,
+                                lobNullColumnNames
                         );
                         yield true;
                     }
@@ -584,11 +619,12 @@ public class SqlExportManager {
                                      BooleanSupplier cancelChecker,
                                      String insertTableName,
                                      String insertColumnsSql,
-                                     DataMaskConfig maskConfig) throws Exception {
+                                     DataMaskConfig maskConfig,
+                                     java.util.Set<String> lobNullColumnNames) throws Exception {
         throwIfExportCancelled(cancelChecker);
         try (BufferedWriter writer = new BufferedWriter(new OutputStreamWriter(new FileOutputStream(file), StandardCharsets.UTF_8))) {
             SqlInsertWriter.writeRows(rs, meta, writer, totalRows, progressUpdater, cancelChecker,
-                    insertTableName, insertColumnsSql, maskConfig);
+                    insertTableName, insertColumnsSql, maskConfig, lobNullColumnNames);
         }
     }
 
@@ -906,9 +942,25 @@ public class SqlExportManager {
                                         String sqlInsertColumnsSql,
                                         DataMaskConfig maskConfig,
                                         java.util.Set<Integer> excludedColumnIndices) {
+        addSqlExportTask(sqlConnect, sql, file, format, autoCloseOnComplete, totalRowsHint,
+                sqlInsertTargetTable, sqlInsertColumnsSql, maskConfig, excludedColumnIndices, null);
+    }
+
+    public static void addSqlExportTask(Connect sqlConnect,
+                                        String sql,
+                                        File file,
+                                        String format,
+                                        boolean autoCloseOnComplete,
+                                        long totalRowsHint,
+                                        String sqlInsertTargetTable,
+                                        String sqlInsertColumnsSql,
+                                        DataMaskConfig maskConfig,
+                                        java.util.Set<Integer> excludedColumnIndices,
+                                        java.util.Set<String> lobNullColumnNames) {
         addDownloadInternal(
                 new SqlExportSource(new Connect(sqlConnect), sql, format, SQL_EXPORT_POOL,
-                        totalRowsHint, sqlInsertTargetTable, sqlInsertColumnsSql, maskConfig, excludedColumnIndices),
+                        totalRowsHint, sqlInsertTargetTable, sqlInsertColumnsSql, maskConfig,
+                        excludedColumnIndices, lobNullColumnNames),
                 file,
                 autoCloseOnComplete,
                 null,

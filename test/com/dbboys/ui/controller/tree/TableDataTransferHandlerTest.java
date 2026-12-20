@@ -3,7 +3,6 @@ package com.dbboys.ui.controller.tree;
 import com.dbboys.infra.i18n.I18n;
 import com.dbboys.infra.util.SqlIdentifierUtil;
 import com.dbboys.model.ColumnsInfo;
-import com.dbboys.model.Connect;
 import com.dbboys.test.Assert;
 import com.dbboys.test.Test;
 
@@ -79,84 +78,43 @@ public class TableDataTransferHandlerTest {
     }
 
     @Test
-    public void confirmedSqlProjectionOmitsLobColumnsFromSelectAndInsert() {
+    public void lobNullColumnNamesCollectsOnlyLobColumnsCaseInsensitively() {
         List<ColumnsInfo> columns = List.of(
                 namedColumn("ID", "NUMBER", 10),
-                namedColumn("DOC_BODY", "CLOB", 0),
+                namedColumn("Doc_Body", "CLOB", 0),
                 namedColumn("TITLE", "VARCHAR2", 100),
-                namedColumn("ATTACHMENT", "BLOB", 0));
-        Connect oracle = connect("ORACLE");
-        String exportTable = "\"OWNER\".\"DOC\"";
+                namedColumn("attachment", "BLOB", 0));
 
-        TableDataTransferHandler.SqlExportProjection projection =
-                TableDataTransferHandler.buildSqlExportProjection(columns, oracle, exportTable);
+        var names = TableDataTransferHandler.lobNullColumnNames(columns);
 
-        Assert.assertEquals("select \"ID\", \"TITLE\" from \"OWNER\".\"DOC\"",
-                projection.selectSql(), "SELECT only queries non-LOB columns");
-        Assert.assertNotContains(projection.selectSql(), "DOC_BODY", "CLOB column not queried");
-        Assert.assertNotContains(projection.selectSql(), "ATTACHMENT", "BLOB column not queried");
-        Assert.assertEquals(exportTable, projection.insertTableName(), "insert target table unchanged");
-        Assert.assertEquals("\"ID\", \"TITLE\"", projection.insertColumnsSql(),
-                "insert column list matches SELECT projection");
-        Assert.assertEquals("insert into \"OWNER\".\"DOC\" (\"ID\", \"TITLE\") values",
-                SqlIdentifierUtil.sqlInsertPrefix(projection.insertTableName(), projection.insertColumnsSql()),
-                "INSERT prefix carries explicit non-LOB columns");
+        Assert.assertEquals(2, names.size(), "only LOB columns collected");
+        Assert.assertTrue(names.contains("doc_body"), "lookup is case-insensitive");
+        Assert.assertTrue(names.contains("ATTACHMENT"), "lookup upper case matches");
+        Assert.assertFalse(names.contains("ID"), "non-LOB column not included");
+        Assert.assertFalse(names.contains("TITLE"), "non-LOB string column not included");
+        Assert.assertEquals("insert into \"OWNER\".\"DOC\" values",
+                SqlIdentifierUtil.sqlInsertPrefix("\"OWNER\".\"DOC\"", null),
+                "INSERT prefix has no column list after table name");
     }
 
     @Test
-    public void sqlProjectionUsesDialectColumnQuoting() {
-        List<ColumnsInfo> columns = List.of(
-                namedColumn("order", "VARCHAR", 20),
-                namedColumn("payload", "BLOB", 0));
+    public void lobNullColumnNamesHandlesVarcharMaxAndEmptyOrNullInputs() {
+        List<ColumnsInfo> maxColumns = List.of(
+                namedColumn("id", "INT", 10),
+                namedColumn("payload", "varchar", -1),
+                namedColumn("bin", "varbinary", -1));
+        Assert.assertEquals(2, TableDataTransferHandler.lobNullColumnNames(maxColumns).size(),
+                "varchar(max)/varbinary(max) metadata counted as LOB");
 
-        TableDataTransferHandler.SqlExportProjection mysql = TableDataTransferHandler
-                .buildSqlExportProjection(columns, connect("MYSQL"), "`db`.`order`");
-        Assert.assertEquals("select `order` from `db`.`order`", mysql.selectSql(), "MySQL column quote");
-        Assert.assertEquals("`order`", mysql.insertColumnsSql(), "MySQL insert column quote");
+        List<ColumnsInfo> onlyLob = List.of(namedColumn("BODY", "CLOB", 0), namedColumn("DATA", "BLOB", 0));
+        Assert.assertEquals(2, TableDataTransferHandler.lobNullColumnNames(onlyLob).size(),
+                "all-LOB table still collects LOB column names for positional NULL values");
 
-        TableDataTransferHandler.SqlExportProjection sqlServer = TableDataTransferHandler
-                .buildSqlExportProjection(columns, connect("SQLSERVER"), "[dbo].[order]");
-        Assert.assertEquals("select [order] from [dbo].[order]", sqlServer.selectSql(), "SQL Server column quote");
-        Assert.assertEquals("[order]", sqlServer.insertColumnsSql(), "SQL Server insert column quote");
-
-        TableDataTransferHandler.SqlExportProjection informix = TableDataTransferHandler
-                .buildSqlExportProjection(columns, connect("INFORMIX"), "orders");
-        Assert.assertEquals("select order from orders", informix.selectSql(), "Informix column unquoted");
-        Assert.assertEquals("order", informix.insertColumnsSql(), "Informix insert column unquoted");
-    }
-
-    @Test
-    public void nonLobOrUnknownColumnsKeepSelectStarProjection() {
-        String exportTable = "\"OWNER\".\"PLAIN\"";
-        List<ColumnsInfo> noLob = List.of(namedColumn("ID", "INT", 10));
-
-        for (TableDataTransferHandler.SqlExportProjection projection : List.of(
-                TableDataTransferHandler.buildSqlExportProjection(noLob, connect("ORACLE"), exportTable),
-                TableDataTransferHandler.buildSqlExportProjection(null, connect("ORACLE"), exportTable))) {
-            Assert.assertEquals("select * from " + exportTable, projection.selectSql(), "non-LOB SELECT unchanged");
-            Assert.assertEquals(exportTable, projection.insertTableName(), "non-LOB insert table unchanged");
-            Assert.assertNull(projection.insertColumnsSql(), "non-LOB insert column list omitted");
-            Assert.assertEquals("insert into " + exportTable + " values",
-                    SqlIdentifierUtil.sqlInsertPrefix(projection.insertTableName(), projection.insertColumnsSql()),
-                    "non-LOB INSERT prefix unchanged");
-        }
+        Assert.assertTrue(TableDataTransferHandler.lobNullColumnNames(null).isEmpty(), "null columns gives empty set");
+        Assert.assertTrue(TableDataTransferHandler.lobNullColumnNames(List.of(namedColumn("ID", "INT", 10))).isEmpty(),
+                "non-LOB columns give empty set");
         Assert.assertEquals("insert into dbboys_unknown_table values",
                 SqlIdentifierUtil.sqlInsertPrefix(null, "  "), "fallback target when table name missing");
-    }
-
-    @Test
-    public void tableWithOnlyLobColumnsProducesNoDataRows() {
-        List<ColumnsInfo> onlyLob = List.of(
-                namedColumn("BODY", "CLOB", 0),
-                namedColumn("DATA", "BLOB", 0));
-        String exportTable = "\"OWNER\".\"ONLY_LOB\"";
-
-        TableDataTransferHandler.SqlExportProjection projection =
-                TableDataTransferHandler.buildSqlExportProjection(onlyLob, connect("ORACLE"), exportTable);
-
-        Assert.assertEquals("select * from " + exportTable + " where 1 = 0", projection.selectSql(),
-                "all-LOB table query returns zero rows");
-        Assert.assertNull(projection.insertColumnsSql(), "no insert column list for empty projection");
     }
 
     private static ColumnsInfo column(String type, int length) {
@@ -170,11 +128,5 @@ public class TableDataTransferHandlerTest {
         ColumnsInfo column = column(type, length);
         column.setColName(name);
         return column;
-    }
-
-    private static Connect connect(String dbType) {
-        Connect connect = new Connect();
-        connect.setDbtype(dbType);
-        return connect;
     }
 }

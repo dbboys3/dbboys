@@ -11,7 +11,9 @@ import java.sql.ResultSet;
 import java.sql.ResultSetMetaData;
 import java.sql.SQLException;
 import java.util.Base64;
+import java.util.HashSet;
 import java.util.Locale;
+import java.util.Set;
 import java.util.concurrent.CancellationException;
 import java.util.function.BiConsumer;
 import java.util.function.BooleanSupplier;
@@ -49,10 +51,24 @@ public final class SqlInsertWriter {
                 || columnType.startsWith("BIGSERIAL");
     }
 
+    public static long writeFromQuery(Connection conn,
+                                      String sql,
+                                      Writer writer,
+                                      long totalRowsHint,
+                                      BiConsumer<Long, Long> progressUpdater,
+                                      BooleanSupplier cancelChecker,
+                                      String insertTableName,
+                                      String insertColumnsSql,
+                                      DataMaskConfig maskConfig) throws Exception {
+        return writeFromQuery(conn, sql, writer, totalRowsHint, progressUpdater, cancelChecker,
+                insertTableName, insertColumnsSql, maskConfig, null);
+    }
+
     /**
      * 在 {@code conn} 上执行 {@code sql} 并将结果逐行写成 insert 语句追加到 {@code writer}
      * （不关闭 writer），供“表 DDL + 数据合并导出到单个 SQL 文件”在写完 DDL 后流式写出数据。
      *
+     * @param lobNullColumnNames null 表示不启用 LOB 替换；非 null 时大对象列在 values 对应位置写 NULL
      * @return 实际写入的数据行数
      */
     public static long writeFromQuery(Connection conn,
@@ -63,7 +79,8 @@ public final class SqlInsertWriter {
                                       BooleanSupplier cancelChecker,
                                       String insertTableName,
                                       String insertColumnsSql,
-                                      DataMaskConfig maskConfig) throws Exception {
+                                      DataMaskConfig maskConfig,
+                                      Set<String> lobNullColumnNames) throws Exception {
         checkCancelled(cancelChecker);
         long queryTotalRows = totalRowsHint > 0 ? totalRowsHint : -1;
         if (queryTotalRows <= 0) {
@@ -95,9 +112,22 @@ public final class SqlInsertWriter {
                             : metaTable.trim();
                 }
                 return writeRows(rs, meta, writer, queryTotalRows, progressUpdater, cancelChecker,
-                        targetTable, insertColumnsSql, maskConfig);
+                        targetTable, insertColumnsSql, maskConfig, lobNullColumnNames);
             }
         }
+    }
+
+    public static long writeRows(ResultSet rs,
+                                 ResultSetMetaData meta,
+                                 Writer writer,
+                                 long totalRows,
+                                 BiConsumer<Long, Long> progressUpdater,
+                                 BooleanSupplier cancelChecker,
+                                 String insertTableName,
+                                 String insertColumnsSql,
+                                 DataMaskConfig maskConfig) throws Exception {
+        return writeRows(rs, meta, writer, totalRows, progressUpdater, cancelChecker,
+                insertTableName, insertColumnsSql, maskConfig, null);
     }
 
     /** 将已打开的 {@link ResultSet} 剩余行写成 insert 语句写入 {@code writer}（不关闭 writer/resultSet）。 */
@@ -109,9 +139,11 @@ public final class SqlInsertWriter {
                                  BooleanSupplier cancelChecker,
                                  String insertTableName,
                                  String insertColumnsSql,
-                                 DataMaskConfig maskConfig) throws Exception {
+                                 DataMaskConfig maskConfig,
+                                 Set<String> lobNullColumnNames) throws Exception {
         int columnCount = meta.getColumnCount();
         String prefix = SqlIdentifierUtil.sqlInsertPrefix(insertTableName, insertColumnsSql);
+        boolean[] nullColumns = nullValueColumnFlags(meta, lobNullColumnNames);
         checkCancelled(cancelChecker);
         long row = 0;
         while (rs.next()) {
@@ -122,7 +154,7 @@ public final class SqlInsertWriter {
                 if (i > 1) {
                     writer.write(", ");
                 }
-                writer.write(literalAt(rs, meta, i, maskConfig));
+                writer.write(nullColumns[i] ? "NULL" : literalAt(rs, meta, i, maskConfig));
             }
             writer.write(");\n");
             row++;
@@ -131,6 +163,36 @@ public final class SqlInsertWriter {
             }
         }
         return row;
+    }
+
+    /**
+     * 计算各列在 insert values 中是否固定写 NULL：lobNullColumnNames 为 null 时不启用（全 false）；
+     * 非 null 时，JDBC 元数据识别为大对象或列名/标签在该集合中的列均写 NULL（不读取大对象内容）。
+     */
+    public static boolean[] nullValueColumnFlags(ResultSetMetaData meta,
+                                                 Set<String> lobNullColumnNames) throws SQLException {
+        int count = meta.getColumnCount();
+        boolean[] flags = new boolean[count + 1];
+        if (lobNullColumnNames == null) {
+            return flags;
+        }
+        Set<String> upperNames = new HashSet<>();
+        for (String name : lobNullColumnNames) {
+            if (name != null && !name.isBlank()) {
+                upperNames.add(name.trim().toUpperCase(Locale.ROOT));
+            }
+        }
+        for (int i = 1; i <= count; i++) {
+            boolean matchedByName = false;
+            if (!upperNames.isEmpty()) {
+                String label = meta.getColumnLabel(i);
+                String name = meta.getColumnName(i);
+                matchedByName = (label != null && upperNames.contains(label.trim().toUpperCase(Locale.ROOT)))
+                        || (name != null && upperNames.contains(name.trim().toUpperCase(Locale.ROOT)));
+            }
+            flags[i] = matchedByName || DataMasker.isLargeObjectColumn(meta, i);
+        }
+        return flags;
     }
 
     private static String literalAt(ResultSet rs, ResultSetMetaData meta,

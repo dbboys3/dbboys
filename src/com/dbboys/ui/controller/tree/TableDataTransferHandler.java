@@ -66,6 +66,8 @@ public class TableDataTransferHandler {
         private final DataMaskConfig maskConfig;
         /** true 时后台 worker 在导出该表前按采样数据特征自动识别脱敏规则（忽略 maskConfig） */
         private final boolean autoMask;
+        /** 非 null 时 SQL 导出的 LOB 列在 values 对应位置写 NULL */
+        private final Set<String> lobNullColumnNames;
 
         TableDataExportRequest(String tableName,
                                String databaseName,
@@ -129,6 +131,21 @@ public class TableDataTransferHandler {
                                String sqlInsertColumnsSql,
                                DataMaskConfig maskConfig,
                                boolean autoMask) {
+            this(tableName, databaseName, connect, file, sql, totalRowsHint, sqlInsertTableName,
+                    sqlInsertColumnsSql, maskConfig, autoMask, null);
+        }
+
+        TableDataExportRequest(String tableName,
+                               String databaseName,
+                               Connect connect,
+                               File file,
+                               String sql,
+                               long totalRowsHint,
+                               String sqlInsertTableName,
+                               String sqlInsertColumnsSql,
+                               DataMaskConfig maskConfig,
+                               boolean autoMask,
+                               Set<String> lobNullColumnNames) {
             this.tableName = tableName;
             this.databaseName = databaseName;
             this.connect = connect;
@@ -139,6 +156,7 @@ public class TableDataTransferHandler {
             this.sqlInsertColumnsSql = sqlInsertColumnsSql;
             this.maskConfig = maskConfig;
             this.autoMask = autoMask;
+            this.lobNullColumnNames = lobNullColumnNames;
         }
     }
 
@@ -227,18 +245,21 @@ public class TableDataTransferHandler {
 
             String exportTable = SqlIdentifierUtil.qualifiedTable(
                     connect, table.getTableOwner(), table.getName());
-            SqlExportProjection projection = sqlExportProjection(
-                    tableItem, connect, exportTable, format, sqlColumnsByTable);
+            Set<String> lobNullColumns = format == ExportFormat.SQL
+                    ? lobNullColumnNames(sqlColumnsByTable.get(tableItem))
+                    : null;
             SqlExportManager.addSqlExportTask(
                     connect,
-                    projection.selectSql(),
+                    "select * from " + exportTable,
                     file,
                     format.name().toLowerCase(),
                     true,
                     table.getNrows(),
-                    projection.insertTableName(),
-                    projection.insertColumnsSql(),
-                    maskConfig
+                    exportTable,
+                    null,
+                    maskConfig,
+                    null,
+                    lobNullColumns
             );
             return;
         }
@@ -275,19 +296,21 @@ public class TableDataTransferHandler {
             File file = new File(dir, table.getName() + extension);
             String exportTable = SqlIdentifierUtil.qualifiedTable(
                     connect, table.getTableOwner(), table.getName());
-            SqlExportProjection projection = sqlExportProjection(
-                    tableItem, connect, exportTable, format, sqlColumnsByTable);
+            Set<String> lobNullColumns = format == ExportFormat.SQL
+                    ? lobNullColumnNames(sqlColumnsByTable.get(tableItem))
+                    : null;
             exportRequests.add(new TableDataExportRequest(
                     table.getName(),
                     databaseName,
                     new Connect(connect),
                     file,
-                    projection.selectSql(),
+                    "select * from " + exportTable,
                     table.getNrows(),
-                    projection.insertTableName(),
-                    projection.insertColumnsSql(),
+                    exportTable,
+                    null,
                     maskConfig,
-                    autoMask
+                    autoMask,
+                    lobNullColumns
             ));
         }
         if (exportRequests.isEmpty()) {
@@ -414,7 +437,8 @@ public class TableDataTransferHandler {
                                         cancelChecker,
                                         request.sqlInsertTableName,
                                         request.sqlInsertColumnsSql,
-                                        effectiveMaskConfig
+                                        effectiveMaskConfig,
+                                        request.lobNullColumnNames
                                 );
                                 if (!exported) {
                                     deleteFileQuietly(request.file);
@@ -757,39 +781,17 @@ public class TableDataTransferHandler {
         return result;
     }
 
-    record SqlExportProjection(String selectSql, String insertTableName, String insertColumnsSql) {
-    }
-
-    private static SqlExportProjection sqlExportProjection(
-            TreeItem<TreeData> tableItem,
-            Connect connect,
-            String exportTable,
-            ExportFormat format,
-            Map<TreeItem<TreeData>, List<ColumnsInfo>> sqlColumnsByTable) {
-        List<ColumnsInfo> columns = format == ExportFormat.SQL ? sqlColumnsByTable.get(tableItem) : null;
-        return buildSqlExportProjection(columns, connect, exportTable);
-    }
-
-    static SqlExportProjection buildSqlExportProjection(List<ColumnsInfo> columns,
-                                                        Connect connect,
-                                                        String exportTable) {
-        if (columns == null || columns.stream().noneMatch(TableDataTransferHandler::isLobColumnForSqlExport)) {
-            return new SqlExportProjection("select * from " + exportTable, exportTable, null);
-        }
-        List<String> quotedColumns = new ArrayList<>();
-        for (ColumnsInfo column : columns) {
-            if (column != null && !isLobColumnForSqlExport(column)
-                    && column.getColName() != null && !column.getColName().isBlank()) {
-                quotedColumns.add(SqlIdentifierUtil.quoteIdentifier(connect, column.getColName()));
+    static Set<String> lobNullColumnNames(List<ColumnsInfo> columns) {
+        Set<String> names = new java.util.TreeSet<>(String.CASE_INSENSITIVE_ORDER);
+        if (columns != null) {
+            for (ColumnsInfo column : columns) {
+                if (isLobColumnForSqlExport(column)
+                        && column.getColName() != null && !column.getColName().isBlank()) {
+                    names.add(column.getColName().trim());
+                }
             }
         }
-        if (quotedColumns.isEmpty()) {
-            return new SqlExportProjection(
-                    "select * from " + exportTable + " where 1 = 0", exportTable, null);
-        }
-        String columnList = String.join(", ", quotedColumns);
-        return new SqlExportProjection(
-                "select " + columnList + " from " + exportTable, exportTable, columnList);
+        return names;
     }
 
     private static boolean collectSqlExportColumns(

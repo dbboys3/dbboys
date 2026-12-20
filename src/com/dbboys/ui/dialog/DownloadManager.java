@@ -14,6 +14,7 @@ import com.dbboys.service.export.DataMaskConfig;
 import com.dbboys.service.export.DataMaskSpec;
 import com.dbboys.service.export.DataMasker;
 import com.dbboys.service.export.ExportColumnFilter;
+import com.dbboys.service.export.SqlInsertWriter;
 import com.dbboys.ui.icon.IconFactory;
 import com.dbboys.ui.icon.IconPaths;
 import com.dbboys.model.Connect;
@@ -73,6 +74,7 @@ public class DownloadManager {
     private String streamingFormat;
     private DataMaskConfig maskConfig;
     private java.util.Set<Integer> excludedColumnIndices = java.util.Set.of();
+    private java.util.Set<String> lobNullColumnNames;
     private long totalRows = -1;
     private SqlExportManager.SqlExportSource sqlExportSource;
     private ExecutorService taskExecutor;
@@ -132,6 +134,7 @@ public class DownloadManager {
             this.taskExecutor = s.executor;
             this.maskConfig = s.maskConfig;
             this.excludedColumnIndices = s.excludedColumnIndices == null ? java.util.Set.of() : s.excludedColumnIndices;
+            this.lobNullColumnNames = s.lobNullColumnNames;
         } else if (source instanceof SqlExportManager.CustomExportSource s) {
             this.customExportSource = s;
         }
@@ -776,6 +779,7 @@ public class DownloadManager {
                                    String insertTableName,
                                    String insertColumnsSql) throws Exception {
         int[] included = ExportColumnFilter.includedColumnIndices(meta, excludedColumnIndices);
+        boolean[] nullColumns = SqlInsertWriter.nullValueColumnFlags(meta, lobNullColumnNames);
         String prefix = SqlIdentifierUtil.sqlInsertPrefix(insertTableName, insertColumnsSql);
 
         try (BufferedWriter writer = new BufferedWriter(new OutputStreamWriter(new FileOutputStream(file), StandardCharsets.UTF_8))) {
@@ -785,7 +789,9 @@ public class DownloadManager {
                 writer.write("(");
                 for (int k = 0; k < included.length; k++) {
                     if (k > 0) writer.write(", ");
-                    writer.write(readSqlCellLiteral(rs, meta, included[k]));
+                    writer.write(nullColumns[included[k]]
+                            ? "NULL"
+                            : readSqlCellLiteral(rs, meta, included[k]));
                 }
                 writer.write(");\n");
                 row++;

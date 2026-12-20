@@ -63,7 +63,7 @@ public class TableDdlDataExportHandlerTest {
         try (Connection conn = DriverManager.getConnection("jdbc:sqlite::memory:")) {
             try (Statement st = conn.createStatement()) {
                 st.execute("CREATE TABLE \"dept\" (id INTEGER, name VARCHAR(50), memo VARCHAR(50), body BLOB)");
-                st.execute("INSERT INTO \"dept\" VALUES (1, '研发''部', NULL, x'0102')");
+                st.execute("INSERT INTO \"dept\" VALUES (1, '研发''部', 'note1', x'0102')");
                 st.execute("INSERT INTO \"dept\" VALUES (2, 'O''Brien, Inc.', 'plain', NULL)");
             }
 
@@ -75,15 +75,15 @@ public class TableDdlDataExportHandlerTest {
                     column("name", "VARCHAR", 50),
                     column("memo", "VARCHAR", 50),
                     column("body", "BLOB", 0));
-            TableDataTransferHandler.SqlExportProjection projection =
-                    TableDataTransferHandler.buildSqlExportProjection(columns, connect, exportTable);
+            String selectSql = "select * from " + exportTable;
+            java.util.Set<String> lobNullColumns = TableDataTransferHandler.lobNullColumnNames(columns);
 
             TrackingWriter writer = new TrackingWriter();
-            TableDdlDataExportHandler.writeDdlSection(writer, "CREATE TABLE dept (id int)");
+            TableDdlDataExportHandler.writeDdlSection(writer, "CREATE TABLE dept (id int, body BLOB)");
             AtomicLong lastDone = new AtomicLong(-1);
             long rows = SqlInsertWriter.writeFromQuery(
                     conn,
-                    projection.selectSql(),
+                    selectSql,
                     writer,
                     -1,
                     (done, total) -> {
@@ -91,22 +91,25 @@ public class TableDdlDataExportHandlerTest {
                         Assert.assertTrue(total > 0, "count query provides positive total rows");
                     },
                     null,
-                    projection.insertTableName(),
-                    projection.insertColumnsSql(),
-                    DataMaskConfig.none()
+                    exportTable,
+                    null,
+                    DataMaskConfig.none(),
+                    lobNullColumns
             );
 
             String output = writer.toString();
             Assert.assertEquals(2L, rows, "two rows exported");
             Assert.assertEquals(2L, lastDone.get(), "progress callback reports completed rows");
-            Assert.assertFalse(writer.closed, "writer is not closed by writeSqlInserts");
-            Assert.assertTrue(output.startsWith("CREATE TABLE dept (id int);\n\n"),
+            Assert.assertFalse(writer.closed, "writer is not closed by writeFromQuery");
+            Assert.assertTrue(output.startsWith("CREATE TABLE dept (id int, body BLOB);\n\n"),
                     "inserts appended after existing DDL text");
-            Assert.assertNotContains(output, "body", "LOB column omitted from select and insert");
+            Assert.assertNotContains(output, "base64:", "LOB content is not read or encoded into SQL");
             Assert.assertContains(output,
-                    "insert into " + exportTable + " (\"id\", \"name\", \"memo\") values(1, '研发''部', NULL);",
-                    "numeric, quote-escaped string and NULL literal formatting");
-            Assert.assertContains(output, "values(2, 'O''Brien, Inc.', 'plain');", "second row literal formatting");
+                    "insert into " + exportTable + " values(1, '研发''部', 'note1', NULL);",
+                    "LOB column written as positional NULL without insert column list");
+            Assert.assertContains(output,
+                    "insert into " + exportTable + " values(2, 'O''Brien, Inc.', 'plain', NULL);",
+                    "second row literal formatting with LOB NULL");
         }
     }
 
@@ -115,10 +118,10 @@ public class TableDdlDataExportHandlerTest {
         try (Connection src = DriverManager.getConnection("jdbc:sqlite::memory:")) {
             String ddl;
             try (Statement st = src.createStatement()) {
-                st.execute("CREATE TABLE dept (id INTEGER PRIMARY KEY, name VARCHAR(60), score REAL)");
-                st.execute("INSERT INTO dept VALUES (1, '研发部', 95.5)");
-                st.execute("INSERT INTO dept VALUES (2, 'O''Brien', NULL)");
-                st.execute("INSERT INTO dept VALUES (3, NULL, 0)");
+                st.execute("CREATE TABLE dept (id INTEGER PRIMARY KEY, name VARCHAR(60), score REAL, attachment BLOB)");
+                st.execute("INSERT INTO dept VALUES (1, '研发部', 95.5, x'CAFE')");
+                st.execute("INSERT INTO dept VALUES (2, 'O''Brien', NULL, x'0102')");
+                st.execute("INSERT INTO dept VALUES (3, NULL, 0, NULL)");
             }
             try (Statement st = src.createStatement();
                  ResultSet rs = st.executeQuery("SELECT sql FROM sqlite_master WHERE type='table' AND name='dept'")) {
@@ -129,15 +132,22 @@ public class TableDdlDataExportHandlerTest {
             Connect connect = new Connect();
             connect.setDbtype("SQLITE");
             String exportTable = SqlIdentifierUtil.qualifiedTable(connect, null, "dept");
+            List<ColumnsInfo> columns = List.of(
+                    column("id", "INTEGER", 10),
+                    column("name", "VARCHAR", 60),
+                    column("score", "REAL", 8),
+                    column("attachment", "BLOB", 0));
             StringWriter script = new StringWriter();
             TableDdlDataExportHandler.writeDdlSection(script, ddl);
             long written = SqlInsertWriter.writeFromQuery(
-                    src, "select * from " + exportTable, script, 3, null, null, exportTable, null, null);
+                    src, "select * from " + exportTable, script, 3, null, null, exportTable, null,
+                    DataMaskConfig.none(), TableDataTransferHandler.lobNullColumnNames(columns));
             Assert.assertEquals(3L, written, "three rows written to script");
 
             String text = script.toString();
             Assert.assertTrue(text.indexOf("CREATE TABLE") < text.indexOf("insert into"),
                     "DDL comes before INSERT statements");
+            Assert.assertNotContains(text, "base64:", "LOB bytes not exported in INSERT statements");
 
             try (Connection dst = DriverManager.getConnection("jdbc:sqlite::memory:");
                  Statement st = dst.createStatement()) {
@@ -148,18 +158,23 @@ public class TableDdlDataExportHandlerTest {
                     }
                 }
                 List<List<String>> rows = new ArrayList<>();
-                try (ResultSet rs = st.executeQuery("SELECT id, name, score FROM dept ORDER BY id")) {
+                try (ResultSet rs = st.executeQuery("SELECT id, name, score, attachment FROM dept ORDER BY id")) {
                     while (rs.next()) {
-                        rows.add(List.of(
-                                String.valueOf(rs.getInt(1)),
-                                rs.getString(2) == null ? "<NULL>" : rs.getString(2),
-                                rs.getString(3) == null ? "<NULL>" : rs.getString(3)));
+                        List<String> row = new ArrayList<>();
+                        row.add(String.valueOf(rs.getInt(1)));
+                        row.add(rs.getString(2) == null ? "<NULL>" : rs.getString(2));
+                        row.add(rs.getString(3) == null ? "<NULL>" : rs.getString(3));
+                        row.add(rs.getObject(4) == null ? "<NULL>" : "<NOT_NULL>");
+                        rows.add(row);
                     }
                 }
                 Assert.assertEquals(3, rows.size(), "replayed table has three rows");
-                Assert.assertEquals(List.of("1", "研发部", "95.5"), rows.get(0), "row 1 values preserved");
-                Assert.assertEquals(List.of("2", "O'Brien", "<NULL>"), rows.get(1), "row 2 values preserved");
-                Assert.assertEquals(List.of("3", "<NULL>", "0.0"), rows.get(2), "row 3 values preserved");
+                Assert.assertEquals(List.of("1", "研发部", "95.5", "<NULL>"), rows.get(0),
+                        "row 1 values preserved and LOB column set to NULL");
+                Assert.assertEquals(List.of("2", "O'Brien", "<NULL>", "<NULL>"), rows.get(1),
+                        "row 2 values preserved");
+                Assert.assertEquals(List.of("3", "<NULL>", "0.0", "<NULL>"), rows.get(2),
+                        "row 3 values preserved");
             }
         }
     }

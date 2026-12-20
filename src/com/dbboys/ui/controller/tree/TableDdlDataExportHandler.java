@@ -36,6 +36,7 @@ import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.sql.Connection;
 import java.util.List;
+import java.util.Set;
 import java.util.concurrent.CancellationException;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
@@ -98,8 +99,8 @@ public final class TableDdlDataExportHandler {
         }
 
         String exportTable = SqlIdentifierUtil.qualifiedTable(connect, table.getTableOwner(), table.getName());
-        TableDataTransferHandler.SqlExportProjection projection =
-                TableDataTransferHandler.buildSqlExportProjection(columns, connect, exportTable);
+        String selectSql = "select * from " + exportTable;
+        Set<String> lobNullColumns = TableDataTransferHandler.lobNullColumnNames(columns);
 
         AtomicBoolean cancelRequested = new AtomicBoolean(false);
         AtomicReference<Connection> activeConnection = new AtomicReference<>();
@@ -138,7 +139,7 @@ public final class TableDdlDataExportHandler {
                         updateMessage(totalRowsHint > 0 ? "0/" + totalRowsHint : "0/?");
                         SqlInsertWriter.writeFromQuery(
                                 tracked,
-                                projection.selectSql(),
+                                selectSql,
                                 writer,
                                 totalRowsHint,
                                 (done, total) -> {
@@ -151,9 +152,10 @@ public final class TableDdlDataExportHandler {
                                     }
                                 },
                                 () -> cancelRequested.get() || isCancelled(),
-                                projection.insertTableName(),
-                                projection.insertColumnsSql(),
-                                maskConfig
+                                exportTable,
+                                null,
+                                maskConfig,
+                                lobNullColumns
                         );
                         writer.flush();
                     } finally {
