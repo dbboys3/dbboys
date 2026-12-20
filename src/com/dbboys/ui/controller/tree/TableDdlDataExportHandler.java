@@ -4,6 +4,7 @@ import com.dbboys.app.AppContext;
 import com.dbboys.app.AppErrorHandler;
 import com.dbboys.app.AppState;
 import com.dbboys.core.ConnectionService;
+import com.dbboys.core.DdlRepository;
 import com.dbboys.infra.i18n.I18n;
 import com.dbboys.infra.util.SqlIdentifierUtil;
 import com.dbboys.model.CatalogNode;
@@ -41,7 +42,7 @@ import java.util.concurrent.CancellationException;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 
-/** 表右键“导出为SQL脚本”：将单表 DDL 与 INSERT 数据流式写入同一个 UTF-8 .sql 文件。 */
+/** 表右键“导出为SQL脚本”：将单表前置 DDL、INSERT 数据与后置触发器 DDL 流式写入同一个 UTF-8 .sql 文件。 */
 public final class TableDdlDataExportHandler {
     private static final Logger log = LogManager.getLogger(TableDdlDataExportHandler.class);
 
@@ -122,7 +123,8 @@ public final class TableDdlDataExportHandler {
                     updateProgress(-1, 1);
                     updateMessage(ddlMessage);
                     checkCancelled(this, cancelRequested);
-                    String ddl = TreeViewUtil.tableService.getDDL(metaConnect, database, table.getName());
+                    DdlRepository.TableDdlParts ddlParts =
+                            TreeViewUtil.tableService.getTableDdlParts(metaConnect, database, table.getName());
                     checkCancelled(this, cancelRequested);
 
                     Connection conn = AppContext.get(ConnectionService.class)
@@ -133,7 +135,7 @@ public final class TableDdlDataExportHandler {
                         if (cancelRequested.get() || isCancelled()) {
                             throw new CancellationException("Table DDL and data export cancelled");
                         }
-                        writeDdlSection(writer, ddl);
+                        writeDdlSection(writer, ddlParts.preDataSql());
                         checkCancelled(this, cancelRequested);
                         updateProgress(-1, 1);
                         updateMessage(totalRowsHint > 0 ? "0/" + totalRowsHint : "0/?");
@@ -157,6 +159,7 @@ public final class TableDdlDataExportHandler {
                                 maskConfig,
                                 lobNullColumns
                         );
+                        writePostDdlSection(writer, ddlParts.postDataSql());
                         writer.flush();
                     } finally {
                         activeConnection.compareAndSet(conn, null);
@@ -230,6 +233,16 @@ public final class TableDdlDataExportHandler {
             writer.write(";");
         }
         writer.write("\n\n");
+    }
+
+    static void writePostDdlSection(Writer writer, String postDdl) throws IOException {
+        String text = postDdl == null ? "" : postDdl.strip();
+        if (text.isEmpty()) {
+            return;
+        }
+        writer.write("\n");
+        writer.write(text);
+        writer.write("\n");
     }
 
     static void moveReplacing(Path source, Path target) throws IOException {

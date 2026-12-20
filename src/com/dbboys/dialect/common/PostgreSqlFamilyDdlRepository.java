@@ -488,6 +488,35 @@ public abstract class PostgreSqlFamilyDdlRepository implements DdlRepository {
         return ddl.toString();
     }
 
+    /** 单表导出 SQL 脚本：外键内联在建表、索引随建表后，触发器延后到 INSERT 后。 */
+    @Override
+    public TableDdlParts printTableDdlParts(Connection conn, String objectName) throws Exception {
+        String schema = parseSchema(objectName, conn);
+        String table = parseObjectName(objectName);
+        StringBuilder ddl = new StringBuilder(printTable(conn, objectName));
+        SqlRunner runner = new SqlRunner(conn, QUERY_TIMEOUT);
+
+        for (String index : listTableIndexes(conn, schema, table)) {
+            String indexDdl = printIndex(conn, plainQualified(schema, index));
+            if (indexDdl != null && !indexDdl.isBlank()) {
+                ddl.append("\n\n").append(indexDdl);
+            }
+        }
+
+        StringBuilder triggers = new StringBuilder();
+        List<String> triggerNames = runner.query(SQL_TABLE_TRIGGERS, List.of(schema, table), rs -> rs.getString(1));
+        for (String trigger : triggerNames) {
+            String triggerDdl = printTrigger(conn, plainQualified(schema, trigger));
+            if (triggerDdl != null && !triggerDdl.isBlank()) {
+                if (triggers.length() > 0) {
+                    triggers.append("\n\n");
+                }
+                triggers.append(triggerDdl);
+            }
+        }
+        return new TableDdlParts(ddl.toString(), triggers.toString());
+    }
+
     @Override
     public String printView(Connection conn, String objectName) throws Exception {
         String schema = parseSchema(objectName, conn);

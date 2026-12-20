@@ -1,9 +1,15 @@
 package com.dbboys.ui.controller.tree;
 
+import com.dbboys.core.DdlRepository;
+import com.dbboys.core.SqlParser;
+import com.dbboys.dialect.sqlite.SqliteDdlRepository;
+import com.dbboys.dialect.sqlite.SqliteSqlParser;
 import com.dbboys.infra.i18n.I18n;
 import com.dbboys.infra.util.SqlIdentifierUtil;
+import com.dbboys.infra.util.SqlParserUtil;
 import com.dbboys.model.ColumnsInfo;
 import com.dbboys.model.Connect;
+import com.dbboys.model.Sql;
 import com.dbboys.service.export.DataMaskConfig;
 import com.dbboys.service.export.SqlInsertWriter;
 import com.dbboys.test.Assert;
@@ -238,6 +244,138 @@ public class TableDdlDataExportHandlerTest {
                     I18n.t("metadata.menu.export_table_ddl_data"), "en menu text");
         } finally {
             I18n.setLocale(original);
+        }
+    }
+
+    @Test
+    public void postDdlSectionWritesRawTriggerTextWithoutAddingSemicolon() throws Exception {
+        StringWriter blankOut = new StringWriter();
+        TableDdlDataExportHandler.writePostDdlSection(blankOut, null);
+        TableDdlDataExportHandler.writePostDdlSection(blankOut, "  \n");
+        Assert.assertEquals("", blankOut.toString(), "blank post DDL writes nothing");
+
+        StringWriter oracleOut = new StringWriter();
+        TableDdlDataExportHandler.writePostDdlSection(
+                oracleOut, "CREATE TRIGGER trg AFTER INSERT ON t BEGIN NULL; END;\n/\n");
+        Assert.assertEquals("\nCREATE TRIGGER trg AFTER INSERT ON t BEGIN NULL; END;\n/\n",
+                oracleOut.toString(), "Oracle slash-terminated trigger written verbatim");
+
+        StringWriter mysqlOut = new StringWriter();
+        TableDdlDataExportHandler.writePostDdlSection(mysqlOut,
+                "DELIMITER $$\nCREATE TRIGGER trg AFTER INSERT ON t FOR EACH ROW SET @a = 1\n$$\nDELIMITER ;");
+        Assert.assertTrue(mysqlOut.toString().endsWith("DELIMITER ;\n"),
+                "MySQL DELIMITER block keeps trailing delimiter reset");
+        Assert.assertNotContains(mysqlOut.toString(), "$$;", "no semicolon appended after custom delimiter");
+    }
+
+    @Test
+    public void sqliteTriggersDeferredAfterInsertDoNotFireDuringReplay() throws Exception {
+        try (Connection src = DriverManager.getConnection("jdbc:sqlite::memory:")) {
+            try (Statement st = src.createStatement()) {
+                st.execute("CREATE TABLE parent (id INTEGER PRIMARY KEY)");
+                st.execute("INSERT INTO parent VALUES (10)");
+                st.execute("CREATE TABLE item (id INTEGER PRIMARY KEY, pid INTEGER REFERENCES parent(id), name VARCHAR(30))");
+                st.execute("CREATE INDEX idx_item_name ON item(name)");
+                st.execute("CREATE TABLE trigger_log (note VARCHAR(50))");
+                st.execute("CREATE TRIGGER trg_item AFTER INSERT ON item "
+                        + "BEGIN INSERT INTO trigger_log(note) VALUES ('fired:' || NEW.name); END");
+                st.execute("INSERT INTO item VALUES (1, 10, 'alpha')");
+                st.execute("INSERT INTO item VALUES (2, 10, 'beta')");
+            }
+
+            SqliteDdlRepository repo = new SqliteDdlRepository();
+            DdlRepository.TableDdlParts parts = repo.printTableDdlParts(src, "item");
+            Assert.assertContains(parts.preDataSql(), "CREATE TABLE item", "pre keeps CREATE TABLE");
+            Assert.assertContains(parts.preDataSql(), "REFERENCES parent(id)", "foreign key stays in pre DDL");
+            Assert.assertContains(parts.preDataSql(), "idx_item_name", "index stays in pre DDL");
+            Assert.assertNotContains(parts.preDataSql(), "CREATE TRIGGER", "trigger removed from pre DDL");
+            Assert.assertContains(parts.postDataSql(), "CREATE TRIGGER trg_item", "trigger moved to post DDL");
+            Assert.assertContains(repo.printTableWithDependencies(src, "item"), "CREATE TRIGGER trg_item",
+                    "view-DDL method still includes triggers");
+            Assert.assertEquals("", repo.printTableDdlParts(src, "parent").postDataSql(),
+                    "table without triggers has empty post DDL");
+
+            Connect connect = new Connect();
+            connect.setDbtype("SQLITE");
+            String exportTable = SqlIdentifierUtil.qualifiedTable(connect, null, "item");
+            StringWriter script = new StringWriter();
+            TableDdlDataExportHandler.writeDdlSection(script, parts.preDataSql());
+            long rows = SqlInsertWriter.writeFromQuery(src, "select * from " + exportTable, script, 2,
+                    null, null, exportTable, null, DataMaskConfig.none(), null);
+            TableDdlDataExportHandler.writePostDdlSection(script, parts.postDataSql());
+            Assert.assertEquals(2L, rows, "two rows exported");
+
+            String text = script.toString();
+            int ddlPos = text.indexOf("CREATE TABLE item");
+            int indexPos = text.indexOf("idx_item_name");
+            int insertPos = text.indexOf("insert into");
+            int triggerPos = text.indexOf("CREATE TRIGGER trg_item");
+            Assert.assertTrue(ddlPos >= 0 && indexPos > ddlPos && insertPos > indexPos && triggerPos > insertPos,
+                    "expected order CREATE TABLE -> CREATE INDEX -> INSERT -> CREATE TRIGGER");
+
+            try (Connection dst = DriverManager.getConnection("jdbc:sqlite::memory:")) {
+                try (Statement st = dst.createStatement()) {
+                    st.execute("PRAGMA foreign_keys = ON");
+                    st.execute("CREATE TABLE parent (id INTEGER PRIMARY KEY)");
+                    st.execute("INSERT INTO parent VALUES (10)");
+                    st.execute("CREATE TABLE trigger_log (note VARCHAR(50))");
+                }
+                replaySqliteScript(dst, text);
+
+                try (Statement st = dst.createStatement()) {
+                    Assert.assertEquals(2, queryInt(st, "SELECT COUNT(*) FROM item"),
+                            "replayed item row count");
+                    Assert.assertEquals(0, queryInt(st, "SELECT COUNT(*) FROM trigger_log"),
+                            "deferred trigger did not fire while inserting exported rows");
+                    Assert.assertEquals(1, queryInt(st,
+                            "SELECT COUNT(*) FROM sqlite_master WHERE type='trigger' AND name='trg_item'"),
+                            "trigger exists after replay");
+                    Assert.assertEquals(1, queryInt(st,
+                            "SELECT COUNT(*) FROM sqlite_master WHERE type='index' AND name='idx_item_name'"),
+                            "index exists after replay");
+                    Assert.assertEquals(0, queryInt(st, "SELECT COUNT(*) FROM pragma_foreign_key_check"),
+                            "foreign key constraint satisfied and still enforced");
+
+                    st.execute("INSERT INTO item VALUES (3, 10, 'gamma')");
+                    Assert.assertEquals(1, queryInt(st, "SELECT COUNT(*) FROM trigger_log"),
+                            "deferred trigger fires normally for new inserts after replay");
+                }
+            }
+        }
+    }
+
+    private static void replaySqliteScript(Connection target, String scriptText) throws Exception {
+        SqlParser parser = new SqliteSqlParser();
+        Sql[] current = {new Sql()};
+        try (Statement st = target.createStatement()) {
+            SqlParserUtil.forEachSegment(scriptText, segment -> {
+                String remaining = segment.getText();
+                while (remaining != null && !remaining.isBlank()) {
+                    current[0] = parser.modifySql(current[0], remaining);
+                    if (!current[0].getSqlEnd()) {
+                        break;
+                    }
+                    String statement = current[0].getSqlstr().trim();
+                    if (SqlParserUtil.isExecutableStatement(statement)) {
+                        st.execute(statement);
+                    }
+                    remaining = current[0].getSqlRemainder();
+                    current[0] = new Sql();
+                }
+                return true;
+            });
+        }
+        String remainingStatement = current[0].getSqlstr();
+        if (SqlParserUtil.isExecutableStatement(remainingStatement)) {
+            try (Statement st = target.createStatement()) {
+                st.execute(remainingStatement.trim());
+            }
+        }
+    }
+
+    private static int queryInt(Statement st, String sql) throws Exception {
+        try (ResultSet rs = st.executeQuery(sql)) {
+            return rs.next() ? rs.getInt(1) : -1;
         }
     }
 

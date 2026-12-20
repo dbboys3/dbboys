@@ -150,6 +150,35 @@ public final class MysqlDdlRepository implements DdlRepository {
         return ddl.toString();
     }
 
+    /** 单表导出 SQL 脚本：索引/外键保留在建表语句内联，触发器延后到 INSERT 后并复位 DELIMITER。 */
+    @Override
+    public TableDdlParts printTableDdlParts(Connection conn, String objectName) throws SQLException {
+        List<String> parts = splitName(objectName);
+        String db;
+        String table;
+        if (parts.size() >= 2) {
+            db = normalizeIdentifier(parts.get(parts.size() - 2));
+            table = normalizeIdentifier(parts.get(parts.size() - 1));
+        } else {
+            db = currentDatabase(conn, null);
+            table = normalizeIdentifier(objectName);
+        }
+        String pre = printTable(conn, objectName);
+        List<String> triggerNames = triggerNamesForTable(conn, db, table);
+        if (triggerNames.isEmpty()) {
+            return new TableDdlParts(pre, "");
+        }
+        StringBuilder post = new StringBuilder();
+        for (String trigger : triggerNames) {
+            if (post.length() > 0) {
+                post.append("\n\n");
+            }
+            post.append(printTrigger(conn, qualified(db, trigger)).stripTrailing());
+        }
+        post.append("\nDELIMITER ;");
+        return new TableDdlParts(pre, post.toString());
+    }
+
     @Override
     public String printView(Connection conn, String objectName) throws SQLException {
         String ddl = showCreate(conn, "SHOW CREATE VIEW " + qualifiedIdentifier(conn, objectName), "Create View");

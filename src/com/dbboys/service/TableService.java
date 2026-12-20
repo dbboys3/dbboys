@@ -4,6 +4,7 @@ import com.dbboys.core.PlatformCapability;
 import com.dbboys.app.AppExecutor;
 import com.dbboys.core.ConnectionService;
 import com.dbboys.core.DatabasePlatformResolver;
+import com.dbboys.core.DdlRepository;
 import com.dbboys.core.MetaObjectService;
 import com.dbboys.core.MetaObjectService.DdlFetcher;
 import com.dbboys.app.AppErrorHandler;
@@ -128,6 +129,13 @@ public class TableService extends AbstractMetaObjectService {
     @Override
     public DdlFetcher ddlFetcher() {
         return (connect, conn, objectName) -> platformResolver.ddl(connect).printTableWithDependencies(conn, objectName);
+    }
+
+    /** 表导出为 SQL 脚本的 pre/post DDL：与 getDDL 一样在对应模式的元数据会话里取数。 */
+    public DdlRepository.TableDdlParts getTableDdlParts(Connect connect, CatalogNode database,
+                                                         String tableName) throws Exception {
+        return withMetaSession(connect, database, conn -> platformResolver.ddl(connect)
+                .printTableDdlParts(conn, MetaObjectService.qualifyDdlObjectName(connect, database, tableName)));
     }
 
 

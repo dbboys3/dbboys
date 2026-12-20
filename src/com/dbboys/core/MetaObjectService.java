@@ -82,7 +82,7 @@ public interface MetaObjectService {
      * 无会话级模式切换的方言（SQL Server）：DDL 查询的对象名必须带模式限定，
      * 否则按登录默认模式（dbo）解析。其余方言原样返回。
      */
-    private static String qualifyDdlObjectName(Connect connect, CatalogNode database, String objectName) {
+    static String qualifyDdlObjectName(Connect connect, CatalogNode database, String objectName) {
         try {
             if (connect == null || objectName == null || objectName.isBlank() || objectName.contains(".")
                     || !(database instanceof com.dbboys.model.Schema)

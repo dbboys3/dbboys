@@ -908,7 +908,7 @@ public final class InformixDdlRepository implements DdlRepository {
      */
     @Override
     public String printTable(Connection connection,String tablename) throws SQLException, ClassNotFoundException {
-        return printTable(connection, tablename, false);
+        return printTable(connection, tablename, false, null);
     }
 
     @Override
@@ -919,10 +919,19 @@ public final class InformixDdlRepository implements DdlRepository {
     /** 迁移用建表 DDL：不带索引和约束（索引/外键作为独立迁移对象，在全部表数据迁移完成后才创建）。 */
     @Override
     public String printTableForMigration(Connection connection, String tablename) throws SQLException, ClassNotFoundException {
-        return printTable(connection, tablename, true);
+        return printTable(connection, tablename, true, null);
     }
 
-    private String printTable(Connection connection, String tablename, boolean skipIndexesAndConstraints) throws SQLException, ClassNotFoundException {
+    /** 单表导出 SQL 脚本：索引和外键保持在数据前，触发器延后到 INSERT 后。 */
+    @Override
+    public TableDdlParts printTableDdlParts(Connection connection, String tablename) throws Exception {
+        StringBuilder triggers = new StringBuilder();
+        String pre = printTable(connection, tablename, false, triggers);
+        return new TableDdlParts(pre, triggers.toString().stripTrailing());
+    }
+
+    private String printTable(Connection connection, String tablename, boolean skipIndexesAndConstraints,
+                              StringBuilder triggerOut) throws SQLException, ClassNotFoundException {
         String patternConstraint = "^[cur]\\d+_\\d+";              // u=unique,r=reference,c=check
         Table tableInfo = getTableInfo(connection,tablename);
         String sqlmode = tableInfo.getTableSqlMode();
@@ -982,7 +991,8 @@ public final class InformixDdlRepository implements DdlRepository {
                     indexes,
                     tableFragments,
                     foreignKeys,
-                    triggers
+                    triggers,
+                    triggerOut
             );
         }
 
@@ -1211,7 +1221,8 @@ public final class InformixDdlRepository implements DdlRepository {
             ArrayList<Index> indexes,
             ArrayList<FragmentInfo> tableFragments,
             ArrayList<ForeignKeyInfo> foreignKeys,
-            ArrayList<String> triggers
+            ArrayList<String> triggers,
+            StringBuilder triggerOut
     ) throws SQLException {
         if (!tableFragments.isEmpty()) {
             ddl.append(buildFragmentString(tableFragments));
@@ -1287,8 +1298,9 @@ public final class InformixDdlRepository implements DdlRepository {
         }
 
         ddl.append("\n");
+        StringBuilder triggerTarget = triggerOut != null ? triggerOut : ddl;
         for (String triggerName : triggers) {
-            ddl.append("\n").append(new InformixDdlRepository().printTrigger(connection, triggerName));
+            triggerTarget.append("\n").append(new InformixDdlRepository().printTrigger(connection, triggerName));
         }
     }
 

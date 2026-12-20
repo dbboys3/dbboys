@@ -187,6 +187,17 @@ public final class SqlserverDdlRepository implements DdlRepository {
             ORDER BY tr.name
             """;
 
+    private static final String SQL_TABLE_TRIGGER_NAMES = """
+            SELECT tr.name
+            FROM sys.triggers tr
+            JOIN sys.tables t ON t.object_id = tr.parent_id
+            JOIN sys.schemas s ON s.schema_id = t.schema_id
+            WHERE s.name = ?
+              AND t.name = ?
+              AND tr.parent_class = 1
+            ORDER BY tr.name
+            """;
+
     // ==================================================================
 
     private static final String SQL_TABLE_COMMENT = """
@@ -311,6 +322,29 @@ public final class SqlserverDdlRepository implements DdlRepository {
                     index[0], index[1], Boolean.parseBoolean(index[2])));
         }
         return ddl.toString();
+    }
+
+    /** 单表导出 SQL 脚本：建表和索引在数据前，触发器延后到 INSERT 后（语句终止符口径同库导出 statementSink）。 */
+    @Override
+    public TableDdlParts printTableDdlParts(Connection conn, String objectName) throws Exception {
+        String pre = printTableWithDependencies(conn, objectName);
+        String[] parts = SqlserverMetadataRepository.splitQualified(objectName, currentSchema(conn));
+        SqlRunner runner = runner(conn);
+        List<String> triggerNames = runner.query(SQL_TABLE_TRIGGER_NAMES, List.of(parts[0], parts[1]),
+                rs -> rs.getString(1));
+        StringBuilder post = new StringBuilder();
+        for (String triggerName : triggerNames) {
+            String triggerDdl = printTrigger(conn, qualified(parts[0], triggerName));
+            if (triggerDdl == null || triggerDdl.isBlank()) {
+                continue;
+            }
+            if (post.length() > 0) {
+                post.append("\n\n");
+            }
+            String text = triggerDdl.strip();
+            post.append(text.endsWith(";") ? text : text + ";");
+        }
+        return new TableDdlParts(pre, post.toString());
     }
 
     @Override

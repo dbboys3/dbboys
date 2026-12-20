@@ -26,6 +26,14 @@ public interface DdlRepository {
         }
     }
 
+    /** 单表导出 SQL 脚本的分段 DDL：preDataSql 在 INSERT 前写出，postDataSql（触发器，含原生终止符）在 INSERT 后原样写出。 */
+    record TableDdlParts(String preDataSql, String postDataSql) {
+        public TableDdlParts {
+            preDataSql = preDataSql == null ? "" : preDataSql;
+            postDataSql = postDataSql == null ? "" : postDataSql;
+        }
+    }
+
     default long countDatabaseExportItems(Connection conn, String databaseName) throws Exception {
         return -1;
     }
@@ -97,6 +105,11 @@ public interface DdlRepository {
     /** 单表完整 DDL：默认与 {@link #printTable} 相同；Oracle 等方言会追加索引、约束、触发器。 */
     default String printTableWithDependencies(Connection conn, String objectName) throws Exception {
         return printTable(conn, objectName);
+    }
+
+    /** 单表导出 SQL 脚本的 pre/post DDL：默认不拆分触发器，全部放在数据前。 */
+    default TableDdlParts printTableDdlParts(Connection conn, String objectName) throws Exception {
+        return new TableDdlParts(printTableWithDependencies(conn, objectName), "");
     }
 
     /** 迁移用建表 DDL：默认同 {@link #printTable}；Informix 族覆盖为不带索引和约束的版本

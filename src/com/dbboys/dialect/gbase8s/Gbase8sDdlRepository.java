@@ -1351,7 +1351,7 @@ public final class Gbase8sDdlRepository implements DdlRepository {
     @Override
     public String printTable(Connection connection,String tablename) throws Exception {
         return Gbase8sSqlexeRepository.executeInGbaseModeEx(connection,
-                () -> printTable(connection, tablename, false));
+                () -> printTable(connection, tablename, false, null));
     }
 
     @Override
@@ -1363,10 +1363,21 @@ public final class Gbase8sDdlRepository implements DdlRepository {
     @Override
     public String printTableForMigration(Connection connection, String tablename) throws Exception {
         return Gbase8sSqlexeRepository.executeInGbaseModeEx(connection,
-                () -> printTable(connection, tablename, true));
+                () -> printTable(connection, tablename, true, null));
     }
 
-    private String printTable(Connection connection, String tablename, boolean skipIndexesAndConstraints) throws Exception {
+    /** 单表导出 SQL 脚本：索引和外键保持在数据前，触发器延后到 INSERT 后。 */
+    @Override
+    public TableDdlParts printTableDdlParts(Connection connection, String tablename) throws Exception {
+        return Gbase8sSqlexeRepository.executeInGbaseModeEx(connection, () -> {
+            StringBuilder triggers = new StringBuilder();
+            String pre = printTable(connection, tablename, false, triggers);
+            return new TableDdlParts(pre, triggers.toString().stripTrailing());
+        });
+    }
+
+    private String printTable(Connection connection, String tablename, boolean skipIndexesAndConstraints,
+                              StringBuilder triggerOut) throws Exception {
         String patternConstraint = "^[cur]\\d+_\\d+";              // u=unique,r=reference,c=check
         Table tableInfo = getTableInfo(connection,tablename);
         String sqlmode = tableInfo.getTableSqlMode();
@@ -1431,7 +1442,8 @@ public final class Gbase8sDdlRepository implements DdlRepository {
                     indexes,
                     tableFragments,
                     foreignKeys,
-                    triggers
+                    triggers,
+                    triggerOut
             );
         }
 
@@ -1699,7 +1711,8 @@ public final class Gbase8sDdlRepository implements DdlRepository {
             ArrayList<Index> indexes,
             ArrayList<FragmentInfo> tableFragments,
             ArrayList<ForeignKeyInfo> foreignKeys,
-            ArrayList<String> triggers
+            ArrayList<String> triggers,
+            StringBuilder triggerOut
     ) throws SQLException {
         if (!tableFragments.isEmpty()) {
             ddl.append(buildFragmentString(tableFragments));
@@ -1785,8 +1798,9 @@ public final class Gbase8sDdlRepository implements DdlRepository {
         }
 
         ddl.append("\n");
+        StringBuilder triggerTarget = triggerOut != null ? triggerOut : ddl;
         for (String triggerName : triggers) {
-            ddl.append("\n").append(new Gbase8sDdlRepository()
+            triggerTarget.append("\n").append(new Gbase8sDdlRepository()
                     .printTriggerInternal(connection, triggerName));
         }
     }

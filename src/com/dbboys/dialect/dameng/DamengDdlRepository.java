@@ -217,6 +217,11 @@ public final class DamengDdlRepository extends OracleFamilyDdlRepository {
 
     @Override
     public String printTableWithDependencies(Connection conn, String objectName) throws SQLException {
+        return buildTableDdlWithDependencies(conn, objectName, null);
+    }
+
+    private String buildTableDdlWithDependencies(Connection conn, String objectName,
+                                                 StringBuilder triggerDdlOut) throws SQLException {
         String schema = currentSchema(conn);
         String table = simpleObjectName(objectName).toUpperCase(Locale.ROOT);
         StringBuilder ddl = new StringBuilder();
@@ -227,9 +232,16 @@ public final class DamengDdlRepository extends OracleFamilyDdlRepository {
         setEmbeddedTableConstraintsInMetadata(conn, true, true);
         appendStandaloneIndexesForTable(conn, ddl, schema, table);
         appendConstraintsForTable(conn, ddl, schema, table);
-        appendTriggersForTable(conn, ddl, schema, table);
+        appendTriggersForTable(conn, triggerDdlOut != null ? triggerDdlOut : ddl, schema, table);
         appendSingleTableComments(conn, ddl, schema, table);
         return ddl.toString().stripTrailing();
+    }
+
+    @Override
+    public TableDdlParts printTableDdlParts(Connection conn, String objectName) throws SQLException {
+        StringBuilder triggers = new StringBuilder();
+        String pre = buildTableDdlWithDependencies(conn, objectName, triggers);
+        return new TableDdlParts(pre, triggers.toString().stripTrailing());
     }
 
     private void appendStandaloneIndexesForTable(Connection conn, StringBuilder ddl,

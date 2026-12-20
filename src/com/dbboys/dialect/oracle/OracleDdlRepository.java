@@ -181,6 +181,10 @@ public final class OracleDdlRepository extends OracleFamilyDdlRepository {
 
     @Override
     public String printTable(Connection conn, String objectName) throws SQLException {
+        return buildTableDdl(conn, objectName, null);
+    }
+
+    private String buildTableDdl(Connection conn, String objectName, StringBuilder triggerDdlOut) throws SQLException {
         String schema = currentSchema(conn);
         String table = simpleObjectName(objectName).toUpperCase(java.util.Locale.ROOT);
         StringBuilder ddl = new StringBuilder();
@@ -191,7 +195,7 @@ public final class OracleDdlRepository extends OracleFamilyDdlRepository {
         setEmbeddedTableConstraintsInMetadata(conn, true, true);
         appendStandaloneIndexesForTable(conn, ddl, schema, table);
         appendConstraintsForTable(conn, ddl, schema, table);
-        appendTriggersForTable(conn, ddl, schema, table);
+        appendTriggersForTable(conn, triggerDdlOut != null ? triggerDdlOut : ddl, schema, table);
         appendSingleTableComments(conn, ddl, schema, table);
         return ddl.toString().stripTrailing();
     }
@@ -199,6 +203,13 @@ public final class OracleDdlRepository extends OracleFamilyDdlRepository {
     @Override
     public String printTableWithDependencies(Connection conn, String objectName) throws SQLException {
         return printTable(conn, objectName);
+    }
+
+    @Override
+    public TableDdlParts printTableDdlParts(Connection conn, String objectName) throws SQLException {
+        StringBuilder triggers = new StringBuilder();
+        String pre = buildTableDdl(conn, objectName, triggers);
+        return new TableDdlParts(pre, triggers.toString().stripTrailing());
     }
 
     /** 迁移用建表 DDL：PK/UNIQUE/CHECK 内联，外键/索引/触发器由独立迁移对象后置。 */

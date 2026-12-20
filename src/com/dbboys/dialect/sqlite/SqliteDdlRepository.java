@@ -34,6 +34,25 @@ public final class SqliteDdlRepository implements DdlRepository {
     }
 
     @Override
+    public TableDdlParts printTableDdlParts(Connection conn, String objectName) throws Exception {
+        StringBuilder ddl = new StringBuilder(printTable(conn, objectName));
+        for (String indexSql : printDependencyDdl(conn, "index", objectName)) {
+            ddl.append(";\n\n").append(indexSql);
+        }
+        StringBuilder triggers = new StringBuilder();
+        for (String triggerSql : printDependencyDdl(conn, "trigger", objectName)) {
+            if (triggerSql == null || triggerSql.isBlank()) {
+                continue;
+            }
+            if (triggers.length() > 0) {
+                triggers.append("\n\n");
+            }
+            triggers.append(triggerSql.stripTrailing()).append(';');
+        }
+        return new TableDdlParts(ddl.toString(), triggers.toString());
+    }
+
+    @Override
     public String printView(Connection conn, String objectName) throws Exception {
         return printObjectDdl(conn, "view", objectName);
     }

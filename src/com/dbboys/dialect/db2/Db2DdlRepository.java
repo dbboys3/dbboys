@@ -168,6 +168,13 @@ public final class Db2DdlRepository implements DdlRepository {
             ORDER BY TRIGNAME
             """;
 
+    private static final String SQL_TABLE_TRIGGERS = """
+            SELECT TRIGSCHEMA, TRIGNAME
+            FROM SYSCAT.TRIGGERS
+            WHERE TABSCHEMA = ? AND TABNAME = ?
+            ORDER BY TRIGSCHEMA, TRIGNAME
+            """;
+
     private static final String SQL_TABLE_COMMENT = """
             SELECT COALESCE(REMARKS, '')
             FROM SYSCAT.TABLES
@@ -293,6 +300,29 @@ public final class Db2DdlRepository implements DdlRepository {
         }
         appendForeignKeys(conn, ddl, parts[0], parts[1]);
         return ddl.toString();
+    }
+
+    /** 单表导出 SQL 脚本：索引和外键在数据前，触发器延后到 INSERT 后（终止符口径同库导出 objectSink）。 */
+    @Override
+    public TableDdlParts printTableDdlParts(Connection conn, String objectName) throws Exception {
+        String pre = printTableWithDependencies(conn, objectName);
+        String[] parts = splitQualified(objectName, currentSchema(conn));
+        SqlRunner runner = runner(conn);
+        List<String[]> triggers = runner.query(SQL_TABLE_TRIGGERS, List.of(parts[0], parts[1]),
+                rs -> new String[]{rs.getString(1).trim(), rs.getString(2).trim()});
+        StringBuilder post = new StringBuilder();
+        for (String[] trigger : triggers) {
+            String triggerDdl = printTrigger(conn, qualified(trigger[0], trigger[1]));
+            if (triggerDdl == null || triggerDdl.isBlank()) {
+                continue;
+            }
+            if (post.length() > 0) {
+                post.append("\n\n");
+            }
+            String text = triggerDdl.strip();
+            post.append(text.endsWith(";") ? text : text + ";");
+        }
+        return new TableDdlParts(pre, post.toString());
     }
 
     private static void appendForeignKeys(Connection conn, StringBuilder ddl,
