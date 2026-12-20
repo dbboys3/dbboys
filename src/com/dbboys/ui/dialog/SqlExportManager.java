@@ -15,6 +15,7 @@ import com.dbboys.infra.util.SqlIdentifierUtil;
 import com.dbboys.service.export.DataMaskConfig;
 import com.dbboys.service.export.DataMaskSpec;
 import com.dbboys.service.export.DataMasker;
+import com.dbboys.service.export.SqlInsertWriter;
 import com.dbboys.service.migration.MigrationConnections;
 
 import javafx.application.Platform;
@@ -143,27 +144,7 @@ public class SqlExportManager {
 
     /** Oracle {@code NUMBER} / {@code BINARY_FLOAT} 等与 JDBC {@link Number} 字面量导出。 */
     static boolean isSqlExportNumericTypeName(String columnType) {
-        if (columnType == null || columnType.isEmpty()) {
-            return false;
-        }
-        return columnType.startsWith("NUMBER")
-                || columnType.startsWith("BINARY_FLOAT")
-                || columnType.startsWith("BINARY_DOUBLE")
-                || columnType.startsWith("SMALLINT")
-                || columnType.startsWith("INTEGER")
-                || columnType.equals("INT")
-                || columnType.startsWith("INT(")
-                || columnType.startsWith("BIGINT")
-                || columnType.startsWith("DECIMAL")
-                || columnType.startsWith("NUMERIC")
-                || columnType.startsWith("MONEY")
-                || columnType.startsWith("SMALLFLOAT")
-                || columnType.startsWith("FLOAT")
-                || columnType.startsWith("DOUBLE")
-                || columnType.startsWith("REAL")
-                || columnType.startsWith("SERIAL")
-                || columnType.startsWith("SERIAL8")
-                || columnType.startsWith("BIGSERIAL");
+        return SqlInsertWriter.isNumericTypeName(columnType);
     }
 
     public static StackPane downloadStackPane; // 默认下载容器
@@ -604,25 +585,10 @@ public class SqlExportManager {
                                      String insertTableName,
                                      String insertColumnsSql,
                                      DataMaskConfig maskConfig) throws Exception {
-        int columnCount = meta.getColumnCount();
-        String prefix = SqlIdentifierUtil.sqlInsertPrefix(insertTableName, insertColumnsSql);
         throwIfExportCancelled(cancelChecker);
         try (BufferedWriter writer = new BufferedWriter(new OutputStreamWriter(new FileOutputStream(file), StandardCharsets.UTF_8))) {
-            long row = 0;
-            while (rs.next()) {
-                throwIfExportCancelled(cancelChecker);
-                writer.write(prefix);
-                writer.write("(");
-                for (int i = 1; i <= columnCount; i++) {
-                    if (i > 1) {
-                        writer.write(", ");
-                    }
-                    writer.write(readSqlExportValue(rs, meta, i, maskConfig));
-                }
-                writer.write(");\n");
-                row++;
-                updateExportProgress(progressUpdater, row, totalRows);
-            }
+            SqlInsertWriter.writeRows(rs, meta, writer, totalRows, progressUpdater, cancelChecker,
+                    insertTableName, insertColumnsSql, maskConfig);
         }
     }
 
@@ -647,40 +613,6 @@ public class SqlExportManager {
             return rs.getString(columnIndex);
         }
         return value;
-    }
-
-    private static String readSqlExportValue(ResultSet rs, ResultSetMetaData meta,
-                                              int columnIndex, DataMaskConfig maskConfig) throws Exception {
-        DataMaskSpec maskSpec = DataMasker.activeSpecAt(maskConfig, meta, columnIndex);
-        if (maskSpec != null) {
-            return DataMasker.toSqlLiteral(DataMasker.readMaskedText(rs, columnIndex, maskSpec));
-        }
-        Object rawValue = rs.getObject(columnIndex);
-        if (rawValue == null && rs.wasNull()) {
-            return "NULL";
-        }
-        if (rawValue instanceof Number) {
-            return rawValue.toString();
-        }
-        String columnType = normalizeExportColumnType(meta.getColumnTypeName(columnIndex));
-        if (isSqlExportNumericTypeName(columnType)) {
-            return rawValue == null ? "NULL" : rawValue.toString();
-        }
-        if (isBooleanExportColumnType(columnType)) {
-            if (rawValue instanceof Boolean b) {
-                return b ? "1" : "0";
-            }
-            return rawValue == null ? "NULL" : rawValue.toString();
-        }
-        String value = readCsvExportValue(rs, meta, columnIndex, null);
-        if (value == null) {
-            return "NULL";
-        }
-        return "'" + value.replace("'", "''") + "'";
-    }
-
-    private static boolean isBooleanExportColumnType(String columnType) {
-        return columnType != null && columnType.startsWith("BOOLEAN");
     }
 
     private static String escapeJsonValue(String value) {

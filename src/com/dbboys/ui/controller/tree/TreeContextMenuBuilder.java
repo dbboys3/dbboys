@@ -200,6 +200,8 @@ public class TreeContextMenuBuilder {
         Group exportDdlAndDataIcon = IconFactory.group(IconPaths.RESULTSET_EXPORT, 0.6, 0.6);
         CustomShortcutMenuItem exportDdlAndDataItem =
                 MenuItemUtil.createMenuItemI18n("metadata.menu.export_ddl_data", exportDdlAndDataIcon);
+        CustomShortcutMenuItem exportTableDdlDataItem = MenuItemUtil.createMenuItemI18n("metadata.menu.export_table_ddl_data",
+                IconFactory.group(IconPaths.METADATA_DDL_MENU, 0.65, 0.65));
 
         CustomShortcutMenuItem exportDdlToFile =
                 MenuItemUtil.createMenuItemI18n("metadata.menu.ddl.to_file", null);
@@ -1000,6 +1002,7 @@ public class TreeContextMenuBuilder {
         }));
 
         exportDdlAndDataItem.setOnAction(event -> DatabaseDdlExportHandler.exportDatabaseDdlAndData(treeView));
+        exportTableDdlDataItem.setOnAction(event -> TableDdlDataExportHandler.exportTableDdlAndData(treeView));
 
         exportDdlToNewSqlEditarea.setOnAction(event -> TreeDdlViewHandler.handleDatabaseDdlAction(treeView, (treeData, ddlText) -> {
             AppState.getNewSqlFileMenuItem().fire();
@@ -1779,6 +1782,7 @@ public class TreeContextMenuBuilder {
                     treeview_menu.getItems().add(importDataItem);
                     treeview_menu.getItems().add(exportMenu);
                     treeview_menu.getItems().add(ddlMenu);
+                    treeview_menu.getItems().add(exportTableDdlDataItem);
 
                 }
                 //视图

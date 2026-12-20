@@ -640,7 +640,7 @@ public class TableDataTransferHandler {
         return DataMaskRuleDetector.autoConfigFromSamples(samples);
     }
 
-    private static DataMaskConfig promptDataMaskSettings(List<TreeItem<TreeData>> tableItems) {
+    static DataMaskConfig promptDataMaskSettings(List<TreeItem<TreeData>> tableItems) {
         List<MaskColumnInfo> columns;
         Map<String, List<String>> samples;
         try {

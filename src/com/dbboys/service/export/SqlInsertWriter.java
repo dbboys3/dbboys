@@ -1,0 +1,213 @@
+package com.dbboys.service.export;
+
+import com.dbboys.infra.util.SqlIdentifierUtil;
+import org.apache.logging.log4j.LogManager;
+import org.apache.logging.log4j.Logger;
+
+import java.io.Writer;
+import java.sql.Connection;
+import java.sql.PreparedStatement;
+import java.sql.ResultSet;
+import java.sql.ResultSetMetaData;
+import java.sql.SQLException;
+import java.util.Base64;
+import java.util.Locale;
+import java.util.concurrent.CancellationException;
+import java.util.function.BiConsumer;
+import java.util.function.BooleanSupplier;
+
+/** SQL INSERT 字面量与流式行写出；不依赖 JavaFX，供界面导出与后台测试共用。 */
+public final class SqlInsertWriter {
+    private static final Logger log = LogManager.getLogger(SqlInsertWriter.class);
+    private static final String EXPORT_BINARY_PREFIX = "base64:";
+
+    private SqlInsertWriter() {
+    }
+
+    /** Oracle {@code NUMBER} / {@code BINARY_FLOAT} 等与 JDBC {@link Number} 字面量导出。 */
+    public static boolean isNumericTypeName(String columnType) {
+        if (columnType == null || columnType.isEmpty()) {
+            return false;
+        }
+        return columnType.startsWith("NUMBER")
+                || columnType.startsWith("BINARY_FLOAT")
+                || columnType.startsWith("BINARY_DOUBLE")
+                || columnType.startsWith("SMALLINT")
+                || columnType.startsWith("INTEGER")
+                || columnType.equals("INT")
+                || columnType.startsWith("INT(")
+                || columnType.startsWith("BIGINT")
+                || columnType.startsWith("DECIMAL")
+                || columnType.startsWith("NUMERIC")
+                || columnType.startsWith("MONEY")
+                || columnType.startsWith("SMALLFLOAT")
+                || columnType.startsWith("FLOAT")
+                || columnType.startsWith("DOUBLE")
+                || columnType.startsWith("REAL")
+                || columnType.startsWith("SERIAL")
+                || columnType.startsWith("SERIAL8")
+                || columnType.startsWith("BIGSERIAL");
+    }
+
+    /**
+     * 在 {@code conn} 上执行 {@code sql} 并将结果逐行写成 insert 语句追加到 {@code writer}
+     * （不关闭 writer），供“表 DDL + 数据合并导出到单个 SQL 文件”在写完 DDL 后流式写出数据。
+     *
+     * @return 实际写入的数据行数
+     */
+    public static long writeFromQuery(Connection conn,
+                                      String sql,
+                                      Writer writer,
+                                      long totalRowsHint,
+                                      BiConsumer<Long, Long> progressUpdater,
+                                      BooleanSupplier cancelChecker,
+                                      String insertTableName,
+                                      String insertColumnsSql,
+                                      DataMaskConfig maskConfig) throws Exception {
+        checkCancelled(cancelChecker);
+        long queryTotalRows = totalRowsHint > 0 ? totalRowsHint : -1;
+        if (queryTotalRows <= 0) {
+            try (PreparedStatement cps = conn.prepareStatement("select count(*) from (" + sql + ") t")) {
+                try (ResultSet crs = cps.executeQuery()) {
+                    if (crs.next()) {
+                        queryTotalRows = crs.getLong(1);
+                    }
+                }
+            } catch (Exception e) {
+                log.debug("Count query failed, proceeding without total", e);
+            }
+        }
+        checkCancelled(cancelChecker);
+        try (PreparedStatement ps = conn.prepareStatement(sql, ResultSet.TYPE_FORWARD_ONLY, ResultSet.CONCUR_READ_ONLY)) {
+            try {
+                ps.setFetchSize(500);
+            } catch (Exception e) {
+                log.trace("setFetchSize not supported", e);
+            }
+            try (ResultSet rs = ps.executeQuery()) {
+                ResultSetMetaData meta = rs.getMetaData();
+                logColumnMetadata(meta, "sqlInsertWrite sql=" + sql);
+                String targetTable = insertTableName;
+                if (targetTable == null || targetTable.isBlank()) {
+                    String metaTable = meta.getTableName(1);
+                    targetTable = (metaTable == null || metaTable.isBlank())
+                            ? "dbboys_unknown_table"
+                            : metaTable.trim();
+                }
+                return writeRows(rs, meta, writer, queryTotalRows, progressUpdater, cancelChecker,
+                        targetTable, insertColumnsSql, maskConfig);
+            }
+        }
+    }
+
+    /** 将已打开的 {@link ResultSet} 剩余行写成 insert 语句写入 {@code writer}（不关闭 writer/resultSet）。 */
+    public static long writeRows(ResultSet rs,
+                                 ResultSetMetaData meta,
+                                 Writer writer,
+                                 long totalRows,
+                                 BiConsumer<Long, Long> progressUpdater,
+                                 BooleanSupplier cancelChecker,
+                                 String insertTableName,
+                                 String insertColumnsSql,
+                                 DataMaskConfig maskConfig) throws Exception {
+        int columnCount = meta.getColumnCount();
+        String prefix = SqlIdentifierUtil.sqlInsertPrefix(insertTableName, insertColumnsSql);
+        checkCancelled(cancelChecker);
+        long row = 0;
+        while (rs.next()) {
+            checkCancelled(cancelChecker);
+            writer.write(prefix);
+            writer.write("(");
+            for (int i = 1; i <= columnCount; i++) {
+                if (i > 1) {
+                    writer.write(", ");
+                }
+                writer.write(literalAt(rs, meta, i, maskConfig));
+            }
+            writer.write(");\n");
+            row++;
+            if (progressUpdater != null) {
+                progressUpdater.accept(row, totalRows);
+            }
+        }
+        return row;
+    }
+
+    private static String literalAt(ResultSet rs, ResultSetMetaData meta,
+                                    int columnIndex, DataMaskConfig maskConfig) throws Exception {
+        DataMaskSpec maskSpec = DataMasker.activeSpecAt(maskConfig, meta, columnIndex);
+        if (maskSpec != null) {
+            return DataMasker.toSqlLiteral(DataMasker.readMaskedText(rs, columnIndex, maskSpec));
+        }
+        Object rawValue = rs.getObject(columnIndex);
+        if (rawValue == null && rs.wasNull()) {
+            return "NULL";
+        }
+        if (rawValue instanceof Number) {
+            return rawValue.toString();
+        }
+        String columnType = normalizeColumnType(meta.getColumnTypeName(columnIndex));
+        if (isNumericTypeName(columnType)) {
+            return rawValue == null ? "NULL" : rawValue.toString();
+        }
+        if (columnType.startsWith("BOOLEAN")) {
+            if (rawValue instanceof Boolean b) {
+                return b ? "1" : "0";
+            }
+            return rawValue == null ? "NULL" : rawValue.toString();
+        }
+        String value = readTextOrBinaryValue(rs, meta, columnIndex);
+        if (value == null) {
+            return "NULL";
+        }
+        return "'" + value.replace("'", "''") + "'";
+    }
+
+    private static String readTextOrBinaryValue(ResultSet rs, ResultSetMetaData meta,
+                                                int columnIndex) throws SQLException {
+        String columnType = normalizeColumnType(meta.getColumnTypeName(columnIndex));
+        if (columnType.startsWith("BYTE") || columnType.startsWith("BLOB")) {
+            byte[] bytes = rs.getBytes(columnIndex);
+            return bytes == null ? null : EXPORT_BINARY_PREFIX + Base64.getEncoder().encodeToString(bytes);
+        }
+        return rs.getString(columnIndex);
+    }
+
+    private static String normalizeColumnType(String columnType) {
+        return columnType == null ? "" : columnType.trim().toUpperCase(Locale.ROOT);
+    }
+
+    private static void checkCancelled(BooleanSupplier cancelChecker) {
+        if ((cancelChecker != null && cancelChecker.getAsBoolean())
+                || Thread.currentThread().isInterrupted()) {
+            throw new CancellationException("export cancelled");
+        }
+    }
+
+    private static void logColumnMetadata(ResultSetMetaData meta, String contextHint) {
+        if (meta == null) {
+            return;
+        }
+        try {
+            int n = meta.getColumnCount();
+            StringBuilder sb = new StringBuilder(Math.max(64, n * 64));
+            for (int i = 1; i <= n; i++) {
+                if (i > 1) {
+                    sb.append(" | ");
+                }
+                sb.append('[').append(i).append(']');
+                sb.append("label=").append(meta.getColumnLabel(i));
+                sb.append(",name=").append(meta.getColumnName(i));
+                sb.append(",typeName=").append(meta.getColumnTypeName(i));
+                sb.append(",jdbcType=").append(meta.getColumnType(i));
+            }
+            String ctx = contextHint == null ? "" : contextHint;
+            if (ctx.length() > 500) {
+                ctx = ctx.substring(0, 500) + "...";
+            }
+            log.info("Export column metadata (before write), context=\"{}\": {}", ctx, sb);
+        } catch (SQLException e) {
+            log.warn("Failed to read ResultSetMetaData for export logging", e);
+        }
+    }
+}
