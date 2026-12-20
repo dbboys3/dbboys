@@ -3,9 +3,15 @@ package com.dbboys.ui.controller.tree;
 import com.dbboys.infra.i18n.I18n;
 import com.dbboys.infra.util.SqlIdentifierUtil;
 import com.dbboys.model.ColumnsInfo;
+import com.dbboys.service.export.DataMaskConfig;
+import com.dbboys.service.export.DataMaskRule;
+import com.dbboys.service.export.DataMaskSpec;
 import com.dbboys.test.Assert;
 import com.dbboys.test.Test;
 
+import java.sql.Connection;
+import java.sql.DriverManager;
+import java.sql.Statement;
 import java.util.List;
 import java.util.Locale;
 
@@ -24,6 +30,10 @@ public class TableDataTransferHandlerTest {
         }
         Assert.assertTrue(TableDataTransferHandler.isLobTypeForSqlExport(" clob(1048576) "),
                 "large object type with size parameter");
+        Assert.assertTrue(TableDataTransferHandler.isLobTypeForSqlExport("TEXT(32767)"),
+                "GBase 8s TEXT is a large object regardless of metadata length");
+        Assert.assertTrue(TableDataTransferHandler.isLobTypeForSqlExport("BYTE(32767)"),
+                "GBase 8s BYTE is a large object regardless of metadata length");
     }
 
     @Test
@@ -115,6 +125,43 @@ public class TableDataTransferHandlerTest {
                 "non-LOB columns give empty set");
         Assert.assertEquals("insert into dbboys_resultset_table values",
                 SqlIdentifierUtil.sqlInsertPrefix(null, "  "), "fallback target when table name missing");
+    }
+
+    @Test
+    public void lobNullColumnNamesIncludesGbase8sTextAndByte() {
+        List<ColumnsInfo> columns = List.of(
+                namedColumn("ID", "INTEGER", 10),
+                namedColumn("CONTENT", "TEXT", 32767),
+                namedColumn("PAYLOAD", "BYTE", 32767));
+
+        var names = TableDataTransferHandler.lobNullColumnNames(columns);
+
+        Assert.assertEquals(2, names.size(), "GBase 8s TEXT and BYTE are both exported as LOB NULLs");
+        Assert.assertTrue(names.contains("CONTENT"), "TEXT included in SQL export LOB set");
+        Assert.assertTrue(names.contains("PAYLOAD"), "BYTE included in SQL export LOB set");
+        Assert.assertFalse(names.contains("ID"), "ordinary column remains in SQL export");
+    }
+
+    @Test
+    public void bulkAutoDetectUsesFeaturesAndLeavesUnrecognizedNumbersAndDatesUnmasked() throws Exception {
+        try (Connection conn = DriverManager.getConnection("jdbc:sqlite::memory:")) {
+            try (Statement st = conn.createStatement()) {
+                st.execute("CREATE TABLE auto_mask (phone VARCHAR(20), amount INTEGER, born DATE)");
+                st.execute("INSERT INTO auto_mask VALUES ('13812345678', 13812345678, '2024-01-01')");
+                st.execute("INSERT INTO auto_mask VALUES ('18919122010', 18919122010, '2024-02-02')");
+            }
+
+            DataMaskConfig config = TableDataTransferHandler.buildAutoMaskConfig(
+                    conn, "select * from auto_mask", null);
+
+            DataMaskSpec phone = config.findSpec("phone", "phone");
+            Assert.assertEquals(DataMaskRule.PHONE, phone.rule(),
+                    "string phone column uses feature detection");
+            Assert.assertNull(config.findSpec("amount", "amount"),
+                    "auto detection ignores numeric columns even when values look like phone numbers");
+            Assert.assertNull(config.findSpec("born", "born"),
+                    "auto detection ignores date columns");
+        }
     }
 
     private static ColumnsInfo column(String type, int length) {

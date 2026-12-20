@@ -263,6 +263,35 @@ public class RandomDataGeneratorTest {
     }
 
     @Test
+    public void gbase8sTextAndByteAreLargeObjectsWithoutDisplayedOrAppliedLength() {
+        ColumnsInfo text = column("content", "TEXT", 5);
+        text.setTypeP(5);
+        ColumnsInfo bytes = column("payload", "BYTE", 4);
+        bytes.setTypeP(4);
+
+        Assert.assertEquals("TEXT", RandomDataGenerator.formatColumnType(text),
+                "GBase 8s TEXT does not display storage length");
+        Assert.assertEquals("BYTE", RandomDataGenerator.formatColumnType(bytes),
+                "GBase 8s BYTE does not display storage length");
+        Assert.assertEquals("TEXT", RandomDataGenerator.formatColumnType(column("legacy", "TEXT(123)", 123)),
+                "LOB parameter is stripped from displayed type");
+        Assert.assertEquals("30", RandomDataGenerator.defaultParameter(
+                        DataGenRule.RANDOM_TEXT, text, new Random(1)),
+                "TEXT ignores storage collength when choosing default content length");
+        Assert.assertEquals("16", RandomDataGenerator.defaultParameter(
+                        DataGenRule.RANDOM_BYTES, bytes, new Random(1)),
+                "BYTE ignores storage collength when choosing default byte length");
+
+        String generatedText = (String) RandomDataGenerator.generate(
+                DataGenRule.RANDOM_TEXT, text, 1, "30", new Random(2));
+        Assert.assertTrue(generatedText.getBytes(java.nio.charset.StandardCharsets.UTF_8).length > 5,
+                "TEXT content is not truncated by the internal collength value");
+        Assert.assertEquals(16, ((byte[]) RandomDataGenerator.generate(
+                        DataGenRule.RANDOM_BYTES, bytes, 1, "16", new Random(3))).length,
+                "BYTE content is not truncated by the internal collength value");
+    }
+
+    @Test
     public void oracleNumberDefaultRuleAndRangeRespectPrecisionAndScale() {
         ColumnsInfo n3 = oracleNumber(3, 0);
         Assert.assertEquals(DataGenRule.RANDOM_INT, RandomDataGenerator.suggestRule(n3),

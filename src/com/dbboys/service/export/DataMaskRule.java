@@ -10,9 +10,12 @@ public enum DataMaskRule {
     ID_CARD("export.mask.rule.id_card", "身份证掩码", ParamKind.NONE),
     EMAIL("export.mask.rule.email", "邮箱掩码", ParamKind.NONE),
     ADDRESS("export.mask.rule.address", "地址掩码", ParamKind.NONE),
-    CARD("export.mask.rule.card", "银行卡掩码", ParamKind.NONE);
+    CARD("export.mask.rule.card", "银行卡掩码", ParamKind.NONE),
+    RANDOM_NUMBER("export.mask.rule.random_number", "随机数", ParamKind.NUMBER_RANGE),
+    RANDOM_DATE("export.mask.rule.random_date", "随机日期", ParamKind.DATE_RANGE),
+    NULL("export.mask.rule.null", "置空", ParamKind.NONE);
 
-    public enum ParamKind {NONE, PARTIAL}
+    public enum ParamKind {NONE, PARTIAL, NUMBER_RANGE, DATE_RANGE}
 
     private final String labelKey;
     private final String fallbackLabel;

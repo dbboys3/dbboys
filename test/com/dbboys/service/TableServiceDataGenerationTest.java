@@ -7,6 +7,7 @@ import com.dbboys.model.BackgroundSqlTask;
 import com.dbboys.model.ColumnsInfo;
 import com.dbboys.model.Connect;
 import com.dbboys.service.datagen.ColumnGenerationSpec;
+import com.dbboys.service.datagen.DataGenerationLoadResult;
 import com.dbboys.service.datagen.DataGenRule;
 import com.dbboys.service.datagen.RandomDataGenerator;
 import com.dbboys.test.Assert;
@@ -46,6 +47,7 @@ public class TableServiceDataGenerationTest {
         final AtomicInteger activeSessions = new AtomicInteger();
         final AtomicInteger peakActiveSessions = new AtomicInteger();
         final Set<Long> batchThreads = ConcurrentHashMap.newKeySet();
+        volatile String sessionProbedSqlMode;
 
         DbFixture() throws Exception {
             dbFile = Files.createTempFile("dbboys-datagen-test-", ".sqlite");
@@ -62,6 +64,10 @@ public class TableServiceDataGenerationTest {
                         if (m.getName().equals("getConnectionWithSessionInit")
                                 || m.getName().equals("createConnection")) {
                             sessionConnectionOpens.incrementAndGet();
+                            Connect sessionConnect = (Connect) a[0];
+                            if (sessionProbedSqlMode != null) {
+                                sessionConnect.setSqlmode(sessionProbedSqlMode);
+                            }
                             Connection realSession = DriverManager.getConnection(jdbcUrl);
                             try (Statement st = realSession.createStatement()) {
                                 st.execute("PRAGMA busy_timeout=10000");
@@ -229,12 +235,32 @@ public class TableServiceDataGenerationTest {
     public void columnLoaderReturnsRulesMetadataForSqlite() throws Exception {
         try (DbFixture db = new DbFixture()) {
             db.executeSql("create table col_load (name varchar(40) not null, age int default 1)");
-            List<ColumnsInfo> columns = db.service.getColumnsForDataGeneration(db.connect, null, "col_load");
+            DataGenerationLoadResult loadResult = db.service.getColumnsForDataGeneration(
+                    db.connect, null, "col_load");
+            List<ColumnsInfo> columns = loadResult.columns();
             Assert.assertEquals(2, columns.size(), "columns loaded through service method");
             Assert.assertEquals("name", columns.get(0).getColName(), "first column name");
             Assert.assertFalse(columns.get(0).isIsNullable(), "not null metadata preserved");
             Assert.assertTrue(RandomDataGenerator.rulesForColumn(columns.get(0)).contains(DataGenRule.NAME),
                     "loaded VARCHAR column offers NAME rule");
+            Assert.assertEquals("", loadResult.sqlMode(), "unsupported SQLMODE platform returns empty mode");
+        }
+    }
+
+    @Test
+    public void columnLoaderReusesSameSessionForRuntimeSqlMode() throws Exception {
+        try (DbFixture db = new DbFixture()) {
+            db.executeSql("create table col_load_mode (name varchar(40))");
+            db.sessionProbedSqlMode = "sqlmode=mysql";
+            int opensBefore = db.sessionConnectionOpens.get();
+
+            DataGenerationLoadResult loadResult = db.service.getColumnsForDataGeneration(
+                    db.connect, null, "col_load_mode");
+
+            Assert.assertEquals("sqlmode=mysql", loadResult.sqlMode(),
+                    "SQLMODE detected during column loading is returned to the dialog");
+            Assert.assertEquals(opensBefore + 1, db.sessionConnectionOpens.get(),
+                    "column loading does not open an extra session for SQLMODE display");
         }
     }
 

@@ -526,6 +526,14 @@ public final class RandomDataGenerator {
             return "";
         }
         String type = column.getColType() == null ? "" : column.getColType().trim();
+        String normalized = type.toUpperCase(Locale.ROOT).replaceAll("\\s+", " ");
+        if (normalized.matches("N?VARCHAR\\s*\\(\\s*MAX\\s*\\)")
+                || normalized.matches("VARBINARY\\s*\\(\\s*MAX\\s*\\)")) {
+            return type;
+        }
+        if (isLargeObjectType(type)) {
+            return baseType(type);
+        }
         if (type.isEmpty() || type.contains("(")) {
             return type;
         }
@@ -570,6 +578,19 @@ public final class RandomDataGenerator {
                 || b.equals("TINYTEXT") || b.equals("MEDIUMTEXT") || b.equals("LONGTEXT")
                 || b.startsWith("CLOB") || b.startsWith("NCLOB") || b.startsWith("DBCLOB")
                 || b.equals("STRING") || b.equals("LONG");
+    }
+
+    /** 类型本身已经表示大对象，不能把存储层长度拼成 TEXT(n)/BYTE(n) 等列类型。 */
+    public static boolean isLargeObjectType(String type) {
+        String b = baseType(type);
+        return switch (b) {
+            case "TEXT", "NTEXT", "TINYTEXT", "MEDIUMTEXT", "LONGTEXT",
+                 "CLOB", "NCLOB", "DBCLOB", "CLOB2", "LONG", "LONG VARCHAR",
+                 "CHARACTER LARGE OBJECT", "NATIONAL CHARACTER LARGE OBJECT", "NCHAR LARGE OBJECT",
+                 "BYTE", "BLOB", "TINYBLOB", "MEDIUMBLOB", "LONGBLOB",
+                 "BYTEA", "IMAGE", "LONG RAW", "LONG VARBINARY", "BINARY LARGE OBJECT", "BFILE" -> true;
+            default -> false;
+        };
     }
 
     public static boolean isNumericType(String type) {
@@ -630,13 +651,15 @@ public final class RandomDataGenerator {
     }
 
     public static int maxStringLength(ColumnsInfo column) {
-        if (column == null || !isCharacterType(column.getColType())) return 0;
+        if (column == null || !isCharacterType(column.getColType())
+                || isLargeObjectType(column.getColType())) return 0;
         int len = column.getColLength() > 0 ? column.getColLength() : column.getTypeP();
         return len > 0 && len < 1_000_000 ? len : 0;
     }
 
     private static int maxBinaryLength(ColumnsInfo column) {
-        if (column == null || !isBinaryType(column.getColType())) return 0;
+        if (column == null || !isBinaryType(column.getColType())
+                || isLargeObjectType(column.getColType())) return 0;
         int len = column.getColLength() > 0 ? column.getColLength() : column.getTypeP();
         return len > 0 && len < 1_000_000 ? len : 0;
     }

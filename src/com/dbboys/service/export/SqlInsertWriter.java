@@ -199,7 +199,7 @@ public final class SqlInsertWriter {
                                     int columnIndex, DataMaskConfig maskConfig) throws Exception {
         DataMaskSpec maskSpec = DataMasker.activeSpecAt(maskConfig, meta, columnIndex);
         if (maskSpec != null) {
-            return DataMasker.toSqlLiteral(DataMasker.readMaskedText(rs, columnIndex, maskSpec));
+            return DataMasker.readMaskedSqlLiteral(rs, columnIndex, maskSpec);
         }
         Object rawValue = rs.getObject(columnIndex);
         if (rawValue == null && rs.wasNull()) {

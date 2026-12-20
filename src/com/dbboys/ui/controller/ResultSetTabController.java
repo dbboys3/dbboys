@@ -4,6 +4,7 @@ import com.dbboys.service.export.DataMaskConfig;
 import com.dbboys.service.export.DataMasker;
 import com.dbboys.service.export.ExportColumnFilter;
 import com.dbboys.service.export.MaskColumnInfo;
+import com.dbboys.service.export.MaskColumnCategory;
 import com.dbboys.ui.dialog.DataMaskSettingsDialog;
 import com.dbboys.ui.component.CustomContextMenu;
 
@@ -661,7 +662,9 @@ public class ResultSetTabController {
             }
             boolean lob = lobColumnIndices.contains(columnIndex)
                     || DataMasker.isLargeObjectColumn(sqlMetaData, columnIndex);
-            columns.add(new MaskColumnInfo(name, lob));
+            MaskColumnCategory category = DataMasker.columnCategory(sqlMetaData, columnIndex);
+            String dataType = DataMasker.formatColumnType(sqlMetaData, columnIndex);
+            columns.add(new MaskColumnInfo(name, lob, category, dataType));
             if (!lob) {
                 List<String> colSamples = new ArrayList<>();
                 for (Object item : resultSetTableView.getItems()) {

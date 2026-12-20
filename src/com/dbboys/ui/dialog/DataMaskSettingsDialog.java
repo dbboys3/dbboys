@@ -7,6 +7,7 @@ import com.dbboys.service.export.DataMaskRule;
 import com.dbboys.service.export.DataMaskRuleDetector;
 import com.dbboys.service.export.DataMaskSpec;
 import com.dbboys.service.export.MaskColumnInfo;
+import com.dbboys.service.export.MaskColumnCategory;
 import com.dbboys.service.export.DataMasker;
 import com.dbboys.ui.component.CustomTableView;
 import javafx.beans.property.SimpleObjectProperty;
@@ -41,36 +42,42 @@ import java.util.TreeMap;
 public class DataMaskSettingsDialog {
     private static final class MaskRow {
         final String columnName;
+        final String dataType;
         final boolean lob;
-        final ComboBox<DataMaskRule> ruleBox = new ComboBox<>(FXCollections.observableArrayList(DataMaskRule.values()));
+        final MaskColumnCategory category;
+        final ComboBox<DataMaskRule> ruleBox;
         final TextField paramField = new TextField();
         final StringProperty preview = new SimpleStringProperty("");
 
         MaskRow(MaskColumnInfo column) {
             this.columnName = column.name();
+            this.dataType = column.dataType();
             this.lob = column.lob();
+            this.category = column.category();
+            this.ruleBox = new ComboBox<>(FXCollections.observableArrayList(rulesForColumn(column)));
             ruleBox.setPrefWidth(175);
             paramField.setPrefWidth(195);
             paramField.setMaxWidth(Double.MAX_VALUE);
             ruleBox.getSelectionModel().select(DataMaskRule.NONE);
-            if (lob) {
-                ruleBox.setDisable(true);
-                ruleBox.setTooltip(new javafx.scene.control.Tooltip(
-                        I18n.t("export.mask.lob_tooltip", "大对象列不支持脱敏设置")));
-                paramField.setDisable(true);
-                paramField.setText("");
-                paramField.setPromptText("");
-                preview.set("—");
-            } else {
-                applyRuleParameter(DataMaskRule.NONE);
-            }
+            applyRuleParameter(DataMaskRule.NONE);
         }
 
         void applyRuleParameter(DataMaskRule rule) {
-            paramField.setDisable(lob);
+            paramField.setDisable(rule == null || !rule.takesParameter());
             paramField.setPromptText(paramPrompt(rule));
             paramField.setText(rule.takesParameter() ? DataMasker.defaultParameter(rule) : "");
         }
+    }
+
+    private static List<DataMaskRule> rulesForColumn(MaskColumnInfo column) {
+        List<DataMaskRule> rules = new ArrayList<>();
+        for (DataMaskRule rule : DataMaskRule.values()) {
+            if (DataMasker.isRuleApplicable(rule, column == null
+                    ? MaskColumnCategory.OTHER : column.category())) {
+                rules.add(rule);
+            }
+        }
+        return rules;
     }
 
     private DataMaskSettingsDialog() {
@@ -85,14 +92,14 @@ public class DataMaskSettingsDialog {
      */
     public static DataMaskConfig showDialog(List<MaskColumnInfo> rawColumns,
                                             Map<String, List<String>> sampleValuesByColumn) {
-        Map<String, Boolean> merged = new LinkedHashMap<>();
+        Map<String, MaskColumnInfo> merged = new LinkedHashMap<>();
         for (MaskColumnInfo column : rawColumns == null ? List.<MaskColumnInfo>of() : rawColumns) {
             if (column == null || column.name().isBlank()) continue;
-            merged.merge(column.name(), column.lob(), (a, b) -> a || b);
+            merged.merge(column.name(), column, MaskColumnInfo::mergeWith);
         }
         List<MaskRow> rows = new ArrayList<>();
-        for (Map.Entry<String, Boolean> entry : merged.entrySet()) {
-            rows.add(new MaskRow(new MaskColumnInfo(entry.getKey(), Boolean.TRUE.equals(entry.getValue()))));
+        for (MaskColumnInfo column : merged.values()) {
+            rows.add(new MaskRow(column));
         }
         Map<String, List<String>> samplesByColumn = new TreeMap<>(String.CASE_INSENSITIVE_ORDER);
         if (sampleValuesByColumn != null) {
@@ -101,7 +108,7 @@ public class DataMaskSettingsDialog {
 
         Label hintLabel = new Label();
         hintLabel.textProperty().bind(I18n.bind("export.mask.hint",
-                "提示：所有列默认不脱敏；所有规则都把要隐藏的字符逐个替换为 *（保留首尾掩码按参数保留首尾，其余替换为 *）；点“按数据特征自动识别”可按采样数据自动选规则；大对象列禁用脱敏；数据库 NULL 保持为空。"));
+                "提示：所有列默认不脱敏；字符掩码仅适用于字符串列，随机数适用于数字列，随机日期适用于日期时间列，置空将非 NULL 值写为 NULL；大对象列可选不脱敏或置空；点“按数据特征自动识别”可按采样数据自动选规则；数据库 NULL 保持为空。"));
         hintLabel.setWrapText(true);
         hintLabel.setMaxWidth(Double.MAX_VALUE);
         hintLabel.setStyle("-fx-font-size: 12px;");
@@ -117,7 +124,7 @@ public class DataMaskSettingsDialog {
             DataMaskRule selected = batchRuleBox.getSelectionModel().getSelectedItem();
             if (selected == null) return;
             for (MaskRow row : rows) {
-                if (!row.lob) {
+                if (DataMasker.isRuleApplicable(selected, row.category)) {
                     row.ruleBox.getSelectionModel().select(selected);
                 }
             }
@@ -127,9 +134,7 @@ public class DataMaskSettingsDialog {
         resetNoneButton.textProperty().bind(I18n.bind("export.mask.reset_none", "全部设为不脱敏"));
         resetNoneButton.setOnAction(e -> {
             for (MaskRow row : rows) {
-                if (!row.lob) {
-                    row.ruleBox.getSelectionModel().select(DataMaskRule.NONE);
-                }
+                row.ruleBox.getSelectionModel().select(DataMaskRule.NONE);
             }
         });
 
@@ -137,14 +142,19 @@ public class DataMaskSettingsDialog {
         autoDetectButton.textProperty().bind(I18n.bind("export.mask.auto_detect", "按数据特征自动识别"));
         javafx.scene.control.Tooltip autoTooltip = new javafx.scene.control.Tooltip(
                 I18n.t("export.mask.auto_detect_tooltip",
-                        "根据各列采样数据特征自动选择脱敏规则，未识别出的列保持不脱敏，大对象列不处理"));
+                        "根据各列采样数据特征自动选择脱敏规则，未识别出的列保持不脱敏，数字、日期时间和大对象列不处理"));
         autoTooltip.setWrapText(true);
         autoDetectButton.setTooltip(autoTooltip);
         autoDetectButton.setOnAction(e -> {
             for (MaskRow row : rows) {
-                if (row.lob) continue;
+                if (row.category == MaskColumnCategory.NUMERIC
+                        || row.category == MaskColumnCategory.TEMPORAL
+                        || row.category == MaskColumnCategory.LOB) {
+                    continue;
+                }
                 DataMaskRule detected = DataMaskRuleDetector.detect(samplesByColumn.get(row.columnName));
-                row.ruleBox.getSelectionModel().select(detected);
+                DataMaskRule selected = DataMasker.autoRuleForColumn(row.category, detected);
+                row.ruleBox.getSelectionModel().select(selected);
             }
         });
 
@@ -187,7 +197,8 @@ public class DataMaskSettingsDialog {
             Map<String, DataMaskSpec> specs = new LinkedHashMap<>();
             for (MaskRow row : rows) {
                 DataMaskRule rule = row.ruleBox.getSelectionModel().getSelectedItem();
-                if (row.lob || rule == null || rule == DataMaskRule.NONE) {
+                if (rule == null || rule == DataMaskRule.NONE
+                        || !DataMasker.isRuleApplicable(rule, row.category)) {
                     continue;
                 }
                 String paramError = DataMasker.validateParameter(rule, row.paramField.getText());
@@ -216,26 +227,31 @@ public class DataMaskSettingsDialog {
         TableColumn<MaskRow, String> nameCol = new TableColumn<>();
         nameCol.textProperty().bind(I18n.bind("export.mask.column.name", "列名"));
         nameCol.setCellValueFactory(cd -> new SimpleStringProperty(cd.getValue().columnName));
-        nameCol.setPrefWidth(150);
+        nameCol.setPrefWidth(140);
+
+        TableColumn<MaskRow, String> typeCol = new TableColumn<>();
+        typeCol.textProperty().bind(I18n.bind("export.mask.column.type", "数据类型"));
+        typeCol.setCellValueFactory(cd -> new SimpleStringProperty(cd.getValue().dataType));
+        typeCol.setPrefWidth(125);
 
         TableColumn<MaskRow, Node> ruleCol = new TableColumn<>();
         ruleCol.textProperty().bind(I18n.bind("export.mask.column.rule", "脱敏方式"));
         ruleCol.setCellValueFactory(cd -> new SimpleObjectProperty<>(cd.getValue().ruleBox));
         ruleCol.setCellFactory(col -> graphicCell());
-        ruleCol.setPrefWidth(190);
+        ruleCol.setPrefWidth(175);
 
         TableColumn<MaskRow, Node> paramCol = new TableColumn<>();
         paramCol.textProperty().bind(I18n.bind("export.mask.column.param", "参数"));
         paramCol.setCellValueFactory(cd -> new SimpleObjectProperty<>(cd.getValue().paramField));
         paramCol.setCellFactory(col -> graphicCell());
-        paramCol.setPrefWidth(210);
+        paramCol.setPrefWidth(190);
 
         TableColumn<MaskRow, String> previewCol = new TableColumn<>();
         previewCol.textProperty().bind(I18n.bind("export.mask.column.preview", "脱敏示例"));
         previewCol.setCellValueFactory(cd -> cd.getValue().preview);
-        previewCol.setPrefWidth(210);
+        previewCol.setPrefWidth(205);
 
-        tableView.getColumns().addAll(nameCol, ruleCol, paramCol, previewCol);
+        tableView.getColumns().addAll(nameCol, typeCol, ruleCol, paramCol, previewCol);
         tableView.getColumns().forEach(c -> {
             c.setReorderable(false);
             c.setSortable(false);
@@ -254,9 +270,6 @@ public class DataMaskSettingsDialog {
     }
 
     private static void bindRow(MaskRow row) {
-        if (row.lob) {
-            return;
-        }
         row.ruleBox.getSelectionModel().selectedItemProperty().addListener((obs, oldRule, newRule) -> {
             if (newRule != null) {
                 row.applyRuleParameter(newRule);
@@ -286,6 +299,8 @@ public class DataMaskSettingsDialog {
     private static String paramPrompt(DataMaskRule rule) {
         return switch (rule.paramKind()) {
             case PARTIAL -> I18n.t("export.mask.param.partial", "保留首,尾位数（如 3,4）");
+            case NUMBER_RANGE -> I18n.t("export.mask.param.range", "最小值,最大值");
+            case DATE_RANGE -> I18n.t("export.mask.param.date_range", "yyyy-MM-dd,yyyy-MM-dd");
             default -> I18n.t("export.mask.param.unused", "当前规则无需参数");
         };
     }

@@ -434,6 +434,38 @@ public final class Gbase8sDdlRepository implements DdlRepository {
         return mycollen;
     }
 
+    /** GBase 8s TEXT/BYTE 是 LOB，系统目录里的 collength 不是用户可见长度。 */
+    private static void applyColumnTypeInfo(ColumnsInfo column,
+                                            String columnType,
+                                            int storedLength,
+                                            int dbVersion) {
+        column.setColType(columnType);
+        if (isLargeObjectTypeName(columnType)) {
+            column.setColLength(0);
+            column.setTypeP(0);
+            column.setTypeS(0);
+            return;
+        }
+        column.setColLength(storedLength);
+        column.setColTypePS(storedLength, columnType, dbVersion);
+    }
+
+    private static boolean isLargeObjectTypeName(String columnType) {
+        if (columnType == null || columnType.isBlank()) {
+            return false;
+        }
+        String normalized = columnType.trim().toUpperCase(java.util.Locale.ROOT);
+        int parameterStart = normalized.indexOf('(');
+        if (parameterStart >= 0) {
+            normalized = normalized.substring(0, parameterStart).trim();
+        }
+        return switch (normalized) {
+            case "TEXT", "NTEXT", "LONGTEXT", "CLOB", "CLOB2", "NCLOB", "DBCLOB",
+                 "BYTE", "BYTEA", "BLOB", "IMAGE" -> true;
+            default -> false;
+        };
+    }
+
     /**
      * 返回数据类型名称。除40、41需要使用扩展类型外，其它都可通过coltype,collength计算得到。默认sqlmode为GBase。
      * @param coltype
@@ -749,9 +781,8 @@ public final class Gbase8sDdlRepository implements DdlRepository {
                                                 resultSet.getString("sxname"),
                                                 tableInfo.getTableSqlMode()
                                             );
-            columnsInfo.setColType(coltypename);
-            columnsInfo.setColLength(resultSet.getInt("collength"));  
-            columnsInfo.setColTypePS(resultSet.getInt("collength"), coltypename, tableInfo.getDbVersion());     
+            applyColumnTypeInfo(columnsInfo, coltypename, resultSet.getInt("collength"),
+                    tableInfo.getDbVersion());
             columnsInfo.setIsNullable((resultSet.getInt("isnullable") == 1));
             columnsInfo.setIsPK(getIsPkColattr(resultSet.getInt("colattr")));
             String colDefType = resultSet.getString("coldeftype");
@@ -3170,9 +3201,7 @@ public final class Gbase8sDdlRepository implements DdlRepository {
                 columnsInfo.setTabId(resultSet.getInt("tabid"));
                 columnsInfo.setColNo(resultSet.getInt("colno"));
                 columnsInfo.setColName(resultSet.getString("colname"));
-                columnsInfo.setColType(coltypename);
-                columnsInfo.setColLength(resultSet.getInt("collength"));  
-                columnsInfo.setColTypePS(resultSet.getInt("collength"), coltypename, dbversion); 
+                applyColumnTypeInfo(columnsInfo, coltypename, resultSet.getInt("collength"), dbversion);
                 columnsInfo.setIsNullable((resultSet.getInt("isnullable") == 1));
                 columnsInfo.setIsPK(getIsPkColattr(resultSet.getInt("colattr")));
                 String colDefType = resultSet.getString("coldeftype");

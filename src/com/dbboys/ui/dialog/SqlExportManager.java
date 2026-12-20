@@ -632,7 +632,7 @@ public class SqlExportManager {
                                                int columnIndex, DataMaskConfig maskConfig) throws Exception {
         DataMaskSpec maskSpec = DataMasker.activeSpecAt(maskConfig, meta, columnIndex);
         if (maskSpec != null) {
-            return DataMasker.readMaskedText(rs, columnIndex, maskSpec);
+            return DataMasker.readMaskedValue(rs, columnIndex, maskSpec);
         }
         String columnType = normalizeExportColumnType(meta.getColumnTypeName(columnIndex));
         if (columnType.startsWith("BYTE") || columnType.startsWith("BLOB")) {

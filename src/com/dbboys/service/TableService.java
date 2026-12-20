@@ -13,6 +13,7 @@ import com.dbboys.infra.i18n.I18n;
 import com.dbboys.infra.util.SqlIdentifierUtil;
 import com.dbboys.service.BackgroundSqlService;
 import com.dbboys.service.datagen.ColumnGenerationSpec;
+import com.dbboys.service.datagen.DataGenerationLoadResult;
 import com.dbboys.service.datagen.DataGenRule;
 import com.dbboys.service.datagen.GeneratedValueBinder;
 import com.dbboys.service.datagen.RandomDataGenerator;
@@ -390,21 +391,23 @@ public class TableService extends AbstractMetaObjectService {
         return executeStreamImport(connect, database, tableName, file, effectiveTask);
     }
 
-    public ArrayList<ColumnsInfo> getColumnsForDataGeneration(Connect connect,
-                                                             CatalogNode database,
-                                                             String tableName) throws Exception {
+    public DataGenerationLoadResult getColumnsForDataGeneration(Connect connect,
+                                                                CatalogNode database,
+                                                                String tableName) throws Exception {
         if (connect == null || tableName == null || tableName.isBlank()) {
-            return new ArrayList<>();
+            return new DataGenerationLoadResult(List.of(), connect == null ? "" : connect.getSqlmode());
         }
         String qualified = qualifyForSchema(connect, database, tableName);
         try (Connection conn = connectionService().getConnectionWithSessionInit(connect)) {
             if (conn == null) {
-                return new ArrayList<>();
+                return new DataGenerationLoadResult(List.of(), connect.getSqlmode());
             }
             ArrayList<ColumnsInfo> columns = new ArrayList<>(
                     platformResolver.metadata(connect).getColumns(conn, qualified));
             applyDataGenIdentityFlags(conn, connect, tableName, columns);
-            return columns;
+            // getConnectionWithSessionInit 已在本次列加载会话中完成 SQLMODE 探测，
+            // 直接复用结果，避免界面为了展示再建立一次探测连接。
+            return new DataGenerationLoadResult(columns, connect.getSqlmode());
         }
     }
 

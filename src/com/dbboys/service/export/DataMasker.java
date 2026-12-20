@@ -2,20 +2,33 @@ package com.dbboys.service.export;
 
 import com.dbboys.infra.i18n.I18n;
 
+import java.math.BigDecimal;
+import java.math.RoundingMode;
 import java.sql.ResultSet;
 import java.sql.ResultSetMetaData;
 import java.sql.SQLException;
+import java.time.LocalDate;
+import java.time.format.DateTimeFormatter;
 import java.util.Locale;
+import java.util.concurrent.ThreadLocalRandom;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 
 
 public final class DataMasker {
     private static final Logger log = LogManager.getLogger(DataMasker.class);
+    private static final String DEFAULT_NUMBER_RANGE = "1,1000000";
+    private static final LocalDate RANDOM_DATE_START = LocalDate.of(1970, 1, 1);
+    private static final DateTimeFormatter DATE_FORMATTER = DateTimeFormatter.ISO_LOCAL_DATE;
     private DataMasker() {
     }
 
     public static String applyMask(String value, DataMaskSpec spec) {
+        Object masked = maskValue(value, spec);
+        return masked == null ? null : String.valueOf(masked);
+    }
+
+    public static Object maskValue(String value, DataMaskSpec spec) {
         if (value == null) {
             return null;
         }
@@ -35,23 +48,48 @@ public final class DataMasker {
             case EMAIL -> maskEmailLocal(clean);
             case ADDRESS -> maskAddressDetail(clean);
             case CARD -> maskKeepWindow(clean, 6, 4);
+            case RANDOM_NUMBER -> randomNumber(spec.parameter());
+            case RANDOM_DATE -> randomDate(spec.parameter()).format(DATE_FORMATTER);
+            case NULL -> null;
         };
     }
 
-    public static String readMaskedText(ResultSet rs, int columnIndex, DataMaskSpec spec) throws SQLException {
+    public static Object readMaskedValue(ResultSet rs, int columnIndex, DataMaskSpec spec) throws SQLException {
+        if (rs == null) {
+            return null;
+        }
+        if (spec != null && spec.rule() == DataMaskRule.NULL) {
+            return null;
+        }
         String raw = rs.getString(columnIndex);
-        return raw == null ? null : applyMask(raw, spec);
+        return raw == null ? null : maskValue(raw, spec);
+    }
+
+    public static String readMaskedText(ResultSet rs, int columnIndex, DataMaskSpec spec) throws SQLException {
+        Object masked = readMaskedValue(rs, columnIndex, spec);
+        return masked == null ? null : String.valueOf(masked);
+    }
+
+    public static String readMaskedSqlLiteral(ResultSet rs, int columnIndex, DataMaskSpec spec) throws SQLException {
+        return toSqlLiteralValue(readMaskedValue(rs, columnIndex, spec));
     }
 
     public static String toSqlLiteral(String maskedText) {
         return maskedText == null ? "NULL" : "'" + maskedText.replace("'", "''") + "'";
     }
 
+    public static String toSqlLiteralValue(Object maskedValue) {
+        if (maskedValue == null) {
+            return "NULL";
+        }
+        if (maskedValue instanceof Number) {
+            return maskedValue.toString();
+        }
+        return toSqlLiteral(String.valueOf(maskedValue));
+    }
+
     public static DataMaskSpec activeSpecAt(DataMaskConfig config, ResultSetMetaData meta, int columnIndex) {
         if (config == null || !config.hasActiveRules() || meta == null) {
-            return null;
-        }
-        if (isLargeObjectColumn(meta, columnIndex)) {
             return null;
         }
         String label = null;
@@ -66,7 +104,193 @@ public final class DataMasker {
         } catch (Exception ignored) {
             log.warn("Non-fatal exception caught and ignored (fallback behavior unchanged)", ignored);
         }
-        return config.findSpec(label, name);
+        DataMaskSpec spec = config.findSpec(label, name);
+        if (spec == null || !isRuleApplicable(spec.rule(), columnCategory(meta, columnIndex))) {
+            return null;
+        }
+        return spec;
+    }
+
+    /** 兼容仅区分字符串类型的调用方。 */
+    public static boolean isRuleApplicable(DataMaskRule rule, boolean stringColumn) {
+        return isRuleApplicable(rule, stringColumn ? MaskColumnCategory.STRING : MaskColumnCategory.OTHER);
+    }
+
+    public static boolean isRuleApplicable(DataMaskRule rule, MaskColumnCategory category) {
+        if (rule == null) {
+            return false;
+        }
+        MaskColumnCategory effective = category == null ? MaskColumnCategory.OTHER : category;
+        return switch (rule) {
+            case NONE, NULL -> true;
+            case PARTIAL -> effective == MaskColumnCategory.STRING;
+            case NAME, PHONE, ID_CARD, EMAIL, ADDRESS, CARD -> effective != MaskColumnCategory.LOB;
+            case RANDOM_NUMBER -> effective == MaskColumnCategory.NUMERIC;
+            case RANDOM_DATE -> effective == MaskColumnCategory.TEMPORAL;
+        };
+    }
+
+    /** 自动识别跳过数字、日期和 LOB；其余列只采用数据特征结果。 */
+    public static DataMaskRule autoRuleForColumn(MaskColumnCategory category, DataMaskRule detected) {
+        MaskColumnCategory effective = category == null ? MaskColumnCategory.OTHER : category;
+        if (effective == MaskColumnCategory.NUMERIC
+                || effective == MaskColumnCategory.TEMPORAL
+                || effective == MaskColumnCategory.LOB) {
+            return DataMaskRule.NONE;
+        }
+        return detected != null && isRuleApplicable(detected, effective)
+                ? detected : DataMaskRule.NONE;
+    }
+
+    /** 供脱敏设置页显示带长度/精度的数据类型。 */
+    public static String formatColumnType(ResultSetMetaData meta, int columnIndex) {
+        if (meta == null) {
+            return "";
+        }
+        String type;
+        try {
+            type = meta.getColumnTypeName(columnIndex);
+        } catch (Exception ignored) {
+            log.warn("Non-fatal exception caught and ignored (fallback behavior unchanged)", ignored);
+            return "";
+        }
+        type = type == null ? "" : type.trim();
+        if (type.isEmpty() || type.contains("(")) {
+            return type;
+        }
+        if (isLargeObjectColumn(meta, columnIndex) || isLobTypeName(type)) {
+            return type;
+        }
+        int precision = 0;
+        int scale = 0;
+        try {
+            precision = meta.getPrecision(columnIndex);
+            scale = meta.getScale(columnIndex);
+        } catch (Exception ignored) {
+            log.warn("Non-fatal exception caught and ignored (fallback behavior unchanged)", ignored);
+        }
+        if (isStringTypeName(type)) {
+            if (precision <= 0) {
+                try {
+                    precision = meta.getColumnDisplaySize(columnIndex);
+                } catch (Exception ignored) {
+                    log.warn("Non-fatal exception caught and ignored (fallback behavior unchanged)", ignored);
+                }
+            }
+            return precision > 0 && precision < 1_000_000
+                    ? type + "(" + precision + ")" : type;
+        }
+        String normalized = type.toLowerCase(Locale.ROOT).replaceAll("\\s+", " ");
+        int parenthesis = normalized.indexOf('(');
+        String base = parenthesis >= 0 ? normalized.substring(0, parenthesis).trim() : normalized;
+        if (base.equals("number") || base.equals("numeric") || base.equals("decimal") || base.equals("dec")) {
+            if (precision > 0 && precision < 1_000_000) {
+                return scale > 0 ? type + "(" + precision + "," + scale + ")"
+                        : type + "(" + precision + ")";
+            }
+        }
+        return type;
+    }
+
+    public static boolean isStringColumn(ResultSetMetaData meta, int columnIndex) {
+        return columnCategory(meta, columnIndex) == MaskColumnCategory.STRING;
+    }
+
+    public static MaskColumnCategory columnCategory(ResultSetMetaData meta, int columnIndex) {
+        if (meta == null) {
+            return MaskColumnCategory.OTHER;
+        }
+        if (isLargeObjectColumn(meta, columnIndex)) {
+            return MaskColumnCategory.LOB;
+        }
+        try {
+            int jdbcType = meta.getColumnType(columnIndex);
+            if (jdbcType == java.sql.Types.CHAR
+                    || jdbcType == java.sql.Types.VARCHAR
+                    || jdbcType == java.sql.Types.LONGVARCHAR
+                    || jdbcType == java.sql.Types.NCHAR
+                    || jdbcType == java.sql.Types.NVARCHAR
+                    || jdbcType == java.sql.Types.LONGNVARCHAR) {
+                return MaskColumnCategory.STRING;
+            }
+            switch (jdbcType) {
+                case java.sql.Types.TINYINT, java.sql.Types.SMALLINT, java.sql.Types.INTEGER,
+                     java.sql.Types.BIGINT, java.sql.Types.FLOAT, java.sql.Types.REAL,
+                     java.sql.Types.DOUBLE, java.sql.Types.NUMERIC, java.sql.Types.DECIMAL,
+                     java.sql.Types.BIT -> {
+                    return MaskColumnCategory.NUMERIC;
+                }
+                case java.sql.Types.DATE, java.sql.Types.TIME, java.sql.Types.TIMESTAMP,
+                     java.sql.Types.TIME_WITH_TIMEZONE, java.sql.Types.TIMESTAMP_WITH_TIMEZONE -> {
+                    return MaskColumnCategory.TEMPORAL;
+                }
+                case java.sql.Types.OTHER, java.sql.Types.NULL -> {
+                    // 交给类型名继续判断。
+                }
+                default -> {
+                    return MaskColumnCategory.OTHER;
+                }
+            }
+        } catch (Exception ignored) {
+            log.warn("Non-fatal exception caught and ignored (fallback behavior unchanged)", ignored);
+        }
+        try {
+            return columnCategory(meta.getColumnTypeName(columnIndex));
+        } catch (Exception ignored) {
+            log.warn("Non-fatal exception caught and ignored (fallback behavior unchanged)", ignored);
+            return MaskColumnCategory.OTHER;
+        }
+    }
+
+    public static MaskColumnCategory columnCategory(String typeName) {
+        if (typeName == null || typeName.isBlank()) {
+            return MaskColumnCategory.OTHER;
+        }
+        if (isLobTypeName(typeName)) {
+            return MaskColumnCategory.LOB;
+        }
+        if (isStringTypeName(typeName)) {
+            return MaskColumnCategory.STRING;
+        }
+        String normalized = typeName.trim().toLowerCase(Locale.ROOT).replaceAll("\\s+", " ");
+        int parenthesis = normalized.indexOf('(');
+        String base = parenthesis >= 0 ? normalized.substring(0, parenthesis).trim() : normalized;
+        if (isNumericTypeName(base)) {
+            return MaskColumnCategory.NUMERIC;
+        }
+        if (base.equals("date") || base.equals("time") || base.equals("timestamp")
+                || base.startsWith("time ") || base.startsWith("timestamp ")
+                || base.equals("datetime") || base.startsWith("datetime ")
+                || base.equals("interval") || base.startsWith("interval ")) {
+            return MaskColumnCategory.TEMPORAL;
+        }
+        return MaskColumnCategory.OTHER;
+    }
+
+    public static boolean isStringTypeName(String typeName) {
+        if (typeName == null || typeName.isBlank() || isLobTypeName(typeName)) {
+            return false;
+        }
+        String normalized = typeName.trim().toLowerCase(Locale.ROOT).replaceAll("\\s+", " ");
+        int parenthesis = normalized.indexOf('(');
+        String base = parenthesis >= 0 ? normalized.substring(0, parenthesis).trim() : normalized;
+        return switch (base) {
+            case "char", "character", "char varying", "character varying", "bpchar",
+                 "nchar", "national char", "national character", "national char varying",
+                 "national character varying", "varchar", "varchar2", "nvarchar", "nvarchar2",
+                 "lvarchar", "string" -> true;
+            default -> false;
+        };
+    }
+
+    private static boolean isNumericTypeName(String base) {
+        return switch (base) {
+            case "number", "numeric", "decimal", "dec", "tinyint", "smallint", "mediumint",
+                 "int", "integer", "bigint", "int2", "int4", "int8", "float", "double",
+                 "double precision", "real", "smallfloat", "binary_float", "binary_double",
+                 "money", "smallmoney", "serial", "serial8", "bigserial", "smallserial", "bit" -> true;
+            default -> false;
+        };
     }
 
     public static boolean isLargeObjectColumn(ResultSetMetaData meta, int columnIndex) {
@@ -110,19 +334,35 @@ public final class DataMasker {
     }
 
     public static String defaultParameter(DataMaskRule rule) {
-        if (rule == DataMaskRule.PARTIAL) return "3,4";
-        return "";
+        if (rule == null) {
+            return "";
+        }
+        return switch (rule) {
+            case PARTIAL -> "3,4";
+            case RANDOM_NUMBER -> DEFAULT_NUMBER_RANGE;
+            case RANDOM_DATE -> RANDOM_DATE_START.format(DATE_FORMATTER) + ","
+                    + LocalDate.now().format(DATE_FORMATTER);
+            default -> "";
+        };
     }
 
     public static String validateParameter(DataMaskRule rule, String parameter) {
-        if (rule == null || rule.paramKind() != DataMaskRule.ParamKind.PARTIAL) {
+        if (rule == null || rule.paramKind() == DataMaskRule.ParamKind.NONE) {
             return null;
         }
-        int[] keep = parseKeepPairStrict(parameter);
-        if (keep == null) {
-            return I18n.t("export.mask.validate.partial", "保留位数格式应为“首,尾”非负整数（如 3,4）");
-        }
-        return null;
+        return switch (rule.paramKind()) {
+            case PARTIAL -> parseKeepPairStrict(parameter) == null
+                    ? I18n.t("export.mask.validate.partial", "保留位数格式应为“首,尾”非负整数（如 3,4）")
+                    : null;
+            case NUMBER_RANGE -> parseNumberRange(parameter) == null
+                    ? I18n.t("export.mask.validate.range", "范围应为“最小值,最大值”，且最小值不大于最大值")
+                    : null;
+            case DATE_RANGE -> parseDateRange(parameter) == null
+                    ? I18n.t("export.mask.validate.date_range",
+                    "日期范围应为 yyyy-MM-dd,yyyy-MM-dd，且开始日期不晚于结束日期")
+                    : null;
+            case NONE -> null;
+        };
     }
 
     public static String sampleInputForRule(DataMaskRule rule) {
@@ -134,8 +374,84 @@ public final class DataMasker {
             case EMAIL -> "zhangsan@example.com";
             case ADDRESS -> "浙江省杭州市西湖区文三路128号";
             case CARD -> "6222021234567890123";
+            case RANDOM_NUMBER -> "42";
+            case RANDOM_DATE -> "2024-01-01";
             default -> "abcdef123456";
         };
+    }
+
+    private static BigDecimal randomNumber(String parameter) {
+        BigDecimal[] range = parseNumberRange(parameter);
+        if (range == null) {
+            range = parseNumberRange(DEFAULT_NUMBER_RANGE);
+        }
+        BigDecimal min = range[0];
+        BigDecimal max = range[1];
+        int scale = Math.max(min.scale(), max.scale());
+        if (min.compareTo(max) == 0) {
+            return min.setScale(scale, RoundingMode.UNNECESSARY);
+        }
+        BigDecimal span = max.subtract(min);
+        BigDecimal fraction = BigDecimal.valueOf(ThreadLocalRandom.current().nextDouble());
+        BigDecimal value = min.add(span.multiply(fraction)).setScale(scale, RoundingMode.DOWN);
+        if (value.compareTo(min) < 0) {
+            return min.setScale(scale, RoundingMode.DOWN);
+        }
+        if (value.compareTo(max) > 0) {
+            return max.setScale(scale, RoundingMode.DOWN);
+        }
+        return value;
+    }
+
+    private static LocalDate randomDate(String parameter) {
+        LocalDate[] range = parseDateRange(parameter);
+        if (range == null) {
+            range = new LocalDate[]{RANDOM_DATE_START, LocalDate.now()};
+        }
+        long start = range[0].toEpochDay();
+        long end = range[1].toEpochDay();
+        if (start == end) {
+            return range[0];
+        }
+        long span = end - start + 1;
+        long offset = span > 0
+                ? ThreadLocalRandom.current().nextLong(span)
+                : Math.floorMod(ThreadLocalRandom.current().nextLong(), end - start + 1);
+        return LocalDate.ofEpochDay(start + offset);
+    }
+
+    private static BigDecimal[] parseNumberRange(String parameter) {
+        if (parameter == null || parameter.isBlank()) {
+            return null;
+        }
+        String[] parts = parameter.trim().split("[,，]", -1);
+        if (parts.length != 2) {
+            return null;
+        }
+        try {
+            BigDecimal min = new BigDecimal(parts[0].trim());
+            BigDecimal max = new BigDecimal(parts[1].trim());
+            return min.compareTo(max) <= 0 ? new BigDecimal[]{min, max} : null;
+        } catch (NumberFormatException e) {
+            return null;
+        }
+    }
+
+    private static LocalDate[] parseDateRange(String parameter) {
+        if (parameter == null || parameter.isBlank()) {
+            return null;
+        }
+        String[] parts = parameter.trim().split("[,，]", -1);
+        if (parts.length != 2) {
+            return null;
+        }
+        try {
+            LocalDate start = LocalDate.parse(parts[0].trim(), DATE_FORMATTER);
+            LocalDate end = LocalDate.parse(parts[1].trim(), DATE_FORMATTER);
+            return start.isAfter(end) ? null : new LocalDate[]{start, end};
+        } catch (RuntimeException e) {
+            return null;
+        }
     }
 
     private static String maskKeepWindow(String value, int keepFirst, int keepLast) {

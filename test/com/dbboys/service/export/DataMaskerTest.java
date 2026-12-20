@@ -4,9 +4,12 @@ import com.dbboys.infra.i18n.I18n;
 import com.dbboys.test.Assert;
 import com.dbboys.test.Test;
 
+import java.math.BigDecimal;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.sql.ResultSet;
 import java.sql.ResultSetMetaData;
 
 public class DataMaskerTest {
@@ -39,7 +42,8 @@ public class DataMaskerTest {
         for (String sample : new String[]{"ab", "12345", "13812345678", "110101199003071234", "张三", "李四光", "abcdefgh"}) {
             int inputLen = sample.codePointCount(0, sample.length());
             for (DataMaskRule rule : DataMaskRule.values()) {
-                if (rule == DataMaskRule.NONE) continue;
+                if (rule == DataMaskRule.NONE || rule == DataMaskRule.RANDOM_NUMBER
+                        || rule == DataMaskRule.RANDOM_DATE || rule == DataMaskRule.NULL) continue;
                 String masked = DataMasker.applyMask(sample, new DataMaskSpec(rule, "1,1"));
                 int outLen = masked.codePointCount(0, masked.length());
                 Assert.assertEquals(inputLen, outLen, "one star per replaced char preserves length: " + rule + " on " + sample);
@@ -55,7 +59,48 @@ public class DataMaskerTest {
             Assert.assertTrue(rule != DataMaskRule.NONE || rule.paramKind() == DataMaskRule.ParamKind.NONE, "rule enum clean");
             Assert.assertNotEquals("******", rule.label(), "no rule labelled as fixed asterisks");
         }
-        Assert.assertEquals(8, DataMaskRule.values().length, "only none plus 7 partial-hide rules are offered");
+        Assert.assertEquals(11, DataMaskRule.values().length,
+                "none, character masks, random number, random date, and NULL rules are offered");
+    }
+
+    @Test
+    public void randomNumberRandomDateAndNullRulesProduceTypedValues() {
+        Object number = DataMasker.maskValue("42", new DataMaskSpec(DataMaskRule.RANDOM_NUMBER, ""));
+        Assert.assertTrue(number instanceof Number, "random number rule yields a numeric value");
+        Assert.assertTrue(String.valueOf(number).matches("[1-9]\\d{0,8}"),
+                "random number is a positive integer");
+
+        Object date = DataMasker.maskValue("2020-01-01", new DataMaskSpec(DataMaskRule.RANDOM_DATE, ""));
+        Assert.assertTrue(date instanceof String, "random date yields an ISO date string");
+        Assert.assertTrue(String.valueOf(date).matches("\\d{4}-\\d{2}-\\d{2}"),
+                "random date uses yyyy-MM-dd format");
+
+        Assert.assertNull(DataMasker.maskValue("42", new DataMaskSpec(DataMaskRule.NULL, "")),
+                "NULL rule clears non-null numeric values");
+        Assert.assertNull(DataMasker.maskValue(null, new DataMaskSpec(DataMaskRule.RANDOM_NUMBER, "")),
+                "database NULL stays NULL even for random rules");
+        Assert.assertEquals("NULL", DataMasker.toSqlLiteralValue(null), "cleared value exports as SQL NULL");
+        Assert.assertEquals("12345", DataMasker.toSqlLiteralValue(12345L),
+                "random number exports as an unquoted SQL number");
+        Assert.assertEquals("'2024-01-02'", DataMasker.toSqlLiteralValue("2024-01-02"),
+                "date value exports as a quoted SQL date string");
+
+        Assert.assertEquals(new BigDecimal("5"), DataMasker.maskValue("1",
+                        new DataMaskSpec(DataMaskRule.RANDOM_NUMBER, "5,5")),
+                "random number respects min,max range");
+        Assert.assertEquals("2024-05-06", DataMasker.maskValue("2020-01-01",
+                        new DataMaskSpec(DataMaskRule.RANDOM_DATE, "2024-05-06,2024-05-06")),
+                "random date respects start,end range");
+        Assert.assertNull(DataMasker.validateParameter(DataMaskRule.RANDOM_NUMBER, "1,10"),
+                "valid number range accepted");
+        Assert.assertNotNull(DataMasker.validateParameter(DataMaskRule.RANDOM_NUMBER, "10,1"),
+                "reverse number range rejected");
+        Assert.assertNull(DataMasker.validateParameter(
+                        DataMaskRule.RANDOM_DATE, "2024-01-01,2024-12-31"),
+                "valid date range accepted");
+        Assert.assertNotNull(DataMasker.validateParameter(
+                        DataMaskRule.RANDOM_DATE, "2024-12-31,2024-01-01"),
+                "reverse date range rejected");
     }
 
     @Test
@@ -93,6 +138,10 @@ public class DataMaskerTest {
         Assert.assertNull(DataMasker.validateParameter(DataMaskRule.PHONE, ""), "no-param rule needs no validation");
         Assert.assertEquals("3,4", DataMasker.defaultParameter(DataMaskRule.PARTIAL), "default partial keep is 3,4");
         Assert.assertEquals("", DataMasker.defaultParameter(DataMaskRule.PHONE), "phone has empty default param");
+        Assert.assertEquals("1,1000000", DataMasker.defaultParameter(DataMaskRule.RANDOM_NUMBER),
+                "random number default range");
+        Assert.assertNotNull(DataMasker.defaultParameter(DataMaskRule.RANDOM_DATE),
+                "random date default range is populated");
     }
 
     @Test
@@ -126,6 +175,127 @@ public class DataMaskerTest {
         Assert.assertNull(DataMasker.activeSpecAt(config, meta, 2), "CLOB column never gets mask rule");
         Assert.assertNull(DataMasker.activeSpecAt(config, meta, 4), "BYTE column never gets mask rule");
         Assert.assertNotNull(DataMasker.activeSpecAt(config, meta, 3), "non-LOB column still gets configured mask");
+
+        DataMaskConfig nullConfig = new DataMaskConfig(Map.of(
+                "photo", new DataMaskSpec(DataMaskRule.NULL, ""),
+                "doc_text", new DataMaskSpec(DataMaskRule.NULL, ""),
+                "blob_name", new DataMaskSpec(DataMaskRule.NULL, "")));
+        Assert.assertNotNull(DataMasker.activeSpecAt(nullConfig, meta, 1), "BLOB column accepts NULL rule");
+        Assert.assertNotNull(DataMasker.activeSpecAt(nullConfig, meta, 2), "CLOB column accepts NULL rule");
+        Assert.assertNotNull(DataMasker.activeSpecAt(nullConfig, meta, 4), "BYTE column accepts NULL rule");
+    }
+
+    @Test
+    public void nullRuleClearsLargeObjectWithoutReadingItsValue() throws Exception {
+        ResultSet rs = (ResultSet) java.lang.reflect.Proxy.newProxyInstance(
+                getClass().getClassLoader(), new Class<?>[]{ResultSet.class},
+                (p, m, a) -> {
+                    if (m.getName().equals("getString")) {
+                        throw new AssertionError("NULL mask must not read LOB content");
+                    }
+                    return m.getReturnType().isPrimitive() ? 0 : null;
+                });
+        Object masked = DataMasker.readMaskedValue(rs, 1, new DataMaskSpec(DataMaskRule.NULL, ""));
+        Assert.assertNull(masked, "NULL rule clears the LOB without materializing it");
+    }
+
+    @Test
+    public void partialRuleOnlyAppliesToStringColumns() throws Exception {
+        Map<String, DataMaskSpec> map = new HashMap<>();
+        for (String name : new String[]{"name", "age", "birthday", "code", "created_at", "enabled"}) {
+            map.put(name, new DataMaskSpec(DataMaskRule.PARTIAL, "2,2"));
+        }
+        DataMaskConfig config = new DataMaskConfig(map);
+        String[] labels = {"name", "age", "birthday", "code", "created_at", "enabled"};
+        int[] jdbcTypes = {
+                java.sql.Types.VARCHAR,
+                java.sql.Types.NUMERIC,
+                java.sql.Types.DATE,
+                java.sql.Types.VARCHAR,
+                java.sql.Types.TIMESTAMP,
+                java.sql.Types.BOOLEAN
+        };
+        String[] typeNames = {"VARCHAR2", "NUMBER", "DATE", "VARCHAR", "TIMESTAMP", "BOOLEAN"};
+        ResultSetMetaData meta = (ResultSetMetaData) java.lang.reflect.Proxy.newProxyInstance(
+                getClass().getClassLoader(), new Class<?>[]{ResultSetMetaData.class},
+                (p, m, a) -> switch (m.getName()) {
+                    case "getColumnCount" -> labels.length;
+                    case "getColumnLabel", "getColumnName" -> labels[(int) a[0] - 1];
+                    case "getColumnType" -> jdbcTypes[(int) a[0] - 1];
+                    case "getColumnTypeName" -> typeNames[(int) a[0] - 1];
+                    default -> m.getReturnType().isPrimitive() ? 0 : null;
+                });
+
+        Assert.assertNotNull(DataMasker.activeSpecAt(config, meta, 1), "VARCHAR supports partial mask");
+        Assert.assertNull(DataMasker.activeSpecAt(config, meta, 2), "numeric column rejects partial mask");
+        Assert.assertNull(DataMasker.activeSpecAt(config, meta, 3), "date column rejects partial mask");
+        Assert.assertNotNull(DataMasker.activeSpecAt(config, meta, 4), "second string column supports partial mask");
+        Assert.assertNull(DataMasker.activeSpecAt(config, meta, 5), "timestamp column rejects partial mask");
+        Assert.assertNull(DataMasker.activeSpecAt(config, meta, 6), "boolean column rejects partial mask");
+
+        Assert.assertTrue(DataMasker.isStringTypeName("NVARCHAR2"), "NVARCHAR2 is a string type");
+        Assert.assertFalse(DataMasker.isStringTypeName("NUMBER(18,4)"), "NUMBER is not a string type");
+        Assert.assertFalse(DataMasker.isStringTypeName("DATETIME YEAR TO SECOND"), "datetime is not a string type");
+        Assert.assertFalse(DataMasker.isStringTypeName("TEXT"), "TEXT is a LOB rather than an ordinary string type");
+        Assert.assertFalse(DataMasker.isRuleApplicable(DataMaskRule.PARTIAL, false),
+                "partial rule is unavailable for non-string columns");
+        Assert.assertTrue(DataMasker.isRuleApplicable(DataMaskRule.PHONE, MaskColumnCategory.NUMERIC),
+                "data-detected feature masks remain available for numeric columns");
+        Assert.assertTrue(DataMasker.isRuleApplicable(DataMaskRule.PHONE, MaskColumnCategory.STRING),
+                "character feature masks remain available for string columns");
+
+        DataMaskConfig typedConfig = new DataMaskConfig(Map.of(
+                "age", new DataMaskSpec(DataMaskRule.RANDOM_NUMBER, ""),
+                "birthday", new DataMaskSpec(DataMaskRule.RANDOM_DATE, "")));
+        Assert.assertNotNull(DataMasker.activeSpecAt(typedConfig, meta, 2),
+                "numeric column accepts random number rule");
+        Assert.assertNotNull(DataMasker.activeSpecAt(typedConfig, meta, 3),
+                "date column accepts random date rule");
+
+        DataMaskConfig mismatchedConfig = new DataMaskConfig(Map.of(
+                "age", new DataMaskSpec(DataMaskRule.RANDOM_DATE, ""),
+                "birthday", new DataMaskSpec(DataMaskRule.RANDOM_NUMBER, "")));
+        Assert.assertNull(DataMasker.activeSpecAt(mismatchedConfig, meta, 2),
+                "numeric column rejects random date rule");
+        Assert.assertNull(DataMasker.activeSpecAt(mismatchedConfig, meta, 3),
+                "date column rejects random number rule");
+        Assert.assertTrue(DataMasker.isRuleApplicable(
+                        DataMaskRule.RANDOM_NUMBER, MaskColumnCategory.NUMERIC),
+                "random number applies to numeric category");
+        Assert.assertTrue(DataMasker.isRuleApplicable(
+                        DataMaskRule.RANDOM_DATE, MaskColumnCategory.TEMPORAL),
+                "random date applies to temporal category");
+        Assert.assertTrue(DataMasker.isRuleApplicable(DataMaskRule.NULL, MaskColumnCategory.OTHER),
+                "NULL rule applies to every non-LOB column category");
+        Assert.assertFalse(DataMasker.isRuleApplicable(DataMaskRule.PHONE, MaskColumnCategory.LOB),
+                "data-detected character masks remain unavailable for LOB columns");
+        Assert.assertTrue(DataMasker.isRuleApplicable(DataMaskRule.NULL, MaskColumnCategory.LOB),
+                "LOB columns accept the NULL rule");
+        Assert.assertFalse(DataMasker.isRuleApplicable(DataMaskRule.RANDOM_NUMBER, MaskColumnCategory.LOB),
+                "LOB columns reject the random number rule");
+        Assert.assertEquals(DataMaskRule.NONE,
+                DataMasker.autoRuleForColumn(MaskColumnCategory.NUMERIC, DataMaskRule.PHONE),
+                "auto detection ignores numeric columns even when samples look like a phone");
+        Assert.assertEquals(DataMaskRule.NONE,
+                DataMasker.autoRuleForColumn(MaskColumnCategory.NUMERIC, DataMaskRule.NONE),
+                "auto detection does not choose random number for numeric columns");
+        Assert.assertEquals(DataMaskRule.NONE,
+                DataMasker.autoRuleForColumn(MaskColumnCategory.TEMPORAL, DataMaskRule.NONE),
+                "auto detection does not choose random date for temporal columns");
+        Assert.assertEquals(DataMaskRule.PHONE,
+                DataMasker.autoRuleForColumn(MaskColumnCategory.STRING, DataMaskRule.PHONE),
+                "auto detection keeps feature rule for string columns");
+        Assert.assertEquals(DataMaskRule.NONE,
+                DataMasker.autoRuleForColumn(MaskColumnCategory.LOB, DataMaskRule.PHONE),
+                "auto detection leaves LOB columns unmasked");
+
+        DataMaskConfig detectedPhoneConfig = new DataMaskConfig(Map.of(
+                "age", new DataMaskSpec(DataMaskRule.PHONE, "")));
+        Assert.assertEquals(DataMaskRule.PHONE,
+                DataMaskRuleDetector.detect(List.of("13812345678", "18919122010")),
+                "auto detection identifies numeric-like phone samples");
+        Assert.assertNotNull(DataMasker.activeSpecAt(detectedPhoneConfig, meta, 2),
+                "auto-detected feature mask remains active on numeric column");
     }
 
     @Test
@@ -140,6 +310,67 @@ public class DataMaskerTest {
         } finally {
             I18n.setLocale(original);
         }
+    }
+
+    @Test
+    public void maskColumnInfoMergesDisplayedDataTypes() {
+        MaskColumnInfo amount = new MaskColumnInfo(
+                "amount", false, MaskColumnCategory.NUMERIC, "INTEGER");
+        MaskColumnInfo sameType = amount.mergeWith(new MaskColumnInfo(
+                "amount", false, MaskColumnCategory.NUMERIC, "integer"));
+        Assert.assertEquals("INTEGER", sameType.dataType(), "same data type is not duplicated");
+        Assert.assertEquals(MaskColumnCategory.NUMERIC, sameType.category(), "same category preserved");
+
+        MaskColumnInfo mixed = amount.mergeWith(new MaskColumnInfo(
+                "amount", false, MaskColumnCategory.NUMERIC, "DECIMAL(18,2)"));
+        Assert.assertEquals("INTEGER / DECIMAL(18,2)", mixed.dataType(),
+                "different types are shown together for duplicate column names");
+
+        MaskColumnInfo lob = new MaskColumnInfo("content", true, MaskColumnCategory.OTHER, "TEXT");
+        Assert.assertEquals("TEXT", lob.dataType(), "LOB data type is retained for display");
+        Assert.assertEquals(MaskColumnCategory.LOB, lob.category(), "LOB category is explicit");
+    }
+
+    @Test
+    public void displayedDataTypeIncludesStringAndDecimalLength() throws Exception {
+        String[] typeNames = {"VARCHAR", "NUMBER", "DATE", "INTEGER", "TEXT"};
+        int[] jdbcTypes = {
+                java.sql.Types.VARCHAR,
+                java.sql.Types.NUMERIC,
+                java.sql.Types.DATE,
+                java.sql.Types.INTEGER,
+                java.sql.Types.VARCHAR
+        };
+        int[] precisions = {64, 18, 10, 10, 0};
+        int[] scales = {0, 4, 0, 0, 0};
+        int[] displaySizes = {64, 18, 10, 10, 0};
+        ResultSetMetaData meta = (ResultSetMetaData) java.lang.reflect.Proxy.newProxyInstance(
+                getClass().getClassLoader(), new Class<?>[]{ResultSetMetaData.class},
+                (p, m, a) -> {
+                    if (m.getName().equals("getColumnCount")) {
+                        return typeNames.length;
+                    }
+                    int index = (int) a[0] - 1;
+                    return switch (m.getName()) {
+                        case "getColumnTypeName" -> typeNames[index];
+                        case "getColumnType" -> jdbcTypes[index];
+                        case "getPrecision" -> precisions[index];
+                        case "getScale" -> scales[index];
+                        case "getColumnDisplaySize" -> displaySizes[index];
+                        default -> m.getReturnType().isPrimitive() ? 0 : null;
+                    };
+                });
+
+        Assert.assertEquals("VARCHAR(64)", DataMasker.formatColumnType(meta, 1),
+                "string type displays length");
+        Assert.assertEquals("NUMBER(18,4)", DataMasker.formatColumnType(meta, 2),
+                "decimal type displays precision and scale");
+        Assert.assertEquals("DATE", DataMasker.formatColumnType(meta, 3),
+                "date type does not display storage length");
+        Assert.assertEquals("INTEGER", DataMasker.formatColumnType(meta, 4),
+                "integer type does not display storage length");
+        Assert.assertEquals("TEXT", DataMasker.formatColumnType(meta, 5),
+                "LOB type does not display length");
     }
 
 }

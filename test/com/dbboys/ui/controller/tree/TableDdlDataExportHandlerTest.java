@@ -11,6 +11,8 @@ import com.dbboys.model.ColumnsInfo;
 import com.dbboys.model.Connect;
 import com.dbboys.model.Sql;
 import com.dbboys.service.export.DataMaskConfig;
+import com.dbboys.service.export.DataMaskRule;
+import com.dbboys.service.export.DataMaskSpec;
 import com.dbboys.service.export.SqlInsertWriter;
 import com.dbboys.test.Assert;
 import com.dbboys.test.Test;
@@ -116,6 +118,73 @@ public class TableDdlDataExportHandlerTest {
             Assert.assertContains(output,
                     "insert into " + exportTable + " values(2, 'O''Brien, Inc.', 'plain', NULL);",
                     "second row literal formatting with LOB NULL");
+        }
+    }
+
+    @Test
+    public void sqlExportWritesGbase8sTextAndByteAsNull() throws Exception {
+        try (Connection conn = DriverManager.getConnection("jdbc:sqlite::memory:")) {
+            try (Statement st = conn.createStatement()) {
+                st.execute("CREATE TABLE gbase_lob (id INTEGER, doc TEXT, payload BYTE)");
+                st.execute("INSERT INTO gbase_lob VALUES (1, 'secret-text', x'0102')");
+            }
+            List<ColumnsInfo> columns = List.of(
+                    column("id", "INTEGER", 10),
+                    column("doc", "TEXT", 32767),
+                    column("payload", "BYTE", 32767));
+            java.util.Set<String> lobNullColumns = TableDataTransferHandler.lobNullColumnNames(columns);
+            StringWriter out = new StringWriter();
+
+            long rows = SqlInsertWriter.writeFromQuery(
+                    conn,
+                    "select * from gbase_lob",
+                    out,
+                    1,
+                    null,
+                    null,
+                    "gbase_lob",
+                    null,
+                    DataMaskConfig.none(),
+                    lobNullColumns);
+
+            Assert.assertEquals(1L, rows, "one row exported");
+            Assert.assertContains(out.toString(), "insert into gbase_lob values(1, NULL, NULL);",
+                    "GBase 8s TEXT and BYTE are written as positional NULL values");
+            Assert.assertNotContains(out.toString(), "secret-text", "TEXT content is not inlined into SQL");
+            Assert.assertNotContains(out.toString(), "base64:", "BYTE content is not encoded into SQL");
+        }
+    }
+
+    @Test
+    public void sqlExportUsesTypedMaskRulesForNumberDateAndNull() throws Exception {
+        try (Connection conn = DriverManager.getConnection("jdbc:sqlite::memory:")) {
+            try (Statement st = conn.createStatement()) {
+                st.execute("CREATE TABLE mask_types (id INTEGER, birthday DATE, note VARCHAR(100))");
+                st.execute("INSERT INTO mask_types VALUES (7, '2020-01-01', 'secret')");
+            }
+            DataMaskConfig maskConfig = new DataMaskConfig(java.util.Map.of(
+                    "id", new DataMaskSpec(DataMaskRule.RANDOM_NUMBER, ""),
+                    "birthday", new DataMaskSpec(DataMaskRule.RANDOM_DATE, ""),
+                    "note", new DataMaskSpec(DataMaskRule.NULL, "")));
+            StringWriter out = new StringWriter();
+
+            SqlInsertWriter.writeFromQuery(
+                    conn,
+                    "select * from mask_types",
+                    out,
+                    1,
+                    null,
+                    null,
+                    "mask_types",
+                    null,
+                    maskConfig,
+                    null);
+
+            String sql = out.toString();
+            Assert.assertTrue(sql.matches(
+                            "insert into mask_types values\\([1-9]\\d{0,8}, '\\d{4}-\\d{2}-\\d{2}', NULL\\);\\n"),
+                    "random number is unquoted, random date is quoted, and NULL rule writes SQL NULL: " + sql);
+            Assert.assertNotContains(sql, "secret", "string value is cleared by NULL rule");
         }
     }
 

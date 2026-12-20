@@ -150,9 +150,18 @@ final class XlsxExportWriter {
     private static void writeCell(Cell cell, ResultSet rs, ResultSetMetaData meta,
                                   int columnIndex, DataMaskSpec maskSpec) throws Exception {
         if (maskSpec != null) {
-            String masked = DataMasker.readMaskedText(rs, columnIndex, maskSpec);
-            if (masked != null) {
-                cell.setCellValue(safeCellText(masked));
+            Object masked = DataMasker.readMaskedValue(rs, columnIndex, maskSpec);
+            if (masked instanceof Number number) {
+                BigDecimal decimal = number instanceof BigDecimal bd ? bd : new BigDecimal(number.toString());
+                BigDecimal stripped = decimal.stripTrailingZeros();
+                long integerDigits = (long) stripped.precision() - stripped.scale();
+                if (integerDigits > 15) {
+                    cell.setCellValue(decimal.toPlainString());
+                } else {
+                    cell.setCellValue(decimal.doubleValue());
+                }
+            } else if (masked != null) {
+                cell.setCellValue(safeCellText(String.valueOf(masked)));
             }
             return;
         }

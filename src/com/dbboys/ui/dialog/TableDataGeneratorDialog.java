@@ -2,22 +2,26 @@ package com.dbboys.ui.dialog;
 
 import com.dbboys.app.AppExecutor;
 import com.dbboys.app.AppState;
+import com.dbboys.core.DatabasePlatform;
 import com.dbboys.infra.i18n.I18n;
 import com.dbboys.model.BackgroundSqlTask;
 import com.dbboys.model.CatalogNode;
 import com.dbboys.model.ColumnsInfo;
 import com.dbboys.model.Connect;
+import com.dbboys.model.Schema;
 import com.dbboys.model.Table;
 import com.dbboys.model.TreeData;
 import com.dbboys.service.datagen.ColumnGenerationSpec;
 import com.dbboys.service.datagen.DataGenRule;
 import com.dbboys.service.TableService;
+import com.dbboys.service.datagen.DataGenerationLoadResult;
 import com.dbboys.service.datagen.RandomDataGenerator;
 import com.dbboys.ui.component.CustomTableView;
 import com.dbboys.ui.component.CustomUserTextField;
 import com.dbboys.ui.controller.tree.TreeNavigator;
 import com.dbboys.ui.controller.tree.TreeObjectCrudHandler;
 import com.dbboys.ui.controller.tree.TreeViewUtil;
+import com.dbboys.ui.icon.DatabaseConnectionIcons;
 import com.dbboys.ui.notification.NotificationUtil;
 import com.dbboys.ui.util.ReadOnlyGuard;
 import javafx.beans.property.SimpleObjectProperty;
@@ -33,6 +37,7 @@ import javafx.scene.control.Button;
 import javafx.scene.control.ButtonBar;
 import javafx.scene.control.ButtonType;
 import javafx.scene.control.ComboBox;
+import javafx.scene.control.ContentDisplay;
 import javafx.scene.control.Label;
 import javafx.scene.control.ProgressBar;
 import javafx.scene.control.TableCell;
@@ -44,7 +49,6 @@ import javafx.scene.input.KeyCode;
 import javafx.scene.input.KeyEvent;
 import javafx.scene.layout.HBox;
 import javafx.scene.layout.Priority;
-import javafx.scene.layout.Region;
 import javafx.scene.layout.VBox;
 import javafx.scene.control.TreeItem;
 import javafx.stage.Window;
@@ -65,6 +69,9 @@ public class TableDataGeneratorDialog {
     private final Connect connect;
     private final CatalogNode database;
     private final String tableName;
+    private final String targetCatalog;
+    private final String targetSchema;
+    private final String qualifiedTableName;
     private final List<RowConfig> rows = new ArrayList<>();
 
     private final CustomTableView<RowConfig> tableView = new CustomTableView<>() {
@@ -94,7 +101,7 @@ public class TableDataGeneratorDialog {
     private AlertUtil.ContentDialog dialog;
     private Button generateButton;
     private Button closeButton;
-    private Task<List<ColumnsInfo>> loadTask;
+    private Task<DataGenerationLoadResult> loadTask;
     private Task<Integer> generateTask;
     private BackgroundSqlTask activeBackSqlTask;
     private boolean running = false;
@@ -126,6 +133,10 @@ public class TableDataGeneratorDialog {
         this.tableName = table.getName();
         this.connect = TreeObjectCrudHandler.buildObjectConnect(item, false);
         this.database = TreeNavigator.getCurrentDatabase(item);
+        String[] catalogSchema = resolveCatalogSchema(item, database);
+        this.targetCatalog = catalogSchema[0];
+        this.targetSchema = catalogSchema[1];
+        this.qualifiedTableName = TreeNavigator.qualifyObjectNameForDdl(item, tableName);
     }
 
     public static void show(TreeItem<TreeData> item) {
@@ -155,11 +166,12 @@ public class TableDataGeneratorDialog {
         constraintHintLabel.setWrapText(true);
         constraintHintLabel.setStyle("-fx-font-size: 12px;");
 
-        Label targetLabel = new Label(I18n.t("metadata.datagen.target_table", "目标表：%s").formatted(tableName));
-        targetLabel.setStyle("-fx-font-weight: bold;");
-        targetLabel.setPrefWidth(160);
-        targetLabel.setMinWidth(80);
-        targetLabel.setMaxWidth(220);
+        Label targetInfoLabel = new Label();
+        targetInfoLabel.setContentDisplay(ContentDisplay.LEFT);
+        targetInfoLabel.setGraphicTextGap(6);
+        targetInfoLabel.setGraphic(
+                DatabaseConnectionIcons.createDatabaseTypeGraphic(connect.getDbtype()));
+        updateTargetInfoLabel(targetInfoLabel, "");
         rowCountLabel.textProperty().bind(I18n.bind("metadata.datagen.row_count", "生成行数"));
         rowCountField.setText("100");
         rowCountField.setPrefWidth(80);
@@ -183,9 +195,7 @@ public class TableDataGeneratorDialog {
             }
         });
 
-        Region spacer = new Region();
-        HBox.setHgrow(spacer, Priority.ALWAYS);
-        HBox topBar = new HBox(8, targetLabel, spacer, rowCountLabel, rowCountField,
+        HBox topBar = new HBox(8, rowCountLabel, rowCountField,
                 threadCountLabel, threadCountField, resetButton, refreshPreviewButton);
         topBar.setAlignment(Pos.CENTER_LEFT);
 
@@ -200,7 +210,8 @@ public class TableDataGeneratorDialog {
         buildTableColumns();
         VBox.setVgrow(tableView, Priority.ALWAYS);
 
-        VBox content = new VBox(8, topBar, paramHintLabel, constraintHintLabel, statusLabel, tableView, progressBox);
+        VBox content = new VBox(8, targetInfoLabel, topBar, paramHintLabel, constraintHintLabel,
+                statusLabel, tableView, progressBox);
         content.setPadding(new Insets(4));
         content.setFillWidth(true);
 
@@ -236,8 +247,79 @@ public class TableDataGeneratorDialog {
             }
         });
 
-        startLoadColumns();
+        startLoadColumns(targetInfoLabel);
         dialog.showAndWait();
+    }
+
+    private String targetConnectionName() {
+        if (connect == null) {
+            return "";
+        }
+        String connectionName = connect.getName() == null ? "" : connect.getName().trim();
+        if (connectionName.isEmpty()) {
+            String ip = connect.getIp() == null ? "" : connect.getIp().trim();
+            String port = connect.getPort() == null ? "" : connect.getPort().trim();
+            if (!ip.isEmpty()) {
+                connectionName = port.isEmpty() ? ip : ip + ":" + port;
+            } else {
+                connectionName = connect.getDbtype() == null ? "" : connect.getDbtype();
+            }
+        }
+        return connectionName;
+    }
+
+    private String targetObjectDisplay() {
+        StringBuilder path = new StringBuilder();
+        if (targetCatalog != null && !targetCatalog.isBlank()) {
+            path.append(targetCatalog);
+        }
+        if (targetSchema != null && !targetSchema.isBlank()
+                && (qualifiedTableName == null || !qualifiedTableName.contains("."))) {
+            if (path.length() > 0) {
+                path.append('.');
+            }
+            path.append(targetSchema);
+        }
+        if (path.length() > 0) {
+            path.append('.');
+        }
+        path.append(qualifiedTableName == null || qualifiedTableName.isBlank()
+                ? tableName : qualifiedTableName);
+        String connectionName = targetConnectionName();
+        String objectLocation = connectionName.isBlank() ? path.toString()
+                : connectionName + " / " + path;
+        return I18n.t("metadata.datagen.target_object", "目标对象：%s")
+                .formatted(objectLocation + "（" + I18n.t("tablecopy.kind.table", "表") + "）");
+    }
+
+    private static String[] resolveCatalogSchema(TreeItem<TreeData> item, CatalogNode node) {
+        String name = node == null ? null : node.getName();
+        if (node == null) {
+            return new String[]{null, null};
+        }
+        DatabasePlatform platform = TreeNavigator.resolvePlatform(item);
+        if (platform == null) {
+            return new String[]{name, null};
+        }
+        String parentDb = node instanceof Schema schema ? schema.getParentDb() : null;
+        return switch (platform.catalogModel()) {
+            case DATABASE, SCHEMA -> new String[]{name, null};
+            case DATABASE_SCHEMA -> parentDb != null && !parentDb.isBlank()
+                    ? new String[]{parentDb, name}
+                    : new String[]{name, null};
+        };
+    }
+
+    private void updateTargetInfoLabel(Label label, String sqlMode) {
+        StringBuilder text = new StringBuilder(targetObjectDisplay());
+        String dbType = connect == null || connect.getDbtype() == null ? "" : connect.getDbtype().trim();
+        if (!dbType.isEmpty()) {
+            text.append(" · ").append(dbType);
+            if (sqlMode != null && !sqlMode.isBlank()) {
+                text.append("（").append(sqlMode.trim()).append("）");
+            }
+        }
+        label.setText(text.toString());
     }
 
     private void buildTableColumns() {
@@ -292,10 +374,10 @@ public class TableDataGeneratorDialog {
         };
     }
 
-    private void startLoadColumns() {
+    private void startLoadColumns(Label targetInfoLabel) {
         loadTask = new Task<>() {
             @Override
-            protected List<ColumnsInfo> call() throws Exception {
+            protected DataGenerationLoadResult call() throws Exception {
                 return TreeViewUtil.tableService.getColumnsForDataGeneration(connect, database, tableName);
             }
         };
@@ -303,7 +385,9 @@ public class TableDataGeneratorDialog {
             if (!dialog.getStage().isShowing()) {
                 return;
             }
-            List<ColumnsInfo> columns = loadTask.getValue() == null ? List.of() : loadTask.getValue();
+            DataGenerationLoadResult loadResult = loadTask.getValue();
+            List<ColumnsInfo> columns = loadResult == null ? List.of() : loadResult.columns();
+            updateTargetInfoLabel(targetInfoLabel, loadResult == null ? "" : loadResult.sqlMode());
             buildRows(columns);
             statusLabel.setVisible(columns.isEmpty());
             if (columns.isEmpty()) {
@@ -319,6 +403,7 @@ public class TableDataGeneratorDialog {
             }
             Throwable ex = loadTask.getException();
             log.error("Failed to load columns for data generation: {}", tableName, ex);
+            updateTargetInfoLabel(targetInfoLabel, "");
             statusLabel.setVisible(true);
             statusLabel.textProperty().unbind();
             statusLabel.setText(ex != null && ex.getMessage() != null

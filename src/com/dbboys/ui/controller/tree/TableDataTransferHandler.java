@@ -1,9 +1,13 @@
 package com.dbboys.ui.controller.tree;
 import com.dbboys.ui.dialog.SqlExportManager;
 import com.dbboys.service.export.DataMaskConfig;
+import com.dbboys.service.export.DataMaskRule;
 import com.dbboys.service.export.DataMaskRuleDetector;
+import com.dbboys.service.export.DataMaskSpec;
 import com.dbboys.service.export.DataMasker;
 import com.dbboys.service.export.MaskColumnInfo;
+import com.dbboys.service.export.MaskColumnCategory;
+import com.dbboys.service.datagen.RandomDataGenerator;
 import com.dbboys.ui.dialog.DataMaskSettingsDialog;
 import java.util.LinkedHashMap;
 
@@ -628,7 +632,8 @@ public class TableDataTransferHandler {
     static DataMaskConfig buildAutoMaskConfig(Connection conn,
                                               String sql,
                                               java.util.function.BooleanSupplier cancelChecker) throws Exception {
-        Map<String, List<String>> samples = new LinkedHashMap<>();
+        Map<String, List<String>> samples = new TreeMap<>(String.CASE_INSENSITIVE_ORDER);
+        Map<String, MaskColumnCategory> categories = new TreeMap<>(String.CASE_INSENSITIVE_ORDER);
         try (PreparedStatement ps = conn.prepareStatement(sql)) {
             ps.setMaxRows(200);
             try {
@@ -641,7 +646,16 @@ public class TableDataTransferHandler {
                 int columnCount = meta.getColumnCount();
                 boolean[] skip = new boolean[columnCount + 1];
                 for (int i = 1; i <= columnCount; i++) {
-                    skip[i] = DataMasker.isLargeObjectColumn(meta, i);
+                    MaskColumnCategory category = DataMasker.columnCategory(meta, i);
+                    skip[i] = DataMasker.isLargeObjectColumn(meta, i)
+                            || category == MaskColumnCategory.NUMERIC
+                            || category == MaskColumnCategory.TEMPORAL;
+                    if (!skip[i]) {
+                        String label = meta.getColumnLabel(i);
+                        if (label != null && !label.isBlank()) {
+                            categories.put(label, category);
+                        }
+                    }
                 }
                 while (rs.next()) {
                     if (cancelChecker != null && cancelChecker.getAsBoolean()) {
@@ -661,7 +675,15 @@ public class TableDataTransferHandler {
                 }
             }
         }
-        return DataMaskRuleDetector.autoConfigFromSamples(samples);
+        Map<String, DataMaskSpec> specs = new LinkedHashMap<>();
+        for (Map.Entry<String, MaskColumnCategory> entry : categories.entrySet()) {
+            DataMaskRule detected = DataMaskRuleDetector.detect(samples.get(entry.getKey()));
+            DataMaskRule selected = DataMasker.autoRuleForColumn(entry.getValue(), detected);
+            if (selected != DataMaskRule.NONE) {
+                specs.put(entry.getKey(), new DataMaskSpec(selected, DataMasker.defaultParameter(selected)));
+            }
+        }
+        return specs.isEmpty() ? DataMaskConfig.none() : new DataMaskConfig(specs);
     }
 
     static DataMaskConfig promptDataMaskSettings(List<TreeItem<TreeData>> tableItems) {
@@ -752,7 +774,7 @@ public class TableDataTransferHandler {
     }
 
     private static List<MaskColumnInfo> loadExportMaskColumns(List<TreeItem<TreeData>> tableItems) throws Exception {
-        Map<String, Boolean> lobByName = new LinkedHashMap<>();
+        Map<String, MaskColumnInfo> columnsByName = new LinkedHashMap<>();
         for (TreeItem<TreeData> item : tableItems) {
             if (item == null || !(item.getValue() instanceof Table table)) {
                 continue;
@@ -771,12 +793,15 @@ public class TableDataTransferHandler {
                     continue;
                 }
                 boolean lob = isLobTypeForSqlExport(column.getColType());
-                lobByName.merge(column.getColName(), lob, (a, b) -> a || b);
+                MaskColumnCategory category = DataMasker.columnCategory(column.getColType());
+                MaskColumnInfo info = new MaskColumnInfo(
+                        column.getColName(), lob, category, RandomDataGenerator.formatColumnType(column));
+                columnsByName.merge(column.getColName(), info, MaskColumnInfo::mergeWith);
             }
         }
         List<MaskColumnInfo> result = new ArrayList<>();
-        for (Map.Entry<String, Boolean> entry : lobByName.entrySet()) {
-            result.add(new MaskColumnInfo(entry.getKey(), Boolean.TRUE.equals(entry.getValue())));
+        for (Map.Entry<String, MaskColumnInfo> entry : columnsByName.entrySet()) {
+            result.add(entry.getValue());
         }
         return result;
     }
