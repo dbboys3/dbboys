@@ -763,9 +763,10 @@ public class TableDataTransferHandler {
         chooser.setTitle(I18n.t("metadata.import.title", "导入表数据"));
         chooser.getExtensionFilters().addAll(
                 new FileChooser.ExtensionFilter(
-                        I18n.t("metadata.import.filter.supported", "CSV / JSON 文件"),
+                        I18n.t("metadata.import.filter.supported", "CSV / JSON / XLSX 文件"),
                         "*.csv",
-                        "*.json"
+                        "*.json",
+                        "*.xlsx"
                 ),
                 new FileChooser.ExtensionFilter(
                         I18n.t("metadata.import.filter.csv", "CSV 文件"),
@@ -774,6 +775,10 @@ public class TableDataTransferHandler {
                 new FileChooser.ExtensionFilter(
                         I18n.t("metadata.import.filter.json", "JSON 文件"),
                         "*.json"
+                ),
+                new FileChooser.ExtensionFilter(
+                        I18n.t("metadata.import.filter.xlsx", "XLSX 文件"),
+                        "*.xlsx"
                 )
         );
         File file = chooser.showOpenDialog(AppState.getWindow());

@@ -901,6 +901,7 @@ public class TableService extends AbstractMetaObjectService {
         int affectedRows = switch (importFormat) {
             case CSV -> executeCsvStreamImport(connect, database, tableName, file, tableColumns, totalRows, backSqlTask);
             case JSON -> executeJsonStreamImport(connect, database, tableName, file, tableColumns, totalRows, backSqlTask);
+            case XLSX -> executeXlsxStreamImport(connect, database, tableName, file, tableColumns, totalRows, backSqlTask);
         };
         BackgroundSqlService.updateTaskProgress(backSqlTask, formatImportProgress(affectedRows, totalRows));
         return affectedRows;
@@ -974,6 +975,89 @@ public class TableService extends AbstractMetaObjectService {
                 }
             });
         }
+    }
+
+    private int executeXlsxStreamImport(Connect connect,
+                                        CatalogNode database,
+                                        String tableName,
+                                        File file,
+                                        List<ColumnsInfo> tableColumns,
+                                        int totalRows,
+                                        BackgroundSqlTask backSqlTask) throws Exception {
+        try (XlsxImportRowStream rowStream = new XlsxImportRowStream(
+                file, () -> backSqlTask != null && backSqlTask.isCancelled())) {
+            List<String> headerRow = readXlsxHeaderRow(rowStream, backSqlTask);
+            if (headerRow == null) {
+                throw new TableImportException(
+                        I18n.t("metadata.import.error.empty_file", "导入文件为空：%s").formatted(file.getName())
+                );
+            }
+            CsvImportSchema schema = buildCsvImportSchema(tableName, tableColumns, headerRow);
+            return executeStreamingImport(connect, database, backSqlTask, (conn, noLogDatabase) -> {
+                try (PreparedStatement preparedStatement = conn.prepareStatement(
+                        buildInsertSql(connect, tableName, schema.targetColumns))) {
+                    backSqlTask.setStmt(preparedStatement);
+                    int importedRowCount = 0;
+                    int batchCount = 0;
+                    int batchStartRowNumber = 1;
+                    List<String> rawRow;
+                    while ((rawRow = rowStream.nextRow()) != null) {
+                        checkImportCancelled(backSqlTask);
+                        if (isAllBlankRow(rawRow)) {
+                            continue;
+                        }
+                        if (rawRow.size() > headerRow.size()) {
+                            throw new TableImportException(
+                                    I18n.t("metadata.import.error.xlsx_column_overflow", "XLSX 第 %d 行的列数超过表头列数")
+                                            .formatted(rowStream.getCurrentRowNumber())
+                            );
+                        }
+                        bindCsvImportRow(preparedStatement, schema, rawRow, importedRowCount + 1, tableName);
+                        preparedStatement.addBatch();
+                        importedRowCount++;
+                        batchCount++;
+                        if (importedRowCount == totalRows || importedRowCount % 50 == 0) {
+                            BackgroundSqlService.updateTaskProgress(backSqlTask, formatImportProgress(importedRowCount, totalRows));
+                        }
+                        if (batchCount >= IMPORT_BATCH_SIZE) {
+                            executeImportBatch(preparedStatement, tableName, batchStartRowNumber, backSqlTask);
+                            if (!noLogDatabase) {
+                                conn.commit();
+                            }
+                            batchStartRowNumber = importedRowCount + 1;
+                            batchCount = 0;
+                        }
+                    }
+                    if (importedRowCount <= 0) {
+                        throw new TableImportException(
+                                I18n.t("metadata.import.error.no_rows", "文件中没有可导入的数据：%s").formatted(file.getName())
+                        );
+                    }
+                    if (batchCount > 0) {
+                        executeImportBatch(preparedStatement, tableName, batchStartRowNumber, backSqlTask);
+                        if (!noLogDatabase) {
+                            conn.commit();
+                        }
+                    }
+                    checkImportCancelled(backSqlTask);
+                    return importedRowCount;
+                } finally {
+                    backSqlTask.setStmt(null);
+                }
+            });
+        }
+    }
+
+    private List<String> readXlsxHeaderRow(XlsxImportRowStream rowStream,
+                                                  BackgroundSqlTask backSqlTask) throws Exception {
+        List<String> row;
+        while ((row = rowStream.nextRow()) != null) {
+            checkImportCancelled(backSqlTask);
+            if (!isAllBlankRow(row)) {
+                return row;
+            }
+        }
+        return null;
     }
 
     private int executeJsonStreamImport(Connect connect,
@@ -1205,7 +1289,28 @@ public class TableService extends AbstractMetaObjectService {
         return switch (importFormat) {
             case CSV -> countCsvRows(file, backSqlTask);
             case JSON -> countJsonRows(file, backSqlTask);
+            case XLSX -> countXlsxRows(file, backSqlTask);
         };
+    }
+
+    private int countXlsxRows(File file, BackgroundSqlTask backSqlTask) throws Exception {
+        try (XlsxImportRowStream rowStream = new XlsxImportRowStream(
+                file, () -> backSqlTask != null && backSqlTask.isCancelled())) {
+            List<String> headerRow = readXlsxHeaderRow(rowStream, backSqlTask);
+            if (headerRow == null) {
+                throw new TableImportException(
+                        I18n.t("metadata.import.error.empty_file", "导入文件为空：%s").formatted(file.getName())
+                );
+            }
+            int totalRows = 0;
+            List<String> row;
+            while ((row = rowStream.nextRow()) != null) {
+                if (!isAllBlankRow(row)) {
+                    totalRows++;
+                }
+            }
+            return totalRows;
+        }
     }
 
     private int countCsvRows(File file, BackgroundSqlTask backSqlTask) throws Exception {
@@ -1412,21 +1517,30 @@ public class TableService extends AbstractMetaObjectService {
         preparedStatement.setString(parameterIndex, value);
     }
 
-    private void bindTemporalImportValue(PreparedStatement preparedStatement,
-                                         int parameterIndex,
-                                         String columnType,
-                                         String value) throws SQLException {
+    static String normalizeTemporalImportText(String value) {
         String normalized = value == null ? "" : value.trim();
-        if (normalized.isBlank()) {
-            preparedStatement.setNull(parameterIndex, resolveImportSqlType(columnType));
-            return;
-        }
         if (normalized.length() >= 10
                 && normalized.charAt(4) == '/'
                 && normalized.charAt(7) == '/') {
             normalized = normalized.substring(0, 4) + "-"
                     + normalized.substring(5, 7) + "-"
                     + normalized.substring(8);
+        }
+        normalized = normalized.replace('T', ' ').trim();
+        if (normalized.indexOf(':') >= 0) {
+            normalized = normalized.replaceFirst("\\s*(?:[Zz]|[+-]\\d{2}(?::?\\d{2})?(?::?\\d{2})?)\\s*$", "").trim();
+        }
+        return normalized;
+    }
+
+    private void bindTemporalImportValue(PreparedStatement preparedStatement,
+                                         int parameterIndex,
+                                         String columnType,
+                                         String value) throws SQLException {
+        String normalized = normalizeTemporalImportText(value);
+        if (normalized.isBlank()) {
+            preparedStatement.setNull(parameterIndex, resolveImportSqlType(columnType));
+            return;
         }
         if (columnType.startsWith("DATE") && !columnType.startsWith("DATETIME")) {
             String dateText = normalized.length() >= 10 ? normalized.substring(0, 10) : normalized;
@@ -1449,7 +1563,7 @@ public class TableService extends AbstractMetaObjectService {
             return;
         }
         try {
-            String dateTimeText = normalized.replace('T', ' ');
+            String dateTimeText = normalized;
             if (dateTimeText.length() == 10) {
                 dateTimeText += " 00:00:00";
             }
@@ -1626,6 +1740,7 @@ public class TableService extends AbstractMetaObjectService {
                 || columnType.startsWith("DECIMAL")
                 || columnType.startsWith("INTEGER")
                 || columnType.startsWith("INT")
+                || columnType.startsWith("TINYINT")
                 || columnType.startsWith("SMALLINT")
                 || columnType.startsWith("BIGINT")
                 || columnType.startsWith("FLOAT")
@@ -1697,6 +1812,9 @@ public class TableService extends AbstractMetaObjectService {
         }
         if (isBinaryImportColumnType(columnType)) {
             return columnType.startsWith("BLOB") ? Types.BLOB : Types.LONGVARBINARY;
+        }
+        if (columnType.startsWith("TINYINT")) {
+            return Types.TINYINT;
         }
         if (columnType.startsWith("SMALLINT")) {
             return Types.SMALLINT;
@@ -1808,15 +1926,19 @@ public class TableService extends AbstractMetaObjectService {
         if (fileName.endsWith(".json")) {
             return ImportFileFormat.JSON;
         }
+        if (fileName.endsWith(".xlsx")) {
+            return ImportFileFormat.XLSX;
+        }
         throw new TableImportException(
-                I18n.t("metadata.import.error.unsupported_file", "仅支持导入 CSV 或 JSON 文件：%s")
+                I18n.t("metadata.import.error.unsupported_file", "仅支持导入 CSV、JSON 或 XLSX 文件：%s")
                         .formatted(file.getName())
         );
     }
 
     private enum ImportFileFormat {
         CSV,
-        JSON
+        JSON,
+        XLSX
     }
 
     private static class CsvImportSchema {

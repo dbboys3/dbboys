@@ -4,7 +4,6 @@ import com.dbboys.infra.i18n.I18n;
 import com.dbboys.infra.config.ConfigManager;
 import com.dbboys.ui.dialog.CustomWindowFrameUtil;
 import com.dbboys.ui.controller.MainController;
-import com.dbboys.ui.component.CustomSqlEditCodeArea;
 import com.dbboys.ui.icon.IconPaths;
 import com.dbboys.ui.util.TabpaneUtil;
 import com.dbboys.infra.config.UpgradeUtil;
@@ -201,20 +200,29 @@ public class Main extends Application {
                     }
                 });
 
-                // 在后台线程中预加载，避免首次点击时卡顿，首次打开sql编辑界面300+ms下降到50+ms
+                // 预热 SQL 编辑界面相关类与 FXML 资源读取缓存，避免首次点击时卡顿。
+                // 不在后台线程实例化 FXML/Node/Controller：SqlTabController 只有带参构造器，
+                // 且 initialize 会注册全局监听与加载连接，临时实例会产生副作用。
                 AppExecutor.runAsync(() -> {
                     try {
-                        // 预加载FXML文件
-                        FXMLLoader sqlTabLoader = new FXMLLoader(getClass().getResource("/fxml/SqlTab.fxml"));
-                        sqlTabLoader.load();
-                        
-                        //FXMLLoader resultSetLoader = new FXMLLoader(getClass().getResource("/fxml/ResultSetTab.fxml"));
-                        //resultSetLoader.load();
-                        
-                        // 预创建CustomSqlEditCodeArea实例
-                        new CustomSqlEditCodeArea();
-                    } catch (IOException e) {
-                        log.error("预加载资源失败", e);
+                        String[] warmUpClasses = {
+                                "javafx.fxml.FXMLLoader",
+                                "com.dbboys.ui.controller.SqlTabController",
+                                "com.dbboys.ui.controller.ResultSetTabController",
+                                "com.dbboys.ui.component.CustomSqlEditCodeArea",
+                                "com.dbboys.ui.component.CustomInfoStackPane",
+                                "com.dbboys.ui.component.CustomTableView"
+                        };
+                        for (String className : warmUpClasses) {
+                            Class.forName(className, false, Main.class.getClassLoader());
+                        }
+                        try (java.io.InputStream in = getClass().getResourceAsStream("/fxml/SqlTab.fxml")) {
+                            if (in != null) {
+                                in.readAllBytes();
+                            }
+                        }
+                    } catch (Exception e) {
+                        log.warn("SQL 界面预热跳过：{}", e.getMessage());
                     }
                 });
     
