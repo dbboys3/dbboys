@@ -391,6 +391,7 @@ public class CustomMarkdownTab extends CustomTab{
         if (desktopDir.exists()) fileChooser.setInitialDirectory(desktopDir);
             fileChooser.setTitle(I18n.t("markdown.tab.save_dialog_title", "保存文件"));
             fileChooser.setInitialFileName(getTitle().replace("*", ""));
+            fileChooser.setInitialDirectory(com.dbboys.ui.util.BrowsePathUtil.defaultDesktopDirectory());
             File filename = fileChooser.showSaveDialog(AppState.getWindow());
             if (filename != null) { //用户选择了确认
                 try (FileWriter writer = new FileWriter(filename)) {

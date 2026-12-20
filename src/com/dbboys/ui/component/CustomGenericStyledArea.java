@@ -195,6 +195,7 @@ public class CustomGenericStyledArea extends GenericStyledArea {
                                     return;
                                 }
                                 fileChooser.setInitialFileName(defaultName);
+                                fileChooser.setInitialDirectory(com.dbboys.ui.util.BrowsePathUtil.defaultDesktopDirectory());
                                 File file = fileChooser.showSaveDialog(AppState.getWindow());
 
                                 if (file != null) {
@@ -533,6 +534,7 @@ public class CustomGenericStyledArea extends GenericStyledArea {
                 new FileChooser.ExtensionFilter(I18n.t("genericstyled.filechooser.image_files"), "*.png", "*.jpg", "*.jpeg", "*.gif"),
                 new FileChooser.ExtensionFilter(I18n.t("genericstyled.filechooser.all_files"), "*.*")
         );
+        fileChooser.setInitialDirectory(com.dbboys.ui.util.BrowsePathUtil.defaultDesktopDirectory());
         File file = fileChooser.showSaveDialog(AppState.getWindow());
         if (file != null) {
             if (file.exists()) {

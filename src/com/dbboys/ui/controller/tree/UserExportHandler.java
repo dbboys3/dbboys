@@ -96,6 +96,7 @@ public final class UserExportHandler {
         fileChooser.getExtensionFilters().add(new FileChooser.ExtensionFilter("SQL Files", "*.sql"));
         fileChooser.setInitialFileName("users.sql");
 
+        fileChooser.setInitialDirectory(com.dbboys.ui.util.BrowsePathUtil.defaultDesktopDirectory());
         File file = fileChooser.showSaveDialog(AppState.getWindow());
         if (file == null) {
             return;

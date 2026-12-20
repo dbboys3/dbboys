@@ -130,6 +130,7 @@ public class CustomSqlTab extends CustomTab{
         if (desktopDir.exists()) fileChooser.setInitialDirectory(desktopDir);
             fileChooser.setTitle(I18n.t("sql.tab.save_dialog_title", "保存文件"));
             fileChooser.setInitialFileName(getBaseTitle());
+            fileChooser.setInitialDirectory(com.dbboys.ui.util.BrowsePathUtil.defaultDesktopDirectory());
             File file = fileChooser.showSaveDialog(AppState.getWindow());
             if (file != null) { //用户选择了确认
                 try (FileWriter writer = new FileWriter(file)) {

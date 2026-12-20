@@ -233,6 +233,7 @@ public class TreeContextMenuBuilder {
             if (desktopDir.exists()) fileChooser.setInitialDirectory(desktopDir);
             fileChooser.setTitle(I18n.t("main.filechooser.select_sql", "选择SQL文件"));
             fileChooser.getExtensionFilters().add(new FileChooser.ExtensionFilter("SQL Files", "*.sql"));
+            fileChooser.setInitialDirectory(com.dbboys.ui.util.BrowsePathUtil.defaultDesktopDirectory());
             File file = fileChooser.showOpenDialog(AppState.getWindow());
             if (file == null) {
                 return;
@@ -922,6 +923,7 @@ public class TreeContextMenuBuilder {
             fileChooser.setTitle(I18n.t("metadata.menu.ddl.to_file", "保存DDL为SQL"));
             fileChooser.getExtensionFilters().add(new FileChooser.ExtensionFilter("SQL Files", "*.sql"));
             fileChooser.setInitialFileName(treeData.getName() + ".sql");
+            fileChooser.setInitialDirectory(com.dbboys.ui.util.BrowsePathUtil.defaultDesktopDirectory());
             File file = fileChooser.showSaveDialog(AppState.getWindow());
             if (file != null) {
                 try (FileWriter writer = new FileWriter(file)) {
@@ -971,6 +973,7 @@ public class TreeContextMenuBuilder {
             fileChooser.setTitle(I18n.t("metadata.menu.ddl.to_file", "保存DDL为SQL"));
             fileChooser.getExtensionFilters().add(new FileChooser.ExtensionFilter("SQL Files", "*.sql"));
             fileChooser.setInitialFileName(treeData.getName() + ".sql");
+            fileChooser.setInitialDirectory(com.dbboys.ui.util.BrowsePathUtil.defaultDesktopDirectory());
             File file = fileChooser.showSaveDialog(AppState.getWindow());
             if (file != null) {
                 try (FileWriter writer = new FileWriter(file)) {

@@ -102,6 +102,7 @@ public final class SshConnectionPicker {
             File sshDir = new File(homeDir, ".ssh");
             chooser.setInitialDirectory(sshDir.isDirectory() ? sshDir : homeDir);
         }
+        chooser.setInitialDirectory(com.dbboys.ui.util.BrowsePathUtil.defaultDesktopDirectory());
         File selected = chooser.showOpenDialog(owner);
         if (selected != null) {
             target.setText(selected.getAbsolutePath());

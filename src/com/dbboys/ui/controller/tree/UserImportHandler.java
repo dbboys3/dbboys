@@ -37,6 +37,7 @@ public final class UserImportHandler {
         }
         fileChooser.setTitle(I18n.t("metadata.dialog.import_users.title", "导入用户"));
         fileChooser.getExtensionFilters().add(new FileChooser.ExtensionFilter("SQL Files", "*.sql"));
+        fileChooser.setInitialDirectory(com.dbboys.ui.util.BrowsePathUtil.defaultDesktopDirectory());
         File file = fileChooser.showOpenDialog(AppState.getWindow());
         if (file == null) {
             return;

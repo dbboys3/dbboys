@@ -565,6 +565,7 @@ public class SftpDialogController {
                 DirectoryChooser chooser = new DirectoryChooser();
                 chooser.setTitle(I18n.t("sftp.btn.browse","Browse"));
                 if (localDir.exists()) chooser.setInitialDirectory(localDir);
+                chooser.setInitialDirectory(com.dbboys.ui.util.BrowsePathUtil.defaultDesktopDirectory());
                 java.io.File selected = chooser.showDialog(stage);
                 if (selected != null) {
                     navLocal(selected);

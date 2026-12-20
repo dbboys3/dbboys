@@ -2789,6 +2789,7 @@ public class MainController {
             if (desktopDir.exists()) fileChooser.setInitialDirectory(desktopDir);
         }
         fileChooser.getExtensionFilters().add(new FileChooser.ExtensionFilter("SQL Files", "*.sql"));
+        fileChooser.setInitialDirectory(com.dbboys.ui.util.BrowsePathUtil.defaultDesktopDirectory());
         List<File> selectedFiles = fileChooser.showOpenMultipleDialog(AppState.getWindow());
         if (selectedFiles != null && !selectedFiles.isEmpty()) {
             for (File selectedFile : selectedFiles) {
@@ -2842,6 +2843,7 @@ public class MainController {
         File desktopDir = new File(System.getProperty("user.home") + File.separator + "Desktop");
         if (desktopDir.exists()) fileChooser.setInitialDirectory(desktopDir);
         fileChooser.getExtensionFilters().add(new FileChooser.ExtensionFilter("Shell Script", "*.sh"));
+        fileChooser.setInitialDirectory(com.dbboys.ui.util.BrowsePathUtil.defaultDesktopDirectory());
         File target = fileChooser.showSaveDialog(AppState.getWindow());
         if (target == null) {
             return;

@@ -174,6 +174,7 @@ public class DatabaseImportHandler {
         chooser.setTitle(I18n.t("metadata.import_ddl_data.dir.title", "选择数据库导出目录"));
         File desktopDir = new File(System.getProperty("user.home") + File.separator + "Desktop");
         if (desktopDir.exists()) chooser.setInitialDirectory(desktopDir);
+        chooser.setInitialDirectory(com.dbboys.ui.util.BrowsePathUtil.defaultDesktopDirectory());
         File dir = chooser.showDialog(AppState.getWindow());
         if (dir == null) {
             return;

@@ -939,6 +939,7 @@ public class RemoteInstallWizard {
             if (desktopDir != null && desktopDir.isDirectory()) {
                 fileChooser.setInitialDirectory(desktopDir);
             }
+            fileChooser.setInitialDirectory(com.dbboys.ui.util.BrowsePathUtil.defaultDesktopDirectory());
             selectedFile = fileChooser.showOpenDialog(mainDialog);
             if (selectedFile != null) {
                 String localPath = selectedFile.getAbsolutePath();

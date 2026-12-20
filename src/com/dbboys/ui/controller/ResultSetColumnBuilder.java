@@ -250,6 +250,7 @@ public class ResultSetColumnBuilder {
                                 new FileChooser.ExtensionFilter(
                                         I18n.t("genericstyled.filechooser.all_files",
                                                 "所有文件"), "*.*"));
+                        fileChooser.setInitialDirectory(com.dbboys.ui.util.BrowsePathUtil.defaultDesktopDirectory());
                         java.io.File file = fileChooser.showOpenDialog(lobDataPopupStage);
                         if (file == null) {
                             return;
@@ -504,6 +505,7 @@ public class ResultSetColumnBuilder {
                             new FileChooser.ExtensionFilter(
                                     I18n.t("genericstyled.filechooser.all_files",
                                             "所有文件"), "*.*"));
+                    fileChooser.setInitialDirectory(com.dbboys.ui.util.BrowsePathUtil.defaultDesktopDirectory());
                     java.io.File file = fileChooser.showSaveDialog(owner);
                     if (file == null) {
                         return;
@@ -586,6 +588,7 @@ public class ResultSetColumnBuilder {
                                 new FileChooser.ExtensionFilter(
                                         I18n.t("genericstyled.filechooser.all_files",
                                                 "所有文件"), "*.*"));
+                        fileChooser.setInitialDirectory(com.dbboys.ui.util.BrowsePathUtil.defaultDesktopDirectory());
                         java.io.File file = fileChooser.showOpenDialog(lobDataPopupStage);
                         if (file == null) {
                             return;

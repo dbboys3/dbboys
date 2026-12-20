@@ -216,6 +216,7 @@ public class TableDataTransferHandler {
                     chooser.setInitialFileName(baseName + ".xlsx");
                 }
             }
+            chooser.setInitialDirectory(com.dbboys.ui.util.BrowsePathUtil.defaultDesktopDirectory());
             File file = chooser.showSaveDialog(AppState.getWindow());
             if (file == null) return;
             DataMaskConfig maskConfig = promptDataMaskSettings(tableItems);
@@ -245,6 +246,7 @@ public class TableDataTransferHandler {
         // 多表导出：选择目录，按表名各生成一个文件和任务
         DirectoryChooser dirChooser = new DirectoryChooser();
         dirChooser.setTitle(I18n.t("metadata.export.dir.title", "选择导出目录"));
+        dirChooser.setInitialDirectory(com.dbboys.ui.util.BrowsePathUtil.defaultDesktopDirectory());
         File dir = dirChooser.showDialog(AppState.getWindow());
         if (dir == null) {
             return;
@@ -578,10 +580,10 @@ public class TableDataTransferHandler {
         javafx.scene.control.Label label = new javafx.scene.control.Label(message);
         label.setWrapText(true);
         label.getStyleClass().add("alert-message-label");
-        javafx.scene.control.ButtonType maskButton = new javafx.scene.control.ButtonType(
-                I18n.t("export.mask.bulk_prompt.auto", "自动脱敏"), javafx.scene.control.ButtonBar.ButtonData.OK_DONE);
         javafx.scene.control.ButtonType rawButton = new javafx.scene.control.ButtonType(
-                I18n.t("export.mask.bulk_prompt.none", "不脱敏"), javafx.scene.control.ButtonBar.ButtonData.NO);
+                I18n.t("export.mask.bulk_prompt.none", "不脱敏"), javafx.scene.control.ButtonBar.ButtonData.OK_DONE);
+        javafx.scene.control.ButtonType maskButton = new javafx.scene.control.ButtonType(
+                I18n.t("export.mask.bulk_prompt.auto", "自动脱敏"), javafx.scene.control.ButtonBar.ButtonData.OTHER);
         javafx.scene.control.ButtonType cancelButton = new javafx.scene.control.ButtonType(
                 I18n.t("common.cancel", "取消"), javafx.scene.control.ButtonBar.ButtonData.CANCEL_CLOSE);
         javafx.scene.control.ButtonType result = AlertUtil.createContentDialog(
@@ -590,7 +592,7 @@ public class TableDataTransferHandler {
                 520,
                 javafx.scene.layout.Region.USE_COMPUTED_SIZE,
                 AppState.getWindow(),
-                maskButton, rawButton, cancelButton).showAndWait();
+                rawButton, maskButton, cancelButton).showAndWait();
         if (result == maskButton) return Boolean.TRUE;
         if (result == rawButton) return Boolean.FALSE;
         return null;
@@ -883,6 +885,7 @@ public class TableDataTransferHandler {
                         "*.xlsx"
                 )
         );
+        chooser.setInitialDirectory(com.dbboys.ui.util.BrowsePathUtil.defaultDesktopDirectory());
         File file = chooser.showOpenDialog(AppState.getWindow());
         if (file == null) {
             return;

@@ -294,6 +294,7 @@ public class OnlogParseDialog {
                     chooser.setInitialDirectory(dir);
                 }
             }
+            chooser.setInitialDirectory(com.dbboys.ui.util.BrowsePathUtil.defaultDesktopDirectory());
             File f = chooser.showOpenDialog(owner);
             if (f != null) target.setText(f.getAbsolutePath());
         });

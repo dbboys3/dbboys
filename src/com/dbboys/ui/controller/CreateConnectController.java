@@ -472,6 +472,7 @@ public class CreateConnectController {
                         fileChooser.getExtensionFilters().add(new FileChooser.ExtensionFilter(desc != null ? desc : "", exts.toArray(new String[0])));
                     }
                 }
+                fileChooser.setInitialDirectory(com.dbboys.ui.util.BrowsePathUtil.defaultDesktopDirectory());
                 File selectedFile = fileChooser.showOpenDialog(AppState.getWindow());
                 if (selectedFile != null) {
                     ipAddressTextField.setText(selectedFile.getAbsolutePath());
@@ -1110,6 +1111,7 @@ public class CreateConnectController {
             Window owner = dialogPane != null && dialogPane.getScene() != null
                     ? dialogPane.getScene().getWindow()
                     : AppState.getWindow();
+            fileChooser.setInitialDirectory(com.dbboys.ui.util.BrowsePathUtil.defaultDesktopDirectory());
             File selectedFile = fileChooser.showOpenDialog(owner);
             if (selectedFile != null) {
                 if (!selectedFile.getName().toLowerCase(Locale.ROOT).endsWith(".jar")) {

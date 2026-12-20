@@ -260,6 +260,7 @@ public class InspectionParseDialog {
                     chooser.setInitialDirectory(dir);
                 }
             }
+            chooser.setInitialDirectory(com.dbboys.ui.util.BrowsePathUtil.defaultDesktopDirectory());
             File f = chooser.showDialog(owner);
             if (f != null) {
                 target.setText(f.getAbsolutePath());
@@ -283,6 +284,7 @@ public class InspectionParseDialog {
                     chooser.setInitialFileName(cur.getName());
                 }
             }
+            chooser.setInitialDirectory(com.dbboys.ui.util.BrowsePathUtil.defaultDesktopDirectory());
             File f = chooser.showSaveDialog(owner);
             if (f != null) {
                 target.setText(f.getAbsolutePath());

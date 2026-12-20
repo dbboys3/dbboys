@@ -555,6 +555,7 @@ public class ResultSetTabController {
                     + LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyy-MM-dd_HH-mm-ss"))
                     + "." + ext;
             fileChooser.setInitialFileName(defaultName);
+            fileChooser.setInitialDirectory(com.dbboys.ui.util.BrowsePathUtil.defaultDesktopDirectory());
             File file = fileChooser.showSaveDialog(AppState.getWindow());
             if (file == null) return;
 

@@ -50,6 +50,7 @@ public class DatabaseDdlExportHandler {
         dirChooser.setTitle(I18n.t("metadata.export.dir.title", "选择导出目录"));
         File desktopDir = new File(System.getProperty("user.home") + File.separator + "Desktop");
         if (desktopDir.exists()) dirChooser.setInitialDirectory(desktopDir);
+        dirChooser.setInitialDirectory(com.dbboys.ui.util.BrowsePathUtil.defaultDesktopDirectory());
         File dir = dirChooser.showDialog(AppState.getWindow());
         if (dir == null) {
             return;

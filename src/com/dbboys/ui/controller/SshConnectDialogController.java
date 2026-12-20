@@ -231,6 +231,7 @@ public class SshConnectDialogController {
                 File sshDir = new File(homeDir, ".ssh");
                 chooser.setInitialDirectory(sshDir.isDirectory() ? sshDir : homeDir);
             }
+            chooser.setInitialDirectory(com.dbboys.ui.util.BrowsePathUtil.defaultDesktopDirectory());
             File selected = chooser.showOpenDialog(AppState.getWindow());
             if (selected != null) {
                 keyPathField.setText(selected.getAbsolutePath());

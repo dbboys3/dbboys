@@ -1200,6 +1200,7 @@ public class SshTabController {
                     fc.setTitle("Save file");
                     fc.setInitialFileName(remoteName);
                     if (lastTransferDir != null && lastTransferDir.isDirectory()) fc.setInitialDirectory(lastTransferDir);
+                    fc.setInitialDirectory(com.dbboys.ui.util.BrowsePathUtil.defaultDesktopDirectory());
                     File f = fc.showSaveDialog(renderer.getCanvas().getScene().getWindow());
                     log.info("ZModem: save dialog closed, result={}", f);
                     if (f != null) {
@@ -1231,6 +1232,7 @@ public class SshTabController {
                     javafx.stage.FileChooser fc = new javafx.stage.FileChooser();
                     fc.setTitle("Select files to upload");
                     if (lastTransferDir != null && lastTransferDir.isDirectory()) fc.setInitialDirectory(lastTransferDir);
+                    fc.setInitialDirectory(com.dbboys.ui.util.BrowsePathUtil.defaultDesktopDirectory());
                     List<File> files = fc.showOpenMultipleDialog(renderer.getCanvas().getScene().getWindow());
                     log.info("ZModem: upload dialog closed, files={}", files == null ? 0 : files.size());
                     if (files != null && !files.isEmpty()) {
