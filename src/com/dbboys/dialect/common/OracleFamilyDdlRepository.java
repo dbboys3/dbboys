@@ -142,6 +142,7 @@ public abstract class OracleFamilyDdlRepository implements DdlRepository {
                 return schema.trim();
             }
         } catch (Exception ignored) {
+            log.warn("Non-fatal exception caught and ignored (fallback behavior unchanged)", ignored);
         }
         SqlRunner runner = new SqlRunner(conn, QUERY_TIMEOUT);
         String result = runner.queryOne(
@@ -195,12 +196,14 @@ public abstract class OracleFamilyDdlRepository implements DdlRepository {
                 try {
                     reader.close();
                 } catch (IOException ignored) {
+                    log.warn("Non-fatal exception caught and ignored (fallback behavior unchanged)", ignored);
                 }
             }
         } finally {
             try {
                 clob.free();
             } catch (SQLException ignored) {
+                log.warn("Non-fatal exception caught and ignored (fallback behavior unchanged)", ignored);
             }
         }
     }
@@ -639,6 +642,7 @@ public abstract class OracleFamilyDdlRepository implements DdlRepository {
                 ddl = "";
             }
         } catch (SQLException e) {
+            log.error("Exception caught and handled by fallback (no rethrow)", e);
             ddl = getDdlQueryFallback(conn, objectType, objectName, schema, e);
         }
         if ("PACKAGE_SPEC".equals(objectType) && !plSqlLooksComplete(ddl)) {
@@ -819,6 +823,7 @@ public abstract class OracleFamilyDdlRepository implements DdlRepository {
         try {
             body = getDdl(conn, "PACKAGE_BODY", objectName, schema);
         } catch (Exception e) {
+            log.error("Exception caught and handled by fallback (no rethrow)", e);
             body = "";
         }
         StringBuilder sb = new StringBuilder();

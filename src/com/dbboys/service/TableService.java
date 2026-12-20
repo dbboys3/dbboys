@@ -63,8 +63,12 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Consumer;
 import java.util.function.IntConsumer;
+import org.apache.logging.log4j.LogManager;
+import org.apache.logging.log4j.Logger;
+
 
 public class TableService extends AbstractMetaObjectService {
+    private static final Logger log = LogManager.getLogger(TableService.class);
     private static final int IMPORT_BATCH_SIZE = 500;
     private static final String CSV_BINARY_PREFIX = "base64:";
     private final DatabasePlatformResolver platformResolver;
@@ -169,6 +173,7 @@ public class TableService extends AbstractMetaObjectService {
             return qualifyTableNameForSchema(platformResolver.requirePlatform(connect),
                     database == null ? null : database.getName(), objectName);
         } catch (Exception e) {
+            log.error("Exception caught and handled by fallback (no rethrow)", e);
             return objectName;
         }
     }
@@ -516,10 +521,12 @@ public class TableService extends AbstractMetaObjectService {
                     try {
                         future.get(100, TimeUnit.MILLISECONDS);
                     } catch (TimeoutException ignored) {
+                        log.warn("Non-fatal exception caught and ignored (fallback behavior unchanged)", ignored);
                     } catch (InterruptedException e) {
                         interrupted = true;
                         task.cancel();
                     } catch (ExecutionException e) {
+                        log.error("Exception caught and handled by fallback (no rethrow)", e);
                         context.recordFailure(e.getCause() == null ? e : e.getCause());
                     }
                 }
@@ -606,6 +613,7 @@ public class TableService extends AbstractMetaObjectService {
             } catch (CancellationException ignored) {
                 // 外部取消或兄弟线程失败触发的停止，不覆盖根因
             } catch (Throwable t) {
+                log.error("Exception caught and handled by fallback (no rethrow)", t);
                 recordFailure(t);
             }
         }
@@ -657,6 +665,7 @@ public class TableService extends AbstractMetaObjectService {
                 try {
                     conn.close();
                 } catch (Exception ignored) {
+                    log.warn("Non-fatal exception caught and ignored (fallback behavior unchanged)", ignored);
                 }
                 activeConnections.remove(conn);
             }
@@ -690,6 +699,7 @@ public class TableService extends AbstractMetaObjectService {
                         }
                         ps.addBatch();
                     } catch (SQLException e) {
+                        log.error("Exception caught and handled by fallback (no rethrow)", e);
                         throwIfStopped();
                         throw new TableImportException(I18n.t("metadata.datagen.error.bind",
                                 "表\"%s\"第 %d 行数据绑定失败：%s")
@@ -705,6 +715,7 @@ public class TableService extends AbstractMetaObjectService {
                 try {
                     ps.clearBatch();
                 } catch (Exception ignored) {
+                    log.warn("Non-fatal exception caught and ignored (fallback behavior unchanged)", ignored);
                 }
                 throw e;
             }
@@ -736,6 +747,7 @@ public class TableService extends AbstractMetaObjectService {
                             statement.cancel();
                         }
                     } catch (Exception ignored) {
+                        log.warn("Non-fatal exception caught and ignored (fallback behavior unchanged)", ignored);
                     }
                 }
                 for (Connection connection : connectionCopy) {
@@ -744,11 +756,13 @@ public class TableService extends AbstractMetaObjectService {
                             connection.abort(AppExecutor.getPool());
                         }
                     } catch (Exception e) {
+                        log.error("Exception caught and handled by fallback (no rethrow)", e);
                         try {
                             if (connection != null) {
                                 connection.close();
                             }
                         } catch (Exception ignored) {
+                            log.warn("Non-fatal exception caught and ignored (fallback behavior unchanged)", ignored);
                         }
                     }
                 }
@@ -767,6 +781,7 @@ public class TableService extends AbstractMetaObjectService {
                             statement.cancel();
                         }
                     } catch (Exception ignored) {
+                        log.warn("Non-fatal exception caught and ignored (fallback behavior unchanged)", ignored);
                     }
                 }
             });
@@ -777,6 +792,7 @@ public class TableService extends AbstractMetaObjectService {
                 try {
                     connection.close();
                 } catch (Exception ignored) {
+                    log.warn("Non-fatal exception caught and ignored (fallback behavior unchanged)", ignored);
                 }
             }
             activeConnections.clear();
@@ -800,6 +816,7 @@ public class TableService extends AbstractMetaObjectService {
         try {
             dbType = platformResolver.requirePlatform(connect).getDbType();
         } catch (Exception e) {
+            log.error("Exception caught and handled by fallback (no rethrow)", e);
             dbType = connect.getDbtype();
         }
         String product = dbType == null ? "" : dbType.trim().toUpperCase(Locale.ROOT);
@@ -819,6 +836,7 @@ public class TableService extends AbstractMetaObjectService {
                     }
                 }
             } catch (Exception ignored) {
+                log.warn("Non-fatal exception caught and ignored (fallback behavior unchanged)", ignored);
                 // 11g 或部分兼容库没有 identity_column 列，忽略即可
             }
             for (ColumnsInfo column : columns) {
@@ -847,6 +865,7 @@ public class TableService extends AbstractMetaObjectService {
                     }
                 }
             } catch (Exception ignored) {
+                log.warn("Non-fatal exception caught and ignored (fallback behavior unchanged)", ignored);
                 // 非标准 PG 系统视图或权限受限时保留原有元数据标记
             }
             for (ColumnsInfo column : columns) {
@@ -1585,6 +1604,7 @@ public class TableService extends AbstractMetaObjectService {
             preparedStatement.executeBatch();
             checkImportCancelled(backSqlTask);
         } catch (BatchUpdateException e) {
+            log.error("Exception caught and handled by fallback (no rethrow)", e);
             if (backSqlTask != null && backSqlTask.isCancelled()) {
                 throw new CancellationException("import cancelled");
             }
@@ -1597,6 +1617,7 @@ public class TableService extends AbstractMetaObjectService {
                     e
             );
         } catch (SQLException e) {
+            log.error("Exception caught and handled by fallback (no rethrow)", e);
             if (backSqlTask != null && backSqlTask.isCancelled()) {
                 throw new CancellationException("import cancelled");
             }
@@ -1634,6 +1655,7 @@ public class TableService extends AbstractMetaObjectService {
         try {
             statement.close();
         } catch (Exception ignored) {
+            log.warn("Non-fatal exception caught and ignored (fallback behavior unchanged)", ignored);
         }
     }
 
@@ -1893,6 +1915,7 @@ public class TableService extends AbstractMetaObjectService {
         try {
             conn.rollback();
         } catch (Exception ignored) {
+            log.warn("Non-fatal exception caught and ignored (fallback behavior unchanged)", ignored);
         }
     }
 
@@ -1903,6 +1926,7 @@ public class TableService extends AbstractMetaObjectService {
         try {
             conn.setAutoCommit(autoCommit);
         } catch (Exception ignored) {
+            log.warn("Non-fatal exception caught and ignored (fallback behavior unchanged)", ignored);
         }
     }
 

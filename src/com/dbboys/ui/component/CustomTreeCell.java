@@ -47,8 +47,12 @@ import java.util.List;
 
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
+import org.apache.logging.log4j.LogManager;
+import org.apache.logging.log4j.Logger;
+
 
 public class CustomTreeCell extends TreeCell<TreeData> {
+    private static final Logger log = LogManager.getLogger(CustomTreeCell.class);
     private static final String DRAG_PAYLOAD = "DATABASEOBJECTDRAG";
     private static final String CONNECTED_TEXT_STYLE = "tree-cell-name-connected";
     private static final String DISCONNECTED_TEXT_STYLE = "tree-cell-name-disconnected";
@@ -537,6 +541,7 @@ public class CustomTreeCell extends TreeCell<TreeData> {
             DatabasePlatform p = TreeNavigator.resolvePlatform(ti);
             return p != null ? p.metadataTooltipCatalogLabel() : "DATABASE";
         } catch (Exception e) {
+            log.error("Exception caught and handled by fallback (no rethrow)", e);
             return "DATABASE";
         }
     }
@@ -579,6 +584,7 @@ public class CustomTreeCell extends TreeCell<TreeData> {
                 platform = TreeNavigator.resolvePlatform(treeItem);
             }
         } catch (Exception ignored) {
+            log.warn("Non-fatal exception caught and ignored (fallback behavior unchanged)", ignored);
         }
         if (platform != null && !platform.has(PlatformCapability.SHOW_METADATA_TOOLTIPS)) {
             setTooltip(null);
@@ -627,6 +633,7 @@ public class CustomTreeCell extends TreeCell<TreeData> {
                 return observableValue;
             }
         } catch (Exception ignored) {
+            log.warn("Non-fatal exception caught and ignored (fallback behavior unchanged)", ignored);
         }
         String suffix = Character.toUpperCase(propertyName.charAt(0)) + propertyName.substring(1);
         for (String methodName : new String[]{"get" + suffix, "is" + suffix}) {
@@ -635,6 +642,7 @@ public class CustomTreeCell extends TreeCell<TreeData> {
                 Object value = getter.invoke(bean);
                 return new javafx.beans.property.SimpleStringProperty(value == null ? "" : String.valueOf(value));
             } catch (Exception ignored) {
+                log.warn("Non-fatal exception caught and ignored (fallback behavior unchanged)", ignored);
             }
         }
         return new javafx.beans.property.SimpleStringProperty("");
@@ -825,6 +833,7 @@ public class CustomTreeCell extends TreeCell<TreeData> {
             com.dbboys.core.DatabasePlatform cp = resolvePlatformResolver().getPlatform(connect.getDbtype());
             return cp != null && cp.connection().connectionAddressType() == com.dbboys.core.ConnectionAddressType.JDBC_URL;
         } catch (Exception ignored) {
+            log.warn("Non-fatal exception caught and ignored (fallback behavior unchanged)", ignored);
             return false;
         }
     }
@@ -926,6 +935,7 @@ public class CustomTreeCell extends TreeCell<TreeData> {
         try {
             return TreeNavigator.resolvePlatform(ti);
         } catch (Exception e) {
+            log.error("Exception caught and handled by fallback (no rethrow)", e);
             return null;
         }
     }
@@ -1024,6 +1034,7 @@ public class CustomTreeCell extends TreeCell<TreeData> {
             DatabasePlatform platform = resolver.getPlatform(dbType);
             return platform != null ? platform.iconInfo() : null;
         } catch (Exception e) {
+            log.error("Exception caught and handled by fallback (no rethrow)", e);
             return null;
         }
     }
@@ -1150,6 +1161,7 @@ public class CustomTreeCell extends TreeCell<TreeData> {
         try {
             return TreeNavigator.resolvePlatform(treeItem);
         } catch (Exception ignored) {
+            log.warn("Non-fatal exception caught and ignored (fallback behavior unchanged)", ignored);
             return null;
         }
     }

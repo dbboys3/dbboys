@@ -6,8 +6,12 @@ import java.sql.ResultSet;
 import java.sql.ResultSetMetaData;
 import java.sql.SQLException;
 import java.util.Locale;
+import org.apache.logging.log4j.LogManager;
+import org.apache.logging.log4j.Logger;
+
 
 public final class DataMasker {
+    private static final Logger log = LogManager.getLogger(DataMasker.class);
     private DataMasker() {
     }
 
@@ -55,10 +59,12 @@ public final class DataMasker {
         try {
             label = meta.getColumnLabel(columnIndex);
         } catch (Exception ignored) {
+            log.warn("Non-fatal exception caught and ignored (fallback behavior unchanged)", ignored);
         }
         try {
             name = meta.getColumnName(columnIndex);
         } catch (Exception ignored) {
+            log.warn("Non-fatal exception caught and ignored (fallback behavior unchanged)", ignored);
         }
         return config.findSpec(label, name);
     }
@@ -75,10 +81,12 @@ public final class DataMasker {
                 return true;
             }
         } catch (Exception ignored) {
+            log.warn("Non-fatal exception caught and ignored (fallback behavior unchanged)", ignored);
         }
         try {
             return isLobTypeName(meta.getColumnTypeName(columnIndex));
         } catch (Exception ignored) {
+            log.warn("Non-fatal exception caught and ignored (fallback behavior unchanged)", ignored);
             return false;
         }
     }

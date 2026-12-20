@@ -9,8 +9,12 @@ import java.io.IOException;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.Map;
+import org.apache.logging.log4j.LogManager;
+import org.apache.logging.log4j.Logger;
+
 
 public class DoTabProp {
+    private static final Logger log = LogManager.getLogger(DoTabProp.class);
 
     /**
      * 功能：从文件中获取表字段类型及附加属性，增加最大行长
@@ -51,12 +55,14 @@ public class DoTabProp {
             }
             reader.close();
         } catch (Exception e) {
+            log.error("Exception caught and handled by fallback (no rethrow)", e);
             e.printStackTrace();
         } finally {
             if (reader != null) {
                 try {
                     reader.close();
                 } catch (IOException e1) {
+                    log.warn("Non-fatal exception caught and ignored (fallback behavior unchanged)", e1);
                 }
             }
         }

@@ -30,9 +30,13 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
+import org.apache.logging.log4j.LogManager;
+import org.apache.logging.log4j.Logger;
+
 
 public final class MysqlDialect implements DatabasePlatform, ConnectionSupport, InstanceTabCapability,
         com.dbboys.core.ConnectionServiceAware {
+            private static final Logger log = LogManager.getLogger(MysqlDialect.class);
     private static final String DB_TYPE = "MYSQL";
     private static final String DRIVER_CLASS = "com.mysql.cj.jdbc.Driver";
     private static final String DEFAULT_DRIVER = "mysql-connector-j-8.0.32.jar";
@@ -900,6 +904,7 @@ public final class MysqlDialect implements DatabasePlatform, ConnectionSupport, 
             try {
                 appendSection(text, "INNODB STATUS", queryRows(conn, "show engine innodb status", 20));
             } catch (SQLException e) {
+                log.error("Exception caught and handled by fallback (no rethrow)", e);
                 appendSection(text, "INNODB STATUS", e.getMessage());
             }
             return text.toString();

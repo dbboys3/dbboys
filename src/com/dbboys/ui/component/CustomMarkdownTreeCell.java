@@ -72,6 +72,7 @@ public class CustomMarkdownTreeCell extends TreeCell<Markdown> {
         try {
             textProperty().unbind();
         } catch (Exception ignored) {
+            log.warn("Non-fatal exception caught and ignored (fallback behavior unchanged)", ignored);
         }
         setText(null);
         setGraphic(null);
@@ -178,6 +179,7 @@ public class CustomMarkdownTreeCell extends TreeCell<Markdown> {
         try {
             targetFile = targetItem.getValue().getFile().getCanonicalFile();
         } catch (IOException e) {
+            log.error("Exception caught and handled by fallback (no rethrow)", e);
             event.consume();
             return;
         }
@@ -233,6 +235,7 @@ public class CustomMarkdownTreeCell extends TreeCell<Markdown> {
         try {
             targetDir = dropTargetItem.getValue().getFile().getCanonicalFile();
         } catch (IOException e) {
+            log.error("Exception caught and handled by fallback (no rethrow)", e);
             AlertUtil.CustomAlert(I18n.t("common.error", "错误"), I18n.t("markdown.tree.error.access_target_dir", "无法访问目标目录: ") + e.getMessage());
             event.setDropCompleted(false);
             event.consume();
@@ -339,6 +342,7 @@ public class CustomMarkdownTreeCell extends TreeCell<Markdown> {
                     try {
                         result.add(f.getCanonicalFile().toPath());
                     } catch (IOException e) {
+                        log.error("Exception caught and handled by fallback (no rethrow)", e);
                         result.add(f.toPath());
                     }
                 }
@@ -353,6 +357,7 @@ public class CustomMarkdownTreeCell extends TreeCell<Markdown> {
                             try {
                                 result.add(new File(p).getCanonicalFile().toPath());
                             } catch (IOException e) {
+                                log.error("Exception caught and handled by fallback (no rethrow)", e);
                                 result.add(new File(p).toPath());
                             }
                         }

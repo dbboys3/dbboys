@@ -45,8 +45,12 @@ import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.BooleanSupplier;
 import java.util.function.IntFunction;
 import java.util.regex.Pattern;
+import org.apache.logging.log4j.LogManager;
+import org.apache.logging.log4j.Logger;
+
 
 public class CustomSqlEditCodeArea extends CodeArea {
+    private static final Logger log = LogManager.getLogger(CustomSqlEditCodeArea.class);
     private static final int LOCAL_HIGHLIGHT_MAX = 4000;
     private static final int LOOKBACK_RANGE = 2000; // 娑撳﹥鏋冮張鈧径姘礀濠ь垵绻栨稊鍫濐樋鐎涙顑佺亸婵婄槸鐏炩偓闁劑鐝敓?
     private static final int DEFAULT_FONT_SIZE = 13;
@@ -629,6 +633,7 @@ public class CustomSqlEditCodeArea extends CodeArea {
             restoreTrackedStyle(codeArea, sqlEditCodeAreaCursorPosition[0], sqlEditCodeAreaCursorStyles[0]);
             restoreTrackedStyle(codeArea, sqlEditCodeAreaCursorPosition[1], sqlEditCodeAreaCursorStyles[1]);
         }catch (Exception ignored){
+            log.warn("Non-fatal exception caught and ignored (fallback behavior unchanged)", ignored);
         }finally {
             clearLastBracketTracking();
         }

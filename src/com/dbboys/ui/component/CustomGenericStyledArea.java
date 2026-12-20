@@ -1165,6 +1165,7 @@ public class CustomGenericStyledArea extends GenericStyledArea {
             URL base = new URL(baseUrl);
             return new URL(base, location).toString();
         } catch (Exception ex) {
+            log.error("Exception caught and handled by fallback (no rethrow)", ex);
             return location;
         }
     }
@@ -1174,6 +1175,7 @@ public class CustomGenericStyledArea extends GenericStyledArea {
             String host = new URL(url).getHost().toLowerCase(Locale.ROOT);
             return "console.volcengine.com".equals(host);
         } catch (Exception ex) {
+            log.error("Exception caught and handled by fallback (no rethrow)", ex);
             return false;
         }
     }
@@ -1192,6 +1194,7 @@ public class CustomGenericStyledArea extends GenericStyledArea {
                     return path.substring(slash + 1);
                 }
             } catch (Exception ignored) {
+                log.warn("Non-fatal exception caught and ignored (fallback behavior unchanged)", ignored);
             }
             return "downloaded.file";
         }

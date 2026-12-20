@@ -28,8 +28,12 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
+import org.apache.logging.log4j.LogManager;
+import org.apache.logging.log4j.Logger;
+
 
 public final class GeneralJdbcMetadataRepository implements MetadataRepository {
+    private static final Logger log = LogManager.getLogger(GeneralJdbcMetadataRepository.class);
 
     @Override
     public List<User> getUsers(Connection conn) {
@@ -51,6 +55,7 @@ public final class GeneralJdbcMetadataRepository implements MetadataRepository {
                 }
             }
         } catch (SQLException ignored) {
+            log.warn("Non-fatal exception caught and ignored (fallback behavior unchanged)", ignored);
             // fall through
         }
         if (catalogs.isEmpty()) {
@@ -62,6 +67,7 @@ public final class GeneralJdbcMetadataRepository implements MetadataRepository {
                     }
                 }
             } catch (SQLException ignored) {
+                log.warn("Non-fatal exception caught and ignored (fallback behavior unchanged)", ignored);
                 // fall through
             }
         }
@@ -71,6 +77,7 @@ public final class GeneralJdbcMetadataRepository implements MetadataRepository {
                 try {
                     currentCatalog = trimToEmpty(conn.getSchema());
                 } catch (Throwable ignored) {
+                    log.warn("Non-fatal exception caught and ignored (fallback behavior unchanged)", ignored);
                     // ignore
                 }
             }
@@ -184,6 +191,7 @@ public final class GeneralJdbcMetadataRepository implements MetadataRepository {
                 }
             }
         } catch (SQLException ignored) {
+            log.warn("Non-fatal exception caught and ignored (fallback behavior unchanged)", ignored);
             // Optional JDBC metadata method.
         }
         return new ArrayList<>(result);
@@ -204,6 +212,7 @@ public final class GeneralJdbcMetadataRepository implements MetadataRepository {
                     }
                 }
             } catch (SQLException ignored) {
+                log.warn("Non-fatal exception caught and ignored (fallback behavior unchanged)", ignored);
                 // Continue with the remaining tables.
             }
         }
@@ -228,6 +237,7 @@ public final class GeneralJdbcMetadataRepository implements MetadataRepository {
                     }
                 }
             } catch (SQLException ignored) {
+                log.warn("Non-fatal exception caught and ignored (fallback behavior unchanged)", ignored);
                 // Continue with the remaining tables.
             }
         }
@@ -441,6 +451,7 @@ public final class GeneralJdbcMetadataRepository implements MetadataRepository {
                 functions.add(function);
             }
         } catch (SQLException ignored) {
+            log.warn("Non-fatal exception caught and ignored (fallback behavior unchanged)", ignored);
             // some drivers do not support this metadata
         }
         return functions;
@@ -464,6 +475,7 @@ public final class GeneralJdbcMetadataRepository implements MetadataRepository {
                 procedures.add(procedure);
             }
         } catch (SQLException ignored) {
+            log.warn("Non-fatal exception caught and ignored (fallback behavior unchanged)", ignored);
             // some drivers do not support this metadata
         }
         return procedures;
@@ -498,11 +510,13 @@ public final class GeneralJdbcMetadataRepository implements MetadataRepository {
             conn.setCatalog(databaseName);
             return;
         } catch (SQLException ignored) {
+            log.warn("Non-fatal exception caught and ignored (fallback behavior unchanged)", ignored);
             // fall through
         }
         try {
             conn.setSchema(databaseName);
         } catch (Throwable ignored) {
+            log.warn("Non-fatal exception caught and ignored (fallback behavior unchanged)", ignored);
             // best effort only
         }
     }
@@ -543,6 +557,7 @@ public final class GeneralJdbcMetadataRepository implements MetadataRepository {
             try {
                 currentSchema = trimToEmpty(conn.getSchema());
             } catch (Throwable ignored) {
+                log.warn("Non-fatal exception caught and ignored (fallback behavior unchanged)", ignored);
                 currentSchema = "";
             }
         }
@@ -615,6 +630,7 @@ public final class GeneralJdbcMetadataRepository implements MetadataRepository {
         try {
             return rs.getString(columnLabel);
         } catch (SQLException e) {
+            log.error("Exception caught and handled by fallback (no rethrow)", e);
             return "";
         }
     }

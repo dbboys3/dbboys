@@ -723,6 +723,7 @@ public final class TableCopyPasteHandler {
                 return normalized;
             }
         } catch (Exception ignored) {
+            LOG.warn("Non-fatal exception caught and ignored (fallback behavior unchanged)", ignored);
         }
         java.util.LinkedHashSet<String> owners = new java.util.LinkedHashSet<>();
         if (sourceOwner != null && !sourceOwner.isBlank()) {
@@ -738,6 +739,7 @@ public final class TableCopyPasteHandler {
                 owners.add(sourceCatalog);
             }
         } catch (Exception ignored) {
+            LOG.warn("Non-fatal exception caught and ignored (fallback behavior unchanged)", ignored);
         }
         return SqlModeDdlSupport.removeOwnerQualifiers(normalized, owners);
     }
@@ -800,6 +802,7 @@ public final class TableCopyPasteHandler {
             conn.setSchema(schema);
             return;
         } catch (Exception ignored) {
+            LOG.warn("Non-fatal exception caught and ignored (fallback behavior unchanged)", ignored);
         }
         String dbtype = dst.getDbtype() == null ? "" : dst.getDbtype().toUpperCase(java.util.Locale.ROOT);
         String quoted = "\"" + schema.replace("\"", "\"\"") + "\"";
@@ -814,6 +817,7 @@ public final class TableCopyPasteHandler {
             try (Statement stmt = conn.createStatement()) {
                 stmt.execute(sql);
             } catch (Exception ignored) {
+                LOG.warn("Non-fatal exception caught and ignored (fallback behavior unchanged)", ignored);
             }
         }
     }
@@ -865,6 +869,7 @@ public final class TableCopyPasteHandler {
             }
             return targetSchema.trim() + "." + bare;
         } catch (Exception e) {
+            LOG.error("Exception caught and handled by fallback (no rethrow)", e);
             return bare;
         }
     }
@@ -905,6 +910,7 @@ public final class TableCopyPasteHandler {
             int value = Integer.parseInt(text.trim());
             return Math.max(1, Math.min(32, value));
         } catch (Exception e) {
+            LOG.error("Exception caught and handled by fallback (no rethrow)", e);
             return 1;
         }
     }
@@ -1251,6 +1257,7 @@ public final class TableCopyPasteHandler {
         try {
             strip = platform(dst).catalogModel() == DatabasePlatform.CatalogModel.DATABASE;
         } catch (Exception e) {
+            LOG.error("Exception caught and handled by fallback (no rethrow)", e);
             return ddl;
         }
         String replacement = targetSchema == null || targetSchema.isBlank() ? null : targetSchema.trim();
@@ -1285,6 +1292,7 @@ public final class TableCopyPasteHandler {
             // SQL Server 没有会话级 schema 切换，非默认模式必须保留目标模式限定。
             stripTargetSchema = !platform(dst).has(PlatformCapability.DDL_QUALIFIES_TABLE_WITH_SCHEMA);
         } catch (Exception ignored) {
+            LOG.warn("Non-fatal exception caught and ignored (fallback behavior unchanged)", ignored);
         }
         if (stripTargetSchema && targetSchema != null && !targetSchema.isBlank()) {
             candidates.add(targetSchema.trim());
@@ -1312,6 +1320,7 @@ public final class TableCopyPasteHandler {
                 candidates.add(sourceCatalog.trim());
             }
         } catch (Exception ignored) {
+            LOG.warn("Non-fatal exception caught and ignored (fallback behavior unchanged)", ignored);
         }
         if (sourceName != null && sourceName.contains(".")) {
             String qualifier = sourceName.substring(0, sourceName.indexOf('.')).trim();

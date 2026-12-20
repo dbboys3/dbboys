@@ -12,12 +12,16 @@ import java.sql.SQLException;
 import java.sql.Statement;
 import java.util.ArrayList;
 import java.util.List;
+import org.apache.logging.log4j.LogManager;
+import org.apache.logging.log4j.Logger;
+
 
 /**
  * 实现 {@link SqlModeCapability}：把 dminit 时 COMPATIBLE_MODE 固定的兼容模式
  * 作为 sqlmode 展示；该参数初始化后不可修改，故为只读。
  */
 public final class DamengSqlexeRepository implements SqlexeRepository, SqlErrorPositionCapability, SqlModeCapability {
+    private static final Logger log = LogManager.getLogger(DamengSqlexeRepository.class);
 
     private static final String SQL_COMPATIBLE_MODE =
             "SELECT PARA_VALUE FROM V$DM_INI WHERE PARA_NAME = 'COMPATIBLE_MODE'";
@@ -41,6 +45,7 @@ public final class DamengSqlexeRepository implements SqlexeRepository, SqlErrorP
             try {
                 stmt.execute("alter session set current_schema = " + quotedSchema);
             } catch (SQLException first) {
+                log.error("Exception caught and handled by fallback (no rethrow)", first);
                 stmt.execute("set schema " + quotedSchema);
             }
         }
@@ -82,6 +87,7 @@ public final class DamengSqlexeRepository implements SqlexeRepository, SqlErrorP
                     }
                 }
             } catch (SQLException ignored) {
+                log.warn("Non-fatal exception caught and ignored (fallback behavior unchanged)", ignored);
             }
         }
         return null;

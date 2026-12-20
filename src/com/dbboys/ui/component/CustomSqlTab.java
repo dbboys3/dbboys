@@ -18,8 +18,12 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
+import org.apache.logging.log4j.LogManager;
+import org.apache.logging.log4j.Logger;
+
 
 public class CustomSqlTab extends CustomTab{
+    private static final Logger log = LogManager.getLogger(CustomSqlTab.class);
     //sql编辑框以上控件
     public SqlTabController sqlTabController;
     private int suppressDirtyCount = 0;
@@ -95,6 +99,7 @@ public class CustomSqlTab extends CustomTab{
             markSaved();
             refreshTooltip();
         } catch (IOException e) {
+            log.error("Exception caught and handled by fallback (no rethrow)", e);
            // log.error("Operation failed", e);
             AlertUtil.CustomAlert(I18n.t("common.error", "错误"), e.getMessage());
         }
@@ -141,6 +146,7 @@ public class CustomSqlTab extends CustomTab{
                     refreshTooltip();
                     com.dbboys.ui.controller.MainController.addRecentFilePath(filePath);
                 } catch (IOException e) {
+                    log.error("Exception caught and handled by fallback (no rethrow)", e);
                     AlertUtil.CustomAlert(I18n.t("common.error", "错误"), e.getMessage());
                 }
             }
@@ -158,6 +164,7 @@ public class CustomSqlTab extends CustomTab{
                 refreshTooltip();
                 com.dbboys.ui.controller.MainController.addRecentFilePath(filePath);
             } catch (IOException e) {
+                log.error("Exception caught and handled by fallback (no rethrow)", e);
                 AlertUtil.CustomAlert(I18n.t("common.error", "错误"), e.getMessage());
             }
         }

@@ -11,6 +11,9 @@ import java.util.Map;
 import java.util.Set;
 import java.util.function.Consumer;
 import java.util.regex.Pattern;
+import org.apache.logging.log4j.LogManager;
+import org.apache.logging.log4j.Logger;
+
 
 /**
  * 从 onlog -l -n 输出中提取指定事务内某张表的行记录（16进制），
@@ -20,6 +23,7 @@ import java.util.regex.Pattern;
  * 3) 按 partnum 和操作类型提取行数据（含 RINSERT/RDELETE/RUPBEF 剩余页拼接）
  */
 public class OnlogExtractor {
+    private static final Logger log = LogManager.getLogger(OnlogExtractor.class);
 
     public enum OpType { UPDATE, DELETE, INSERT }
 

@@ -14,8 +14,12 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.TreeMap;
+import org.apache.logging.log4j.LogManager;
+import org.apache.logging.log4j.Logger;
+
 
 public interface MetadataRepository {
+    Logger log = LogManager.getLogger(MetadataRepository.class);
 
     List<User> getUsers(Connection conn) throws SQLException;
 
@@ -619,6 +623,7 @@ public interface MetadataRepository {
                 }
             }
         } catch (Exception ignored) {
+            log.warn("Non-fatal exception caught and ignored (fallback behavior unchanged)", ignored);
             // 驱动不支持或需要方言级过滤时回退到仓库原有列表查询。
         }
         return List.of();

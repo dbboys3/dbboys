@@ -18,12 +18,16 @@ import java.util.List;
 import java.util.function.Consumer;
 
 import static com.dbboys.dialect.gbase8s.onlog.func.Func.Nextp;
+import org.apache.logging.log4j.LogManager;
+import org.apache.logging.log4j.Logger;
+
 
 /**
  * 逻辑日志解析服务，解析逻辑移植自 GBaseOnlog2（com.gbasedbt.gbaseonlog2.GBaseOnlog），
  * 将原命令行 main() 重构为可复用 API：日志输出改为回调，结果以 {@link Result} 返回。
  */
 public class OnlogParser {
+    private static final Logger log = LogManager.getLogger(OnlogParser.class);
 
     public static class Options {
         /** 数据库使用的字符集，主要用于处理中文，可选 UTF-8 或者 GBK */
@@ -110,6 +114,7 @@ public class OnlogParser {
                     buffwrite.write(temp.toString());
                     buffwrite.newLine();
                 } catch (Exception e) {
+                    OnlogParser.log.error("Exception caught and handled by fallback (no rethrow)", e);
                     result.errorRows = result.errorRows + 1;
                     log.accept("【ERROR】:处理第 " + (i + 1) + " 行出现错误（" + e + "），跳过该行。");
                 }

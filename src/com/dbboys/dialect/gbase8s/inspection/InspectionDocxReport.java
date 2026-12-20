@@ -19,6 +19,9 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import org.apache.logging.log4j.LogManager;
+import org.apache.logging.log4j.Logger;
+
 
 /**
  * 将 {@link InspectionReport} 渲染为 Word（docx）报告，基于 Apache POI XWPF。
@@ -28,6 +31,7 @@ import java.util.Map;
  * 内嵌数据表替换样例数据行。模板缺失时回退为空白文档生成。
  */
 public final class InspectionDocxReport {
+    private static final Logger log = LogManager.getLogger(InspectionDocxReport.class);
 
     private static final String FONT = "Microsoft YaHei";
     private static final String TEMPLATE_PATH = "/inspection/gbase8s_report_template.docx";
@@ -91,6 +95,7 @@ public final class InspectionDocxReport {
             restoreTableGrids(docxPath, gridSnapshot);
             return true;
         } catch (Exception e) {
+            log.error("Exception caught and handled by fallback (no rethrow)", e);
             return false;
         }
     }
@@ -113,6 +118,7 @@ public final class InspectionDocxReport {
             }
             return grids;
         } catch (Exception e) {
+            log.error("Exception caught and handled by fallback (no rethrow)", e);
             return null;
         }
     }
@@ -152,6 +158,7 @@ public final class InspectionDocxReport {
                 }
             }
         } catch (Exception e) {
+            log.warn("Non-fatal exception caught and ignored (fallback behavior unchanged)", e);
             // 恢复列宽失败不影响目录刷新结果
         }
     }

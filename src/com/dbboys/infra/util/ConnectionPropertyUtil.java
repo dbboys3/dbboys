@@ -6,8 +6,12 @@ import com.dbboys.core.DatabasePlatformResolver;
 import com.dbboys.model.Connect;
 import org.json.JSONArray;
 import org.json.JSONObject;
+import org.apache.logging.log4j.LogManager;
+import org.apache.logging.log4j.Logger;
+
 
 public final class ConnectionPropertyUtil {
+    private static final Logger log = LogManager.getLogger(ConnectionPropertyUtil.class);
 
     private ConnectionPropertyUtil() {
     }
@@ -52,6 +56,7 @@ public final class ConnectionPropertyUtil {
                 }
             }
         } catch (Exception ignored) {
+            log.warn("Non-fatal exception caught and ignored (fallback behavior unchanged)", ignored);
         }
         return false;
     }

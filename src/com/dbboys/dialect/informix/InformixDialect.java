@@ -30,10 +30,14 @@ import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.util.List;
 import java.util.Map;
+import org.apache.logging.log4j.LogManager;
+import org.apache.logging.log4j.Logger;
+
 
 public final class InformixDialect implements DatabasePlatform, ConnectionSupport,
         NamedServerConnectionCapability, ReconnectFallbackCapability, InstanceManagerCapability, InstanceTabCapability,
         com.dbboys.core.ConnectionServiceAware {
+            private static final Logger log = LogManager.getLogger(InformixDialect.class);
 
     private static final String DB_TYPE = "INFORMIX";
     private static final String DRIVER_CLASS = "com.informix.jdbc.IfxDriver";
@@ -510,6 +514,7 @@ public final class InformixDialect implements DatabasePlatform, ConnectionSuppor
                 }
             }
         } catch (SQLException e) {
+            log.warn("Non-fatal exception caught and ignored (fallback behavior unchanged)", e);
             // Some editions may not expose sysmachineinfo.
         }
 

@@ -69,6 +69,7 @@ public class SshTabController {
         try {
             return java.nio.charset.Charset.forName(charset);
         } catch (Exception e) {
+            log.error("Exception caught and handled by fallback (no rethrow)", e);
             return StandardCharsets.UTF_8;
         }
     }
@@ -378,7 +379,9 @@ public class SshTabController {
                 // The server echoes a redraw after SIGWINCH; suppress activity briefly
                 // so the resize does not start the tab-icon pulse.
                 resizeEchoSuppressUntil = System.currentTimeMillis() + RESIZE_ECHO_SUPPRESS_MS;
-            } catch (Exception ignored) {}
+            } catch (Exception ignored) {
+                log.warn("Non-fatal exception caught and ignored (fallback behavior unchanged)", ignored);
+            }
         }
     }
     /** Zoom the terminal font by delta steps: recompute metrics, re-tile the grid,
@@ -504,8 +507,12 @@ public class SshTabController {
             readThread = null;
         }
         if (shellChannel != null) {
-            try { shellChannel.getInvertedIn().close(); } catch (Exception ignored) {}
-            try { shellChannel.getInvertedOut().close(); } catch (Exception ignored) {}
+            try { shellChannel.getInvertedIn().close(); } catch (Exception ignored) {
+                log.warn("Non-fatal exception caught and ignored (fallback behavior unchanged)", ignored);
+            }
+            try { shellChannel.getInvertedOut().close(); } catch (Exception ignored) {
+                log.warn("Non-fatal exception caught and ignored (fallback behavior unchanged)", ignored);
+            }
             if (shellChannel.isOpen()) {
                 shellChannel.close(false);
             }
@@ -565,7 +572,9 @@ public class SshTabController {
             // Log from the current line on; screen history above stays out of the file
             sessionLogRow = Math.max(0, termBuffer.logicalLineStart(termBuffer.getCurRow()));
             termBuffer.setSessionLogListener(sessionLogListener);
-            try { logWriter.flush(); } catch (Exception ignored) {}
+            try { logWriter.flush(); } catch (Exception ignored) {
+                log.warn("Non-fatal exception caught and ignored (fallback behavior unchanged)", ignored);
+            }
             com.dbboys.ui.notification.NotificationUtil.showMainNotification(
                     I18n.t("ssh.notice.log_started", "Logging started") + ": " + new File(logFile).getName());
         } catch (Exception ex) {
@@ -583,7 +592,9 @@ public class SshTabController {
     private void closeLogWriter() {
         if (logWriter != null) {
             sessionLogDumpRest();
-            try { logWriter.close(); } catch (Exception ignored) {}
+            try { logWriter.close(); } catch (Exception ignored) {
+                log.warn("Non-fatal exception caught and ignored (fallback behavior unchanged)", ignored);
+            }
             logWriter = null;
         }
         logging = false;
@@ -613,7 +624,9 @@ public class SshTabController {
             }
             sessionLogRow = r;
             logWriter.flush();
-        } catch (Exception ignored) {}
+        } catch (Exception ignored) {
+            log.warn("Non-fatal exception caught and ignored (fallback behavior unchanged)", ignored);
+        }
     }
 
     /** Log the remaining, possibly incomplete current logical line when logging stops. */
@@ -753,7 +766,9 @@ public class SshTabController {
                         OutputStream os = shellChannel.getInvertedIn();
                         os.write(text.getBytes(terminalCharset()));
                         os.flush();
-                    } catch (Exception ignored) {}
+                    } catch (Exception ignored) {
+                        log.warn("Non-fatal exception caught and ignored (fallback behavior unchanged)", ignored);
+                    }
                 }
             }
             e.consume();
@@ -788,7 +803,9 @@ public class SshTabController {
                     OutputStream os = shellChannel.getInvertedIn();
                     os.write(b);
                     os.flush();
-                } catch (Exception ignored) {}
+                } catch (Exception ignored) {
+                    log.warn("Non-fatal exception caught and ignored (fallback behavior unchanged)", ignored);
+                }
                 e.consume();
             }
         });
@@ -812,7 +829,9 @@ public class SshTabController {
                     os.write(ch.getBytes(terminalCharset()));
                     os.flush();
                 }
-            } catch (Exception ignored) {}
+            } catch (Exception ignored) {
+                log.warn("Non-fatal exception caught and ignored (fallback behavior unchanged)", ignored);
+            }
             e.consume();
         });
         canvas.setOnScroll(e -> {
@@ -992,6 +1011,7 @@ public class SshTabController {
                 feedTerminal(pending, 0, pending.length);
             }, CARRY_FLUSH_MS, java.util.concurrent.TimeUnit.MILLISECONDS);
         } catch (java.util.concurrent.RejectedExecutionException ignored) {
+            log.warn("Non-fatal exception caught and ignored (fallback behavior unchanged)", ignored);
             // session was torn down between the null check and schedule()
         }
     }
@@ -1092,6 +1112,7 @@ public class SshTabController {
                     nos.flush();
                 }
             } catch (Exception ignored) {
+                log.warn("Non-fatal exception caught and ignored (fallback behavior unchanged)", ignored);
                 // channel may already be gone
             }
             zmodemActive = false;
@@ -1143,6 +1164,7 @@ public class SshTabController {
             }
             return sb.toString().trim();
         } catch (Exception e) {
+            log.error("Exception caught and handled by fallback (no rethrow)", e);
             return "";
         }
     }
@@ -1218,7 +1240,8 @@ public class SshTabController {
                     latch.countDown();
                 }
             });
-            try { latch.await(); } catch (InterruptedException e) { Thread.currentThread().interrupt(); }
+            try { latch.await(); } catch (InterruptedException e) {
+             Thread.currentThread().interrupt(); }
             return ref.get();
         }
 
@@ -1246,7 +1269,8 @@ public class SshTabController {
                     latch.countDown();
                 }
             });
-            try { latch.await(); } catch (InterruptedException e) { Thread.currentThread().interrupt(); }
+            try { latch.await(); } catch (InterruptedException e) {
+             Thread.currentThread().interrupt(); }
             return ref.get();
         }
 

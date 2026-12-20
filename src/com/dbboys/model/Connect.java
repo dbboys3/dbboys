@@ -466,6 +466,7 @@ public class Connect extends TreeData{
             try {
                 task.run();
             } catch (Exception e) {
+                log.error("Exception caught and handled by fallback (no rethrow)", e);
                 sqlTaskErrorHandler.accept(e);
             }
         });

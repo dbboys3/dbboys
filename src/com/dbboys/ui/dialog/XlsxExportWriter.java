@@ -26,8 +26,12 @@ import java.util.Locale;
 import java.util.concurrent.CancellationException;
 import java.util.function.BiConsumer;
 import java.util.function.BooleanSupplier;
+import org.apache.logging.log4j.LogManager;
+import org.apache.logging.log4j.Logger;
+
 
 final class XlsxExportWriter {
+    private static final Logger log = LogManager.getLogger(XlsxExportWriter.class);
     private static final int EXCEL_CELL_TEXT_MAX = 32767;
 
     private XlsxExportWriter() {
@@ -126,15 +130,18 @@ final class XlsxExportWriter {
             try {
                 workbook.close();
             } catch (Exception ignored) {
+                log.warn("Non-fatal exception caught and ignored (fallback behavior unchanged)", ignored);
             }
             try {
                 workbook.dispose();
             } catch (Exception ignored) {
+                log.warn("Non-fatal exception caught and ignored (fallback behavior unchanged)", ignored);
             }
             if (!completed && tempFile.exists()) {
                 try {
                     tempFile.delete();
                 } catch (Exception ignored) {
+                    log.warn("Non-fatal exception caught and ignored (fallback behavior unchanged)", ignored);
                 }
             }
         }
@@ -195,6 +202,7 @@ final class XlsxExportWriter {
             Files.move(tempFile.toPath(), targetFile.toPath(),
                     StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
         } catch (Exception atomicError) {
+            log.error("Exception caught and handled by fallback (no rethrow)", atomicError);
             Files.move(tempFile.toPath(), targetFile.toPath(), StandardCopyOption.REPLACE_EXISTING);
         }
     }
@@ -204,11 +212,13 @@ final class XlsxExportWriter {
         try {
             label = meta.getColumnLabel(index);
         } catch (Exception ignored) {
+            log.warn("Non-fatal exception caught and ignored (fallback behavior unchanged)", ignored);
         }
         if (label == null || label.isBlank()) {
             try {
                 label = meta.getColumnName(index);
             } catch (Exception ignored) {
+                log.warn("Non-fatal exception caught and ignored (fallback behavior unchanged)", ignored);
             }
         }
         return label == null ? "COL" + index : label;
@@ -219,6 +229,7 @@ final class XlsxExportWriter {
         try {
             return WorkbookUtil.createSafeSheetName(candidate);
         } catch (Exception e) {
+            log.error("Exception caught and handled by fallback (no rethrow)", e);
             return "Data";
         }
     }

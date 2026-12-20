@@ -100,6 +100,7 @@ public class SqlConnectionHandler {
                     conn = connectionService.createConnection(newVal);
                     connectionService.changeCommitMode(conn, ctrl.sqlCommitModeChoiceBox.getSelectionModel().getSelectedIndex());
                 } catch (Exception e) {
+                    log.error("Exception caught and handled by fallback (no rethrow)", e);
                     closeQuietly(conn);
                     conn = null;
                     if (isCurrentConnectionAttempt(requestId)) {
@@ -353,6 +354,7 @@ public class SqlConnectionHandler {
                 return rs.getString(1);
             }
         } catch (SQLException ignored) {
+            log.warn("Non-fatal exception caught and ignored (fallback behavior unchanged)", ignored);
         }
         return null;
     }
@@ -478,6 +480,7 @@ public class SqlConnectionHandler {
                 return false;
             }
         } catch (Exception ignored) {
+            log.warn("Non-fatal exception caught and ignored (fallback behavior unchanged)", ignored);
         }
         String sessionDb = ctrl.sqlConnect == null ? null : ctrl.sqlConnect.getSessionCatalog();
         return sessionDb != null && !sessionDb.isBlank() && database.getName().equalsIgnoreCase(sessionDb);
@@ -505,6 +508,7 @@ public class SqlConnectionHandler {
                 ctrl.suppressCommitModeChange = false;
             });
         } catch (SQLException e) {
+            log.error("Exception caught and handled by fallback (no rethrow)", e);
             handleCommitModeApplyFailure(e);
         }
     }
@@ -516,6 +520,7 @@ public class SqlConnectionHandler {
         try {
             ctrl.sqlConnect.getConn().setAutoCommit(false);
         } catch (SQLException e) {
+            log.error("Exception caught and handled by fallback (no rethrow)", e);
             handleCommitModeApplyFailure(e);
         }
     }
@@ -527,6 +532,7 @@ public class SqlConnectionHandler {
         try {
             ctrl.sqlConnect.getConn().setAutoCommit(ctrl.sqlCommitModeChoiceBox.getSelectionModel().getSelectedIndex() == 0);
         } catch (SQLException e) {
+            log.error("Exception caught and handled by fallback (no rethrow)", e);
             handleCommitModeApplyFailure(e);
         }
     }
@@ -670,6 +676,7 @@ public class SqlConnectionHandler {
             DatabasePlatform platform = resolver.getPlatform(dbType);
             return platform != null ? platform.iconInfo() : null;
         } catch (Exception e) {
+            log.error("Exception caught and handled by fallback (no rethrow)", e);
             return null;
         }
     }

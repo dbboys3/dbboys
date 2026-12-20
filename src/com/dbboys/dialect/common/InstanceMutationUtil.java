@@ -17,8 +17,12 @@ import java.sql.Statement;
 import java.util.List;
 import java.util.Locale;
 import java.util.concurrent.atomic.AtomicReference;
+import org.apache.logging.log4j.LogManager;
+import org.apache.logging.log4j.Logger;
+
 
 public final class InstanceMutationUtil {
+    private static final Logger log = LogManager.getLogger(InstanceMutationUtil.class);
     private InstanceMutationUtil() {
     }
 
@@ -342,12 +346,14 @@ public final class InstanceMutationUtil {
                 try {
                     stmt.close();
                 } catch (Exception ignored) {
+                    log.warn("Non-fatal exception caught and ignored (fallback behavior unchanged)", ignored);
                 }
             }
         } finally {
             try {
                 conn.close();
             } catch (Exception ignored) {
+                log.warn("Non-fatal exception caught and ignored (fallback behavior unchanged)", ignored);
             }
         }
     }

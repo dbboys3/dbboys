@@ -13,12 +13,16 @@ import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
+import org.apache.logging.log4j.LogManager;
+import org.apache.logging.log4j.Logger;
+
 
 /**
  * 元数据列表读取的硬期限。驱动的 query timeout 是首选取消方式；
  * 看门狗再中断工作线程并取消当前语句，迁移独立连接可由调用方绑定后中止。
  */
 public final class MetadataLoadTimeout implements AutoCloseable {
+    private static final Logger log = LogManager.getLogger(MetadataLoadTimeout.class);
     public static final int TIMEOUT_SECONDS = 30;
 
     private static final ScheduledExecutorService WATCHDOG =
@@ -91,6 +95,7 @@ public final class MetadataLoadTimeout implements AutoCloseable {
         try {
             statement.setQueryTimeout(TIMEOUT_SECONDS);
         } catch (Exception ignored) {
+            log.warn("Non-fatal exception caught and ignored (fallback behavior unchanged)", ignored);
             // 部分驱动不支持 query timeout，由看门狗调用 cancel 兜底。
         }
         statements.add(statement);
@@ -119,6 +124,7 @@ public final class MetadataLoadTimeout implements AutoCloseable {
         try {
             statement.cancel();
         } catch (Exception ignored) {
+            log.warn("Non-fatal exception caught and ignored (fallback behavior unchanged)", ignored);
         }
     }
 

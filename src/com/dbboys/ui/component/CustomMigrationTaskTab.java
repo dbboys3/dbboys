@@ -905,6 +905,7 @@ public class CustomMigrationTaskTab extends CustomTab {
                     I18n.t("migration.detail.execution_duration", "执行耗时：%s"),
                     formatDuration(Math.max(0L, millis)));
         } catch (RuntimeException e) {
+            log.error("Exception caught and handled by fallback (no rethrow)", e);
             return "";
         }
     }

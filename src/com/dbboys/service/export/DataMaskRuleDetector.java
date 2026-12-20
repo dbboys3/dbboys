@@ -9,8 +9,12 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.regex.Pattern;
+import org.apache.logging.log4j.LogManager;
+import org.apache.logging.log4j.Logger;
+
 
 public final class DataMaskRuleDetector {
+    private static final Logger log = LogManager.getLogger(DataMaskRuleDetector.class);
     private static final double MIN_MATCH_RATIO = 0.6;
     private static final Pattern PHONE_PATTERN = Pattern.compile("^1[3-9]\\d{9}$");
     private static final Pattern ID_18_PATTERN = Pattern.compile("^\\d{17}[\\dXx]$");
@@ -105,6 +109,7 @@ public final class DataMaskRuleDetector {
             }
             return false;
         } catch (Exception e) {
+            log.error("Exception caught and handled by fallback (no rethrow)", e);
             return false;
         }
     }
@@ -114,6 +119,7 @@ public final class DataMaskRuleDetector {
             LocalDate date = LocalDate.parse(yyyymmdd, DATE_FMT);
             return date.getYear() >= 1900 && date.getYear() <= 2100;
         } catch (Exception e) {
+            log.error("Exception caught and handled by fallback (no rethrow)", e);
             return false;
         }
     }

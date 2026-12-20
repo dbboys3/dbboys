@@ -14,12 +14,16 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import org.apache.logging.log4j.LogManager;
+import org.apache.logging.log4j.Logger;
+
 
 /**
  * Dameng metadata repository. All shared logic lives in {@link OracleFamilyMetadataRepository};
  * only Dameng-specific SQL text and behavior remain here.
  */
 public final class DamengMetadataRepository extends OracleFamilyMetadataRepository {
+    private static final Logger log = LogManager.getLogger(DamengMetadataRepository.class);
 
     private static final String SQL_CURRENT_DATABASE = """
             select
@@ -285,6 +289,7 @@ public final class DamengMetadataRepository extends OracleFamilyMetadataReposito
                 generatedExpressions.put(column.getColName(), expression.trim());
             }
         } catch (SQLException ignored) {
+            log.warn("Non-fatal exception caught and ignored (fallback behavior unchanged)", ignored);
             // Older Dameng drivers do not expose IS_GENERATEDCOLUMN.
         }
         applyGeneratedColumns(columns, generatedExpressions);
@@ -510,6 +515,7 @@ public final class DamengMetadataRepository extends OracleFamilyMetadataReposito
                 return jdbcSchema;
             }
         } catch (Exception ignored) {
+            log.warn("Non-fatal exception caught and ignored (fallback behavior unchanged)", ignored);
         }
         return blankToFallback(schema, "DAMENG");
     }
@@ -548,6 +554,7 @@ public final class DamengMetadataRepository extends OracleFamilyMetadataReposito
             try {
                 stmt.execute("alter session set current_schema = " + quotedSchema);
             } catch (SQLException first) {
+                log.error("Exception caught and handled by fallback (no rethrow)", first);
                 stmt.execute("set schema " + quotedSchema);
             }
         }

@@ -3,11 +3,15 @@ package com.dbboys.core;
 import com.dbboys.model.Connect;
 
 import java.util.Locale;
+import org.apache.logging.log4j.LogManager;
+import org.apache.logging.log4j.Logger;
+
 
 /**
  * Selects the SQL parser by SQLMODE first, then by the actual database type.
  */
 public final class SqlParserSelector {
+    private static final Logger log = LogManager.getLogger(SqlParserSelector.class);
 
     private SqlParserSelector() {
     }
@@ -35,6 +39,7 @@ public final class SqlParserSelector {
             try {
                 return resolver.requirePlatform(syntaxType).parser();
             } catch (Exception ignored) {
+                log.warn("Non-fatal exception caught and ignored (fallback behavior unchanged)", ignored);
                 // Unsupported compatibility mode: fall back to the actual product parser.
             }
         }

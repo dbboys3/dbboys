@@ -37,12 +37,16 @@ import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Supplier;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
+import org.apache.logging.log4j.LogManager;
+import org.apache.logging.log4j.Logger;
+
 
 /**
  * AI 对话面板控制器。
  * 从 MainController 中提取，负责 AI 输入、消息流式渲染、对话记忆等全部 AI UI 逻辑。
  */
 public class AiController {
+    private static final Logger log = LogManager.getLogger(AiController.class);
     private static final Pattern AI_REFERENCE_LOCATION_PATTERN = Pattern.compile("第\\d+[页行]");
     private static final double USER_BUBBLE_MAX_WIDTH_RATIO = 0.7;
     private static final int MESSAGE_BUBBLE_RADIUS = 6;
@@ -285,6 +289,7 @@ public class AiController {
                     token.isEmpty() ? I18n.t("ai.notice.api_key_cleared") : I18n.t("ai.notice.api_key_saved")
             );
         } catch (Exception e) {
+            log.error("Exception caught and handled by fallback (no rethrow)", e);
             AlertUtil.CustomAlert(I18n.t("common.error"), e.getMessage());
         }
     }
@@ -425,6 +430,7 @@ public class AiController {
             try {
                 title = Paths.get(path).getFileName().toString();
             } catch (Exception ex) {
+                log.error("Exception caught and handled by fallback (no rethrow)", ex);
                 title = linkTarget;
             }
             String pageSuffix = formatAiReferencePageSuffix(entry.getValue());

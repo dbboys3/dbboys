@@ -11,6 +11,9 @@ import javax.xml.parsers.DocumentBuilderFactory;
 import java.io.StringReader;
 import java.util.ArrayList;
 import java.util.List;
+import org.apache.logging.log4j.LogManager;
+import org.apache.logging.log4j.Logger;
+
 
 /**
  * Renders SQL Server ShowPlanXML as an indented operator tree, similar to
@@ -18,6 +21,7 @@ import java.util.List;
  * and missing-index hints. Falls back to the raw XML when parsing fails.
  */
 final class SqlserverShowplanFormatter {
+    private static final Logger log = LogManager.getLogger(SqlserverShowplanFormatter.class);
 
     private SqlserverShowplanFormatter() {
     }
@@ -35,6 +39,7 @@ final class SqlserverShowplanFormatter {
                 factory.setFeature(XMLConstants.FEATURE_SECURE_PROCESSING, true);
                 factory.setFeature("http://apache.org/xml/features/disallow-doctype-decl", true);
             } catch (Exception ignored) {
+                log.warn("Non-fatal exception caught and ignored (fallback behavior unchanged)", ignored);
                 // hardening not supported by this parser; input is server-generated
             }
             Document doc = factory.newDocumentBuilder().parse(new InputSource(new StringReader(xml)));
@@ -51,6 +56,7 @@ final class SqlserverShowplanFormatter {
             }
             return out.length() == 0 ? xml : out.toString();
         } catch (Exception e) {
+            log.error("Exception caught and handled by fallback (no rethrow)", e);
             return xml;
         }
     }

@@ -9,6 +9,9 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 import java.util.function.LongConsumer;
+import org.apache.logging.log4j.LogManager;
+import org.apache.logging.log4j.Logger;
+
 
 /**
  * Shared DDL export implementation for the PostgreSQL family of dialects.
@@ -16,6 +19,7 @@ import java.util.function.LongConsumer;
  * Dialect differences are isolated behind the hook methods below.
  */
 public abstract class PostgreSqlFamilyDdlRepository implements DdlRepository {
+    private static final Logger log = LogManager.getLogger(PostgreSqlFamilyDdlRepository.class);
 
     protected static final int QUERY_TIMEOUT = 60;
 
@@ -746,6 +750,7 @@ public abstract class PostgreSqlFamilyDdlRepository implements DdlRepository {
                 return schema;
             }
         } catch (Exception ignored) {
+            log.warn("Non-fatal exception caught and ignored (fallback behavior unchanged)", ignored);
         }
         SqlRunner runner = new SqlRunner(conn, QUERY_TIMEOUT);
         String schema = runner.queryOne("SELECT current_schema()", null, rs -> rs.getString(1));

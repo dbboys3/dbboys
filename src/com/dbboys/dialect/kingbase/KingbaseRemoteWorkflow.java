@@ -9,6 +9,9 @@ import com.dbboys.remote.RemoteUninstallExecutionContext;
 import com.dbboys.ui.component.CustomInlineCssTextArea;
 
 import java.io.File;
+import org.apache.logging.log4j.LogManager;
+import org.apache.logging.log4j.Logger;
+
 
 /**
  * KingbaseES remote install workflow, modeled on the official ISO console install
@@ -17,6 +20,7 @@ import java.io.File;
  * {@code <install>/KESRealPro/V009R001/Server/bin/initdb -U system -x <password> -E UTF8 --dbmode=<mode> -D <data>}.
  */
 public final class KingbaseRemoteWorkflow {
+    private static final Logger log = LogManager.getLogger(KingbaseRemoteWorkflow.class);
     private static final String RESULT_TITLE_STYLE = "-fx-fill: -color-accent-fg;-fx-font-weight: bold;-fx-font-family:system;";
     private static final String RESULT_BODY_STYLE = "-fx-fill: -color-fg-default; -fx-font-weight: normal;-fx-font-family:Courier New;";
     private static final String UNIT_NAME = "kingbase";
@@ -390,6 +394,7 @@ public final class KingbaseRemoteWorkflow {
         try {
             value = ctx.fieldValue(KingbaseRemoteFields.KB_DBMODE);
         } catch (IllegalStateException e) {
+            log.error("Exception caught and handled by fallback (no rethrow)", e);
             value = "";
         }
         return value == null ? "" : value.trim().toLowerCase(java.util.Locale.ROOT).replaceAll("[^a-z0-9]", "");
@@ -401,6 +406,7 @@ public final class KingbaseRemoteWorkflow {
         try {
             dir = ctx.fieldValue(KingbaseRemoteFields.KB_BINDIR);
         } catch (IllegalStateException e) {
+            log.error("Exception caught and handled by fallback (no rethrow)", e);
             dir = "";
         }
         if (dir == null || dir.isBlank()) {

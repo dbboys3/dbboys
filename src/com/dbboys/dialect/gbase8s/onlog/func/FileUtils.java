@@ -8,8 +8,12 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.io.InputStreamReader;
 import java.util.ArrayList;
+import org.apache.logging.log4j.LogManager;
+import org.apache.logging.log4j.Logger;
+
 
 public class FileUtils {
+    private static final Logger log = LogManager.getLogger(FileUtils.class);
     /**
      * 将文本文件中的内容读入到buffer中
      * @param buffer buffer
@@ -59,12 +63,14 @@ public class FileUtils {
             }
             reader.close();
         } catch (IOException e) {
+            log.error("Exception caught and handled by fallback (no rethrow)", e);
             e.printStackTrace();
         } finally {
             if (reader != null) {
                 try {
                     reader.close();
                 } catch (IOException e1) {
+                    log.warn("Non-fatal exception caught and ignored (fallback behavior unchanged)", e1);
                 }
             }
         }

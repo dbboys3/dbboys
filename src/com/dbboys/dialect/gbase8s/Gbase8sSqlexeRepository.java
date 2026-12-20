@@ -14,8 +14,12 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import org.apache.logging.log4j.LogManager;
+import org.apache.logging.log4j.Logger;
+
 
 public class Gbase8sSqlexeRepository implements SqlexeRepository, SqlModeCapability, SqlErrorPositionCapability {
+    private static final Logger log = LogManager.getLogger(Gbase8sSqlexeRepository.class);
     public static final String SQL_SYS_DUAL = "select  * from sysmaster:sysdual";
     public static final String SQLMODE_GBASE = "set environment sqlmode 'gbase'";
     public static final String SQLMODE_MYSQL = "set environment sqlmode 'mysql'";
@@ -139,6 +143,7 @@ public class Gbase8sSqlexeRepository implements SqlexeRepository, SqlModeCapabil
         try {
             setSessionMode(conn, SQLMODE_GBASE);
         } catch (SQLException e) {
+            log.error("Exception caught and handled by fallback (no rethrow)", e);
             if (e.getErrorCode() == -201 || e.getErrorCode() == -19840) {
                 return action.run();
             }
@@ -152,6 +157,7 @@ public class Gbase8sSqlexeRepository implements SqlexeRepository, SqlModeCapabil
             try {
                 setSessionMode(conn, "oracle".equals(mode) ? SQLMODE_ORACLE : SQLMODE_MYSQL);
             } catch (SQLException ignored) {
+                log.warn("Non-fatal exception caught and ignored (fallback behavior unchanged)", ignored);
                 // 恢复失败多为连接已断开，交给上层错误处理
             }
         }
@@ -177,6 +183,7 @@ public class Gbase8sSqlexeRepository implements SqlexeRepository, SqlModeCapabil
             conn.createStatement().executeQuery(sql).close();
             return true;
         } catch (SQLException e) {
+            log.error("Exception caught and handled by fallback (no rethrow)", e);
             return false;
         }
     }
@@ -187,6 +194,7 @@ public class Gbase8sSqlexeRepository implements SqlexeRepository, SqlModeCapabil
             stmt.execute(sql);
             return true;
         } catch (SQLException e) {
+            log.error("Exception caught and handled by fallback (no rethrow)", e);
             if (e.getErrorCode() == -201 || e.getErrorCode() == -19840) {
                 return false;
             }
@@ -207,6 +215,7 @@ public class Gbase8sSqlexeRepository implements SqlexeRepository, SqlModeCapabil
         try {
             setSessionMode(conn, sql);
         } catch (SQLException e) {
+            log.warn("Non-fatal exception caught and ignored (fallback behavior unchanged)", e);
             // ignore
         }
     }

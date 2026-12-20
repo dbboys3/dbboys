@@ -158,6 +158,7 @@ public class DatabaseService extends AbstractMetaObjectService {
                 return platform.buildBootstrapSql(database);
             }
         } catch (Exception ignored) {
+            log.warn("Non-fatal exception caught and ignored (fallback behavior unchanged)", ignored);
         }
         return "";
     }

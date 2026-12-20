@@ -2,8 +2,12 @@ package com.dbboys.dialect.gbase8s.onlog.func;
 
 import java.io.UnsupportedEncodingException;
 import java.nio.ByteBuffer;
+import org.apache.logging.log4j.LogManager;
+import org.apache.logging.log4j.Logger;
+
 
 public class Func {
+    private static final Logger log = LogManager.getLogger(Func.class);
 
     /**
      * LTRIM函数
@@ -123,6 +127,7 @@ public class Func {
             temp = new String(hexStr2Byte(str), charset);
             //temp = new String(hexString2Bytes(str), charseintt);
         } catch (UnsupportedEncodingException e) {
+            log.error("Exception caught and handled by fallback (no rethrow)", e);
             e.printStackTrace();
         }
         // 2025-03-22，增加字段内换行时的转义符（\\)

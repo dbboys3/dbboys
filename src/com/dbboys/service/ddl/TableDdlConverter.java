@@ -64,6 +64,7 @@ public final class TableDdlConverter {
         try {
             sourceForeignKeys = sourcePlatform.metadata().getTableForeignKeys(sourceConn, srcTable);
         } catch (Exception e) {
+            LOG.error("Exception caught and handled by fallback (no rethrow)", e);
             LOG.debug("获取外键约束失败: {}", e.getMessage(), e);
             sourceForeignKeys = List.of();
         }
@@ -115,6 +116,7 @@ public final class TableDdlConverter {
         try {
             tableConstraints = sourcePlatform.metadata().getTableConstraints(sourceConn, srcTable);
         } catch (Exception e) {
+            LOG.error("Exception caught and handled by fallback (no rethrow)", e);
             LOG.debug("获取表 UNIQUE/CHECK 约束失败: {}", e.getMessage(), e);
             tableConstraints = List.of();
         }
@@ -122,6 +124,7 @@ public final class TableDdlConverter {
         try {
             tableComment = sourcePlatform.metadata().getTableComment(sourceConn, srcTable);
         } catch (Exception e) {
+            LOG.error("Exception caught and handled by fallback (no rethrow)", e);
             LOG.debug("获取表注释失败: {}", e.getMessage(), e);
         }
         List<String> warnings = new ArrayList<>();
@@ -174,6 +177,7 @@ public final class TableDdlConverter {
                 }
             }
         } catch (Exception e) {
+            LOG.error("Exception caught and handled by fallback (no rethrow)", e);
             LOG.debug("获取表触发器失败: {}", e.getMessage(), e);
         }
         return result;

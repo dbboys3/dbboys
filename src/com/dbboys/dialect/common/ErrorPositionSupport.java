@@ -206,6 +206,7 @@ public final class ErrorPositionSupport {
             Object value = target.getClass().getMethod("getSQLStatementOffset").invoke(target);
             return value instanceof Integer ? (Integer) value : null;
         } catch (Exception ignored) {
+            log.warn("Non-fatal exception caught and ignored (fallback behavior unchanged)", ignored);
             return null;
         }
     }
@@ -226,6 +227,7 @@ public final class ErrorPositionSupport {
                 return inner;
             }
         } catch (Exception ignored) {
+            log.warn("Non-fatal exception caught and ignored (fallback behavior unchanged)", ignored);
         }
         return null;
     }
@@ -265,10 +267,12 @@ public final class ErrorPositionSupport {
                                 .invoke(current);
                         originalSql = value instanceof String text ? text : null;
                     } catch (Exception ignored) {
+                        log.warn("Non-fatal exception caught and ignored (fallback behavior unchanged)", ignored);
                     }
                     return new OracleErrorInfo(number.intValue(), originalSql);
                 }
             } catch (Exception ignored) {
+                log.warn("Non-fatal exception caught and ignored (fallback behavior unchanged)", ignored);
             }
         }
         return null;
@@ -290,6 +294,7 @@ public final class ErrorPositionSupport {
             Object position = serverError.getClass().getMethod("getPosition").invoke(serverError);
             return position instanceof Integer ? (Integer) position : null;
         } catch (Exception ignored) {
+            log.warn("Non-fatal exception caught and ignored (fallback behavior unchanged)", ignored);
             return null;
         }
     }
@@ -311,6 +316,7 @@ public final class ErrorPositionSupport {
                     return number.intValue();
                 }
             } catch (Exception ignored) {
+                log.warn("Non-fatal exception caught and ignored (fallback behavior unchanged)", ignored);
             }
         }
         return null;

@@ -9,8 +9,12 @@ import com.dbboys.model.*;
 import javafx.scene.control.TreeItem;
 
 import java.util.List;
+import org.apache.logging.log4j.LogManager;
+import org.apache.logging.log4j.Logger;
+
 
 class TreeMenuCapabilities {
+    private static final Logger log = LogManager.getLogger(TreeMenuCapabilities.class);
 
     static boolean supportsImplementedInstanceManagement(Connect connect) {
         if (connect == null || connect.getDbtype() == null) {
@@ -35,6 +39,7 @@ class TreeMenuCapabilities {
         try {
             return resolvePlatformResolver().admin(connect).supportsAdminFeatures(connect);
         } catch (Exception ignored) {
+            log.warn("Non-fatal exception caught and ignored (fallback behavior unchanged)", ignored);
             return false;
         }
     }
@@ -46,6 +51,7 @@ class TreeMenuCapabilities {
         try {
             return resolvePlatformResolver().admin(connect).supportsLockSession(connect);
         } catch (Exception ignored) {
+            log.warn("Non-fatal exception caught and ignored (fallback behavior unchanged)", ignored);
             return false;
         }
     }
@@ -57,6 +63,7 @@ class TreeMenuCapabilities {
         try {
             return resolvePlatformResolver().admin(connect).supportsHealthCheck(connect);
         } catch (Exception ignored) {
+            log.warn("Non-fatal exception caught and ignored (fallback behavior unchanged)", ignored);
             return false;
         }
     }
@@ -68,6 +75,7 @@ class TreeMenuCapabilities {
         try {
             return resolvePlatformResolver().admin(connect).supportsOnlineLog(connect);
         } catch (Exception ignored) {
+            log.warn("Non-fatal exception caught and ignored (fallback behavior unchanged)", ignored);
             return false;
         }
     }
@@ -79,6 +87,7 @@ class TreeMenuCapabilities {
         try {
             return resolvePlatformResolver().admin(connect).supportsSpaceManager(connect);
         } catch (Exception ignored) {
+            log.warn("Non-fatal exception caught and ignored (fallback behavior unchanged)", ignored);
             return false;
         }
     }
@@ -90,6 +99,7 @@ class TreeMenuCapabilities {
         try {
             return resolvePlatformResolver().admin(connect).supportsConfigManagement(connect);
         } catch (Exception ignored) {
+            log.warn("Non-fatal exception caught and ignored (fallback behavior unchanged)", ignored);
             return false;
         }
     }
@@ -107,6 +117,7 @@ class TreeMenuCapabilities {
             // Fallback to admin repository
             return resolvePlatformResolver().admin(connect).supportsStartStop(connect);
         } catch (Exception ignored) {
+            log.warn("Non-fatal exception caught and ignored (fallback behavior unchanged)", ignored);
             return false;
         }
     }
@@ -137,6 +148,7 @@ class TreeMenuCapabilities {
             DatabasePlatform platform = resolvePlatformResolver().getPlatform(connect.getDbtype());
             return platform != null && platform.connection().connectionAddressType() == com.dbboys.core.ConnectionAddressType.JDBC_URL;
         } catch (Exception ignored) {
+            log.warn("Non-fatal exception caught and ignored (fallback behavior unchanged)", ignored);
             return false;
         }
     }

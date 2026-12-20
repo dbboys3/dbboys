@@ -47,6 +47,7 @@ public class TreeNavigator {
                 return objectName;
             }
         } catch (Exception e) {
+            log.error("Exception caught and handled by fallback (no rethrow)", e);
             return objectName;
         }
         CatalogNode node = getCurrentDatabase(item);
@@ -140,6 +141,7 @@ public class TreeNavigator {
                     databaseName = platformDatabase.trim();
                 }
             } catch (Exception ignored) {
+                log.warn("Non-fatal exception caught and ignored (fallback behavior unchanged)", ignored);
             }
             Database db=new Database(databaseName);
             if ("sysuser".equalsIgnoreCase(databaseName)) {
@@ -651,6 +653,7 @@ public class TreeNavigator {
             Connect connect = getMetaConnect(treeItem);
             return resolvePlatformByDbtype(connect.getDbtype());
         } catch (Exception e) {
+            log.error("Exception caught and handled by fallback (no rethrow)", e);
             return null;
         }
     }
@@ -660,6 +663,7 @@ public class TreeNavigator {
             DatabasePlatformResolver resolver = resolvePlatformResolver();
             return resolver != null ? resolver.getPlatform(dbtype) : null;
         } catch (Exception e) {
+            log.error("Exception caught and handled by fallback (no rethrow)", e);
             return null;
         }
     }

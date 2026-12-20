@@ -11,6 +11,9 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
+import org.apache.logging.log4j.LogManager;
+import org.apache.logging.log4j.Logger;
+
 
 /**
  * Shared metadata implementation for the PostgreSQL family of dialects.
@@ -18,6 +21,7 @@ import java.util.regex.Pattern;
  * Dialect differences are isolated behind the hook methods below.
  */
 public abstract class PostgreSqlFamilyMetadataRepository implements MetadataRepository {
+    private static final Logger log = LogManager.getLogger(PostgreSqlFamilyMetadataRepository.class);
     protected static final int DEFAULT_QUERY_TIMEOUT_SECONDS = 30;
 
     private static final String SQL_TABLE_UNIQUE_CHECK_CONSTRAINTS = """
@@ -1154,6 +1158,7 @@ public abstract class PostgreSqlFamilyMetadataRepository implements MetadataRepo
                 return schema;
             }
         } catch (Exception ignored) {
+            log.warn("Non-fatal exception caught and ignored (fallback behavior unchanged)", ignored);
         }
         SqlRunner runner = new SqlRunner(conn, DEFAULT_QUERY_TIMEOUT_SECONDS);
         String schema = runner.queryOne("SELECT current_schema()", null, rs -> rs.getString(1));

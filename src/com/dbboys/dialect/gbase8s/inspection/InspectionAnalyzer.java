@@ -8,6 +8,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 
+
 /**
  * 根据解析后的巡检数据（本次 + 可选的上次）按巡检报告模板生成报告模型。
  * 每个检查项包含：record（小节“检查记录”，多为原始输出）、summaryRecord（总体结论表

@@ -226,6 +226,7 @@ class LuceneIndexer {
                     Thread.currentThread().interrupt();
                     throw new IOException("Markdown index build interrupted", e);
                 } catch (ExecutionException e) {
+                    log.error("Exception caught and handled by fallback (no rethrow)", e);
                     Throwable cause = e.getCause();
                     if (cause instanceof IOException ioException) {
                         throw ioException;
@@ -711,7 +712,9 @@ class LuceneIndexer {
             try (Stream<Path> s = Files.walk(indexDir)) {
                 s.sorted((a, b) -> b.compareTo(a)) // 先删除子文件，再删除目录
                         .forEach(p -> {
-                            try { Files.deleteIfExists(p); } catch (IOException e) { /* ignore */ }
+                            try { Files.deleteIfExists(p); } catch (IOException e) {
+                                log.warn("Non-fatal exception caught and ignored (fallback behavior unchanged)", e);
+                             /* ignore */ }
                         });
             }
         }

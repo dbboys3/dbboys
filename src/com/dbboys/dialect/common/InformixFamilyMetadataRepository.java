@@ -15,12 +15,16 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import org.apache.logging.log4j.LogManager;
+import org.apache.logging.log4j.Logger;
+
 
 /**
  * Shared metadata implementation for the Informix family of dialects (Informix, GBase 8s).
  * Dialect differences are isolated behind the hook methods below; everything else is verbatim shared.
  */
 public abstract class InformixFamilyMetadataRepository implements MetadataRepository {
+    private static final Logger log = LogManager.getLogger(InformixFamilyMetadataRepository.class);
     protected static final int DEFAULT_QUERY_TIMEOUT_SECONDS = 30;
 
     // ------------------------------------------------------------------
@@ -471,6 +475,7 @@ public abstract class InformixFamilyMetadataRepository implements MetadataReposi
         try {
             return queryDatabases(conn, SQL_DATABASES_DEFAULT.formatted(systemOwnerName()));
         } catch (SQLException e) {
+            log.error("Exception caught and handled by fallback (no rethrow)", e);
             if (e != null && e.getErrorCode() == -201) {
                 return queryDatabases(conn, SQL_DATABASES_FALLBACK.formatted(systemOwnerName()));
             }
@@ -992,6 +997,7 @@ public abstract class InformixFamilyMetadataRepository implements MetadataReposi
                 pstmt.executeUpdate();
             }
             catch (SQLException e) {
+                log.warn("Non-fatal exception caught and ignored (fallback behavior unchanged)", e);
                 // ignore
             }
         }

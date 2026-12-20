@@ -12,9 +12,13 @@ import javafx.scene.image.ImageView;
 import javafx.scene.layout.StackPane;
 import javafx.scene.paint.Color;
 import javafx.scene.shape.SVGPath;
+import org.apache.logging.log4j.LogManager;
+import org.apache.logging.log4j.Logger;
+
 
 /** Shared database type icon rendering for connection lists. */
 public final class DatabaseConnectionIcons {
+    private static final Logger log = LogManager.getLogger(DatabaseConnectionIcons.class);
 
     private static final String FALLBACK_COLOR = "#64748B";
     private static final String CONNECTING_PROPERTY = "dbboys.connection.connecting";
@@ -116,6 +120,7 @@ public final class DatabaseConnectionIcons {
         try {
             return Color.web(value);
         } catch (IllegalArgumentException e) {
+            log.error("Exception caught and handled by fallback (no rethrow)", e);
             return Color.web(FALLBACK_COLOR);
         }
     }

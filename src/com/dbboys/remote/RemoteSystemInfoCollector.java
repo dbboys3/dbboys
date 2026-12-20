@@ -4,8 +4,12 @@ import com.dbboys.infra.i18n.I18n;
 import com.dbboys.ui.component.CustomInlineCssTextArea;
 
 import java.io.IOException;
+import org.apache.logging.log4j.LogManager;
+import org.apache.logging.log4j.Logger;
+
 
 public final class RemoteSystemInfoCollector {
+    private static final Logger log = LogManager.getLogger(RemoteSystemInfoCollector.class);
     /** Section title style (accent color, bold, system font). */
     public static final String TITLE_STYLE =
             "-fx-fill: -color-accent-fg;-fx-font-weight: bold;-fx-font-family:system;";
@@ -76,12 +80,14 @@ public final class RemoteSystemInfoCollector {
         try {
             fileSystemInfo = ctx.getRemoteClient().executeCommand("df -h");
         } catch (IOException e) {
+            log.error("Exception caught and handled by fallback (no rethrow)", e);
             fileSystemInfo = ctx.fileSystemInfo();
         }
         String memoryInfo;
         try {
             memoryInfo = ctx.getRemoteClient().executeCommand("free -h");
         } catch (IOException e) {
+            log.error("Exception caught and handled by fallback (no rethrow)", e);
             memoryInfo = ctx.memoryInfo();
         }
         appendSystemInfo(area, new RemoteSystemInfoSnapshot(

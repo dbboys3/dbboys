@@ -27,8 +27,13 @@
                 <SizeBasedTriggeringPolicy size="10MB"/>
             </Policies>
 
-            <!-- 最多保留 30 个文件 -->
-            <DefaultRolloverStrategy max="30"/>
+            <!-- 单天内滚动序号上限 30（1~30）；每次滚动时清理超过 30 天的历史归档 -->
+            <DefaultRolloverStrategy max="30">
+                <Delete basePath="${LOG_DIR}" maxDepth="1">
+                    <IfFileName glob="dbboys-*.log.gz"/>
+                    <IfLastModified age="30d"/>
+                </Delete>
+            </DefaultRolloverStrategy>
         </RollingFile>
 
     </Appenders>

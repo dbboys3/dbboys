@@ -29,9 +29,13 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
+import org.apache.logging.log4j.LogManager;
+import org.apache.logging.log4j.Logger;
+
 
 public final class DamengDialect implements DatabasePlatform, ConnectionSupport, InstanceTabCapability,
         com.dbboys.core.ConnectionServiceAware {
+            private static final Logger log = LogManager.getLogger(DamengDialect.class);
     private static final String DB_TYPE = "DAMENG";
     private static final String DRIVER_CLASS = "dm.jdbc.driver.DmDriver";
     private static final String DEFAULT_DRIVER = "DmJdbcDriver11.jar";
@@ -670,11 +674,13 @@ public final class DamengDialect implements DatabasePlatform, ConnectionSupport,
                 return schema.trim();
             }
         } catch (Exception ignored) {
+            log.warn("Non-fatal exception caught and ignored (fallback behavior unchanged)", ignored);
         }
         try (var stmt = conn.createStatement();
              ResultSet rs = stmt.executeQuery("select sys_context('USERENV','CURRENT_SCHEMA') from dual")) {
             return rs.next() ? trimToEmpty(rs.getString(1)) : "";
         } catch (SQLException ignored) {
+            log.warn("Non-fatal exception caught and ignored (fallback behavior unchanged)", ignored);
             return "";
         }
     }
@@ -963,6 +969,7 @@ public final class DamengDialect implements DatabasePlatform, ConnectionSupport,
                 stmt.execute("SP_SET_PARA_VALUE(1,'" + escapedName + "','" + value + "')");
                 return new ConfigUpdateResult(ConfigUpdateStatus.APPLIED, "参数 " + name + " 已设置为 " + newValue);
             } catch (SQLException dynamicFailure) {
+                log.error("Exception caught and handled by fallback (no rethrow)", dynamicFailure);
                 // scope=1 is rejected for static ('IN FILE') params: fall back to
                 // scope=2 (dm.ini only), which takes effect after a restart
                 stmt.execute("SP_SET_PARA_VALUE(2,'" + escapedName + "','" + value + "')");
@@ -1003,6 +1010,7 @@ public final class DamengDialect implements DatabasePlatform, ConnectionSupport,
         try {
             action.run();
         } catch (Exception e) {
+            log.error("Exception caught and handled by fallback (no rethrow)", e);
             String message = e.getMessage();
             addCheck(checks, entry, cmd, expected, "获取失败: " + (message == null ? e.toString() : message), false);
         }
@@ -1026,6 +1034,7 @@ public final class DamengDialect implements DatabasePlatform, ConnectionSupport,
                 appendInfoLine(info, md.getColumnLabel(i), rs.getString(i));
             }
         } catch (SQLException ignored) {
+            log.warn("Non-fatal exception caught and ignored (fallback behavior unchanged)", ignored);
             // Optional DM views like v$dm_ini may be inaccessible to low-privilege accounts.
         }
     }
@@ -1036,6 +1045,7 @@ public final class DamengDialect implements DatabasePlatform, ConnectionSupport,
         try {
             return queryRows(conn, sql, maxRows);
         } catch (SQLException e) {
+            log.error("Exception caught and handled by fallback (no rethrow)", e);
             return "查询失败: " + e.getMessage();
         }
     }

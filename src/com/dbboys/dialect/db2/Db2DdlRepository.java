@@ -11,6 +11,9 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.TreeMap;
+import org.apache.logging.log4j.LogManager;
+import org.apache.logging.log4j.Logger;
+
 
 /**
  * Db2 DDL export built from SYSCAT catalog views.
@@ -18,6 +21,7 @@ import java.util.TreeMap;
  * tables/indexes/sequences are reconstructed from column and constraint metadata.
  */
 public final class Db2DdlRepository implements DdlRepository {
+    private static final Logger log = LogManager.getLogger(Db2DdlRepository.class);
 
     private static final int QUERY_TIMEOUT_SECONDS = 30;
 
@@ -636,6 +640,7 @@ public final class Db2DdlRepository implements DdlRepository {
                 return schema.trim();
             }
         } catch (Exception ignored) {
+            log.warn("Non-fatal exception caught and ignored (fallback behavior unchanged)", ignored);
         }
         return "";
     }

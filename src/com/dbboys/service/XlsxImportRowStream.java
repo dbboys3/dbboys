@@ -29,6 +29,9 @@ import java.util.concurrent.CancellationException;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.BooleanSupplier;
+import org.apache.logging.log4j.LogManager;
+import org.apache.logging.log4j.Logger;
+
 
 /**
  * 流式读取 .xlsx 第一个工作表的行（首行表头、后续数据行均按普通文本列表返回）。
@@ -36,6 +39,7 @@ import java.util.function.BooleanSupplier;
  * 不读取 .xls 二进制老格式，扩展名匹配 .xlsx。
  */
 final class XlsxImportRowStream implements AutoCloseable {
+    private static final Logger log = LogManager.getLogger(XlsxImportRowStream.class);
     private static final LocalDateTime EXCEL_DATE_EPOCH = LocalDateTime.of(1899, 12, 30, 0, 0);
     private static final DateTimeFormatter DATETIME_FMT = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss");
     private static final DateTimeFormatter DATETIME_MS_FMT = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss.SSS");
@@ -77,10 +81,12 @@ final class XlsxImportRowStream implements AutoCloseable {
             this.worker.setDaemon(true);
             this.worker.start();
         } catch (Throwable t) {
+            log.error("Exception caught and handled by fallback (no rethrow)", t);
             closeQuietly(openedStream);
             try {
                 opened.close();
             } catch (Exception ignored) {
+                log.warn("Non-fatal exception caught and ignored (fallback behavior unchanged)", ignored);
             }
             if (t instanceof Exception ex) throw ex;
             throw new IOException(t);
@@ -95,6 +101,7 @@ final class XlsxImportRowStream implements AutoCloseable {
             xmlReader.parse(new InputSource(sheetStream));
             offer(END_MARKER);
         } catch (Throwable t) {
+            log.error("Exception caught and handled by fallback (no rethrow)", t);
             if (!closed.get() && !cancelChecker.getAsBoolean()) {
                 String detail = deepestMessage(t);
                 offer(new ErrorData(

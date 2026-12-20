@@ -10,6 +10,9 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Set;
 import java.util.function.LongConsumer;
+import org.apache.logging.log4j.LogManager;
+import org.apache.logging.log4j.Logger;
+
 
 /**
  * SQL Server DDL export. Views/procedures/functions/triggers return their
@@ -17,6 +20,7 @@ import java.util.function.LongConsumer;
  * reconstructed from sys catalog metadata.
  */
 public final class SqlserverDdlRepository implements DdlRepository {
+    private static final Logger log = LogManager.getLogger(SqlserverDdlRepository.class);
 
     private static final int QUERY_TIMEOUT_SECONDS = 30;
 
@@ -776,6 +780,7 @@ public final class SqlserverDdlRepository implements DdlRepository {
                 return schema.trim();
             }
         } catch (Exception ignored) {
+            log.warn("Non-fatal exception caught and ignored (fallback behavior unchanged)", ignored);
         }
         String schema = runner(conn).queryOne("SELECT SCHEMA_NAME()", null, rs -> rs.getString(1));
         return schema != null && !schema.isBlank() ? schema.trim() : "dbo";

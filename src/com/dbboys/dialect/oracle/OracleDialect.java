@@ -35,11 +35,15 @@ import java.util.TreeSet;
 import java.util.stream.Collectors;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
+import org.apache.logging.log4j.LogManager;
+import org.apache.logging.log4j.Logger;
+
 
 /**
  * Oracle 方言占位：建连参数与驱动占位，会话初始化暂不实现。 */
 public final class OracleDialect implements DatabasePlatform, ConnectionSupport, InstanceTabCapability,
         com.dbboys.core.ConnectionServiceAware {
+            private static final Logger log = LogManager.getLogger(OracleDialect.class);
 
     private static final String DB_TYPE = "ORACLE";
     private static final Set<String> SYSTEM_SCHEMAS = Set.of(
@@ -423,6 +427,7 @@ public final class OracleDialect implements DatabasePlatform, ConnectionSupport,
                     .map(p -> p.toUri().toString())
                     .collect(Collectors.toList());
         } catch (java.io.IOException e) {
+            log.error("Exception caught and handled by fallback (no rethrow)", e);
             return List.of();
         }
     }
@@ -558,6 +563,7 @@ public final class OracleDialect implements DatabasePlatform, ConnectionSupport,
                     waitClassRows.addAll(queryOracleWaitClassRows(jdbc));
                 }
             } catch (Exception ignored) {
+                log.warn("Non-fatal exception caught and ignored (fallback behavior unchanged)", ignored);
                 // 未连接或连接失败时仅依赖已缓存的 connect.getInfo()
             }
         }
@@ -1232,6 +1238,7 @@ public final class OracleDialect implements DatabasePlatform, ConnectionSupport,
                 out.add(new OracleWaitClassRow(wc, tw, sec));
             }
         } catch (SQLException ignored) {
+            log.warn("Non-fatal exception caught and ignored (fallback behavior unchanged)", ignored);
             // 无 wait_class / time_waited_micro 等列时跳过
         }
         return out;
@@ -1273,6 +1280,7 @@ public final class OracleDialect implements DatabasePlatform, ConnectionSupport,
             String out = sb.length() > 0 ? sb.toString() : null;
             return out == null ? null : truncateMetric(out, 900);
         } catch (SQLException ignored) {
+            log.warn("Non-fatal exception caught and ignored (fallback behavior unchanged)", ignored);
             return null;
         }
     }
@@ -1298,6 +1306,7 @@ public final class OracleDialect implements DatabasePlatform, ConnectionSupport,
                 return rs.getString(1);
             }
         } catch (SQLException ignored) {
+            log.warn("Non-fatal exception caught and ignored (fallback behavior unchanged)", ignored);
             // 权限、PDB、版本差异
         }
         return null;
@@ -1447,6 +1456,7 @@ public final class OracleDialect implements DatabasePlatform, ConnectionSupport,
                 appendInfoLine(info, rs.getMetaData().getColumnLabel(i), rs.getString(i));
             }
         } catch (SQLException ignored) {
+            log.warn("Non-fatal exception caught and ignored (fallback behavior unchanged)", ignored);
             // Optional Oracle views like v$instance / v$database may be inaccessible to low-privilege accounts.
         }
     }
@@ -1587,6 +1597,7 @@ public final class OracleDialect implements DatabasePlatform, ConnectionSupport,
                 }
             }
         } catch (SQLException ignored) {
+            log.warn("Non-fatal exception caught and ignored (fallback behavior unchanged)", ignored);
             // Low-privilege Oracle users may not see all role/privilege views.
         }
         return values;

@@ -406,6 +406,7 @@ public class TableDataGeneratorDialog {
                     new Random(previewSeed + row.sampleIndex * 31L));
             row.preview.set(RandomDataGenerator.previewText(value));
         } catch (Exception ex) {
+            log.error("Exception caught and handled by fallback (no rethrow)", ex);
             row.preview.set(I18n.t("metadata.datagen.preview.invalid", "参数无效"));
         }
     }
@@ -418,6 +419,7 @@ public class TableDataGeneratorDialog {
         try {
             rowCount = Integer.parseInt(rowCountField.getText().trim());
         } catch (Exception e) {
+            log.error("Exception caught and handled by fallback (no rethrow)", e);
             rowCount = -1;
         }
         String dialogTitle = I18n.t("metadata.datagen.title", "生成数据");
@@ -432,6 +434,7 @@ public class TableDataGeneratorDialog {
             String threadText = threadCountField.getText();
             writeThreads = threadText == null ? -1 : Integer.parseInt(threadText.trim());
         } catch (Exception e) {
+            log.error("Exception caught and handled by fallback (no rethrow)", e);
             writeThreads = -1;
         }
         if (writeThreads < TableService.MIN_WRITE_THREADS || writeThreads > TableService.MAX_WRITE_THREADS) {

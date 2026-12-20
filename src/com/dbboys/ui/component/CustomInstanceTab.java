@@ -530,6 +530,7 @@ public class CustomInstanceTab extends CustomTab {
                         try {
                             st.cancel();
                         } catch (SQLException ignored) {
+                            log.warn("Non-fatal exception caught and ignored (fallback behavior unchanged)", ignored);
                         }
                     }
                     Task<Void> t = dropOracleDdlTaskHolder.getAndSet(null);

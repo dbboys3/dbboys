@@ -312,11 +312,13 @@ public final class MigrationTaskRunner {
             try {
                 kind = MigrationObjectRef.Kind.valueOf(record.getKind());
             } catch (Exception e) {
+                log.error("Exception caught and handled by fallback (no rethrow)", e);
                 kind = MigrationObjectRef.Kind.TABLE;
             }
             try {
                 status = MigrationRunItem.Status.valueOf(record.getStatus());
             } catch (Exception e) {
+                log.error("Exception caught and handled by fallback (no rethrow)", e);
                 status = MigrationRunItem.Status.PENDING;
             }
             boolean interruptedRun = status == MigrationRunItem.Status.RUNNING;
@@ -460,6 +462,7 @@ public final class MigrationTaskRunner {
             return new StoredObjectInfo(true,
                     obj.optString("parent", ""), obj.optString("where", ""));
         } catch (Exception ignored) {
+            log.warn("Non-fatal exception caught and ignored (fallback behavior unchanged)", ignored);
             // Legacy c_info was a free-form note. Treat non-JSON text as WHERE.
             return new StoredObjectInfo(true, "", info);
         }

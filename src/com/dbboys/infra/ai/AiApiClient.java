@@ -424,7 +424,9 @@ public final class AiApiClient {
                     return "(" + statusCode + ") " + err.getString("message");
                 }
             }
-        } catch (Exception ignored) { }
+        } catch (Exception ignored) {
+            log.warn("Non-fatal exception caught and ignored (fallback behavior unchanged)", ignored);
+         }
         return null;
     }
 

@@ -298,6 +298,7 @@ public class CustomMarkdownTab extends CustomTab{
             return true;
 
         } catch (Exception e) {
+            log.error("Exception caught and handled by fallback (no rethrow)", e);
             return false;
         }
     }
@@ -346,6 +347,7 @@ public class CustomMarkdownTab extends CustomTab{
         try {
             return Files.readString(Paths.get(filePath));
         } catch (IOException e) {
+            log.error("Exception caught and handled by fallback (no rethrow)", e);
             showErrorAlert(e);
             return customMarkdownEditCodeArea.getText();
         }
@@ -401,6 +403,7 @@ public class CustomMarkdownTab extends CustomTab{
                     markSaved();
                     setTooltip(new Tooltip(filePath));
                 } catch (IOException e) {
+                    log.error("Exception caught and handled by fallback (no rethrow)", e);
                     showErrorAlert(e);
                 }
             }
@@ -409,6 +412,7 @@ public class CustomMarkdownTab extends CustomTab{
                 Files.writeString(Paths.get(filePath), codeAreaText);
                 markSaved();
             } catch (IOException e) {
+                log.error("Exception caught and handled by fallback (no rethrow)", e);
                 showErrorAlert(e);
             }
         }

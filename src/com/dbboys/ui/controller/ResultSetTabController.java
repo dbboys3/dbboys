@@ -594,6 +594,7 @@ public class ResultSetTabController {
                     }
                 }
             } catch (Exception ignored) {
+                log.warn("Non-fatal exception caught and ignored (fallback behavior unchanged)", ignored);
             }
         }
         List<String> names = colNames();
@@ -616,6 +617,7 @@ public class ResultSetTabController {
                     }
                 }
             } catch (Exception ignored) {
+                log.warn("Non-fatal exception caught and ignored (fallback behavior unchanged)", ignored);
             }
         }
         List<String> names = colNames();
@@ -640,6 +642,7 @@ public class ResultSetTabController {
             }
             return quoted.isEmpty() ? null : String.join(", ", quoted);
         } catch (Exception e) {
+            log.error("Exception caught and handled by fallback (no rethrow)", e);
             return null;
         }
     }
@@ -1236,6 +1239,7 @@ public class ResultSetTabController {
         try {
             sqlResultSet = sqlStatement.executeQuery();
         } catch (SQLException e) {
+            log.error("Exception caught and handled by fallback (no rethrow)", e);
             if (sqlTask != null && sqlTask.isCancelled()) {
                 return 0;
             }
@@ -1297,6 +1301,7 @@ public class ResultSetTabController {
         try {
             callHasResultSet = sqlCstmt.execute();
         } catch (SQLException e) {
+            log.error("Exception caught and handled by fallback (no rethrow)", e);
             if (sqlTask != null && sqlTask.isCancelled()) {
                 return 0;
             }
@@ -1577,7 +1582,8 @@ public class ResultSetTabController {
         try {
             Double.parseDouble(val);
             return val;
-        } catch (NumberFormatException ignored) {}
+        } catch (NumberFormatException ignored) {
+        }
         return "'" + val.replace("'", "''") + "'";
     }
 

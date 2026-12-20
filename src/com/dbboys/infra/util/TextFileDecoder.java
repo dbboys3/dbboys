@@ -8,11 +8,15 @@ import java.nio.charset.CodingErrorAction;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import org.apache.logging.log4j.LogManager;
+import org.apache.logging.log4j.Logger;
+
 
 /**
  * Decodes local text files without leaking charset exceptions to the UI.
  */
 public final class TextFileDecoder {
+    private static final Logger log = LogManager.getLogger(TextFileDecoder.class);
 
     private static final Charset GB18030 = Charset.forName("GB18030");
 
@@ -57,6 +61,7 @@ public final class TextFileDecoder {
                             bytes, offset, bytes.length - offset))
                     .toString();
         } catch (CharacterCodingException ex) {
+            log.error("Exception caught and handled by fallback (no rethrow)", ex);
             return null;
         }
     }

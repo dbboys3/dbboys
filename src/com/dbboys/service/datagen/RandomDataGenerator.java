@@ -17,8 +17,12 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Random;
 import java.util.Set;
+import org.apache.logging.log4j.LogManager;
+import org.apache.logging.log4j.Logger;
+
 
 public final class RandomDataGenerator {
+    private static final Logger log = LogManager.getLogger(RandomDataGenerator.class);
     public static final int MAX_ROWS = 1_000_000;
     public static final int MAX_STRING_LENGTH_PARAM = 4000;
     public static final int MAX_BYTES_PARAM = 65536;
@@ -497,6 +501,7 @@ public final class RandomDataGenerator {
         try {
             LocalDate.parse(id.substring(6, 14), ID_BIRTH_FORMAT);
         } catch (RuntimeException e) {
+            log.error("Exception caught and handled by fallback (no rethrow)", e);
             return false;
         }
         return idCardCheckChar(id.substring(0, 17)) == Character.toUpperCase(id.charAt(17));
@@ -850,6 +855,7 @@ public final class RandomDataGenerator {
             LocalDate end = LocalDate.parse(parts[1], DATE_FORMAT);
             return start.isAfter(end) ? null : new LocalDate[]{start, end};
         } catch (RuntimeException e) {
+            log.error("Exception caught and handled by fallback (no rethrow)", e);
             return null;
         }
     }

@@ -462,6 +462,7 @@ public class TableDataTransferHandler {
                         failures.addAll(workerFailures);
                     }
                 } catch (Exception e) {
+                    log.error("Exception caught and handled by fallback (no rethrow)", e);
                     Throwable cause = e.getCause();
                     if (cause instanceof CancellationException cancellationException) {
                         throw cancellationException;
@@ -566,6 +567,7 @@ public class TableDataTransferHandler {
         try {
             connection.close();
         } catch (Exception ignored) {
+            log.warn("Non-fatal exception caught and ignored (fallback behavior unchanged)", ignored);
         }
     }
 
@@ -608,6 +610,7 @@ public class TableDataTransferHandler {
             try {
                 ps.setFetchSize(200);
             } catch (Exception ignored) {
+                log.warn("Non-fatal exception caught and ignored (fallback behavior unchanged)", ignored);
             }
             try (ResultSet rs = ps.executeQuery()) {
                 ResultSetMetaData meta = rs.getMetaData();
@@ -644,6 +647,7 @@ public class TableDataTransferHandler {
             columns = loadExportMaskColumns(tableItems);
             samples = loadExportSampleValues(tableItems);
         } catch (Exception e) {
+            log.error("Exception caught and handled by fallback (no rethrow)", e);
             String detail = e.getMessage() == null || e.getMessage().isBlank() ? e.toString() : e.getMessage();
             AlertUtil.CustomAlert(I18n.t("common.error", "错误"),
                     I18n.t("export.mask.load_columns_failed", "获取导出列信息失败：%s").formatted(detail));
@@ -693,6 +697,7 @@ public class TableDataTransferHandler {
                     try {
                         ps.setFetchSize(200);
                     } catch (Exception ignored) {
+                        log.warn("Non-fatal exception caught and ignored (fallback behavior unchanged)", ignored);
                     }
                     try (ResultSet rs = ps.executeQuery()) {
                         ResultSetMetaData meta = rs.getMetaData();

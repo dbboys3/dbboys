@@ -8,12 +8,16 @@ import java.sql.Connection;
 import java.sql.SQLException;
 import java.util.ArrayList;
 import java.util.List;
+import org.apache.logging.log4j.LogManager;
+import org.apache.logging.log4j.Logger;
+
 
 /**
  * GBase 8s metadata repository. All shared logic lives in {@link InformixFamilyMetadataRepository};
  * only GBase-specific SQL text and capability overrides remain here.
  */
 public class Gbase8sMetadataRepository extends InformixFamilyMetadataRepository {
+    private static final Logger log = LogManager.getLogger(Gbase8sMetadataRepository.class);
 
     private static final String SQL_TABLE_COMMENT = """
             select max(c.comments)
@@ -337,6 +341,7 @@ public class Gbase8sMetadataRepository extends InformixFamilyMetadataRepository 
                 Integer value = runner.queryOne(SQL_XTDTYPE_COUNT, null, rs -> rs.getInt(1));
                 return value == null ? 0 : value;
             } catch (SQLException e) {
+                log.error("Exception caught and handled by fallback (no rethrow)", e);
                 return 0;
             }
         });
@@ -356,6 +361,7 @@ public class Gbase8sMetadataRepository extends InformixFamilyMetadataRepository 
                     return row;
                 });
             } catch (SQLException e) {
+                log.error("Exception caught and handled by fallback (no rethrow)", e);
                 return List.of();
             }
         });
@@ -374,6 +380,7 @@ public class Gbase8sMetadataRepository extends InformixFamilyMetadataRepository 
                 return new SqlRunner(conn, DEFAULT_QUERY_TIMEOUT_SECONDS)
                         .query(sql, null, rs -> new MetadataObjectRef(rs.getString(2)));
             } catch (SQLException e) {
+                log.error("Exception caught and handled by fallback (no rethrow)", e);
                 return List.of();
             }
         });

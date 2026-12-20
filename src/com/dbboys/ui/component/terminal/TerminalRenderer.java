@@ -14,6 +14,7 @@ import javafx.scene.text.Text;
 import javafx.util.Duration;
 import com.dbboys.ui.component.terminal.TerminalBuffer.Cell;
 
+
 /**
  * Canvas view of a {@link TerminalBuffer}: owns the canvas, the terminal font
  * (zoomable, persisted in etc/config.properties), character measurement, SGR /

@@ -497,12 +497,16 @@ public class DownloadManager {
                         if (autoCloseOnComplete) stackPaneRemoveSelf();
                     }
                 } finally {
-                    try { if (rs != null) rs.close(); } catch (Exception ignored) {}
+                    try { if (rs != null) rs.close(); } catch (Exception ignored) {
+                        log.warn("Non-fatal exception caught and ignored (fallback behavior unchanged)", ignored);
+                    }
                     try {
                         if (meta != null && rs != null && rs.getStatement() != null && rs.getStatement().getConnection() != null) {
                             rs.getStatement().getConnection().close();
                         }
-                    } catch (Exception ignored) {}
+                    } catch (Exception ignored) {
+                        log.warn("Non-fatal exception caught and ignored (fallback behavior unchanged)", ignored);
+                    }
                 }
                 return null;
             }
@@ -882,6 +886,7 @@ public class DownloadManager {
                 try {
                     Files.move(sourcePath, targetPath, StandardCopyOption.ATOMIC_MOVE);
                 } catch (IOException atomicMoveError) {
+                    log.error("Exception caught and handled by fallback (no rethrow)", atomicMoveError);
                     Files.move(sourcePath, targetPath, StandardCopyOption.REPLACE_EXISTING);
                 }
                 return true;
@@ -957,7 +962,8 @@ public class DownloadManager {
             while (!deleted && retries-- > 0) {
                 if (tempFile.exists()) deleted = tempFile.delete();
                 if (!deleted) {
-                    try { Thread.sleep(100); } catch (InterruptedException e) { Thread.currentThread().interrupt(); break; }
+                    try { Thread.sleep(100); } catch (InterruptedException e) {
+                     Thread.currentThread().interrupt(); break; }
                 }
             }
 

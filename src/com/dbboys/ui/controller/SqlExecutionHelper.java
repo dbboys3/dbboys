@@ -702,6 +702,7 @@ public class SqlExecutionHelper {
                             }
                         });
                     } catch (UnsupportedOperationException e) {
+                        log.error("Exception caught and handled by fallback (no rethrow)", e);
                         Platform.runLater(() -> AlertUtil.CustomAlert(I18n.t("common.error"), I18n.t("sql.explain.not_supported")));
                     } catch (SQLException e) {
                         if (SqlErrorUtil.isDisconnectError(ctrl.sqlConnect, e)) {
@@ -757,6 +758,7 @@ public class SqlExecutionHelper {
                     capability.changeSqlMode(sqlConnect.getConn(), sqlmode);
                     Platform.runLater(() -> sqlConnect.setSqlmode(sqlmode));
                 } catch (UnsupportedOperationException e) {
+                    log.error("Exception caught and handled by fallback (no rethrow)", e);
                     Platform.runLater(() -> AlertUtil.CustomAlert(I18n.t("common.error"), I18n.t("sql.explain.not_supported")));
                     throw new Exception("ERROR", e);
                 } catch (SQLException e) {
@@ -795,6 +797,7 @@ public class SqlExecutionHelper {
             SqlModeCapability capability = sqlModeCapability();
             return capability != null ? capability.detectSqlMode(sql) : null;
         } catch (Exception e) {
+            log.error("Exception caught and handled by fallback (no rethrow)", e);
             return null;
         }
     }
@@ -803,6 +806,7 @@ public class SqlExecutionHelper {
         try {
             return sqlexeRepository().requiresSessionRecovery(e);
         } catch (Exception ex) {
+            log.error("Exception caught and handled by fallback (no rethrow)", ex);
             return false;
         }
     }
@@ -815,6 +819,7 @@ public class SqlExecutionHelper {
             }
             return sqlexeRepository().autoCommitsDdl();
         } catch (Exception e) {
+            log.error("Exception caught and handled by fallback (no rethrow)", e);
             return false;
         }
     }

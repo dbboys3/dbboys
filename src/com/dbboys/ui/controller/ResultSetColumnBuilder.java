@@ -346,6 +346,7 @@ public class ResultSetColumnBuilder {
                                     renderCurrent.get().run();
                                 });
                             } catch (Exception ex) {
+                                log.error("Exception caught and handled by fallback (no rethrow)", ex);
                                 Platform.runLater(() -> {
                                     if (pendingFileBytes.get() != null) {
                                         return;
@@ -439,6 +440,7 @@ public class ResultSetColumnBuilder {
                             imagePane.setManaged(true);
                             return;
                         } catch (RuntimeException ex) {
+                            log.error("Exception caught and handled by fallback (no rethrow)", ex);
                             showLobText(codePane, imagePane, imageView, codeArea,
                                     I18n.t("resultset.binary.image_unavailable",
                                             "当前二进制内容不是可预览的图片"));
@@ -476,6 +478,7 @@ public class ResultSetColumnBuilder {
                         return image.isError() || image.getWidth() <= 0
                                 || image.getHeight() <= 0 ? null : image;
                     } catch (RuntimeException ex) {
+                        log.error("Exception caught and handled by fallback (no rethrow)", ex);
                         return null;
                     }
                 }
@@ -682,6 +685,7 @@ public class ResultSetColumnBuilder {
                                     customInfoCodeArea.replaceText(text);
                                 });
                             } catch (Exception ex) {
+                                log.error("Exception caught and handled by fallback (no rethrow)", ex);
                                 Platform.runLater(() -> {
                                     if (contentFromFile.get()) {
                                         return;

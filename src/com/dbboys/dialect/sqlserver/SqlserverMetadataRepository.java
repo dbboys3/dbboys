@@ -10,12 +10,16 @@ import java.sql.SQLException;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import org.apache.logging.log4j.LogManager;
+import org.apache.logging.log4j.Logger;
+
 
 /**
  * SQL Server metadata repository backed by sys catalog views.
  * Tree: databases (level 1) → schemas (level 2) → objects (DATABASE_SCHEMA model).
  */
 public final class SqlserverMetadataRepository implements MetadataRepository {
+    private static final Logger log = LogManager.getLogger(SqlserverMetadataRepository.class);
 
     /** SQLState thrown to request a reconnect-based cross-database switch. */
     public static final String RECONNECT_REQUIRED_STATE = "25P01";
@@ -861,6 +865,7 @@ public final class SqlserverMetadataRepository implements MetadataRepository {
             });
             return String.join(", ", cols);
         } catch (SQLException e) {
+            log.error("Exception caught and handled by fallback (no rethrow)", e);
             return "";
         }
     }
@@ -1128,6 +1133,7 @@ public final class SqlserverMetadataRepository implements MetadataRepository {
                 return schema.trim();
             }
         } catch (Exception ignored) {
+            log.warn("Non-fatal exception caught and ignored (fallback behavior unchanged)", ignored);
         }
         SqlRunner runner = runner(conn);
         String schema = runner.queryOne("SELECT SCHEMA_NAME()", null, rs -> rs.getString(1));
@@ -1149,6 +1155,7 @@ public final class SqlserverMetadataRepository implements MetadataRepository {
                 return catalog.trim();
             }
         } catch (Exception ignored) {
+            log.warn("Non-fatal exception caught and ignored (fallback behavior unchanged)", ignored);
         }
         String database = runner(conn).queryOne("SELECT DB_NAME()", null, rs -> rs.getString(1));
         return database != null && !database.isBlank() ? database.trim() : "";

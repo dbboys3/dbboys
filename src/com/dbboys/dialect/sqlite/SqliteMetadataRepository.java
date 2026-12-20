@@ -12,8 +12,12 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
+import org.apache.logging.log4j.LogManager;
+import org.apache.logging.log4j.Logger;
+
 
 public final class SqliteMetadataRepository implements MetadataRepository {
+    private static final Logger log = LogManager.getLogger(SqliteMetadataRepository.class);
     private static final Pattern SQLITE_NAMED_FOREIGN_KEY = Pattern.compile(
             "(?is)\\bCONSTRAINT\\s+(\"(?:[^\"]|\"\")+\"|`[^`]+`|\\[[^]]+]|[^\\s,(]+)"
                     + "\\s+FOREIGN\\s+KEY\\s*\\(");
@@ -79,7 +83,9 @@ public final class SqliteMetadataRepository implements MetadataRepository {
                  ResultSet rs = stmt.executeQuery(
                          "SELECT COUNT(*) FROM \"" + names.get(i).replace("\"", "\"\"") + "\"")) {
                 if (rs.next()) { tables.get(i).setNrows(rs.getInt(1)); }
-            } catch (SQLException ignored) { tables.get(i).setNrows(-1); }
+            } catch (SQLException ignored) {
+                log.warn("Non-fatal exception caught and ignored (fallback behavior unchanged)", ignored);
+             tables.get(i).setNrows(-1); }
         }
         return tables;
     }
@@ -176,7 +182,9 @@ public final class SqliteMetadataRepository implements MetadataRepository {
              ResultSet rs = stmt.executeQuery(
                      "SELECT COUNT(*) FROM \"" + tableName.replace("\"", "\"\"") + "\"")) {
             if (rs.next()) { t.setNrows(rs.getInt(1)); }
-        } catch (SQLException ignored) { t.setNrows(-1); }
+        } catch (SQLException ignored) {
+            log.warn("Non-fatal exception caught and ignored (fallback behavior unchanged)", ignored);
+         t.setNrows(-1); }
         return t;
     }
 
@@ -421,6 +429,7 @@ public final class SqliteMetadataRepository implements MetadataRepository {
                 }
             }
         } catch (SQLException ignored) {
+            log.warn("Non-fatal exception caught and ignored (fallback behavior unchanged)", ignored);
         }
         return false;
     }
@@ -456,7 +465,9 @@ public final class SqliteMetadataRepository implements MetadataRepository {
              ResultSet rs = stmt.executeQuery(
                      "SELECT tbl_name FROM sqlite_master WHERE type='index' AND name='" + indexName.replace("'", "''") + "'")) {
             if (rs.next()) { idx.setTabname(rs.getString("tbl_name")); }
-        } catch (SQLException ignored) {}
+        } catch (SQLException ignored) {
+            log.warn("Non-fatal exception caught and ignored (fallback behavior unchanged)", ignored);
+        }
         return idx;
     }
 

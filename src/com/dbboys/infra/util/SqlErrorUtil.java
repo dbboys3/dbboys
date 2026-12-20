@@ -6,8 +6,12 @@ import com.dbboys.core.DatabasePlatformResolver;
 import com.dbboys.model.Connect;
 
 import java.sql.SQLException;
+import org.apache.logging.log4j.LogManager;
+import org.apache.logging.log4j.Logger;
+
 
 public final class SqlErrorUtil {
+    private static final Logger log = LogManager.getLogger(SqlErrorUtil.class);
 
     private SqlErrorUtil() {
     }
@@ -25,6 +29,7 @@ public final class SqlErrorUtil {
                     .connection()
                     .classifyChangeDatabaseFailure(e) == ChangeDatabaseFailureKind.DISCONNECTED;
         } catch (Exception ex) {
+            log.error("Exception caught and handled by fallback (no rethrow)", ex);
             return isDisconnectError(e);
         }
     }
@@ -58,6 +63,7 @@ public final class SqlErrorUtil {
                 }
             }
         } catch (Exception ignored) {
+            log.warn("Non-fatal exception caught and ignored (fallback behavior unchanged)", ignored);
         }
         return false;
     }

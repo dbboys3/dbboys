@@ -3,6 +3,7 @@ package com.dbboys.app;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 
+
 public final class AppContext {
     private static final Map<Class<?>, Object> REGISTRY = new ConcurrentHashMap<>();
     private static volatile boolean initialized = false;

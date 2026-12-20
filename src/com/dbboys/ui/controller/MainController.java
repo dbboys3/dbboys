@@ -687,6 +687,7 @@ public class MainController {
                     return new JSONObject(content);
                 }
             } catch (IOException ignored) {
+                log.warn("Non-fatal exception caught and ignored (fallback behavior unchanged)", ignored);
                 // 文件不可读时按空会话处理
             } catch (JSONException parseError) {
                 // 内容损坏（如截断写入）：删除损坏文件，避免影响关闭等后续流程
@@ -1010,6 +1011,7 @@ public class MainController {
         try {
             TreeViewUtil.initDatabaseObjectsTreeview(databaseMetaTreeView);
         }catch (Exception e){
+            log.warn("Non-fatal exception caught and ignored (fallback behavior unchanged)", e);
         }
     }
 
@@ -1592,6 +1594,7 @@ public class MainController {
             });
 
         } catch (Exception ex) {
+            log.warn("Non-fatal exception caught and ignored (fallback behavior unchanged)", ex);
         }
     }
 
@@ -1939,6 +1942,7 @@ public class MainController {
             });
 
         } catch (Exception ex) {
+            log.warn("Non-fatal exception caught and ignored (fallback behavior unchanged)", ex);
         }
     }
 

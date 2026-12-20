@@ -330,6 +330,7 @@ public class ConnectionServiceImpl implements ConnectionService {
             try {
                 dialect.connection().sessionInit(conn, connect);
             } catch (Exception e) {
+                log.warn("Non-fatal exception caught and ignored (fallback behavior unchanged)", e);
                 // ignore
             }
         }
@@ -376,6 +377,7 @@ public class ConnectionServiceImpl implements ConnectionService {
             }
             result.setSuccess(true);
         } catch (SQLException e) {
+            log.error("Exception caught and handled by fallback (no rethrow)", e);
             ChangeDatabaseFailureKind kind = dialect.connection().classifyChangeDatabaseFailure(e);
             if (kind == ChangeDatabaseFailureKind.DISCONNECTED) {
                 result.setDisconnected(true);
@@ -444,6 +446,7 @@ public class ConnectionServiceImpl implements ConnectionService {
             result.setSuccess(true);
             result.setReconnected(true);
         } catch (Exception ex) {
+            log.error("Exception caught and handled by fallback (no rethrow)", ex);
             connect.setConnPreserveKeepAlive(oldConn);
             connect.setCatalog(previousDatabase);
             connect.setSessionCatalog(previousSessionDatabase);
@@ -638,6 +641,7 @@ public class ConnectionServiceImpl implements ConnectionService {
             repo.setDatabase(conn, database.getName());
             return new ConnectionLease(conn, false);
         } catch (SQLException e) {
+            log.error("Exception caught and handled by fallback (no rethrow)", e);
             DatabasePlatform dialect = platformResolver.getPlatform(connect.getDbtype());
             String fallback = resolveReconnectFallbackDatabase(dialect, connect);
             if (dialect != null

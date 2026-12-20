@@ -9,12 +9,16 @@ import java.util.List;
 import java.util.Locale;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
+import org.apache.logging.log4j.LogManager;
+import org.apache.logging.log4j.Logger;
+
 
 /**
  * KingbaseES DDL export repository. All shared logic lives in {@link PostgreSqlFamilyDdlRepository};
  * only KingbaseES-specific hook values remain here.
  */
 public final class KingbaseDdlRepository extends PostgreSqlFamilyDdlRepository {
+    private static final Logger log = LogManager.getLogger(KingbaseDdlRepository.class);
     private static final Pattern LEADING_COMMENTS = Pattern.compile(
             "(?is)^\\s*(?:(?:--[^\\r\\n]*(?:\\r?\\n|$))|(?:/\\*.*?\\*/\\s*))*");
     private static final Pattern PACKAGE_END_NAME = Pattern.compile(
@@ -82,6 +86,7 @@ public final class KingbaseDdlRepository extends PostgreSqlFamilyDdlRepository {
             }
             return combined;
         } catch (Exception e) {
+            log.error("Exception caught and handled by fallback (no rethrow)", e);
             return "-- Error: " + e.getMessage();
         }
     }
@@ -213,6 +218,7 @@ public final class KingbaseDdlRepository extends PostgreSqlFamilyDdlRepository {
                     List.of(objectType, objectName, schema),
                     rs -> rs.getString(1));
         } catch (Exception e) {
+            log.error("Exception caught and handled by fallback (no rethrow)", e);
             return null;
         }
     }
@@ -230,6 +236,7 @@ public final class KingbaseDdlRepository extends PostgreSqlFamilyDdlRepository {
                     new String[]{rs.getString(1), rs.getString(2)});
             return source == null ? new String[]{null, null} : source;
         } catch (SQLException e) {
+            log.error("Exception caught and handled by fallback (no rethrow)", e);
             return new String[]{null, null};
         }
     }

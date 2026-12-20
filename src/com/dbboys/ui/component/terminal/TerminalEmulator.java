@@ -389,15 +389,18 @@ public class TerminalEmulator {
                 continue;
             }
             int n;
-            try { n = Integer.parseInt(p); } catch (NumberFormatException x) { continue; }
+            try { n = Integer.parseInt(p); } catch (NumberFormatException x) {
+             continue; }
             if (n == 38 && i + 2 < parts.length && parts[i+1].equals("5")) {
                 try { buf.sgrExtFg = Integer.parseInt(parts[i+2]); }
-                catch (NumberFormatException x) {}
+                catch (NumberFormatException x) {
+                }
                 i += 2;
                 continue;
             }
             if (n == 48 && i + 2 < parts.length && parts[i+1].equals("5")) {
-                try { buf.sgrExtBg = Integer.parseInt(parts[i+2]); } catch (NumberFormatException x) {}
+                try { buf.sgrExtBg = Integer.parseInt(parts[i+2]); } catch (NumberFormatException x) {
+                }
                 i += 2;
                 continue;
             }

@@ -11,8 +11,12 @@ import java.sql.Statement;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.function.LongConsumer;
+import org.apache.logging.log4j.LogManager;
+import org.apache.logging.log4j.Logger;
+
 
 public final class MysqlDdlRepository implements DdlRepository {
+    private static final Logger log = LogManager.getLogger(MysqlDdlRepository.class);
 
     @Override
     public long countDatabaseExportItems(Connection conn, String databaseName) throws SQLException {
@@ -202,6 +206,7 @@ public final class MysqlDdlRepository implements DdlRepository {
                 try {
                     return rs.getString(ddlColumn);
                 } catch (SQLException ignored) {
+                    log.warn("Non-fatal exception caught and ignored (fallback behavior unchanged)", ignored);
                     return rs.getString(2);
                 }
             }

@@ -930,6 +930,7 @@ public class TreeContextMenuBuilder {
                     writer.write(DdlTextSupport.ensureTrailingNewline(ddlText));
                     NotificationUtil.showMainNotification( I18n.t("metadata.notice.ddl_saved", "DDL已保存到文件"));
                 } catch (IOException e) {
+                    log.error("Exception caught and handled by fallback (no rethrow)", e);
                     AlertUtil.CustomAlert(I18n.t("common.error", "错误"), e.getMessage());
                 }
             }
@@ -980,6 +981,7 @@ public class TreeContextMenuBuilder {
                     writer.write(DdlTextSupport.ensureTrailingNewline(ddlText));
                     NotificationUtil.showMainNotification(I18n.t("metadata.notice.ddl_saved", "DDL已保存到文件"));
                 } catch (IOException e) {
+                    log.error("Exception caught and handled by fallback (no rethrow)", e);
                     AlertUtil.CustomAlert(I18n.t("common.error", "错误"), e.getMessage());
                 }
             }

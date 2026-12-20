@@ -5,6 +5,9 @@ import org.json.JSONObject;
 
 import java.util.ArrayList;
 import java.util.List;
+import org.apache.logging.log4j.LogManager;
+import org.apache.logging.log4j.Logger;
+
 
 /**
  * 迁移对象引用：定位源端一个待迁移对象，或某个库/模式节点下的全部对象（通配）。
@@ -19,6 +22,7 @@ import java.util.List;
  */
 public record MigrationObjectRef(String catalog, String schema, Kind kind, String name, String where,
                                  String parent) {
+                                     private static final Logger log = LogManager.getLogger(MigrationObjectRef.class);
 
     public enum Kind { TABLE, VIEW, SEQUENCE, SYNONYM, TRIGGER, FUNCTION, PROCEDURE, PACKAGE, TYPE, INDEX, FOREIGN_KEY, ALL }
 
@@ -112,6 +116,7 @@ public record MigrationObjectRef(String catalog, String schema, Kind kind, Strin
         try {
             kind = Kind.valueOf(obj.optString("kind", "TABLE").trim().toUpperCase(java.util.Locale.ROOT));
         } catch (IllegalArgumentException e) {
+            log.error("Exception caught and handled by fallback (no rethrow)", e);
             return null;
         }
         return new MigrationObjectRef(
@@ -150,6 +155,7 @@ public record MigrationObjectRef(String catalog, String schema, Kind kind, Strin
                 }
             }
         } catch (Exception ignored) {
+            log.warn("Non-fatal exception caught and ignored (fallback behavior unchanged)", ignored);
             // 容忍损坏数据，返回已解析部分
         }
         return result;

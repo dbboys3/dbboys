@@ -9,8 +9,12 @@ import java.util.concurrent.atomic.AtomicBoolean;
 
 import javafx.beans.property.SimpleStringProperty;
 import javafx.beans.property.StringProperty;
+import org.apache.logging.log4j.LogManager;
+import org.apache.logging.log4j.Logger;
+
 
 public class BackgroundSqlTask {
+    private static final Logger log = LogManager.getLogger(BackgroundSqlTask.class);
     private static final ExecutorService CANCEL_EXECUTOR = com.dbboys.app.AppExecutor.getPool();
 
     private String id;
@@ -172,6 +176,7 @@ public class BackgroundSqlTask {
         try {
             action.run();
         } catch (Exception e) {
+            log.warn("Non-fatal exception caught and ignored (fallback behavior unchanged)", e);
             // Cancellation is best-effort; the worker also checks the flag.
         }
     }
@@ -181,6 +186,7 @@ public class BackgroundSqlTask {
             try {
                 statement.cancel();
             } catch (Exception e) {
+                log.warn("Non-fatal exception caught and ignored (fallback behavior unchanged)", e);
                 // ignore
             }
         });
@@ -194,9 +200,11 @@ public class BackgroundSqlTask {
                 // so close is used only when abort is unsupported/fails.
                 connection.abort(CANCEL_EXECUTOR);
             } catch (Exception e) {
+                log.error("Exception caught and handled by fallback (no rethrow)", e);
                 try {
                     connection.close();
                 } catch (Exception ignored) {
+                    log.warn("Non-fatal exception caught and ignored (fallback behavior unchanged)", ignored);
                     // ignore
                 }
             }

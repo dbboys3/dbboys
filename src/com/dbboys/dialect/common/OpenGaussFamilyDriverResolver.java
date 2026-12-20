@@ -7,6 +7,9 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.jar.JarFile;
+import org.apache.logging.log4j.LogManager;
+import org.apache.logging.log4j.Logger;
+
 
 /**
  * openGauss 系驱动的类名解析。openGauss 系数据库的官方驱动 jar 各自使用
@@ -16,6 +19,7 @@ import java.util.jar.JarFile;
  * jar 缺失/不可读时返回方言默认驱动类。
  */
 public final class OpenGaussFamilyDriverResolver {
+    private static final Logger log = LogManager.getLogger(OpenGaussFamilyDriverResolver.class);
 
     private OpenGaussFamilyDriverResolver() {
     }
@@ -64,6 +68,7 @@ public final class OpenGaussFamilyDriverResolver {
                 }
             }
         } catch (Exception ignored) {
+            log.warn("Non-fatal exception caught and ignored (fallback behavior unchanged)", ignored);
             // 驱动文件缺失/不可读：按默认类名返回，加载阶段的报错信息更准确
         }
         return defaultDriverClass;

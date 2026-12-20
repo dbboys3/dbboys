@@ -13,8 +13,12 @@ import java.sql.SQLException;
 import java.sql.Statement;
 import java.util.ArrayList;
 import java.util.List;
+import org.apache.logging.log4j.LogManager;
+import org.apache.logging.log4j.Logger;
+
 
 public final class MysqlInstanceAdminRepository implements InstanceAdminRepository, com.dbboys.core.ConnectionServiceAware {
+    private static final Logger log = LogManager.getLogger(MysqlInstanceAdminRepository.class);
     private volatile ConnectionService connectionService;
 
     @Override
@@ -248,6 +252,7 @@ public final class MysqlInstanceAdminRepository implements InstanceAdminReposito
         try {
             return getLockSessions(conn, SQL_LOCK_SESSIONS_80, databaseName, tableName);
         } catch (SQLException first) {
+            log.error("Exception caught and handled by fallback (no rethrow)", first);
             try {
                 return getLockSessions(conn, SQL_LOCK_SESSIONS_57, databaseName, tableName);
             } catch (SQLException ignored) {
@@ -282,6 +287,7 @@ public final class MysqlInstanceAdminRepository implements InstanceAdminReposito
         try {
             return getPerformanceSchemaSessionDetail(connect, sid);
         } catch (SQLException ignored) {
+            log.warn("Non-fatal exception caught and ignored (fallback behavior unchanged)", ignored);
             // MySQL 5.7 or restricted accounts may not expose performance_schema statement tables.
         }
         try (Connection conn = connectionService.getConnectionWithSessionInit(connect);

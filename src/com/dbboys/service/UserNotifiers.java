@@ -13,7 +13,7 @@ public final class UserNotifiers {
     private static final Logger log = LogManager.getLogger(UserNotifiers.class);
 
     private static volatile UserNotifier instance =
-            (title, message) -> log.warn("{}: {}", title, message);
+            (title, message) -> { };
 
     private UserNotifiers() {
     }
@@ -25,6 +25,7 @@ public final class UserNotifiers {
     }
 
     public static void error(String title, String message) {
+        log.error("{}: {}", title, message);
         instance.notifyError(title, ErrorMessageUtil.truncateForDialog(message));
     }
 }

@@ -11,6 +11,9 @@ import javafx.beans.property.StringProperty;
 
 import java.util.List;
 import java.util.concurrent.CopyOnWriteArrayList;
+import org.apache.logging.log4j.LogManager;
+import org.apache.logging.log4j.Logger;
+
 
 /**
  * 数据迁移任务，存于 t_migration_task，在迁移任务树中显示。
@@ -31,6 +34,7 @@ import java.util.concurrent.CopyOnWriteArrayList;
  * </pre>
  */
 public class MigrationTask extends TreeData {
+    private static final Logger log = LogManager.getLogger(MigrationTask.class);
     public static final String OBJECT_TOTALS_KEY = "OBJECT_TOTALS";
 
     /** 运行状态（瞬时不落库）。 */
@@ -352,6 +356,7 @@ public class MigrationTask extends TreeData {
                 setWriteThreadCount(legacy);
             }
         } catch (Exception ignored) {
+            log.warn("Non-fatal exception caught and ignored (fallback behavior unchanged)", ignored);
             // 容忍损坏数据，保持默认值
         }
     }
@@ -422,6 +427,7 @@ public class MigrationTask extends TreeData {
                 }
             }
         } catch (Exception ignored) {
+            log.warn("Non-fatal exception caught and ignored (fallback behavior unchanged)", ignored);
             // Corrupt task data degrades to no exclusions.
         }
         return result;
@@ -521,6 +527,7 @@ public class MigrationTask extends TreeData {
         try {
             return new org.json.JSONObject(json);
         } catch (Exception ignored) {
+            log.warn("Non-fatal exception caught and ignored (fallback behavior unchanged)", ignored);
             return new org.json.JSONObject();
         }
     }
@@ -550,6 +557,7 @@ public class MigrationTask extends TreeData {
                 totals[1] = total.optLong("f", 0);
             }
         } catch (Exception ignored) {
+            log.warn("Non-fatal exception caught and ignored (fallback behavior unchanged)", ignored);
         }
         return totals;
     }

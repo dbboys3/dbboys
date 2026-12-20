@@ -39,12 +39,16 @@ import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Supplier;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
+import org.apache.logging.log4j.LogManager;
+import org.apache.logging.log4j.Logger;
+
 
 /**
  * 实例空间管理操作集：创建/删除库空间、数据文件扩容与自动扩展、Oracle 表空间与数据文件管理。
  * 从 {@link CustomInstanceTab} 抽取，行为保持不变；由 tab 传入连接/服务句柄与刷新回调。
  */
 public class InstanceSpaceAdminOps {
+    private static final Logger log = LogManager.getLogger(InstanceSpaceAdminOps.class);
     /** 匹配数据文件名：前缀 + 两位数字 + .dbf（用于递增 test02、test03）。 */
     private static final Pattern ORACLE_DATAFILE_BASENAME_SUFFIX = Pattern.compile(
             "(?i)^(.+?)(\\d{2})\\.dbf$");
@@ -326,6 +330,7 @@ public class InstanceSpaceAdminOps {
                                 try{
                                     currentSize=Double.parseDouble(result);
                                 }catch(Exception e){
+                                    log.warn("Non-fatal exception caught and ignored (fallback behavior unchanged)", e);
 
                                 }
                                 Double finalResult = currentSize;
@@ -478,6 +483,7 @@ public class InstanceSpaceAdminOps {
                 try {
                     st.cancel();
                 } catch (SQLException ignored) {
+                    log.warn("Non-fatal exception caught and ignored (fallback behavior unchanged)", ignored);
                 }
             }
             Task<Void> t = oracleDdlTaskHolder.getAndSet(null);
@@ -679,6 +685,7 @@ public class InstanceSpaceAdminOps {
                 try {
                     st.cancel();
                 } catch (SQLException ignored) {
+                    log.warn("Non-fatal exception caught and ignored (fallback behavior unchanged)", ignored);
                 }
             }
             Task<Void> t = addOracleDdlTaskHolder.getAndSet(null);

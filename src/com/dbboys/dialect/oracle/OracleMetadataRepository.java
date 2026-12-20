@@ -11,12 +11,16 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import org.apache.logging.log4j.LogManager;
+import org.apache.logging.log4j.Logger;
+
 
 /**
  * Oracle metadata repository. All shared logic lives in {@link OracleFamilyMetadataRepository};
  * only Oracle-specific SQL text and behavior remain here.
  */
 public final class OracleMetadataRepository extends OracleFamilyMetadataRepository {
+    private static final Logger log = LogManager.getLogger(OracleMetadataRepository.class);
 
     private static final String SQL_CURRENT_DATABASE = """
             select
@@ -394,6 +398,7 @@ public final class OracleMetadataRepository extends OracleFamilyMetadataReposito
                 return schema;
             }
         } catch (Exception ignored) {
+            log.warn("Non-fatal exception caught and ignored (fallback behavior unchanged)", ignored);
         }
         SqlRunner runner = runner(conn);
         String schema = runner.queryOne(SQL_CURRENT_SCHEMA, null, rs -> rs.getString(1));

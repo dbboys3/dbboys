@@ -86,7 +86,9 @@ public final class OracleRemoteWorkflow {
         area.replaceText("");
 
         area.append(I18n.t("remote.install.result.db_version", "Database version") + "\n", RESULT_TITLE_STYLE);
-        try { area.append(runSql(ctx, "select banner from v$version where rownum=1") + "\n\n", RESULT_BODY_STYLE); } catch (Exception ignored) {}
+        try { area.append(runSql(ctx, "select banner from v$version where rownum=1") + "\n\n", RESULT_BODY_STYLE); } catch (Exception ignored) {
+            log.warn("Non-fatal exception caught and ignored (fallback behavior unchanged)", ignored);
+        }
 
         area.append(I18n.t("remote.install.result.db_instance_info", "Instance Information") + "\n", RESULT_TITLE_STYLE);
         area.append(I18n.t("remote.install.result.oracle_home", "ORACLE_HOME") + "：" + oh + "\n", RESULT_BODY_STYLE);
@@ -106,7 +108,9 @@ public final class OracleRemoteWorkflow {
         try {
             String diskInfo = ctx.executeCommand("df -h");
             RemoteSystemInfoCollector.appendSection(area, I18n.t("remote.install.result.disk_usage", "Disk Usage"), diskInfo);
-        } catch (Exception ignored) {}
+        } catch (Exception ignored) {
+            log.warn("Non-fatal exception caught and ignored (fallback behavior unchanged)", ignored);
+        }
         RemoteSystemInfoCollector.appendSection(area, I18n.t("remote.install.info.machine", "Server Model"), ctx.machineInfo());
         RemoteSystemInfoCollector.appendSection(area, I18n.t("remote.install.info.os", "Operating System"), ctx.osInfo());
         RemoteSystemInfoCollector.appendSection(area, I18n.t("remote.install.info.kernel", "Kernel Version"), ctx.kernelInfo());
@@ -190,7 +194,8 @@ public final class OracleRemoteWorkflow {
     private static void configureKernel(RemoteInstallExecutionContext ctx) throws Exception {
         long mem;
         try { mem = Long.parseLong(ctx.fieldValue(OracleRemoteFields.ORACLE_MEMORY_MB)) * 1024L * 1024L; }
-        catch (NumberFormatException e) { mem = 2L * 1024 * 1024 * 1024; }
+        catch (NumberFormatException e) {
+         mem = 2L * 1024 * 1024 * 1024; }
         RemoteKernelTuner.apply(ctx, "oracle",
                 java.util.List.of(
                         "fs.aio-max-nr=1048576",

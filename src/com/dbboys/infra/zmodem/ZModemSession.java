@@ -138,7 +138,8 @@ public final class ZModemSession {
             int c;
             try {
                 c = in.read(800);
-            } catch (IOException e) { // ReadTimeout: stream went quiet — done
+            } catch (IOException e) {
+             // ReadTimeout: stream went quiet — done
                 return;
             }
             if (c < 0 || System.currentTimeMillis() > deadline) {
@@ -340,6 +341,7 @@ public final class ZModemSession {
                 try {
                     f = readFrame();
                 } catch (ReadTimeout t) {
+                    log.error("Exception caught and handled by fallback (no rethrow)", t);
                     break; // resend ZRQINIT
                 }
                 if (f == null) {
@@ -388,6 +390,7 @@ public final class ZModemSession {
                 try {
                     f = readFrame();
                 } catch (ReadTimeout t) {
+                    log.error("Exception caught and handled by fallback (no rethrow)", t);
                     break; // resend ZFILE
                 }
                 if (f == null) {
@@ -455,6 +458,7 @@ public final class ZModemSession {
                     try {
                         b = in.read(1);
                     } catch (ReadTimeout t) {
+                        log.error("Exception caught and handled by fallback (no rethrow)", t);
                         break;
                     }
                     if (b < 0) {
@@ -474,6 +478,7 @@ public final class ZModemSession {
                 try {
                     f = readFrame();
                 } catch (ReadTimeout t) {
+                    log.error("Exception caught and handled by fallback (no rethrow)", t);
                     continue;
                 }
                 if (f == null) {
@@ -507,6 +512,7 @@ public final class ZModemSession {
                 try {
                     f = readFrame();
                 } catch (ReadTimeout t) {
+                    log.error("Exception caught and handled by fallback (no rethrow)", t);
                     break; // resend ZEOF
                 }
                 if (f == null) {
@@ -543,6 +549,7 @@ public final class ZModemSession {
                 try {
                     f = readFrame();
                 } catch (ReadTimeout t) {
+                    log.error("Exception caught and handled by fallback (no rethrow)", t);
                     break; // resend ZFIN
                 }
                 if (f == null) {
@@ -956,6 +963,7 @@ public final class ZModemSession {
             try {
                 c = in.read(5000);
             } catch (ReadTimeout t) {
+                log.error("Exception caught and handled by fallback (no rethrow)", t);
                 return;
             }
             if (c < 0) {
@@ -988,11 +996,13 @@ public final class ZModemSession {
             txBuf.write(cans, 0, cans.length);
             flushTx();
         } catch (IOException ignored) {
+            log.warn("Non-fatal exception caught and ignored (fallback behavior unchanged)", ignored);
             // best effort
         }
         try {
             sendHexHeader(ZABORT, 0);
         } catch (IOException ignored) {
+            log.warn("Non-fatal exception caught and ignored (fallback behavior unchanged)", ignored);
             // best effort
         }
     }
@@ -1032,6 +1042,7 @@ public final class ZModemSession {
         try {
             return Math.min(new File(System.getProperty("user.home")).getUsableSpace(), 0xFFFFFFFFL);
         } catch (Exception e) {
+            log.error("Exception caught and handled by fallback (no rethrow)", e);
             return 0xFFFFFFFFL;
         }
     }

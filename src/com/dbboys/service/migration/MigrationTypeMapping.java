@@ -4,6 +4,9 @@ import org.json.JSONObject;
 
 import java.util.LinkedHashMap;
 import java.util.Map;
+import org.apache.logging.log4j.LogManager;
+import org.apache.logging.log4j.Logger;
+
 
 /**
  * Task-level source-type to target-type overrides.
@@ -11,6 +14,7 @@ import java.util.Map;
  * <p>Only the current direct type-to-type JSON format is supported.</p>
  */
 public final class MigrationTypeMapping {
+    private static final Logger log = LogManager.getLogger(MigrationTypeMapping.class);
 
     private MigrationTypeMapping() {
     }
@@ -43,6 +47,7 @@ public final class MigrationTypeMapping {
                 }
             }
         } catch (Exception ignored) {
+            log.warn("Non-fatal exception caught and ignored (fallback behavior unchanged)", ignored);
             // Corrupt task data degrades to no custom mapping.
         }
         return result;

@@ -506,6 +506,7 @@ public class DatabaseImportHandler {
             databaseSchemaModel = platform != null
                     && platform.catalogModel() == DatabasePlatform.CatalogModel.DATABASE_SCHEMA;
         } catch (Exception e) {
+            log.error("Exception caught and handled by fallback (no rethrow)", e);
             databaseSchemaModel = false;
         }
         if (value instanceof DatabaseFolder) {
@@ -653,6 +654,7 @@ public class DatabaseImportHandler {
                         failures.addAll(workerFailures);
                     }
                 } catch (Exception e) {
+                    log.error("Exception caught and handled by fallback (no rethrow)", e);
                     Throwable cause = e.getCause();
                     if (cause instanceof CancellationException cancellationException) {
                         throw cancellationException;
@@ -1107,6 +1109,7 @@ public class DatabaseImportHandler {
                 return null;
             }
         } catch (Exception ignored) {
+            log.warn("Non-fatal exception caught and ignored (fallback behavior unchanged)", ignored);
             return null;
         }
         // 从 selectedItem 的父链找 Database 节点

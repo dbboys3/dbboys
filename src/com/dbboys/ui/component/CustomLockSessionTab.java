@@ -30,8 +30,12 @@ import javafx.scene.input.MouseEvent;
 import javafx.scene.layout.StackPane;
 
 import java.util.List;
+import org.apache.logging.log4j.LogManager;
+import org.apache.logging.log4j.Logger;
+
 
 public class CustomLockSessionTab extends CustomTab {
+    private static final Logger log = LogManager.getLogger(CustomLockSessionTab.class);
     private final AdminService adminService = AppContext.get(AdminService.class);
     private final Connect connect;
     private final String databaseName;
@@ -81,6 +85,7 @@ public class CustomLockSessionTab extends CustomTab {
                 InstanceAdminRepository.LockSessionResult result = adminService.getLockSessions(connect, databaseName, tableName);
                 Platform.runLater(() -> applyResult(result));
             } catch (Exception e) {
+                log.error("Exception caught and handled by fallback (no rethrow)", e);
                 Platform.runLater(() -> {
                     refreshButton.setDisable(false);
                     loadingIcon.setVisible(false);
@@ -168,6 +173,7 @@ public class CustomLockSessionTab extends CustomTab {
                     loadLocks();
                 });
             } catch (Exception e) {
+                log.error("Exception caught and handled by fallback (no rethrow)", e);
                 Platform.runLater(() -> {
                     refreshButton.setDisable(false);
                     loadingIcon.setVisible(false);
@@ -214,6 +220,7 @@ public class CustomLockSessionTab extends CustomTab {
                     PopupWindowUtil.openCmdOutputPopupWindow(command + "\n\n" + output);
                 });
             } catch (Exception e) {
+                log.error("Exception caught and handled by fallback (no rethrow)", e);
                 Platform.runLater(() -> {
                     sessionDetailLoading = false;
                     refreshButton.setDisable(false);

@@ -35,12 +35,16 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import org.apache.logging.log4j.LogManager;
+import org.apache.logging.log4j.Logger;
+
 
 /**
  * Shared metadata implementation for the Oracle family of dialects (Oracle, Dameng).
  * Dialect differences are isolated behind the hook methods below; everything else is verbatim shared.
  */
 public abstract class OracleFamilyMetadataRepository implements MetadataRepository {
+    private static final Logger logger = LogManager.getLogger(OracleFamilyMetadataRepository.class);
     private static final int DEFAULT_QUERY_TIMEOUT_SECONDS = 30;
     private static final String ZERO_SIZE = "0B";
     private static final int FLAGS = 16384;
@@ -155,6 +159,7 @@ public abstract class OracleFamilyMetadataRepository implements MetadataReposito
                  ResultSet rs = stmt.executeQuery("select oracle_maintained from all_objects where 1 = 0")) {
                 return true;
             } catch (SQLException e) {
+                logger.error("Exception caught and handled by fallback (no rethrow)", e);
                 return false;
             }
         });
@@ -1201,6 +1206,7 @@ public abstract class OracleFamilyMetadataRepository implements MetadataReposito
                 return db;
             });
         } catch (SQLException e) {
+            logger.error("Exception caught and handled by fallback (no rethrow)", e);
             schemas = runner.query(sqlUsersWithCreated(), null, rs -> {
                 Schema db = mapSchemaDatabase(rs.getString(1));
                 db.setDbCreated(blankToEmpty(rs.getString("created_time")));
@@ -1237,6 +1243,7 @@ public abstract class OracleFamilyMetadataRepository implements MetadataReposito
                             blankToEmpty(rs.getString("db_locale"))));
             return ctx != null ? ctx : SessionSchemaListContext.empty();
         } catch (SQLException e) {
+            logger.error("Exception caught and handled by fallback (no rethrow)", e);
             return SessionSchemaListContext.empty();
         }
     }
@@ -1302,6 +1309,7 @@ public abstract class OracleFamilyMetadataRepository implements MetadataReposito
         try {
             return runner.query(filterOracleMaintained(conn, sqlUserTables(), "TABLE", "t.owner", "t.table_name"), List.of(owner), rs -> mapTable(rs, owner, false));
         } catch (SQLException e) {
+            logger.error("Exception caught and handled by fallback (no rethrow)", e);
             if (!isOra942ObjectNotExists(e)) {
                 throw e;
             }
@@ -1328,6 +1336,7 @@ public abstract class OracleFamilyMetadataRepository implements MetadataReposito
             return runner.query(detailedSql, detailedParams,
                     rs -> mapTable(rs, owner, true));
         } catch (SQLException e) {
+            logger.error("Exception caught and handled by fallback (no rethrow)", e);
             if (!isOra942ObjectNotExists(e)) {
                 throw e;
             }
@@ -1340,6 +1349,7 @@ public abstract class OracleFamilyMetadataRepository implements MetadataReposito
             return runner.query(estimateSql, List.of(owner),
                     rs -> mapTable(rs, owner, true));
         } catch (SQLException e) {
+            logger.error("Exception caught and handled by fallback (no rethrow)", e);
             if (!isOra942ObjectNotExists(e)) {
                 throw e;
             }
@@ -1359,6 +1369,7 @@ public abstract class OracleFamilyMetadataRepository implements MetadataReposito
         try {
             return runner.queryOne(SQL_TABLE_DETAIL, List.of(owner, owner, tab), rs -> mapTable(rs, owner, includeSize));
         } catch (SQLException e) {
+            logger.error("Exception caught and handled by fallback (no rethrow)", e);
             if (!isOra942ObjectNotExists(e)) {
                 throw e;
             }
@@ -1368,6 +1379,7 @@ public abstract class OracleFamilyMetadataRepository implements MetadataReposito
             try {
                 return runner.queryOne(SQL_TABLE_DETAIL_BLOCK_SIZE_ESTIMATE, List.of(owner, tab), rs -> mapTable(rs, owner, true));
             } catch (SQLException e2) {
+                logger.error("Exception caught and handled by fallback (no rethrow)", e2);
                 if (!isOra942ObjectNotExists(e2)) {
                     throw e2;
                 }
@@ -1781,6 +1793,7 @@ public abstract class OracleFamilyMetadataRepository implements MetadataReposito
         try {
             return runner.queryOne(SQL_INDEX_DETAIL, List.of(owner, idx, owner, owner, idx), rs -> mapIndex(rs, owner, includeSize));
         } catch (SQLException e) {
+            logger.error("Exception caught and handled by fallback (no rethrow)", e);
             if (!isOra942ObjectNotExists(e)) {
                 throw e;
             }
@@ -1927,6 +1940,7 @@ public abstract class OracleFamilyMetadataRepository implements MetadataReposito
         try {
             return countObjectReferences(conn, owner, "TYPE", null);
         } catch (SQLException e) {
+            logger.error("Exception caught and handled by fallback (no rethrow)", e);
             if (isOra942ObjectNotExists(e)) {
                 return 0;
             }
@@ -1947,6 +1961,7 @@ public abstract class OracleFamilyMetadataRepository implements MetadataReposito
                 return row;
             });
         } catch (SQLException e) {
+            logger.error("Exception caught and handled by fallback (no rethrow)", e);
             if (isOra942ObjectNotExists(e)) {
                 return List.of();
             }
@@ -1960,6 +1975,7 @@ public abstract class OracleFamilyMetadataRepository implements MetadataReposito
         try {
             return countObjectReferences(conn, owner, "QUEUE", null);
         } catch (SQLException e) {
+            logger.error("Exception caught and handled by fallback (no rethrow)", e);
             if (isOra942ObjectNotExists(e)) {
                 return 0;
             }
@@ -1979,6 +1995,7 @@ public abstract class OracleFamilyMetadataRepository implements MetadataReposito
                 return row;
             });
         } catch (SQLException e) {
+            logger.error("Exception caught and handled by fallback (no rethrow)", e);
             if (isOra942ObjectNotExists(e)) {
                 return List.of();
             }
@@ -1993,6 +2010,7 @@ public abstract class OracleFamilyMetadataRepository implements MetadataReposito
             Integer value = runner.queryOne(SQL_SCHEDULER_JOB_COUNT, null, rs -> rs.getInt(1));
             return value == null ? 0 : value;
         } catch (SQLException e) {
+            logger.error("Exception caught and handled by fallback (no rethrow)", e);
             if (isOra942ObjectNotExists(e)) {
                 return 0;
             }
@@ -2006,6 +2024,7 @@ public abstract class OracleFamilyMetadataRepository implements MetadataReposito
         try {
             return runner.query(SQL_SCHEDULER_JOB_NAMES, null, rs -> blankToEmpty(rs.getString(1)));
         } catch (SQLException e) {
+            logger.error("Exception caught and handled by fallback (no rethrow)", e);
             if (isOra942ObjectNotExists(e)) {
                 return List.of();
             }
@@ -2020,6 +2039,7 @@ public abstract class OracleFamilyMetadataRepository implements MetadataReposito
             Integer value = runner.queryOne(SQL_RECYCLE_BIN_COUNT, null, rs -> rs.getInt(1));
             return value == null ? 0 : value;
         } catch (SQLException e) {
+            logger.error("Exception caught and handled by fallback (no rethrow)", e);
             if (isOra942ObjectNotExists(e)) {
                 return 0;
             }
@@ -2033,6 +2053,7 @@ public abstract class OracleFamilyMetadataRepository implements MetadataReposito
         try {
             return runner.query(SQL_RECYCLE_BIN_NAMES, null, rs -> blankToEmpty(rs.getString(1)));
         } catch (SQLException e) {
+            logger.error("Exception caught and handled by fallback (no rethrow)", e);
             if (isOra942ObjectNotExists(e)) {
                 return List.of();
             }
@@ -2119,11 +2140,13 @@ public abstract class OracleFamilyMetadataRepository implements MetadataReposito
         try {
             return queryFormattedSize(conn, SQL_SCHEMA_SIZE, List.of(schemaName));
         } catch (SQLException e) {
+            logger.error("Exception caught and handled by fallback (no rethrow)", e);
             try {
                 if (schemaName.equalsIgnoreCase(sessionUser(conn))) {
                     return queryFormattedSize(conn, SQL_USER_TABLES_SIZE, null);
                 }
             } catch (SQLException ignored) {
+                logger.warn("Non-fatal exception caught and ignored (fallback behavior unchanged)", ignored);
             }
             return "";
         }
@@ -2147,6 +2170,7 @@ public abstract class OracleFamilyMetadataRepository implements MetadataReposito
             String userName = conn.getMetaData().getUserName();
             return userName != null && owner.equalsIgnoreCase(userName.trim());
         } catch (SQLException ignored) {
+            logger.warn("Non-fatal exception caught and ignored (fallback behavior unchanged)", ignored);
             return false;
         }
     }
@@ -2167,15 +2191,18 @@ public abstract class OracleFamilyMetadataRepository implements MetadataReposito
             try {
                 return queryFormattedSize(conn, SQL_USER_TABLES_SIZE, null);
             } catch (SQLException ignored) {
+                logger.warn("Non-fatal exception caught and ignored (fallback behavior unchanged)", ignored);
                 // Fall back to the cross-schema views below.
             }
         }
         try {
             return queryFormattedSize(conn, SQL_DBA_TABLE_SEGMENTS_SUM_BY_OWNER, List.of(owner));
         } catch (SQLException e) {
+            logger.error("Exception caught and handled by fallback (no rethrow)", e);
             try {
                 return queryFormattedSize(conn, SQL_ALL_TABLE_SEGMENTS_SUM_BY_OWNER, List.of(owner));
             } catch (SQLException e2) {
+                logger.error("Exception caught and handled by fallback (no rethrow)", e2);
                 if (owner.equalsIgnoreCase(sessionUser(conn))) {
                     return queryFormattedSize(conn, SQL_USER_TABLES_SIZE, null);
                 }
@@ -2191,9 +2218,11 @@ public abstract class OracleFamilyMetadataRepository implements MetadataReposito
         try {
             return queryFormattedSize(conn, SQL_DBA_INDEX_SEGMENTS_SUM_BY_OWNER, List.of(owner));
         } catch (SQLException e) {
+            logger.error("Exception caught and handled by fallback (no rethrow)", e);
             try {
                 return queryFormattedSize(conn, SQL_ALL_INDEX_SEGMENTS_SUM_BY_OWNER, List.of(owner));
             } catch (SQLException e2) {
+                logger.error("Exception caught and handled by fallback (no rethrow)", e2);
                 if (owner.equalsIgnoreCase(sessionUser(conn))) {
                     return queryFormattedSize(conn, SQL_INDEX_SIZE, null);
                 }
@@ -2209,6 +2238,7 @@ public abstract class OracleFamilyMetadataRepository implements MetadataReposito
                 return catalog;
             }
         } catch (Exception ignored) {
+            logger.warn("Non-fatal exception caught and ignored (fallback behavior unchanged)", ignored);
         }
         try {
             String schema = conn.getSchema();
@@ -2216,6 +2246,7 @@ public abstract class OracleFamilyMetadataRepository implements MetadataReposito
                 return schema;
             }
         } catch (Exception ignored) {
+            logger.warn("Non-fatal exception caught and ignored (fallback behavior unchanged)", ignored);
         }
         return dialectName();
     }

@@ -1029,7 +1029,9 @@ public class RemoteInstallWizard {
                 if (!home.isEmpty()) {
                     defaultPath = home;
                 }
-            } catch (Exception ignored) {}
+            } catch (Exception ignored) {
+                log.warn("Non-fatal exception caught and ignored (fallback behavior unchanged)", ignored);
+            }
             showRemoteBrowseDialog(parent, defaultPath);
         });
 
@@ -1647,7 +1649,9 @@ public class RemoteInstallWizard {
                                 if (ft != null) {
                                     modTime = new SimpleDateFormat("yyyy-MM-dd HH:mm:ss").format(new Date(ft.toMillis()));
                                 }
-                            } catch (Exception ignored) {}
+                            } catch (Exception ignored) {
+                                log.warn("Non-fatal exception caught and ignored (fallback behavior unchanged)", ignored);
+                            }
                             entries.add(new FileEntry(n, de.getAttributes().getSize(),
                                     de.getAttributes().isDirectory(), de.getAttributes().isSymbolicLink(), modTime));
                         }
@@ -1656,11 +1660,14 @@ public class RemoteInstallWizard {
                     List<FileEntry> finalEntries = entries;
                     Platform.runLater(() -> { browseItems.setAll(finalEntries); setBrowsePathText(browsePath, p); });
                 } catch (Exception ex) {
+                    log.error("Exception caught and handled by fallback (no rethrow)", ex);
                     Platform.runLater(() -> AlertUtil.showAlert(I18n.t("sftp.error.title", "Error"),
                             I18n.t("sftp.error.dir_not_exist", "Directory does not exist") + ": " + p, wizardOwner()));
                 } finally {
                     if (sftpClient != null && sftpClient.isOpen()) {
-                        try { sftpClient.close(); } catch (Exception ignored) {}
+                        try { sftpClient.close(); } catch (Exception ignored) {
+                            log.warn("Non-fatal exception caught and ignored (fallback behavior unchanged)", ignored);
+                        }
                     }
                 }
             });

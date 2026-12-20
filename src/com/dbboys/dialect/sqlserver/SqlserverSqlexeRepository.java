@@ -9,8 +9,12 @@ import java.sql.Connection;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Statement;
+import org.apache.logging.log4j.LogManager;
+import org.apache.logging.log4j.Logger;
+
 
 public final class SqlserverSqlexeRepository implements SqlexeRepository, SqlErrorPositionCapability {
+    private static final Logger log = LogManager.getLogger(SqlserverSqlexeRepository.class);
 
     private final SqlserverMetadataRepository metadataRepository;
 
@@ -50,11 +54,13 @@ public final class SqlserverSqlexeRepository implements SqlexeRepository, SqlErr
             try {
                 plan = readShowplan(stmt, normalizedSql);
             } catch (SQLException e) {
+                log.error("Exception caught and handled by fallback (no rethrow)", e);
                 planError = e;
             } finally {
                 try {
                     stmt.execute("SET SHOWPLAN_XML OFF");
                 } catch (SQLException offError) {
+                    log.error("Exception caught and handled by fallback (no rethrow)", offError);
                     if (planError == null) {
                         throw offError;
                     }

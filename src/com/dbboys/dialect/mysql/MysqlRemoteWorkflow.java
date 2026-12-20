@@ -7,8 +7,12 @@ import com.dbboys.model.Connect;
 import com.dbboys.remote.*;
 
 import java.io.File;
+import org.apache.logging.log4j.LogManager;
+import org.apache.logging.log4j.Logger;
+
 
 public final class MysqlRemoteWorkflow {
+    private static final Logger log = LogManager.getLogger(MysqlRemoteWorkflow.class);
     private static final String RESULT_TITLE_STYLE = "-fx-fill: -color-accent-fg;-fx-font-weight: bold;-fx-font-family:system;";
     private MysqlRemoteWorkflow() {
     }
@@ -327,6 +331,7 @@ public final class MysqlRemoteWorkflow {
                     " } 2>&1";
             return ctx.executeCommand(command);
         } catch (Exception e) {
+            log.error("Exception caught and handled by fallback (no rethrow)", e);
             return I18n.t("remote.install.mysql.error.read_initialize_log_failed", "Failed to read MySQL initialize logs: %s").formatted(e.getMessage());
         }
     }

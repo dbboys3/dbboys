@@ -9,8 +9,12 @@ import javafx.beans.property.SimpleObjectProperty;
 import java.util.Locale;
 import java.util.MissingResourceException;
 import java.util.ResourceBundle;
+import org.apache.logging.log4j.LogManager;
+import org.apache.logging.log4j.Logger;
+
 
 public final class I18n {
+    private static final Logger log = LogManager.getLogger(I18n.class);
     private static final String BUNDLE_BASE = "i18n.messages";
     private static final ObjectProperty<Locale> localeProperty = new SimpleObjectProperty<>(Locale.CHINA);
     private static ResourceBundle bundle = ResourceBundle.getBundle(BUNDLE_BASE, localeProperty.get());
@@ -29,6 +33,7 @@ public final class I18n {
         try {
             return bundle.getString(key);
         } catch (MissingResourceException e) {
+            log.error("Exception caught and handled by fallback (no rethrow)", e);
             return key;
         }
     }
@@ -38,6 +43,7 @@ public final class I18n {
             String value = bundle.getString(key);
             return value == null || value.isEmpty() ? fallback : value;
         } catch (MissingResourceException e) {
+            log.error("Exception caught and handled by fallback (no rethrow)", e);
             return fallback;
         }
     }

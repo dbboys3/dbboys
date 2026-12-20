@@ -398,6 +398,7 @@ public class SqlTabController {
             SqlexeRepository repo = DatabasePlatformResolver.getInstance().sqlexe(sqlConnect);
             return repo instanceof SqlModeCapability capability && !capability.supportsSqlModeChange();
         } catch (Exception e) {
+            log.error("Exception caught and handled by fallback (no rethrow)", e);
             return false;
         }
     }
@@ -958,6 +959,7 @@ public class SqlTabController {
             return SqlParserSelector.resolve(
                     DatabasePlatformResolver.getInstance(), connect, sqlmode);
         } catch (Exception e) {
+            log.error("Exception caught and handled by fallback (no rethrow)", e);
             return new com.dbboys.core.DefaultSqlParser();
         }
     }

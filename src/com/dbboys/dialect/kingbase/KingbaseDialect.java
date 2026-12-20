@@ -24,6 +24,9 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import org.apache.logging.log4j.LogManager;
+import org.apache.logging.log4j.Logger;
+
 
 /**
  * KingbaseES database platform dialect.
@@ -32,6 +35,7 @@ import java.util.Set;
  * KingbaseES-specific connection parameters and instance capabilities.
  */
 public final class KingbaseDialect extends PostgreSqlFamilyDialect {
+    private static final Logger log = LogManager.getLogger(KingbaseDialect.class);
 
     private static final String DB_TYPE = "KINGBASE";
     private static final String DRIVER_CLASS = "com.kingbase8.Driver";
@@ -320,6 +324,7 @@ public final class KingbaseDialect extends PostgreSqlFamilyDialect {
                         SELECT string_agg(line, E'\\n' ORDER BY rn) FROM lines
                         WHERE rn > (SELECT max(rn) FROM lines) - 300""", 1));
             } catch (SQLException e) {
+                log.error("Exception caught and handled by fallback (no rethrow)", e);
                 appendSection(text, "SERVER LOG (pg_current_logfile)", e.getMessage());
             }
             return text.toString();
@@ -474,6 +479,7 @@ public final class KingbaseDialect extends PostgreSqlFamilyDialect {
                 info.append(String.format("%-30s", rs.getString(1))).append(rs.getString(2).trim()).append("\n");
             }
         } catch (SQLException ignored) {
+            log.warn("Non-fatal exception caught and ignored (fallback behavior unchanged)", ignored);
         }
 
         connect.setInfo(info.toString());

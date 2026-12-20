@@ -22,8 +22,12 @@ import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import org.apache.logging.log4j.LogManager;
+import org.apache.logging.log4j.Logger;
+
 
 public class ResultSetFetchHelper {
+    private static final Logger log = LogManager.getLogger(ResultSetFetchHelper.class);
     /** 大对象单元格在结果集表格里的预览长度（字符数）；完整内容点击单元格弹框查看。 */
     public static final int LOB_PREVIEW_CHARS = LobValueReader.CHAR_PREVIEW_CHARS;
 
@@ -152,6 +156,7 @@ public class ResultSetFetchHelper {
                 default -> false;
             };
         } catch (SQLException e) {
+            log.error("Exception caught and handled by fallback (no rethrow)", e);
             return false;
         }
     }
@@ -296,6 +301,7 @@ public class ResultSetFetchHelper {
                         ctrl.sqlResultSetExhausted = true;
                     }
                 } catch (SQLException e) {
+                    log.error("Exception caught and handled by fallback (no rethrow)", e);
                     if (SqlErrorUtil.isDisconnectError(ctrl.sqlConnect, e)) {
                         ctrl.hiddenDisconnectedButton.fire();
                     } else {
@@ -307,6 +313,7 @@ public class ResultSetFetchHelper {
                         try {
                             rs.close();
                         } catch (SQLException e) {
+                            log.warn("Non-fatal exception caught and ignored (fallback behavior unchanged)", e);
                             // ignore
                         }
                     }
@@ -314,6 +321,7 @@ public class ResultSetFetchHelper {
                         try {
                             stmt.close();
                         } catch (SQLException e) {
+                            log.warn("Non-fatal exception caught and ignored (fallback behavior unchanged)", e);
                             // ignore
                         }
                     }

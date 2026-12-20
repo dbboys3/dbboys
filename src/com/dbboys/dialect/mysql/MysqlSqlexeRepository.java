@@ -9,8 +9,12 @@ import java.sql.Connection;
 import java.sql.ResultSet;
 import java.sql.ResultSetMetaData;
 import java.sql.SQLException;
+import org.apache.logging.log4j.LogManager;
+import org.apache.logging.log4j.Logger;
+
 
 public final class MysqlSqlexeRepository implements SqlexeRepository, SqlErrorPositionCapability {
+    private static final Logger log = LogManager.getLogger(MysqlSqlexeRepository.class);
 
     @Override
     public SqlErrorPosition locateErrorPosition(Connection conn, SQLException error, String sentSql, String errorMessage) {
@@ -44,6 +48,7 @@ public final class MysqlSqlexeRepository implements SqlexeRepository, SqlErrorPo
              ResultSet rs = stmt.executeQuery("EXPLAIN FORMAT=JSON " + normalizedSql)) {
             return rs.next() ? rs.getString(1) : null;
         } catch (SQLException e) {
+            log.error("Exception caught and handled by fallback (no rethrow)", e);
             try (var stmt = conn.createStatement();
                  ResultSet rs = stmt.executeQuery("EXPLAIN " + normalizedSql)) {
                 return readResultRows(rs);

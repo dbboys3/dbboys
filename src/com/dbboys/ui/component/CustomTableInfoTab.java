@@ -179,6 +179,7 @@ public class CustomTableInfoTab extends CustomTab {
                     try {
                         column.setEditable(platformResolver.requirePlatform(connect).connection().supportsCommentOnTable());
                     } catch (Exception ignored) {
+                        log.warn("Non-fatal exception caught and ignored (fallback behavior unchanged)", ignored);
                         // keep editable
                     }
                 }
@@ -587,7 +588,9 @@ public class CustomTableInfoTab extends CustomTab {
             if (!platformResolver.requirePlatform(connect).connection().supportsCommentOnTable()) {
                 tableCommentField.setDisable(true);
             }
-        } catch (Exception ignored) {}
+        } catch (Exception ignored) {
+            log.warn("Non-fatal exception caught and ignored (fallback behavior unchanged)", ignored);
+        }
     }
 
     private boolean showSaveSqlConfirmDialog(List<String> sqlList) {
@@ -1375,6 +1378,7 @@ private String generateRenameColumnSQL(String schemaName, String tableName,
         com.dbboys.core.ConnectionSupport cs = platformResolver.requirePlatform(connect).connection();
         return cs.renameColumnSql(tableName, oldColumnName, newColumnName) + ";";
     } catch (Exception ignored) {
+        log.warn("Non-fatal exception caught and ignored (fallback behavior unchanged)", ignored);
     }
     StringBuilder sqlBuilder = new StringBuilder();
     
@@ -1602,6 +1606,7 @@ private String generateRenameTableSQL(String oldTableName, String newTableName) 
     try {
         return platformResolver.requirePlatform(connect).connection().renameTableSql(oldName, newName) + ";";
     } catch (Exception ignored) {
+        log.warn("Non-fatal exception caught and ignored (fallback behavior unchanged)", ignored);
     }
     return "RENAME TABLE " + oldName + " TO " + newName + ";";
 }
@@ -1619,6 +1624,7 @@ private String qualifyTableNameForDdl(String tableName) {
             return tableName;
         }
     } catch (Exception ignored) {
+        log.warn("Non-fatal exception caught and ignored (fallback behavior unchanged)", ignored);
         return tableName;
     }
     if (!(database instanceof com.dbboys.model.Schema)) {
@@ -1737,6 +1743,7 @@ private ObservableList<String> buildCreateTableColumnTypes() {
             dataTypes = platformResolver.columnTypes(
                     connect.getDbtype(), effectiveColumnTypeSqlMode());
         } catch (Exception ignored) {
+            log.warn("Non-fatal exception caught and ignored (fallback behavior unchanged)", ignored);
             dataTypes = platformResolver.requirePlatform(connect).getColumnTypes();
         }
     }
@@ -1849,6 +1856,7 @@ private boolean supportsEditableAutoIncrement() {
     try {
         return platformResolver.requirePlatform(connect).has(PlatformCapability.SUPPORTS_EDITABLE_AUTO_INCREMENT);
     } catch (Exception ignored) {
+        log.warn("Non-fatal exception caught and ignored (fallback behavior unchanged)", ignored);
         return false;
     }
 }
@@ -1860,6 +1868,7 @@ private String autoIncrementClause() {
     try {
         return platformResolver.requirePlatform(connect).autoIncrementClause();
     } catch (Exception ignored) {
+        log.warn("Non-fatal exception caught and ignored (fallback behavior unchanged)", ignored);
         return "AUTO_INCREMENT";
     }
 }
@@ -1872,6 +1881,7 @@ private boolean supportsModifyColumn() {
     try {
         return platformResolver.requirePlatform(connect).connection().supportsModifyColumn();
     } catch (Exception ignored) {
+        log.warn("Non-fatal exception caught and ignored (fallback behavior unchanged)", ignored);
         return true;
     }
 }
@@ -1883,6 +1893,7 @@ private boolean supportsColumnPosition() {
     try {
         return platformResolver.requirePlatform(connect).connection().supportsColumnPosition();
     } catch (Exception ignored) {
+        log.warn("Non-fatal exception caught and ignored (fallback behavior unchanged)", ignored);
         return false;
     }
 }
@@ -1895,6 +1906,7 @@ private String dialectAddColumnsSql(String tableName, java.util.List<String> col
     try {
         return platformResolver.requirePlatform(connect).connection().addColumnsSql(tableName, columnDefs);
     } catch (Exception ignored) {
+        log.warn("Non-fatal exception caught and ignored (fallback behavior unchanged)", ignored);
         if (columnDefs == null || columnDefs.isEmpty()) return "";
         if (columnDefs.size() == 1) return "ALTER TABLE " + tableName + " ADD " + columnDefs.get(0);
         return "ALTER TABLE " + tableName + " ADD (" + String.join(", ", columnDefs) + ")";
@@ -1909,6 +1921,7 @@ private String dialectModifyColumnsSql(String tableName, java.util.List<String> 
     try {
         return platformResolver.requirePlatform(connect).connection().modifyColumnsSql(tableName, columnDefs);
     } catch (Exception ignored) {
+        log.warn("Non-fatal exception caught and ignored (fallback behavior unchanged)", ignored);
         if (columnDefs == null || columnDefs.isEmpty()) return "";
         return "ALTER TABLE " + tableName + " MODIFY (" + String.join(", ", columnDefs) + ")";
     }
@@ -2378,6 +2391,7 @@ private String generateDropColumnSQL(String schemaName, String tableName, String
         String sql = platformResolver.requirePlatform(connect).connection().dropColumnSql(tableName, columnName);
         sqlBuilder.append(sql).append(";\n");
     } catch (Exception ignored) {
+        log.warn("Non-fatal exception caught and ignored (fallback behavior unchanged)", ignored);
         sqlBuilder.append("ALTER TABLE ").append(tableName).append(" DROP COLUMN ").append(columnName).append(";\n");
     }
     return sqlBuilder.toString();
@@ -2396,6 +2410,7 @@ private String generateDropColumnsSQL(String schemaName, String tableName, List<
             String sql = platformResolver.requirePlatform(connect).connection().dropColumnsSql(tableName, columnNames);
             return sql.isEmpty() ? "" : sql + ";\n";
         } catch (Exception ignored) {
+            log.warn("Non-fatal exception caught and ignored (fallback behavior unchanged)", ignored);
             return "ALTER TABLE " + tableName + " DROP " + columnNames.get(0) + ";\n";
         }
     }
@@ -2404,6 +2419,7 @@ private String generateDropColumnsSQL(String schemaName, String tableName, List<
         String sql = platformResolver.requirePlatform(connect).connection().dropColumnsSql(tableName, columnNames);
         return sql.isEmpty() ? "" : sql + ";\n";
     } catch (Exception ignored) {
+        log.warn("Non-fatal exception caught and ignored (fallback behavior unchanged)", ignored);
         return "ALTER TABLE " + tableName + " DROP (" + String.join(", ", columnNames) + ");\n";
     }
 }

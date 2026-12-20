@@ -31,9 +31,13 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.WeakHashMap;
 import java.util.concurrent.atomic.AtomicInteger;
+import org.apache.logging.log4j.LogManager;
+import org.apache.logging.log4j.Logger;
+
 
 
 public class TreeDataLoader {
+    private static final Logger log = LogManager.getLogger(TreeDataLoader.class);
     private static final Comparator<TreeData> METADATA_OBJECT_ORDER =
             Comparator.comparing((TreeData data) -> sortableName(data), String.CASE_INSENSITIVE_ORDER)
                     .thenComparing((TreeData data) -> sortableName(data));
@@ -119,14 +123,18 @@ public class TreeDataLoader {
                                 treeItem.setExpanded(false);
                             });
                             if (connect.getConn() != null) {
-                                try { connect.getConn().close(); } catch (SQLException ignored) {}
+                                try { connect.getConn().close(); } catch (SQLException ignored) {
+                                    log.warn("Non-fatal exception caught and ignored (fallback behavior unchanged)", ignored);
+                                }
                                 connect.setConn(null);
                             }
                             AppErrorHandler.handle(e);
                         }
                         catch (Exception e) {
                             if (connect.getConn() != null) {
-                                try { connect.getConn().close(); } catch (SQLException ignored) {}
+                                try { connect.getConn().close(); } catch (SQLException ignored) {
+                                    log.warn("Non-fatal exception caught and ignored (fallback behavior unchanged)", ignored);
+                                }
                                 connect.setConn(null);
                             }
                             Platform.runLater(() -> {
@@ -545,6 +553,7 @@ public class TreeDataLoader {
             try {
                 return ObjectFolderKind.valueOf(key);
             } catch (IllegalArgumentException e) {
+                log.error("Exception caught and handled by fallback (no rethrow)", e);
                 return ObjectFolderKind.UNKNOWN;
             }
         }
@@ -792,6 +801,7 @@ public class TreeDataLoader {
                     }
                 });
             } catch (Exception ignored) {
+                log.warn("Non-fatal exception caught and ignored (fallback behavior unchanged)", ignored);
                 // 描述是渐进增强信息，不能覆盖或清空已经加载的列表。
             }
         });
@@ -844,6 +854,7 @@ public class TreeDataLoader {
                     }
                 });
             } catch (Exception ignored) {
+                log.warn("Non-fatal exception caught and ignored (fallback behavior unchanged)", ignored);
                 // 对象名称和文件夹描述已经可用，详情失败不回滚列表。
             }
         });
@@ -891,6 +902,7 @@ public class TreeDataLoader {
                     }
                 });
             } catch (Exception ignored) {
+                log.warn("Non-fatal exception caught and ignored (fallback behavior unchanged)", ignored);
                 // 列表已经可用，系统对象详情加载失败不影响树展示。
             }
         });

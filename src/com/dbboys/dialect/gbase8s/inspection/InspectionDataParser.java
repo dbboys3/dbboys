@@ -11,6 +11,9 @@ import java.util.List;
 import java.util.Map;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
+import org.apache.logging.log4j.LogManager;
+import org.apache.logging.log4j.Logger;
+
 
 /**
  * 解析 GBase 8s 巡检数据目录（GBase8schk.sh 生成的 GBase8schk_<实例>_<时间戳> 目录）
@@ -18,6 +21,7 @@ import java.util.regex.Pattern;
  * 所有解析均做容错处理：文件缺失或格式不符时保留默认值，不抛出异常。
  */
 public final class InspectionDataParser {
+    private static final Logger log = LogManager.getLogger(InspectionDataParser.class);
 
     private InspectionDataParser() {
     }
@@ -136,6 +140,7 @@ public final class InspectionDataParser {
             }
             return new String(bytes, Charset.forName("GBK")).lines().toList();
         } catch (IOException e) {
+            log.error("Exception caught and handled by fallback (no rethrow)", e);
             return null;
         }
     }
@@ -827,6 +832,7 @@ public final class InspectionDataParser {
                     .sorted()
                     .forEach(p -> parseOneStat(data, p));
         } catch (IOException e) {
+            log.warn("Non-fatal exception caught and ignored (fallback behavior unchanged)", e);
             // 目录不可读时忽略统计文件
         }
     }

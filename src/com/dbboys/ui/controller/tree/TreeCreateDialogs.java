@@ -299,6 +299,7 @@ class TreeCreateDialogs {
                 return fallback;
             }
         } catch (Exception ignored) {
+            log.warn("Non-fatal exception caught and ignored (fallback behavior unchanged)", ignored);
         }
         return connect.getCatalog();
     }
@@ -313,6 +314,7 @@ class TreeCreateDialogs {
                     .map(ReconnectFallbackCapability::reconnectFallbackDatabaseName)
                     .orElse(null);
         } catch (Exception ignored) {
+            log.warn("Non-fatal exception caught and ignored (fallback behavior unchanged)", ignored);
         }
         return null;
     }

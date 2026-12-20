@@ -33,8 +33,12 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import java.util.jar.JarEntry;
 import java.util.jar.JarFile;
+import org.apache.logging.log4j.LogManager;
+import org.apache.logging.log4j.Logger;
+
 
 public final class GeneralJdbcDialect implements DatabasePlatform, ConnectionSupport {
+    private static final Logger log = LogManager.getLogger(GeneralJdbcDialect.class);
     private static final String DB_TYPE = "GENERAL JDBC";
     private static final Pattern ORACLE_THIN_HOST_PORT = Pattern.compile(
             "(?i)jdbc:oracle:thin:@(//)?([^:/;\\s]+):(\\d+)");
@@ -130,12 +134,14 @@ public final class GeneralJdbcDialect implements DatabasePlatform, ConnectionSup
                 return true;
             }
         } catch (SQLException ignored) {
+            log.warn("Non-fatal exception caught and ignored (fallback behavior unchanged)", ignored);
             // Some general JDBC drivers do not implement isValid reliably; try SQL below.
         }
         try (Statement st = conn.createStatement();
              ResultSet rs = st.executeQuery(testConnectionSql())) {
             return rs.next();
         } catch (SQLException e) {
+            log.error("Exception caught and handled by fallback (no rethrow)", e);
             return false;
         }
     }
@@ -227,6 +233,7 @@ public final class GeneralJdbcDialect implements DatabasePlatform, ConnectionSup
                         return candidate;
                     }
                 } catch (Throwable ignored) {
+                    log.warn("Non-fatal exception caught and ignored (fallback behavior unchanged)", ignored);
                     // try next candidate
                 }
             }
@@ -290,6 +297,7 @@ public final class GeneralJdbcDialect implements DatabasePlatform, ConnectionSup
         try {
             return URLDecoder.decode(raw, StandardCharsets.UTF_8);
         } catch (IllegalArgumentException e) {
+            log.error("Exception caught and handled by fallback (no rethrow)", e);
             return raw;
         }
     }

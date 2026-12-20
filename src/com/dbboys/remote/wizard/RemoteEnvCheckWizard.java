@@ -33,6 +33,7 @@ import javafx.stage.Stage;
 import java.io.*;
 import java.util.Properties;
 
+
 public class RemoteEnvCheckWizard {
     private static final int TOTAL_STEPS = 2;
     private static final double DIALOG_WIDTH = 600;

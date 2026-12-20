@@ -367,6 +367,7 @@ public class ResultSetEditHelper {
         try {
             paramCount = meta.getParameterCount();
         } catch (SQLException e) {
+            log.error("Exception caught and handled by fallback (no rethrow)", e);
             return true;
         }
         if (paramCount <= 0) {

@@ -170,6 +170,7 @@ public class BackgroundSqlService {
         try {
             Platform.runLater(runnable);
         } catch (IllegalStateException toolkitNotReady) {
+            log.warn("Non-fatal exception caught and ignored (fallback behavior unchanged)", toolkitNotReady);
             // no JavaFX toolkit (headless/test environment)
         }
     }

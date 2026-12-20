@@ -91,6 +91,7 @@ public interface MetaObjectService {
                 return objectName;
             }
         } catch (Exception e) {
+            LOG.error("Exception caught and handled by fallback (no rethrow)", e);
             return objectName;
         }
         String schema = database.getName() == null ? "" : database.getName().trim();
@@ -221,9 +222,11 @@ public interface MetaObjectService {
                     updateResult.setMark(I18n.t("backsql.history.mark.ui_task", "界面操作任务,独立事务"));
                     LocalDbRepository.saveSqlHistory(updateResult);
                 } catch (SQLException e) {
+                    LOG.error("Exception caught and handled by fallback (no rethrow)", e);
                     BackgroundSqlService.handleBackgroundSqlError(backSqlTask, e);
                     throw new Exception("error");
                 } catch (Exception e) {
+                    LOG.error("Exception caught and handled by fallback (no rethrow)", e);
                     BackgroundSqlService.handleBackgroundSqlError(backSqlTask, e);
                     throw new Exception("error");
                 } finally {
@@ -316,9 +319,11 @@ public interface MetaObjectService {
                         LocalDbRepository.saveSqlHistory(updateResult);
                     }
                 } catch (SQLException e) {
+                    LOG.error("Exception caught and handled by fallback (no rethrow)", e);
                     BackgroundSqlService.handleBackgroundSqlError(backSqlTask, e);
                     throw new Exception("error");
                 } catch (Exception e) {
+                    LOG.error("Exception caught and handled by fallback (no rethrow)", e);
                     BackgroundSqlService.handleBackgroundSqlError(backSqlTask, e);
                     throw new Exception("error");
                 } finally {

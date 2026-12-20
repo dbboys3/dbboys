@@ -20,9 +20,13 @@ import javafx.scene.control.*;
 import javafx.scene.layout.HBox;
 
 import java.util.List;
+import org.apache.logging.log4j.LogManager;
+import org.apache.logging.log4j.Logger;
+
 
 
 public class TreeObjectCrudHandler {
+    private static final Logger log = LogManager.getLogger(TreeObjectCrudHandler.class);
     static final String PROP_DB_LOCALE = "DB_LOCALE";
     private static final String PROP_IFX_ISOLATION_LEVEL = "IFX_ISOLATION_LEVEL";
 
@@ -402,6 +406,7 @@ public class TreeObjectCrudHandler {
                     databaseName = fallback;
                 }
             } catch (Exception ignored) {
+                log.warn("Non-fatal exception caught and ignored (fallback behavior unchanged)", ignored);
             }
         }
         applyDatabaseConnectionProps(connect, currentDatabase, databaseName);
@@ -462,6 +467,7 @@ public class TreeObjectCrudHandler {
                     .map(ReconnectFallbackCapability::reconnectFallbackDatabaseName)
                     .orElse(null);
         } catch (Exception ignored) {
+            log.warn("Non-fatal exception caught and ignored (fallback behavior unchanged)", ignored);
         }
         return null;
     }

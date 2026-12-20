@@ -6,6 +6,9 @@ import com.dbboys.core.SqlModeCapability;
 import com.dbboys.model.Connect;
 
 import java.sql.Connection;
+import org.apache.logging.log4j.LogManager;
+import org.apache.logging.log4j.Logger;
+
 
 /**
  * 迁移/粘贴界面的数据库类型 + sqlmode 口径。
@@ -18,6 +21,7 @@ import java.sql.Connection;
  * 源端与目标端同口径，数据映射以 sqlmode 为准：两端库类型与 sqlmode 完全一致才无需映射转换。
  */
 public final class MigrationConnectInfo {
+    private static final Logger log = LogManager.getLogger(MigrationConnectInfo.class);
 
     private MigrationConnectInfo() {}
 
@@ -289,6 +293,7 @@ public final class MigrationConnectInfo {
                 return mode == null || mode.isBlank() ? null : mode;
             }
         } catch (Exception e) {
+            log.error("Exception caught and handled by fallback (no rethrow)", e);
             return null;
         }
     }
@@ -319,6 +324,7 @@ public final class MigrationConnectInfo {
                 return readSqlMode(connect, conn);
             }
         } catch (Exception e) {
+            log.error("Exception caught and handled by fallback (no rethrow)", e);
             return null;
         }
     }
@@ -334,6 +340,7 @@ public final class MigrationConnectInfo {
             }
             return capability.currentSqlMode(conn);
         } catch (Exception ignored) {
+            log.warn("Non-fatal exception caught and ignored (fallback behavior unchanged)", ignored);
             return null;
         }
     }

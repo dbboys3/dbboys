@@ -13,8 +13,12 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.TreeMap;
+import org.apache.logging.log4j.LogManager;
+import org.apache.logging.log4j.Logger;
+
 
 public final class MysqlMetadataRepository implements MetadataRepository {
+    private static final Logger log = LogManager.getLogger(MysqlMetadataRepository.class);
 
     private static final Set<String> SYSTEM_DATABASES =
             Set.of("information_schema", "mysql", "performance_schema", "sys");
@@ -84,6 +88,7 @@ public final class MysqlMetadataRepository implements MetadataRepository {
                 users.add(new User(toAccountName(rs.getString("user"), rs.getString("host"))));
             }
         } catch (SQLException e) {
+            log.error("Exception caught and handled by fallback (no rethrow)", e);
             users.addAll(getUsersFromPrivileges(conn));
         }
         return users;
@@ -323,6 +328,7 @@ public final class MysqlMetadataRepository implements MetadataRepository {
                 }
             }
         } catch (SQLException ignored) {
+            log.warn("Non-fatal exception caught and ignored (fallback behavior unchanged)", ignored);
         }
         return false;
     }
@@ -684,6 +690,7 @@ public final class MysqlMetadataRepository implements MetadataRepository {
                 }
             }
         } catch (SQLException ignored) {
+            log.warn("Non-fatal exception caught and ignored (fallback behavior unchanged)", ignored);
             // MySQL 5.7 没有 information_schema.check_constraints，唯一约束仍可迁移。
         }
         return result;

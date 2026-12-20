@@ -68,6 +68,7 @@ import java.util.regex.Pattern;
 import java.util.stream.Stream;
 
 final class MarkdownSearchNormalizer {
+    private static final Logger log = LogManager.getLogger(MarkdownSearchNormalizer.class);
     private static final Pattern ASCII_HAN_BOUNDARY_1 = Pattern.compile("(?<=[A-Za-z0-9_])(?=\\p{IsHan})");
     private static final Pattern ASCII_HAN_BOUNDARY_2 = Pattern.compile("(?<=\\p{IsHan})(?=[A-Za-z0-9_])");
     private static final Pattern ASCII_TOKEN_SPACES = Pattern.compile("(?<=[A-Za-z0-9_])\\s+(?=[A-Za-z0-9_])");
@@ -410,6 +411,7 @@ final class MarkdownSearchNormalizer {
             }
             ts.end();
         } catch (Exception ignored) {
+            log.warn("Non-fatal exception caught and ignored (fallback behavior unchanged)", ignored);
             for (String token : text.split("\\s+")) {
                 String normalizedToken = normalizeConcept(token);
                 if (normalizedToken.isBlank()) {

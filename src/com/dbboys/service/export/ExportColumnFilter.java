@@ -6,8 +6,12 @@ import java.sql.Types;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
+import org.apache.logging.log4j.LogManager;
+import org.apache.logging.log4j.Logger;
+
 
 public final class ExportColumnFilter {
+    private static final Logger log = LogManager.getLogger(ExportColumnFilter.class);
     private ExportColumnFilter() {
     }
 
@@ -25,17 +29,20 @@ public final class ExportColumnFilter {
                 return true;
             }
         } catch (Exception ignored) {
+            log.warn("Non-fatal exception caught and ignored (fallback behavior unchanged)", ignored);
         }
         try {
             if (isRowIdColumnName(meta.getColumnLabel(columnIndex)) || isRowIdColumnName(meta.getColumnName(columnIndex))) {
                 return true;
             }
         } catch (Exception ignored) {
+            log.warn("Non-fatal exception caught and ignored (fallback behavior unchanged)", ignored);
         }
         try {
             String typeName = normalizeIdentifier(meta.getColumnTypeName(columnIndex));
             return "ROWID".equalsIgnoreCase(typeName) || "UROWID".equalsIgnoreCase(typeName);
         } catch (Exception ignored) {
+            log.warn("Non-fatal exception caught and ignored (fallback behavior unchanged)", ignored);
             return false;
         }
     }

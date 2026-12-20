@@ -846,6 +846,7 @@ public class MigrationDialogController {
             return PlatformResolvers.get().requirePlatform(connect).catalogModel()
                     == DatabasePlatform.CatalogModel.DATABASE_SCHEMA;
         } catch (Exception e) {
+            log.error("Exception caught and handled by fallback (no rethrow)", e);
             return false;
         }
     }
@@ -855,6 +856,7 @@ public class MigrationDialogController {
             return PlatformResolvers.get().requirePlatform(connect).catalogModel()
                     == DatabasePlatform.CatalogModel.SCHEMA;
         } catch (Exception e) {
+            log.error("Exception caught and handled by fallback (no rethrow)", e);
             return false;
         }
     }
@@ -1029,6 +1031,7 @@ public class MigrationDialogController {
             try {
                 connection.close();
             } catch (Exception ignored) {
+                log.warn("Non-fatal exception caught and ignored (fallback behavior unchanged)", ignored);
             }
         });
     }
@@ -1073,6 +1076,7 @@ public class MigrationDialogController {
         try {
             platform = PlatformResolvers.get().requirePlatform(source);
         } catch (Exception e) {
+            log.error("Exception caught and handled by fallback (no rethrow)", e);
             setSourceCatalogRowsVisible(true, false);
             setNoDataState(sourceDbChoiceBox);
             setNoDataState(sourceSchemaChoiceBox);
@@ -1306,6 +1310,7 @@ public class MigrationDialogController {
         try {
             platform = PlatformResolvers.get().requirePlatform(target);
         } catch (Exception e) {
+            log.error("Exception caught and handled by fallback (no rethrow)", e);
             setCatalogRowsVisible(true, true);
             setNoDataState(targetDbChoiceBox);
             setNoDataState(targetSchemaChoiceBox);
@@ -1473,6 +1478,7 @@ public class MigrationDialogController {
         try {
             return PlatformResolvers.get().requirePlatform(connect).defaultSchemaName();
         } catch (Exception ignored) {
+            log.warn("Non-fatal exception caught and ignored (fallback behavior unchanged)", ignored);
             return null;
         }
     }
@@ -1927,6 +1933,7 @@ public class MigrationDialogController {
                 kind = MigrationObjectRef.Kind.valueOf(
                         row.getKind() == null ? "" : row.getKind().trim().toUpperCase(Locale.ROOT));
             } catch (IllegalArgumentException ignored) {
+                log.warn("Non-fatal exception caught and ignored (fallback behavior unchanged)", ignored);
                 continue;
             }
             String parent = "";
@@ -1937,6 +1944,7 @@ public class MigrationDialogController {
                 parent = info.optString("parent", "");
                 where = info.optString("where", "");
             } catch (Exception ignored) {
+                log.warn("Non-fatal exception caught and ignored (fallback behavior unchanged)", ignored);
                 where = row.getInfo() == null ? "" : row.getInfo();
             }
             refs.add(new MigrationObjectRef(
@@ -2188,6 +2196,7 @@ public class MigrationDialogController {
             long total = counts.optLong("s", 0) + counts.optLong("f", 0);
             return (int) Math.min(Integer.MAX_VALUE, Math.max(0, total));
         } catch (Exception ignored) {
+            log.warn("Non-fatal exception caught and ignored (fallback behavior unchanged)", ignored);
             return 0;
         }
     }
@@ -2641,6 +2650,7 @@ public class MigrationDialogController {
                 return false;
             }
         } catch (Exception e) {
+            log.error("Exception caught and handled by fallback (no rethrow)", e);
             showError(I18n.t("migration.error.no_target_catalog",
                     "Please select target database/schema"));
             return false;

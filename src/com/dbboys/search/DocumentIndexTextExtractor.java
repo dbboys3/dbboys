@@ -466,6 +466,7 @@ final class DocumentIndexTextExtractor {
                 inflaterStream.transferTo(output);
                 return new String(output.toByteArray(), StandardCharsets.ISO_8859_1);
             } catch (IOException ex) {
+                log.error("Exception caught and handled by fallback (no rethrow)", ex);
                 if (firstException == null) {
                     firstException = ex;
                 }

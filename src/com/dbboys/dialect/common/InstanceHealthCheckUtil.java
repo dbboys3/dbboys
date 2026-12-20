@@ -509,6 +509,7 @@ public final class InstanceHealthCheckUtil {
         try {
             return Integer.parseInt(value.trim());
         } catch (Exception e) {
+            log.error("Exception caught and handled by fallback (no rethrow)", e);
             return defaultValue;
         }
     }

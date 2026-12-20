@@ -353,6 +353,7 @@ public class MarkdownSearchUtil {
                                 try {
                                     Files.delete(path);
                                 } catch (IOException e) {
+                                    log.warn("Non-fatal exception caught and ignored (fallback behavior unchanged)", e);
                                    // System.err.println("删除失败: " + path + " => " + e.getMessage());
                                 }
                             });

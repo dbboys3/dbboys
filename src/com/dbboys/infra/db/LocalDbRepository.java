@@ -119,6 +119,7 @@ public  class LocalDbRepository {
             try (Statement stmt = conn.createStatement()) {
                 stmt.executeUpdate("ALTER TABLE t_connect ADD COLUMN " + col[0] + " " + col[1]);
             } catch (Exception ignored) {
+                log.warn("Non-fatal exception caught and ignored (fallback behavior unchanged)", ignored);
             }
         }
 
@@ -173,6 +174,7 @@ public  class LocalDbRepository {
         try (Statement stmt = conn.createStatement()) {
             stmt.executeUpdate(sql);
         } catch (Exception ignored) {
+            log.warn("Non-fatal exception caught and ignored (fallback behavior unchanged)", ignored);
         }
     }
 
@@ -345,6 +347,7 @@ public  class LocalDbRepository {
             rs.close();
             psmt.close();
         } catch (SQLException e) {
+            log.error("Exception caught and handled by fallback (no rethrow)", e);
             System.out.println(e);
         }
         return nameExists;
@@ -502,14 +505,30 @@ public  class LocalDbRepository {
                 connect.setDbversion(rs.getString(14));
                 connect.setReadonly(Boolean.valueOf(String.valueOf(rs.getString(15).equals("1")?true:false)));
                 // SSH columns may not exist yet (migration done in initDB)
-                try { connect.setSshHost(rs.getString(16)); } catch (Exception ignored) {}
-                try { connect.setSshPort(rs.getString(17)); } catch (Exception ignored) {}
-                try { connect.setSshUser(rs.getString(18)); } catch (Exception ignored) {}
-                try { connect.setSshPassword(SecretCipher.decryptIfEncrypted(rs.getString(19))); } catch (Exception ignored) {}
-                try { connect.setSshAuthType(rs.getString(20) != null ? rs.getString(20) : "password"); } catch (Exception ignored) {}
-                try { connect.setSshKeyPath(rs.getString(21)); } catch (Exception ignored) {}
-                try { connect.setSshKeyPassphrase(SecretCipher.decryptIfEncrypted(rs.getString(22))); } catch (Exception ignored) {}
-                try { connect.setSshEnabled(rs.getString(23) != null && rs.getString(23).equals("1")); } catch (Exception ignored) {}
+                try { connect.setSshHost(rs.getString(16)); } catch (Exception ignored) {
+                    log.warn("Non-fatal exception caught and ignored (fallback behavior unchanged)", ignored);
+                }
+                try { connect.setSshPort(rs.getString(17)); } catch (Exception ignored) {
+                    log.warn("Non-fatal exception caught and ignored (fallback behavior unchanged)", ignored);
+                }
+                try { connect.setSshUser(rs.getString(18)); } catch (Exception ignored) {
+                    log.warn("Non-fatal exception caught and ignored (fallback behavior unchanged)", ignored);
+                }
+                try { connect.setSshPassword(SecretCipher.decryptIfEncrypted(rs.getString(19))); } catch (Exception ignored) {
+                    log.warn("Non-fatal exception caught and ignored (fallback behavior unchanged)", ignored);
+                }
+                try { connect.setSshAuthType(rs.getString(20) != null ? rs.getString(20) : "password"); } catch (Exception ignored) {
+                    log.warn("Non-fatal exception caught and ignored (fallback behavior unchanged)", ignored);
+                }
+                try { connect.setSshKeyPath(rs.getString(21)); } catch (Exception ignored) {
+                    log.warn("Non-fatal exception caught and ignored (fallback behavior unchanged)", ignored);
+                }
+                try { connect.setSshKeyPassphrase(SecretCipher.decryptIfEncrypted(rs.getString(22))); } catch (Exception ignored) {
+                    log.warn("Non-fatal exception caught and ignored (fallback behavior unchanged)", ignored);
+                }
+                try { connect.setSshEnabled(rs.getString(23) != null && rs.getString(23).equals("1")); } catch (Exception ignored) {
+                    log.warn("Non-fatal exception caught and ignored (fallback behavior unchanged)", ignored);
+                }
                 connectLeafList.add(connect);
             }
         } catch (Exception e) {
@@ -554,14 +573,30 @@ public  class LocalDbRepository {
                     connect.setInfo(rs.getString(13));
                     connect.setDrivermd5(rs.getString(14));
                     connect.setDbversion(rs.getString(15));
-                    try { connect.setSshHost(rs.getString(16)); } catch (Exception ignored) {}
-                    try { connect.setSshPort(rs.getString(17)); } catch (Exception ignored) {}
-                    try { connect.setSshUser(rs.getString(18)); } catch (Exception ignored) {}
-                    try { connect.setSshPassword(SecretCipher.decryptIfEncrypted(rs.getString(19))); } catch (Exception ignored) {}
-                    try { connect.setSshAuthType(rs.getString(20) != null ? rs.getString(20) : "password"); } catch (Exception ignored) {}
-                    try { connect.setSshKeyPath(rs.getString(21)); } catch (Exception ignored) {}
-                    try { connect.setSshKeyPassphrase(SecretCipher.decryptIfEncrypted(rs.getString(22))); } catch (Exception ignored) {}
-                    try { connect.setSshEnabled(rs.getString(23) != null && rs.getString(23).equals("1")); } catch (Exception ignored) {}
+                    try { connect.setSshHost(rs.getString(16)); } catch (Exception ignored) {
+                        log.warn("Non-fatal exception caught and ignored (fallback behavior unchanged)", ignored);
+                    }
+                    try { connect.setSshPort(rs.getString(17)); } catch (Exception ignored) {
+                        log.warn("Non-fatal exception caught and ignored (fallback behavior unchanged)", ignored);
+                    }
+                    try { connect.setSshUser(rs.getString(18)); } catch (Exception ignored) {
+                        log.warn("Non-fatal exception caught and ignored (fallback behavior unchanged)", ignored);
+                    }
+                    try { connect.setSshPassword(SecretCipher.decryptIfEncrypted(rs.getString(19))); } catch (Exception ignored) {
+                        log.warn("Non-fatal exception caught and ignored (fallback behavior unchanged)", ignored);
+                    }
+                    try { connect.setSshAuthType(rs.getString(20) != null ? rs.getString(20) : "password"); } catch (Exception ignored) {
+                        log.warn("Non-fatal exception caught and ignored (fallback behavior unchanged)", ignored);
+                    }
+                    try { connect.setSshKeyPath(rs.getString(21)); } catch (Exception ignored) {
+                        log.warn("Non-fatal exception caught and ignored (fallback behavior unchanged)", ignored);
+                    }
+                    try { connect.setSshKeyPassphrase(SecretCipher.decryptIfEncrypted(rs.getString(22))); } catch (Exception ignored) {
+                        log.warn("Non-fatal exception caught and ignored (fallback behavior unchanged)", ignored);
+                    }
+                    try { connect.setSshEnabled(rs.getString(23) != null && rs.getString(23).equals("1")); } catch (Exception ignored) {
+                        log.warn("Non-fatal exception caught and ignored (fallback behavior unchanged)", ignored);
+                    }
                     connectLeafList.add(connect);
                 }
             } catch (Exception e) {
@@ -698,6 +733,7 @@ public  class LocalDbRepository {
                    rs.close();
                    psmt.close();
                } catch (SQLException e) {
+                   log.error("Exception caught and handled by fallback (no rethrow)", e);
                    System.out.println(e);
                }
                int i=1;
@@ -1314,6 +1350,7 @@ public  class LocalDbRepository {
                     conn.rollback();
                 }
             } catch (Exception ignored) {
+                log.warn("Non-fatal exception caught and ignored (fallback behavior unchanged)", ignored);
             }
             log.error("Failed to create migration task run items", e);
             return false;

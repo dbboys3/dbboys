@@ -16,11 +16,15 @@ import java.util.Collection;
 import java.util.List;
 import java.util.Locale;
 import java.util.Set;
+import org.apache.logging.log4j.LogManager;
+import org.apache.logging.log4j.Logger;
+
 
 /**
  * KingbaseES metadata repository. All shared logic lives in {@link PostgreSqlFamilyMetadataRepository}.
  */
 public final class KingbaseMetadataRepository extends PostgreSqlFamilyMetadataRepository {
+    private static final Logger log = LogManager.getLogger(KingbaseMetadataRepository.class);
 
     private static final String SQL_PACKAGE_COUNT = """
             SELECT COUNT(*)
@@ -92,6 +96,7 @@ public final class KingbaseMetadataRepository extends PostgreSqlFamilyMetadataRe
                     .map(Trigger::getName)
                     .toList();
         } catch (SQLException e) {
+            log.error("Exception caught and handled by fallback (no rethrow)", e);
             triggerNames = List.of();
         }
         return filterSystemFunctions(super.getFunctions(conn, databaseName, filterType), triggerNames);

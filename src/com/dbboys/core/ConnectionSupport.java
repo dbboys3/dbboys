@@ -8,11 +8,15 @@ import java.sql.Connection;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Statement;
+import org.apache.logging.log4j.LogManager;
+import org.apache.logging.log4j.Logger;
+
 
 /**
  * 数据库平台的连接能力集合：建连参数、默认连接信息、连接属性处理、会话初始化与错误分类。
  */
 public interface ConnectionSupport {
+    Logger log = LogManager.getLogger(ConnectionSupport.class);
 
     ConnectionParams getConnectionParams(Connect connect) throws Exception;
 
@@ -126,6 +130,7 @@ public interface ConnectionSupport {
              ResultSet rs = st.executeQuery(testConnectionSql())) {
             return rs.next();
         } catch (SQLException e) {
+            log.error("Exception caught and handled by fallback (no rethrow)", e);
             return false;
         }
     }

@@ -10,6 +10,9 @@ import com.dbboys.ui.component.CustomInlineCssTextArea;
 
 import java.io.File;
 import java.io.IOException;
+import org.apache.logging.log4j.LogManager;
+import org.apache.logging.log4j.Logger;
+
 
 /**
  * GBase 8c remote install workflow, following the official GBase 8c V6
@@ -26,6 +29,7 @@ import java.io.IOException;
  * A single-node cluster has one DN; clients connect to dataPortBase (15400).
  */
 public final class Gbase8cRemoteWorkflow {
+    private static final Logger log = LogManager.getLogger(Gbase8cRemoteWorkflow.class);
     private static final String RESULT_TITLE_STYLE = "-fx-fill: -color-accent-fg;-fx-font-weight: bold;-fx-font-family:system;";
     private static final String RESULT_BODY_STYLE = "-fx-fill: -color-fg-default; -fx-font-weight: normal;-fx-font-family:Courier New;";
     private static final String UNIT_NAME = "gbase8c";
@@ -492,6 +496,7 @@ public final class Gbase8cRemoteWorkflow {
         try {
             dir = ctx.fieldValue(Gbase8cRemoteFields.GC_DATADIR);
         } catch (IllegalStateException e) {
+            log.error("Exception caught and handled by fallback (no rethrow)", e);
             dir = "";
         }
         if (dir == null || dir.isBlank()) {
@@ -507,6 +512,7 @@ public final class Gbase8cRemoteWorkflow {
         try {
             dir = ctx.fieldValue(Gbase8cRemoteFields.GC_BINDIR);
         } catch (IllegalStateException e) {
+            log.error("Exception caught and handled by fallback (no rethrow)", e);
             dir = "";
         }
         if (dir == null || dir.isBlank()) {

@@ -110,7 +110,9 @@ public final class Gbase8sDdlRepository implements DdlRepository {
             while (resultSet.next()) {
                 tmpversion = trim(resultSet.getString("version"));
             }
-        } catch (SQLException e){   // 没有version_gbase, 使用默认的tmpversion
+        } catch (SQLException e){
+            log.warn("Non-fatal exception caught and ignored (fallback behavior unchanged)", e);
+           // 没有version_gbase, 使用默认的tmpversion
             // 不做任何事
         }
         Matcher m = r.matcher(tmpversion);
@@ -136,7 +138,9 @@ public final class Gbase8sDdlRepository implements DdlRepository {
             while (resultSet.next()){
                 version = trim(resultSet.getString("version"));
             }
-        } catch (SQLException e) {      // 版本低于3.2.x
+        } catch (SQLException e) {
+            log.error("Exception caught and handled by fallback (no rethrow)", e);
+              // 版本低于3.2.x
             sqlstr = "select dbinfo('version','full') as version from dual";
             try (PreparedStatement preparedStatement = connection.prepareStatement(sqlstr);
                  ResultSet resultSet = preparedStatement.executeQuery()) {
@@ -144,6 +148,7 @@ public final class Gbase8sDdlRepository implements DdlRepository {
                     version = trim(resultSet.getString("version"));
                 }
             } catch (SQLException e1) {
+                log.warn("Non-fatal exception caught and ignored (fallback behavior unchanged)", e1);
                 // 不做任何事情
             }
         }
@@ -2882,6 +2887,7 @@ public final class Gbase8sDdlRepository implements DdlRepository {
                 try {
                     setActiveDbname(connection, preDatabase);
                 } catch (SQLException restoreException) {
+                    log.error("Exception caught and handled by fallback (no rethrow)", restoreException);
                     if (pending != null) {
                         pending.addSuppressed(restoreException);
                     } else {
@@ -4335,6 +4341,7 @@ public final class Gbase8sDdlRepository implements DdlRepository {
                 try {
                     setActiveDbname(connection,preDatabase);
                 } catch (SQLException restoreException) {
+                    log.error("Exception caught and handled by fallback (no rethrow)", restoreException);
                     if (pending != null){
                         pending.addSuppressed(restoreException);
                     } else {

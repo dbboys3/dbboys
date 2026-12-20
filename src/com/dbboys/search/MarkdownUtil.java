@@ -116,6 +116,7 @@ public class MarkdownUtil {
                     try {
                         children.add(createNode(child.getCanonicalFile()));
                     } catch (IOException e) {
+                        log.error("Exception caught and handled by fallback (no rethrow)", e);
                         children.add(createNode(child.getAbsoluteFile()));
                     }
                 }
@@ -633,6 +634,7 @@ public class MarkdownUtil {
             return normalizedTarget.startsWith(normalizedSource);
 
         } catch (IOException e) {
+            log.error("Exception caught and handled by fallback (no rethrow)", e);
             // 其他 IO 异常（如权限不足），默认返回 false
             return false;
         }
@@ -692,6 +694,7 @@ public class MarkdownUtil {
                     Files.deleteIfExists(file);
                     TabpaneUtil.removeCustomMarkdownTab(path);
                 } catch (AccessDeniedException e) {
+                    log.error("Exception caught and handled by fallback (no rethrow)", e);
                     // 尝试解除只读或延迟重试
                     File f = file.toFile();
                     if (!f.canWrite()) f.setWritable(true);
@@ -705,8 +708,10 @@ public class MarkdownUtil {
                 try {
                     Files.deleteIfExists(dir);
                 } catch (AccessDeniedException e) {
+                    log.error("Exception caught and handled by fallback (no rethrow)", e);
                     // 防御性重试
-                    try { Thread.sleep(100); } catch (InterruptedException e1) { Thread.currentThread().interrupt(); }
+                    try { Thread.sleep(100); } catch (InterruptedException e1) {
+                     Thread.currentThread().interrupt(); }
                     Files.deleteIfExists(dir);
                 }
                 return FileVisitResult.CONTINUE;

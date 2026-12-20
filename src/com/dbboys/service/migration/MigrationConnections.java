@@ -6,6 +6,9 @@ import com.dbboys.model.Connect;
 import com.dbboys.service.BackgroundSqlService;
 
 import java.sql.Connection;
+import org.apache.logging.log4j.LogManager;
+import org.apache.logging.log4j.Logger;
+
 
 /**
  * 迁移专用连接工厂：普通迁移连接仅建 JDBC 连接，保留服务器默认/sysdbopen
@@ -16,6 +19,7 @@ import java.sql.Connection;
  * 无法由 URL 承载（CURRENT_SCHEMA / search_path），这类平台补做方言会话初始化。
  */
 public final class MigrationConnections {
+    private static final Logger log = LogManager.getLogger(MigrationConnections.class);
 
     private MigrationConnections() {}
 
@@ -46,7 +50,9 @@ public final class MigrationConnections {
                 platform.connection().sessionInit(conn, connect);
             }
         } catch (Exception e) {
-            try { conn.close(); } catch (Exception ignored) {}
+            try { conn.close(); } catch (Exception ignored) {
+                log.warn("Non-fatal exception caught and ignored (fallback behavior unchanged)", ignored);
+            }
             throw e;
         }
         EVER.put(conn, new Throwable("connection created"));
@@ -66,6 +72,7 @@ public final class MigrationConnections {
                     st.printStackTrace(System.out);
                 }
             } catch (Exception ignored) {
+                log.warn("Non-fatal exception caught and ignored (fallback behavior unchanged)", ignored);
             }
         });
         System.out.println("DEBUG reportLeaks: totalCreated=" + EVER.size() + " leaked=" + leaked[0]);

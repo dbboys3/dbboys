@@ -104,6 +104,7 @@ public final class SecretCipher {
             String canonical = Base64.getEncoder().encodeToString(packed);
             return canonical.equals(value) ? packed : null;
         } catch (IllegalArgumentException ex) {
+            log.error("Exception caught and handled by fallback (no rethrow)", ex);
             return null;
         }
     }

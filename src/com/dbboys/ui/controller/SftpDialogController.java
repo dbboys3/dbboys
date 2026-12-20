@@ -338,7 +338,9 @@ public class SftpDialogController {
         loadLocal();
         AppExecutor.runAsync(() -> {
             try { remoteHome = sftp.canonicalPath("."); if (remoteHome == null || remoteHome.isEmpty()) remoteHome = "/"; }
-            catch (Exception e) { remoteHome = "/"; }
+            catch (Exception e) {
+                log.error("Exception caught and handled by fallback (no rethrow)", e);
+             remoteHome = "/"; }
             Platform.runLater(() -> loadRemote(remoteHome));
         });
     }
@@ -355,7 +357,9 @@ public class SftpDialogController {
         for (XferRow r : xferRows) {
             if (r.endMs == 0) r.cancelled = true; // still running or queued: stop at next check
         }
-        try { sftp.close(); } catch (Exception ignored) {} // also unblocks in-flight read/write
+        try { sftp.close(); } catch (Exception ignored) {
+            log.warn("Non-fatal exception caught and ignored (fallback behavior unchanged)", ignored);
+        } // also unblocks in-flight read/write
     }
 
     /** Ticker callback: re-render every unfinished row from its current byte counter. */
@@ -426,6 +430,7 @@ public class SftpDialogController {
                         sftp.close(h);
                         Platform.runLater(() -> navRemote(input));
                     } catch (Exception ex) {
+                        log.error("Exception caught and handled by fallback (no rethrow)", ex);
                         Platform.runLater(() ->
                             AlertUtil.showAlert(I18n.t("sftp.error.title","Error"),
                                 I18n.t("sftp.error.dir_not_exist","Directory does not exist") + ": " + input));
@@ -503,7 +508,9 @@ public class SftpDialogController {
                                         if (ft != null) {
                                             modTime = new SimpleDateFormat("yyyy-MM-dd HH:mm:ss").format(new Date(ft.toMillis()));
                                         }
-                                    } catch (Exception ignored) {}
+                                    } catch (Exception ignored) {
+                                        log.warn("Non-fatal exception caught and ignored (fallback behavior unchanged)", ignored);
+                                    }
                                     entries.add(new FileEntry(n, de.getAttributes().getSize(),
                                         de.getAttributes().isDirectory(), de.getAttributes().isSymbolicLink(), modTime));
                                 }
@@ -511,6 +518,7 @@ public class SftpDialogController {
                             entries.sort((a,b) -> a.isDir != b.isDir ? (a.isDir?-1:1) : a.name.compareToIgnoreCase(b.name));
                             Platform.runLater(() -> { browseItems.setAll(entries); setPathText(browsePath, p); });
                         } catch (Exception ex) {
+                            log.error("Exception caught and handled by fallback (no rethrow)", ex);
                             Platform.runLater(() -> AlertUtil.showAlert(I18n.t("sftp.error.title","Error"),
                                 I18n.t("sftp.error.dir_not_exist","Directory does not exist") + ": " + p));
                         }
@@ -752,7 +760,9 @@ public class SftpDialogController {
                             if (ft != null) {
                                 modTime = new SimpleDateFormat("yyyy-MM-dd HH:mm:ss").format(new Date(ft.toMillis()));
                             }
-                        } catch (Exception ignored) {}
+                        } catch (Exception ignored) {
+                            log.warn("Non-fatal exception caught and ignored (fallback behavior unchanged)", ignored);
+                        }
                         entries.add(new FileEntry(n, de.getAttributes().getSize(),
                                 de.getAttributes().isDirectory(), de.getAttributes().isSymbolicLink(), modTime));
                     }
@@ -785,7 +795,9 @@ public class SftpDialogController {
         List<FileEntry> entries = new ArrayList<>();
         for (File f : kids) {
             String mod = "";
-            try { mod = new SimpleDateFormat("yyyy-MM-dd HH:mm:ss").format(new Date(f.lastModified())); } catch (Exception ignored) {}
+            try { mod = new SimpleDateFormat("yyyy-MM-dd HH:mm:ss").format(new Date(f.lastModified())); } catch (Exception ignored) {
+                log.warn("Non-fatal exception caught and ignored (fallback behavior unchanged)", ignored);
+            }
             entries.add(new FileEntry(f.getName(), f.isDirectory()?0:f.length(), f.isDirectory(), false, mod));
         }
         entries.sort((a,b) -> a.isDir != b.isDir ? (a.isDir?-1:1) : a.name.compareToIgnoreCase(b.name));
@@ -806,7 +818,9 @@ public class SftpDialogController {
                         SftpClient.CloseableHandle h = sftp.openDir(rp);
                         sftp.close(h);
                         exists = true;
-                    } catch (Exception ignored) {}
+                    } catch (Exception ignored) {
+                        log.warn("Non-fatal exception caught and ignored (fallback behavior unchanged)", ignored);
+                    }
                     final boolean dirExists = exists;
                     Platform.runLater(() -> {
                         if (dirExists) {
@@ -840,7 +854,9 @@ public class SftpDialogController {
                         SftpClient.CloseableHandle h = sftp.open(dest, EnumSet.of(SftpClient.OpenMode.Read));
                         sftp.close(h);
                         exists = true;
-                    } catch (Exception ignored) {}
+                    } catch (Exception ignored) {
+                        log.warn("Non-fatal exception caught and ignored (fallback behavior unchanged)", ignored);
+                    }
                     final boolean fileExists = exists;
                     Platform.runLater(() -> {
                         if (fileExists) {
@@ -894,7 +910,9 @@ public class SftpDialogController {
     }
 
     private void upDir(File d, String rp, XferRow row, AtomicLong cumulative) {
-        try { sftp.mkdir(rp); } catch (Exception ignored) {}
+        try { sftp.mkdir(rp); } catch (Exception ignored) {
+            log.warn("Non-fatal exception caught and ignored (fallback behavior unchanged)", ignored);
+        }
         File[] kids = d.listFiles(); if (kids == null) return;
         for (File c : kids) {
             if (row.cancelled) return;
@@ -1252,18 +1270,22 @@ public class SftpDialogController {
 
     /** Best-effort delete of a remote file (used to clean up .temp files). */
     private void removeRemoteQuiet(String rp) {
-        try { sftp.remove(rp); } catch (Exception ignored) {}
+        try { sftp.remove(rp); } catch (Exception ignored) {
+        }
     }
 
     /** Rename a remote temp file to its final name, overwriting any existing destination. */
     private void renameRemote(String tmp, String dest) throws IOException {
-        try { sftp.remove(dest); } catch (Exception ignored) {}
+        try { sftp.remove(dest); } catch (Exception ignored) {
+            log.warn("Non-fatal exception caught and ignored (fallback behavior unchanged)", ignored);
+        }
         sftp.rename(tmp, dest);
     }
 
     /** Best-effort delete of a local file (used to clean up .temp files). */
     private static void deleteLocalQuiet(File f) {
-        try { Files.deleteIfExists(f.toPath()); } catch (Exception ignored) {}
+        try { Files.deleteIfExists(f.toPath()); } catch (Exception ignored) {
+        }
     }
 
     private String joinRemote(String n) { return "/".equals(remotePath) ? "/" + n : remotePath + "/" + n; }
@@ -1277,6 +1299,7 @@ public class SftpDialogController {
         try {
             Files.delete(f.toPath());
         } catch (IOException e) {
+            log.error("Exception caught and handled by fallback (no rethrow)", e);
             // On Windows, read-only files can't be deleted — make writable and retry;
             // a second failure propagates so the caller can report the real reason
             if (!f.canWrite()) f.setWritable(true);

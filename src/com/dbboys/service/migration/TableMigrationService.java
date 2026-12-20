@@ -763,6 +763,7 @@ public class TableMigrationService {
         } catch (CancellationException e) {
             throw e;
         } catch (Exception e) {
+            log.error("Exception caught and handled by fallback (no rethrow)", e);
             return failureResult(ctx, ws, object, e);
         }
     }
@@ -845,6 +846,7 @@ public class TableMigrationService {
                     Thread.currentThread().interrupt();
                     throw new CancellationException("table migration cancelled");
                 } catch (Throwable error) {
+                    log.error("Exception caught and handled by fallback (no rethrow)", error);
                     Exception e = asException(error);
                     if (isConnectionFailure(e)) {
                         throw e;
@@ -970,6 +972,7 @@ public class TableMigrationService {
                 } catch (CancellationException e) {
                     throw e;
                 } catch (Exception e) {
+                    log.error("Exception caught and handled by fallback (no rethrow)", e);
                     if (isConnectionFailure(e)) {
                         throw e;
                     }
@@ -1041,6 +1044,7 @@ public class TableMigrationService {
             Thread.currentThread().interrupt();
             throw new CancellationException("table migration cancelled");
         } catch (Exception e) {
+            log.error("Exception caught and handled by fallback (no rethrow)", e);
             if (pipe == null) {
                 throw e; // 管道未建立（取列元数据等失败）：走对象级失败
             }
@@ -1121,6 +1125,7 @@ public class TableMigrationService {
         } catch (CancellationException e) {
             throw e;
         } catch (Exception e) {
+            log.error("Exception caught and handled by fallback (no rethrow)", e);
             return failureResult(ctx, ws, object, e);
         }
     }
@@ -1180,6 +1185,7 @@ public class TableMigrationService {
                     } catch (CancellationException e) {
                         throw e;
                     } catch (Exception e) {
+                        log.error("Exception caught and handled by fallback (no rethrow)", e);
                         return failureResult(ctx, ws, object, FailureSide.SOURCE, e);
                     }
                     logDdlFile(object, "TARGET DDL", script);
@@ -1193,6 +1199,7 @@ public class TableMigrationService {
         } catch (CancellationException e) {
             throw e;
         } catch (Exception e) {
+            log.error("Exception caught and handled by fallback (no rethrow)", e);
             return failureResult(ctx, ws, object, e);
         }
     }
@@ -1209,6 +1216,7 @@ public class TableMigrationService {
         } catch (CancellationException e) {
             throw e;
         } catch (Exception e) {
+            log.error("Exception caught and handled by fallback (no rethrow)", e);
             results.add(failureResult(ctx, ws, table, e));
         }
     }
@@ -1399,6 +1407,7 @@ public class TableMigrationService {
                     } catch (CancellationException e) {
                         throw e;
                     } catch (Exception e) {
+                        log.error("Exception caught and handled by fallback (no rethrow)", e);
                         // 首错定格后该表后续批次全部丢弃；出错语句从缓存移除
                         if (pipe.failure == null) {
                             pipe.failure = e;
@@ -1412,6 +1421,7 @@ public class TableMigrationService {
                             try {
                                 broken.close();
                             } catch (Exception ignored) {
+                                log.warn("Non-fatal exception caught and ignored (fallback behavior unchanged)", ignored);
                             }
                         }
                     } finally {
@@ -1428,6 +1438,7 @@ public class TableMigrationService {
                     try {
                         ps.close();
                     } catch (Exception ignored) {
+                        log.warn("Non-fatal exception caught and ignored (fallback behavior unchanged)", ignored);
                     }
                 }
             }
@@ -1813,6 +1824,7 @@ public class TableMigrationService {
                     sourceSchema = blankToNull(object.catalog());
                 }
             } catch (Exception ignored) {
+                log.warn("Non-fatal exception caught and ignored (fallback behavior unchanged)", ignored);
             }
         }
         if (sourceSchema == null) {
@@ -2370,6 +2382,7 @@ public class TableMigrationService {
                 result[i] = isRawParameterType(meta.getParameterTypeName(i + 1));
             }
         } catch (Exception ignored) {
+            log.warn("Non-fatal exception caught and ignored (fallback behavior unchanged)", ignored);
             // Drivers without parameter metadata keep the normal setBytes binding.
         }
         return result;
@@ -2775,6 +2788,7 @@ public class TableMigrationService {
             return url == null ? "<unavailable>"
                     : url.replaceAll("(?i)(password|pwd)=([^;&?]*)", "$1=***");
         } catch (Exception e) {
+            log.error("Exception caught and handled by fallback (no rethrow)", e);
             return "<unavailable>";
         }
     }
@@ -2961,6 +2975,7 @@ public class TableMigrationService {
                 try {
                     stmt.cancel();
                 } catch (Exception ignored) {
+                    log.warn("Non-fatal exception caught and ignored (fallback behavior unchanged)", ignored);
                 }
             }
             for (Connection conn : new ArrayList<>(connections)) {
@@ -2989,6 +3004,7 @@ public class TableMigrationService {
             try {
                 conn.abort(Runnable::run);
             } catch (Exception ignored) {
+                log.warn("Non-fatal exception caught and ignored (fallback behavior unchanged)", ignored);
             }
             closeQuietly(conn);
         }
@@ -3000,6 +3016,7 @@ public class TableMigrationService {
             try {
                 conn.close();
             } catch (Exception ignored) {
+                log.warn("Non-fatal exception caught and ignored (fallback behavior unchanged)", ignored);
             }
         }
     }

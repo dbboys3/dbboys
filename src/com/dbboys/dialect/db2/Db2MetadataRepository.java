@@ -12,12 +12,16 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import org.apache.logging.log4j.LogManager;
+import org.apache.logging.log4j.Logger;
+
 
 /**
  * Db2 metadata repository backed by the SYSCAT catalog views.
  * Tree level 1 lists schemas (SCHEMA catalog model, like Oracle).
  */
 public final class Db2MetadataRepository implements MetadataRepository {
+    private static final Logger log = LogManager.getLogger(Db2MetadataRepository.class);
 
     /** SQLState thrown to request a reconnect-based database switch. */
     public static final String RECONNECT_REQUIRED_STATE = "25P01";
@@ -347,6 +351,7 @@ public final class Db2MetadataRepository implements MetadataRepository {
             long bytes = runner.queryOne(SQL_TABLES_SIZE, List.of(schemaName(databaseName)), rs -> rs.getLong(1));
             return bytes <= 0 ? null : formatBytes(bytes);
         } catch (SQLException e) {
+            log.error("Exception caught and handled by fallback (no rethrow)", e);
             return null;
         }
     }
@@ -636,6 +641,7 @@ public final class Db2MetadataRepository implements MetadataRepository {
             });
             return String.join(", ", cols);
         } catch (SQLException e) {
+            log.error("Exception caught and handled by fallback (no rethrow)", e);
             return "";
         }
     }
@@ -854,6 +860,7 @@ public final class Db2MetadataRepository implements MetadataRepository {
                 return schema.trim();
             }
         } catch (Exception ignored) {
+            log.warn("Non-fatal exception caught and ignored (fallback behavior unchanged)", ignored);
         }
         return "";
     }

@@ -8,12 +8,16 @@ import java.sql.Connection;
 import java.sql.SQLException;
 import java.util.List;
 import java.util.Locale;
+import org.apache.logging.log4j.LogManager;
+import org.apache.logging.log4j.Logger;
+
 
 /**
  * 可选的 SQLMODE 能力。
  * 仅在数据库提供兼容模式切换时实现，其他数据库无需实现。
  */
 public interface SqlModeCapability {
+    Logger log = LogManager.getLogger(SqlModeCapability.class);
 
     /**
      * 读取连接属性中显式配置的 SQLMODE（JDBC URL 属性 SQLMODE）。
@@ -37,6 +41,7 @@ public interface SqlModeCapability {
                 }
             }
         } catch (Exception e) {
+            log.warn("Non-fatal exception caught and ignored (fallback behavior unchanged)", e);
             // 属性 JSON 异常时按未配置处理
         }
         return null;
