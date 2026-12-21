@@ -890,7 +890,17 @@ public final class OracleDialect implements DatabasePlatform, ConnectionSupport,
         sb.append("-- ############################################################\n\n");
         sb.append("CREATE USER ").append(schema).append(" IDENTIFIED BY ").append(schema)
                 .append(" QUOTA UNLIMITED ON USERS;\n\n");
+        sb.append(buildExportSchemaSessionSql(database));
         return sb.toString();
+    }
+
+    @Override
+    public String buildExportSchemaSessionSql(CatalogNode database) {
+        if (database == null || database.getName() == null || database.getName().isBlank()) {
+            return "";
+        }
+        String schema = database.getName().trim().toUpperCase();
+        return "ALTER SESSION SET CURRENT_SCHEMA = \"" + schema.replace("\"", "\"\"") + "\";\n\n";
     }
 
 

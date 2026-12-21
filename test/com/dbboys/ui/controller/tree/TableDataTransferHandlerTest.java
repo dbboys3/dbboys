@@ -116,7 +116,7 @@ public class TableDataTransferHandlerTest {
     }
 
     @Test
-    public void mysqlSqlInsertTargetStripsDatabaseQualifierOnly() {
+    public void sqlDataExportTargetsStripCurrentSchemaQualifiers() {
         Assert.assertEquals("`test_all_type`",
                 SqlIdentifierUtil.sqlInsertTableName("MYSQL", "`testdb`.`test_all_type`"),
                 "MySQL quoted database qualifier removed");
@@ -129,7 +129,13 @@ public class TableDataTransferHandlerTest {
                 "MySQL INSERT uses unqualified target table");
         Assert.assertEquals("\"app_schema\".\"item\"",
                 SqlIdentifierUtil.sqlInsertTableName("POSTGRESQL", "\"app_schema\".\"item\""),
-                "non-MySQL INSERT target behavior unchanged");
+                "PostgreSQL INSERT target behavior unchanged");
+        Assert.assertEquals("\"ITEM\"",
+                SqlIdentifierUtil.sqlInsertTableName("ORACLE", "\"APP\".\"ITEM\""),
+                "Oracle INSERT target omits schema qualifier");
+        Assert.assertEquals("ITEM",
+                SqlIdentifierUtil.sqlInsertTableName("DAMENG", "APP.ITEM"),
+                "Dameng INSERT target omits schema qualifier");
     }
 
     @Test

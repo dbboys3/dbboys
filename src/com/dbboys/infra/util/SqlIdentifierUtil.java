@@ -30,10 +30,11 @@ public final class SqlIdentifierUtil {
         return "insert into " + target + (columns.isEmpty() ? "" : " (" + columns + ")") + " values";
     }
 
-    /** MySQL SQL data exports must target the current database without a schema/database qualifier. */
+    /** Data exports target the current database/schema without repeating its qualifier. */
     public static String sqlInsertTableName(String dbType, String qualifiedTableName) {
         String value = qualifiedTableName == null ? "" : qualifiedTableName.trim();
-        if ("MYSQL".equalsIgnoreCase(dbType) || "MARIADB".equalsIgnoreCase(dbType)) {
+        if ("MYSQL".equalsIgnoreCase(dbType) || "MARIADB".equalsIgnoreCase(dbType)
+                || "ORACLE".equalsIgnoreCase(dbType) || "DAMENG".equalsIgnoreCase(dbType)) {
             return lastIdentifierSegment(value);
         }
         return value;

@@ -182,6 +182,7 @@ public final class DamengDdlRepository extends OracleFamilyDdlRepository {
                 new String[]{"STORAGE", "FALSE"},
                 new String[]{"TABLESPACE", "FALSE"},
                 new String[]{"SEGMENT_ATTRIBUTES", "FALSE"},
+                new String[]{"EMIT_SCHEMA", "FALSE"},
                 new String[]{"SQLTERMINATOR", "TRUE"});
     }
 
@@ -385,7 +386,7 @@ public final class DamengDdlRepository extends OracleFamilyDdlRepository {
 
     /** 整库导出类型段：Dameng GET_DDL 不支持 TYPE，走 SP_GETDDL/ALL_SOURCE 回退。 */
     @Override
-    protected String typeObjectDdl(Connection conn, String schema, String name, boolean hasBody) throws SQLException {
+    protected String typeObjectDdl(Connection conn, String schema, String name) throws SQLException {
         return typeDdlWithBody(conn, schema, name.toUpperCase(Locale.ROOT));
     }
 

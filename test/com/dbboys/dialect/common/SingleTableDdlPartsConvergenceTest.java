@@ -104,7 +104,8 @@ public class SingleTableDdlPartsConvergenceTest {
 
         DdlRepository.TableDdlParts parts = repo.printTableDdlParts(tableJdbc.connection(), "ITEM");
 
-        Assert.assertContains(parts.preDataSql(), "CREATE TABLE \"APP\".\"ITEM\"", "Oracle pre has CREATE TABLE");
+        Assert.assertContains(parts.preDataSql(), "CREATE TABLE \"ITEM\"", "Oracle pre has unqualified CREATE TABLE");
+        Assert.assertNotContains(parts.preDataSql(), "\"APP\".", "Oracle pre omits schema qualifiers");
         Assert.assertContains(parts.preDataSql(), "CONSTRAINT \"PK_ITEM\" PRIMARY KEY",
                 "Oracle PK stays inline in pre");
         Assert.assertContains(parts.preDataSql(), "COMMENT ON TABLE", "Oracle table comment kept in pre");
@@ -134,7 +135,8 @@ public class SingleTableDdlPartsConvergenceTest {
 
         DdlRepository.TableDdlParts parts = repo.printTableDdlParts(jdbc.connection(), "ITEM");
 
-        Assert.assertContains(parts.preDataSql(), "CREATE TABLE \"APP\".\"ITEM\"", "Dameng pre has CREATE TABLE");
+        Assert.assertContains(parts.preDataSql(), "CREATE TABLE \"ITEM\"", "Dameng pre has unqualified CREATE TABLE");
+        Assert.assertNotContains(parts.preDataSql(), "\"APP\".", "Dameng pre omits schema qualifiers");
         Assert.assertContains(parts.preDataSql(), "PRIMARY KEY", "Dameng PK stays inline in pre");
         Assert.assertNotContains(parts.preDataSql(), "FOREIGN KEY", "Dameng FK not in pre");
         Assert.assertNotContains(parts.preDataSql(), "CREATE INDEX", "Dameng index not in pre");

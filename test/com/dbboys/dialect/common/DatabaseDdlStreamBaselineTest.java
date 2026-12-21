@@ -33,8 +33,8 @@ public class DatabaseDdlStreamBaselineTest {
     private static final String PG_POST_B64 = "CkNSRUFURSBJTkRFWCBpZHhfaXRlbV9waWQgT04gcHVibGljLml0ZW0gVVNJTkcgYnRyZWUgKHBpZCk7CgoKCgpBTFRFUiBUQUJMRSAicHVibGljIi4iaXRlbSIgQUREIENPTlNUUkFJTlQgImZrX2l0ZW1fcGlkIiBGT1JFSUdOIEtFWSAocGlkKSBSRUZFUkVOQ0VTIHB1YmxpYy5wYXJlbnQoaWQpOwoKCgoKQ1JFQVRFIFRSSUdHRVIgdHJnX2l0ZW0gQUZURVIgSU5TRVJUIE9OIHB1YmxpYy5pdGVtIEZPUiBFQUNIIFJPVyBFWEVDVVRFIEZVTkNUSU9OIHRyZ19mbigpOwoKCgo=";
     private static final String DB2_PRE_B64 = "Q1JFQVRFIFNDSEVNQSAiREIyVVNSIjsKClNFVCBDVVJSRU5UIFNDSEVNQSAiREIyVVNSIjsKCkNSRUFURSBUQUJMRSAiREIyVVNSIi4iSVRFTSIgKAogICJJRCIgSU5URUdFUiBOT1QgTlVMTAopOwoK";
     private static final String DB2_POST_B64 = "CgpDUkVBVEUgSU5ERVggIkRCMlVTUiIuIklEWF9JVEVNIiBPTiAiREIyVVNSIi4iSVRFTSIgKCJJRCIpOwoKCgoKCkFMVEVSIFRBQkxFICJEQjJVU1IiLiJJVEVNIiBBREQgQ09OU1RSQUlOVCAiRktfSVRFTV9QSUQiIEZPUkVJR04gS0VZICgiSUQiKSBSRUZFUkVOQ0VTICJEQjJVU1IiLiJQQVJFTlQiICgiSUQiKTsKCgoKQ1JFQVRFIFRSSUdHRVIgIkRCMlVTUiIuIlRSR19JVEVNIiBBRlRFUiBJTlNFUlQgT04gIkRCMlVTUiIuIklURU0iIEZPUiBFQUNIIFJPVyBCRUdJTiBBVE9NSUMgSU5TRVJUIElOVE8gQVVESVRfTE9HIFZBTFVFUyAoMSk7IEVORDsKCg==";
-    private static final String ORACLE_PRE_B64 = "CkNSRUFURSBUQUJMRSAiQVBQIi4iSVRFTSIgKAogICJJRCIgTlVNQkVSKDEwLDApIE5PVCBOVUxMIEVOQUJMRSwKICAiUElEIiBOVU1CRVIoMTAsMCksCiAgQ09OU1RSQUlOVCAiUEtfSVRFTSIgUFJJTUFSWSBLRVkgKCJJRCIpIEVOQUJMRQopOwoKCgoKCkNPTU1FTlQgT04gVEFCTEUgIkFQUCIuIklURU0iIElTICdpdGVtIGNvbW1lbnQnOwoKCgpDT01NRU5UIE9OIENPTFVNTiAiQVBQIi4iSVRFTSIuIklEIiBJUyAnaWQgY29tbWVudCc7Cgo=";
-    private static final String ORACLE_POST_B64 = "CkNSRUFURSBJTkRFWCAiQVBQIi4iSVhfSVRFTV9QSUQiIE9OICJBUFAiLiJJVEVNIiAoIlBJRCIpOwoKCgoKQUxURVIgVEFCTEUgIkFQUCIuIklURU0iIEFERCBDT05TVFJBSU5UICJGS19JVEVNX1BJRCIgRk9SRUlHTiBLRVkgKCJQSUQiKSBSRUZFUkVOQ0VTICJBUFAiLiJQQVJFTlQiICgiSUQiKSBFTkFCTEU7CgoKCgpDUkVBVEUgT1IgUkVQTEFDRSBUUklHR0VSICJBUFAiLiJUUkdfSVRFTSIgQUZURVIgSU5TRVJUIE9OICJBUFAiLiJJVEVNIiBGT1IgRUFDSCBST1cgQkVHSU4gTlVMTDsgRU5EOwovCgoKCg==";
+    private static final String ORACLE_PRE_B64 = "CkNSRUFURSBUQUJMRSAiSVRFTSIgKAogICJJRCIgTlVNQkVSKDEwLDApIE5PVCBOVUxMIEVOQUJMRSwKICAiUElEIiBOVU1CRVIoMTAsMCksCiAgQ09OU1RSQUlOVCAiUEtfSVRFTSIgUFJJTUFSWSBLRVkgKCJJRCIpIEVOQUJMRQopOwoKCgoKCkNPTU1FTlQgT04gVEFCTEUgIklURU0iIElTICdpdGVtIGNvbW1lbnQnOwoKCgpDT01NRU5UIE9OIENPTFVNTiAiSVRFTSIuIklEIiBJUyAnaWQgY29tbWVudCc7Cgo=";
+    private static final String ORACLE_POST_B64 = "CkNSRUFURSBJTkRFWCAiSVhfSVRFTV9QSUQiIE9OICJJVEVNIiAoIlBJRCIpOwoKCgoKQUxURVIgVEFCTEUgIklURU0iIEFERCBDT05TVFJBSU5UICJGS19JVEVNX1BJRCIgRk9SRUlHTiBLRVkgKCJQSUQiKSBSRUZFUkVOQ0VTICJQQVJFTlQiICgiSUQiKSBFTkFCTEU7CgoKCgpDUkVBVEUgT1IgUkVQTEFDRSBUUklHR0VSICJUUkdfSVRFTSIgQUZURVIgSU5TRVJUIE9OICJJVEVNIiBGT1IgRUFDSCBST1cgQkVHSU4gTlVMTDsgRU5EOwovCgoKCg==";
 
     @Test
     public void sectionHelpersDoNotGenerateObjectComments() {
@@ -230,6 +230,71 @@ public class DatabaseDdlStreamBaselineTest {
                 "Oracle stream still queries schema foreign key names in one query");
         Assert.assertEquals(1L, jdbc.countCalls("all_tab_comments") ,
                 "Oracle stream still queries schema table comments in one query");
+    }
+
+    @Test
+    public void oracleSchemaRemovalPreservesLiteralsCommentsAndOtherOwners() {
+        String ddl = "CREATE OR REPLACE PACKAGE \"APP\".\"DEMO\" AS\n"
+                + "  c CONSTANT VARCHAR2(30) := 'APP.keep';\n"
+                + "  -- APP.keep and \"APP\".\"KEEP\"\n"
+                + "  /* APP.keep */\n"
+                + "  PROCEDURE run;\n"
+                + "END;";
+        String actual = OracleFamilyDdlRepository.stripSchemaQualifier(ddl, "APP");
+        Assert.assertContains(actual, "PACKAGE \"DEMO\"", "quoted schema removed from PL/SQL header");
+        Assert.assertContains(actual, "'APP.keep'", "string literal left unchanged");
+        Assert.assertContains(actual, "-- APP.keep and \"APP\".\"KEEP\"", "line comment left unchanged");
+        Assert.assertContains(actual, "/* APP.keep */", "block comment left unchanged");
+        Assert.assertEquals("SELECT * FROM DEMO JOIN \"OTHER\".\"APP\".\"DEMO\" ON 1 = 1",
+                OracleFamilyDdlRepository.stripSchemaQualifier(
+                        "SELECT * FROM app.DEMO JOIN \"OTHER\".\"APP\".\"DEMO\" ON 1 = 1", "APP"),
+                "unquoted current schema removed without altering another owner path");
+    }
+
+    @Test
+    public void oracleTypeExportKeepsBodyTerminatorWithoutExtraQuery() throws Exception {
+        FakeJdbc jdbc = new FakeJdbc("ORCL", "APP", (sql, params) -> {
+            if (sql.contains("DBMS_METADATA.GET_DDL")) {
+                String objectType = String.valueOf(params.get(0));
+                if ("TYPE".equals(objectType)) {
+                    return List.of(row("ddl", "CREATE OR REPLACE TYPE \"APP\".\"TEST_TYPE\" AS OBJECT (\n"
+                            + "  CODE VARCHAR2(32)\n);\n"
+                            + "CREATE OR REPLACE TYPE BODY \"APP\".\"TEST_TYPE\" IS\n"
+                            + "BEGIN NULL;\nEND;"));
+                }
+                if ("TYPE_BODY".equals(objectType)) {
+                    return List.of(row("ddl", "CREATE OR REPLACE TYPE BODY \"APP\".\"TEST_TYPE\" IS\n"
+                            + "BEGIN NULL;\nEND;"));
+                }
+            }
+            if (sql.contains("SELECT object_name, object_type FROM all_objects")
+                    && params.size() >= 2 && "TYPE".equals(params.get(1))) {
+                return List.of(row("object_name", "TEST_TYPE"));
+            }
+            return List.of();
+        });
+        OracleFamilyDdlRepository repo = new OracleDdlRepository();
+        StringBuilder pre = new StringBuilder();
+        StringBuilder post = new StringBuilder();
+
+        repo.streamDatabaseDdlParts(jdbc.connection(), "APP", DdlSink.of(pre), DdlSink.of(post), null);
+        String ddl = pre.toString();
+
+        String bodyHeader = "CREATE OR REPLACE TYPE BODY";
+        int firstBody = ddl.indexOf(bodyHeader);
+        Assert.assertTrue(firstBody >= 0, "TYPE result keeps its embedded body");
+        Assert.assertEquals(firstBody, ddl.lastIndexOf(bodyHeader),
+                "embedded TYPE BODY is exported exactly once");
+        Assert.assertContains(ddl, ");\n/\n" + bodyHeader,
+                "type specification and embedded body have separate SQL*Plus terminators");
+        Assert.assertContains(ddl, "END;\n/",
+                "final stream output retains the TYPE BODY terminator");
+        Assert.assertEquals(0L, jdbc.calls.stream()
+                        .filter(call -> call.sql().contains("DBMS_METADATA.GET_DDL")
+                                && !call.params().isEmpty()
+                                && "TYPE_BODY".equals(String.valueOf(call.params().get(0))))
+                        .count(),
+                "no separate GET_DDL(TYPE_BODY) query is issued");
     }
 
     static FakeJdbc oracleLikeJdbc(String schema, boolean singleTableShape) {

@@ -12,10 +12,8 @@ import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.util.ArrayList;
-import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
-import java.util.Set;
 import java.util.concurrent.CancellationException;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -90,17 +88,6 @@ public abstract class OracleFamilyDdlRepository implements DdlRepository {
     // ------------------------------------------------------------------
     // Shared implementation
     // ------------------------------------------------------------------
-
-    /**
-     * {@code CREATE OR REPLACE … (PACKAGE [BODY]|PROCEDURE|FUNCTION) <name>} header; group 3 is the dotted name chain.
-     */
-    private static final Pattern QUALIFIABLE_HEADER = Pattern.compile(
-            "(?is)^\\s*create\\s+or\\s+replace\\s+(?:editionable\\s+|editioning\\s+|noneditionable\\s+)*"
-                    + "(?:\\s*(?:\\r\\n|[\\r\\n])\\s*)*"
-                    + "(package\\s+body|package|procedure|function)(\\s+)"
-                    + "((?:\\\"[^\\\"]+\\\"|[a-zA-Z][a-zA-Z0-9_$#]*)(?:\\s*\\.\\s*(?:\\\"[^\\\"]+\\\"|[a-zA-Z][a-zA-Z0-9_$#]*))*)"
-                    + "(?=\\s*(?:\\(|is\\b|as\\b|;|[\\r\\n]|$))"
-    );
 
     private static final String SQL_CONSTRAINTS_R = """
             SELECT constraint_name
@@ -329,91 +316,107 @@ public abstract class OracleFamilyDdlRepository implements DdlRepository {
         return prefix + String.join("\n", lines);
     }
 
-    private static String quoteIdent(String ident) {
-        if (ident == null) {
-            return "\"\"";
+    /** Removes the exported schema qualifier while preserving string literals and comments. */
+    protected static String stripSchemaQualifier(String ddl, String schema) {
+        if (ddl == null || ddl.isBlank() || schema == null || schema.isBlank()) {
+            return ddl;
         }
-        return "\"" + ident.replace("\"", "\"\"") + "\"";
-    }
-
-    private static List<String> splitDottedIdentifiers(String chain) {
-        List<String> parts = new ArrayList<>();
-        if (chain == null) {
-            return parts;
-        }
+        String expected = schema.trim();
+        StringBuilder out = new StringBuilder(ddl.length());
         int i = 0;
-        int n = chain.length();
-        while (i < n) {
-            while (i < n && Character.isWhitespace(chain.charAt(i))) {
-                i++;
+        while (i < ddl.length()) {
+            char ch = ddl.charAt(i);
+            if (ch == '\'') {
+                int end = quotedLiteralEnd(ddl, i, '\'');
+                out.append(ddl, i, end);
+                i = end;
+                continue;
             }
-            if (i >= n) {
-                break;
-            }
-            if (chain.charAt(i) == '"') {
-                int j = chain.indexOf('"', i + 1);
-                if (j < 0) {
-                    break;
+            if (ch == '-' && i + 1 < ddl.length() && ddl.charAt(i + 1) == '-') {
+                int end = i + 2;
+                while (end < ddl.length() && ddl.charAt(end) != '\n' && ddl.charAt(end) != '\r') {
+                    end++;
                 }
-                parts.add(chain.substring(i + 1, j).replace("\"\"", "\""));
-                i = j + 1;
-            } else {
-                int j = i;
-                while (j < n && (Character.isLetterOrDigit(chain.charAt(j))
-                        || chain.charAt(j) == '_' || chain.charAt(j) == '$' || chain.charAt(j) == '#')) {
-                    j++;
-                }
-                if (j == i) {
-                    break;
-                }
-                parts.add(chain.substring(i, j));
-                i = j;
+                out.append(ddl, i, end);
+                i = end;
+                continue;
             }
-            while (i < n && Character.isWhitespace(chain.charAt(i))) {
-                i++;
+            if (ch == '/' && i + 1 < ddl.length() && ddl.charAt(i + 1) == '*') {
+                int close = ddl.indexOf("*/", i + 2);
+                int end = close < 0 ? ddl.length() : close + 2;
+                out.append(ddl, i, end);
+                i = end;
+                continue;
             }
-            if (i < n && chain.charAt(i) == '.') {
-                i++;
+            int qualifierEnd = schemaQualifierEnd(ddl, i, expected);
+            if (qualifierEnd > i) {
+                i = qualifierEnd;
+                continue;
             }
+            out.append(ch);
+            i++;
         }
-        return parts;
+        return out.toString();
     }
 
-    /**
-     * If the opening {@code PACKAGE} / {@code PACKAGE BODY} / {@code PROCEDURE} / {@code FUNCTION} name is not
-     * already {@code owner.object}, rewrite to {@code "OWNER".OBJECT} (owner quoted, object unquoted).
-     */
-    private static String qualifyOwnerInPlSqlHeader(String ddl, String owner, String baseObjectName) {
-        if (ddl == null || ddl.isBlank() || owner == null || owner.isBlank()
-                || baseObjectName == null || baseObjectName.isBlank()) {
-            return ddl;
+    private static int quotedLiteralEnd(String text, int start, char quote) {
+        int i = start + 1;
+        while (i < text.length()) {
+            if (text.charAt(i) == quote) {
+                if (i + 1 < text.length() && text.charAt(i + 1) == quote) {
+                    i += 2;
+                    continue;
+                }
+                return i + 1;
+            }
+            i++;
         }
-        String ou = owner.trim();
-        String bu = baseObjectName.trim();
+        return text.length();
+    }
 
-        int st = skipLeadingSqlCommentsAndWhitespace(ddl);
-        String slice = ddl.substring(st);
-        Matcher m = QUALIFIABLE_HEADER.matcher(slice);
-        if (!m.find()) {
-            return ddl;
+    private static int schemaQualifierEnd(String text, int start, String schema) {
+        if (start > 0) {
+            char previous = text.charAt(start - 1);
+            if (previous == '.' || Character.isLetterOrDigit(previous)
+                    || previous == '_' || previous == '$' || previous == '#' || previous == '"') {
+                return start;
+            }
         }
-        String nameChain = m.group(3).trim();
-        List<String> parts = splitDottedIdentifiers(nameChain);
-        if (parts.isEmpty()) {
-            return ddl;
+        int cursor = start;
+        boolean quoted = text.charAt(cursor) == '"';
+        if (quoted) {
+            int end = quotedLiteralEnd(text, cursor, '"');
+            if (end >= text.length() || text.charAt(end - 1) != '"') {
+                return start;
+            }
+            String identifier = text.substring(cursor + 1, end - 1).replace("\"\"", "\"");
+            if (!identifier.equals(schema)) {
+                return start;
+            }
+            cursor = end;
+        } else {
+            if (!text.regionMatches(true, cursor, schema, 0, schema.length())) {
+                return start;
+            }
+            cursor += schema.length();
+            if (cursor < text.length()) {
+                char next = text.charAt(cursor);
+                if (Character.isLetterOrDigit(next) || next == '_' || next == '$' || next == '#') {
+                    return start;
+                }
+            }
         }
-        String last = parts.get(parts.size() - 1);
-        if (!last.equalsIgnoreCase(bu)) {
-            return ddl;
+        while (cursor < text.length() && Character.isWhitespace(text.charAt(cursor))) {
+            cursor++;
         }
-        if (parts.size() >= 2 && parts.get(0).equalsIgnoreCase(ou)) {
-            return ddl;
+        if (cursor >= text.length() || text.charAt(cursor) != '.') {
+            return start;
         }
-        // Keep object spelling from the DDL header (GET_DDL / ALL_SOURCE), not baseObjectName (may differ in case).
-        String qualified = quoteIdent(ou) + "." + last;
-        int absStart = st + m.start(3);
-        int absEnd = st + m.end(3);
-        return ddl.substring(0, absStart) + qualified + ddl.substring(absEnd);
+        cursor++;
+        while (cursor < text.length() && (text.charAt(cursor) == ' ' || text.charAt(cursor) == '\t')) {
+            cursor++;
+        }
+        return cursor;
     }
 
     /**
@@ -714,13 +717,11 @@ public abstract class OracleFamilyDdlRepository implements DdlRepository {
             ddl = ensureCreateOrReplacePackagePrefix(ddl);
             ddl = normalizePlSqlInternalWhitespace(ddl);
             ddl = collapseMetadataKeywordSpacing(ddl);
-            ddl = qualifyOwnerInPlSqlHeader(ddl, schema, objectName);
             ddl = ensureTrailingSemicolon(ddl);
         } else if ("PROCEDURE".equals(objectType) || "FUNCTION".equals(objectType)) {
             ddl = ensureCreateOrReplaceRoutinePrefix(ddl);
             ddl = normalizePlSqlInternalWhitespace(ddl);
             ddl = collapseMetadataKeywordSpacing(ddl);
-            ddl = qualifyOwnerInPlSqlHeader(ddl, schema, objectName);
             ddl = ensureTrailingSemicolon(ddl);
         } else if ("TRIGGER".equals(objectType)) {
             ddl = normalizeTriggerAlterAndForEachRow(ddl);
@@ -735,7 +736,7 @@ public abstract class OracleFamilyDdlRepository implements DdlRepository {
             ddl = dedupeRepeatedTypeBody(ddl);
             ddl = ensureTrailingSemicolon(ddl);
         }
-        return ddl;
+        return stripSchemaQualifier(ddl, schema);
     }
 
     protected String getDdlSafe(Connection conn, String objectType, String objectName, String schema) {
@@ -771,11 +772,11 @@ public abstract class OracleFamilyDdlRepository implements DdlRepository {
         }
         ddl.append("\n");
         if (hasTableComment) {
-            ddl.append("COMMENT ON TABLE \"").append(schema).append("\".\"").append(table)
+            ddl.append("COMMENT ON TABLE \"").append(table)
                     .append("\" IS '").append(tableComment.replace("'", "''")).append("';\n");
         }
         for (String[] row : columnComments) {
-            ddl.append("COMMENT ON COLUMN \"").append(schema).append("\".\"").append(table)
+            ddl.append("COMMENT ON COLUMN \"").append(table)
                     .append("\".\"").append(row[0]).append("\" IS '")
                     .append(row[1].replace("'", "''")).append("';\n");
         }
@@ -1070,16 +1071,13 @@ public abstract class OracleFamilyDdlRepository implements DdlRepository {
         if (names.isEmpty()) {
             return completed;
         }
-        Set<String> bodyNames = new HashSet<>(runner.query(sqlSchemaObjects(), List.of(schema, "TYPE BODY"),
-                rs -> rs.getString("object_name")));
         ddl.append(DdlRepository.sectionStart(DdlRepository.SECTION_TYPE));
         ddl.append("\n");
         for (String name : names) {
             if (Thread.currentThread().isInterrupted()) {
                 throw new CancellationException("Export cancelled");
             }
-            String typeDdl = stripTrailingSqlPlusTerminators(
-                    typeObjectDdl(conn, schema, name, bodyNames.contains(name)));
+            String typeDdl = typeObjectDdl(conn, schema, name);
             if (!typeDdl.isEmpty()) {
                 ddl.append(typeDdl.stripTrailing());
                 ddl.append("\n\n");
@@ -1094,22 +1092,21 @@ public abstract class OracleFamilyDdlRepository implements DdlRepository {
     }
 
     /**
-     * 单个类型的导出 DDL：规范 + 类型体，均以 {@code /} 结束。
-     * Dameng 的 GET_DDL 不支持 TYPE，重写走各自的回退实现。
+     * 单个类型的导出 DDL。Oracle GET_DDL(TYPE) 已包含存在的类型体；
+     * Dameng 因元数据行为不同，在子类中分别重建声明与类型体。
      */
-    protected String typeObjectDdl(Connection conn, String schema, String name, boolean hasBody) throws SQLException {
-        String spec = getDdlSafe(conn, "TYPE", name, schema);
-        StringBuilder sb = new StringBuilder();
-        if (!spec.isEmpty()) {
-            sb.append(spec).append("\n/\n");
+    protected String typeObjectDdl(Connection conn, String schema, String name) throws SQLException {
+        String ddl = getDdlSafe(conn, "TYPE", name, schema);
+        if (ddl.isEmpty()) {
+            return "";
         }
-        if (hasBody) {
-            String body = getDdlSafe(conn, "TYPE_BODY", name, schema);
-            if (!body.isEmpty() && !body.startsWith("-- ERROR")) {
-                sb.append(body).append("\n/\n");
-            }
+        Matcher bodyMatcher = TYPE_BODY_HEADER_START.matcher(ddl);
+        if (!bodyMatcher.find()) {
+            return ensureTrailingSemicolon(ddl) + "\n/";
         }
-        return sb.toString().stripTrailing();
+        String spec = ensureTrailingSemicolon(ddl.substring(0, bodyMatcher.start()).stripTrailing());
+        String body = ensureTrailingSemicolon(ddl.substring(bodyMatcher.start()).stripTrailing());
+        return spec + "\n/\n" + body + "\n/";
     }
 
     private void appendTableComments(Connection conn, DdlSink ddl, String schema) throws SQLException {
@@ -1122,7 +1119,7 @@ public abstract class OracleFamilyDdlRepository implements DdlRepository {
         ddl.append("\n\n");
         for (String[] row : comments) {
             String escapedComment = row[1].replace("'", "''");
-            ddl.append("COMMENT ON TABLE \"" + schema + "\".\"" + row[0]
+            ddl.append("COMMENT ON TABLE \"" + row[0]
                     + "\" IS '" + escapedComment + "';\n");
         }
         ddl.append("\n");
@@ -1138,7 +1135,7 @@ public abstract class OracleFamilyDdlRepository implements DdlRepository {
         ddl.append("\n\n");
         for (String[] row : comments) {
             String escapedComment = row[2].replace("'", "''");
-            ddl.append("COMMENT ON COLUMN \"" + schema + "\".\"" + row[0]
+            ddl.append("COMMENT ON COLUMN \"" + row[0]
                     + "\".\"" + row[1] + "\" IS '" + escapedComment + "';\n");
         }
         ddl.append("\n");

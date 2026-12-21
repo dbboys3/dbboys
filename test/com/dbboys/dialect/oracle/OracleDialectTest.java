@@ -3,6 +3,7 @@ package com.dbboys.dialect.oracle;
 import com.dbboys.core.ChangeDatabaseFailureKind;
 import com.dbboys.core.ConnectionSupport;
 import com.dbboys.model.Connect;
+import com.dbboys.model.Database;
 import com.dbboys.test.Assert;
 import com.dbboys.test.Test;
 
@@ -124,6 +125,22 @@ public class OracleDialectTest {
         }
         Assert.assertFalse(dialect.isSystemDatabase("APP_USER"), "application schema is not system");
         Assert.assertFalse(dialect.isSystemDatabase(null), "null is not system");
+    }
+
+    @Test
+    public void exportedScriptsSelectTargetSchemaBeforeUnqualifiedDdl() {
+        Database database = new Database("testuser");
+        String sessionSql = "ALTER SESSION SET CURRENT_SCHEMA = \"TESTUSER\";";
+        String bootstrap = dialect.buildBootstrapSql(database);
+        int createUser = bootstrap.indexOf("CREATE USER TESTUSER");
+        int selectSchema = bootstrap.indexOf(sessionSql);
+        Assert.assertTrue(createUser >= 0, "bootstrap creates target user");
+        Assert.assertTrue(selectSchema > createUser,
+                "target schema selected immediately after user creation and before object DDL");
+        Assert.assertEquals(sessionSql + "\n\n", dialect.buildExportSchemaSessionSql(database),
+                "post-data script selects the same target schema");
+        Assert.assertEquals("", dialect.buildExportSchemaSessionSql(null),
+                "null schema produces no session SQL");
     }
 
     @Test

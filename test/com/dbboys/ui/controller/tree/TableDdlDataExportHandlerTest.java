@@ -590,6 +590,21 @@ public class TableDdlDataExportHandlerTest {
         Assert.assertEquals("\"item\"", pgPlan.insertTableName(),
                 "PG insert target omits schema qualifier");
 
+        Connect oracle = new Connect();
+        oracle.setDbtype("ORACLE");
+        Table oracleTable = new Table("item");
+        oracleTable.setTableOwner("app_schema");
+        TableDdlDataExportHandler.TableExportPlan oraclePlan =
+                new TableDdlDataExportHandler.TableExportPlan(
+                        oracleTable, null, oracle, oracle,
+                        SqlIdentifierUtil.qualifiedTable(
+                                oracle, oracleTable.getTableOwner(), oracleTable.getName()),
+                        Set.of(), -1);
+        Assert.assertEquals("select * from \"app_schema\".\"item\"", oraclePlan.selectSql(),
+                "Oracle source select keeps schema qualifier");
+        Assert.assertEquals("\"item\"", oraclePlan.insertTableName(),
+                "Oracle insert target omits schema qualifier");
+
         Connect mysql = new Connect();
         mysql.setDbtype("MYSQL");
         Table mysqlTable = new Table("order_log");
