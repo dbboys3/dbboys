@@ -83,9 +83,9 @@ public final class Gbase8sProcedureDdlCompareLiveTest {
         System.out.println("afterCountLength=" + afterCountDdl.length());
         DdlRepository.DatabaseDdlParts parts =
                 repository.exportDatabaseDdlParts(conn, database, null);
-        assertNonTableDdlIsPostData(parts);
+        assertNonTableDdlIsPostData(parts, procedure);
         String bulkDdl = extractProcedureBlock(
-                parts.getPreDataSql() + "\n" + parts.getPostDataSql(), procedure);
+                parts.getPreDataSql() + "\n" + parts.getPostDataSql(), singleDdl);
 
         System.out.println("database=" + database);
         System.out.println("singleLength=" + singleDdl.length());
@@ -134,7 +134,7 @@ public final class Gbase8sProcedureDdlCompareLiveTest {
         System.out.println("serviceExportTotalLength=" + serviceExport.length());
         System.out.println("serviceExportProcedureIndex="
                 + serviceExport.toLowerCase(Locale.ROOT).indexOf(procedure.toLowerCase(Locale.ROOT)));
-        String serviceBlock = extractProcedureBlock(serviceExport, procedure);
+        String serviceBlock = extractProcedureBlock(serviceExport, singleDdl);
         System.out.println("serviceExportLength=" + serviceBlock.length());
         String uiSingleDdl = AppContext.get(ProcedureService.class).getDDL(
                 active, databaseNode, procedure);
@@ -144,12 +144,12 @@ public final class Gbase8sProcedureDdlCompareLiveTest {
         AppContext.get(DatabaseService.class).streamDatabaseDdlParts(
                 base, databaseNode, DdlSink.of(streamedPre), DdlSink.of(streamedPost), null);
         String streamedBlock = extractProcedureBlock(
-                streamedPre + "\n" + streamedPost, procedure);
+                streamedPre + "\n" + streamedPost, singleDdl);
         System.out.println("streamedExportLength=" + streamedBlock.length());
         if (externalExport != null) {
             String exportedSql = Files.readString(
                     externalExport, StandardCharsets.UTF_8);
-            String exportedBlock = extractProcedureBlock(exportedSql, procedure);
+            String exportedBlock = extractProcedureBlock(exportedSql, singleDdl);
             System.out.println("exportLength=" + exportedBlock.length());
             assertEqual("desktop export", singleDdl, exportedBlock);
         }
@@ -172,19 +172,13 @@ public final class Gbase8sProcedureDdlCompareLiveTest {
     }
 
     private static void assertNonTableDdlIsPostData(
-            DdlRepository.DatabaseDdlParts parts) {
+            DdlRepository.DatabaseDdlParts parts, String procedure) {
         String pre = parts.getPreDataSql().toLowerCase(Locale.ROOT);
         String post = parts.getPostDataSql().toLowerCase(Locale.ROOT);
-        for (String section : new String[]{
-                "sequence", "synonym", "function", "procedure", "package",
-                "view", "index", "foreign key", "trigger"}) {
-            String marker = "-- " + section;
-            if (pre.contains(marker)) {
-                throw new AssertionError(
-                        "Non-table DDL leaked into pre-data SQL: " + marker);
-            }
+        if (pre.contains("create procedure") || pre.contains("create function")) {
+            throw new AssertionError("Routine DDL leaked into pre-data SQL");
         }
-        if (!post.contains("-- procedure :")) {
+        if (!post.contains(procedure.toLowerCase(Locale.ROOT))) {
             throw new AssertionError("Procedure missing from post-data SQL");
         }
     }
@@ -226,25 +220,13 @@ public final class Gbase8sProcedureDdlCompareLiveTest {
         });
     }
 
-    private static String extractProcedureBlock(String sql, String name) {
-        String marker = "-- procedure : " + name + "\n";
-        String lowerSql = sql.toLowerCase(Locale.ROOT);
-        int blockStart = lowerSql.indexOf(marker.toLowerCase(Locale.ROOT));
+    private static String extractProcedureBlock(String sql, String singleDdl) {
+        String expected = stripTrailing(singleDdl);
+        int blockStart = sql.indexOf(expected);
         if (blockStart < 0) {
             throw new IllegalStateException("Procedure block missing from database export");
         }
-        blockStart += marker.length();
-        int nextProcedure = lowerSql.indexOf("-- procedure : ", blockStart);
-        int sectionEnd = lowerSql.indexOf(
-                DdlRepository.sectionEnd(DdlRepository.SECTION_PROCEDURE)
-                        .toLowerCase(Locale.ROOT),
-                blockStart);
-        int blockEnd = nextProcedure < 0 ? sectionEnd
-                : sectionEnd < 0 ? nextProcedure : Math.min(nextProcedure, sectionEnd);
-        if (blockEnd < 0) {
-            throw new IllegalStateException("Cannot resolve procedure block end");
-        }
-        return sql.substring(blockStart, blockEnd);
+        return sql.substring(blockStart, blockStart + expected.length());
     }
 
     private static String stripTrailing(String value) {

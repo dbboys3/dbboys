@@ -72,7 +72,7 @@ public interface DdlRepository {
     String printTable(Connection conn, String objectName) throws Exception;
 
     // ------------------------------------------------------------------
-    // 库/模式导出分节说明信息（统一格式），空节或不支持的对象类型不输出。
+    // 库/模式导出分节只保留 SQL 段间换行，不生成对象或分节说明注释。
     // 第一个 SQL（数据前）：type → table → sequence → synonym → function →
     // procedure → package → view（之后才是方言特有对象，如 queue/scheduler job）。
     // 第二个 SQL（数据后）：index → foreign key → trigger。
@@ -92,14 +92,14 @@ public interface DdlRepository {
     String SECTION_FOREIGN_KEY = "foreign key";
     String SECTION_TRIGGER = "trigger";
 
-    /** 分节开始说明：{@code -- ### START: output <section>.} */
+    /** 分节开始不再输出说明注释。 */
     static String sectionStart(String section) {
-        return "-- ### START: output " + section + ".\n";
+        return "";
     }
 
-    /** 分节结束说明：{@code -- ### FINISH: output <section>.} */
+    /** 分节结束仅保留段间空行。 */
     static String sectionEnd(String section) {
-        return "-- ### FINISH: output " + section + ".\n\n";
+        return "\n\n";
     }
 
     /** 单表完整 DDL：默认与 {@link #printTable} 相同；Oracle 等方言会追加索引、约束、触发器。 */

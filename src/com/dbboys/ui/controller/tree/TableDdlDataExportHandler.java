@@ -47,7 +47,7 @@ import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.BiConsumer;
 import java.util.function.BooleanSupplier;
 
-/** 表右键“导出为SQL脚本”：按顺序将前置 DDL、INSERT 数据与后置 DDL 流式写入同一个 UTF-8 .sql 文件。 */
+/** 表右键“导出SQL脚本”：按顺序将前置 DDL、INSERT 数据与后置 DDL 流式写入同一个 UTF-8 .sql 文件。 */
 public final class TableDdlDataExportHandler {
     private static final Logger log = LogManager.getLogger(TableDdlDataExportHandler.class);
 
@@ -112,7 +112,7 @@ public final class TableDdlDataExportHandler {
         }
 
         FileChooser chooser = new FileChooser();
-        chooser.setTitle(I18n.t("metadata.menu.export_table_ddl_data", "导出为SQL脚本"));
+        chooser.setTitle(I18n.t("metadata.menu.export_table_ddl_data", "导出SQL脚本"));
         chooser.getExtensionFilters().add(new FileChooser.ExtensionFilter("SQL", "*.sql"));
         chooser.setInitialFileName(multiTable ? "tables.sql" : plans.get(0).table().getName() + ".sql");
         chooser.setInitialDirectory(BrowsePathUtil.defaultDesktopDirectory());

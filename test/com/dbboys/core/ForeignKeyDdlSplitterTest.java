@@ -90,8 +90,10 @@ public class ForeignKeyDdlSplitterTest {
         int triggerIndex = parts.postDataSql().indexOf("CREATE TRIGGER tr_t");
         Assert.assertTrue(fkIndex >= 0, "外键在后置脚本");
         Assert.assertTrue(triggerIndex > fkIndex, "外键块位于已有后置内容（触发器）之前");
-        Assert.assertContains(parts.postDataSql(),
-                DdlRepository.sectionStart(DdlRepository.SECTION_FOREIGN_KEY).trim(), "外键分节说明");
+        Assert.assertNotContains(parts.postDataSql(), "-- ### START: output",
+                "外键块不生成分节说明注释");
+        Assert.assertNotContains(parts.postDataSql(), "-- ### FINISH: output",
+                "外键块不生成分节结束注释");
     }
 
     @Test

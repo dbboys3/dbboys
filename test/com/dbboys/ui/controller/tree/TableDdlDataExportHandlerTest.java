@@ -388,15 +388,15 @@ public class TableDdlDataExportHandlerTest {
         Locale original = I18n.getLocale();
         try {
             I18n.setLocale(Locale.CHINA);
-            Assert.assertEquals("导出为SQL脚本",
+            Assert.assertEquals("导出SQL脚本",
                     I18n.t("metadata.menu.export_table_ddl_data"), "zh_CN menu text");
 
             I18n.setLocale(Locale.TRADITIONAL_CHINESE);
-            Assert.assertEquals("匯出為SQL腳本",
+            Assert.assertEquals("匯出SQL腳本",
                     I18n.t("metadata.menu.export_table_ddl_data"), "zh_TW menu text");
 
             I18n.setLocale(Locale.ENGLISH);
-            Assert.assertEquals("Export as SQL Script",
+            Assert.assertEquals("Export SQL Script",
                     I18n.t("metadata.menu.export_table_ddl_data"), "en menu text");
         } finally {
             I18n.setLocale(original);

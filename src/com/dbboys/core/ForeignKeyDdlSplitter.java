@@ -57,39 +57,17 @@ public final class ForeignKeyDdlSplitter {
             return new Parts(pre, post);
         }
 
-        // 外键块放在后置脚本已有内容之前，保证第二个 SQL 内顺序为 索引 → 外键 → 触发器
-        // The repository may already have emitted a foreign-key section. Replace
-        // it with the keys extracted from CREATE TABLE to avoid duplicate sections.
-        post = removeSection(post, DdlRepository.SECTION_FOREIGN_KEY);
+        // 外键块放在后置脚本已有内容之前，保证第二个 SQL 内顺序为索引 → 外键 → 触发器。
+        // 方言可能已单独输出外键 ALTER，先去掉这些重复语句，不依赖任何分节注释标记。
+        post = removeAlterForeignKeys(post);
         StringBuilder mergedPost = new StringBuilder();
-        mergedPost.append(DdlRepository.sectionStart(DdlRepository.SECTION_FOREIGN_KEY)).append('\n');
         for (String statement : deferred) {
             mergedPost.append(statement).append('\n');
         }
-        mergedPost.append(DdlRepository.sectionEnd(DdlRepository.SECTION_FOREIGN_KEY));
-        mergedPost.append(post);
-        return new Parts(pre, mergedPost.toString());
-    }
-
-    private static String removeSection(String text, String section) {
-        String startMarker = DdlRepository.sectionStart(section);
-        String endMarker = DdlRepository.sectionEnd(section);
-        StringBuilder result = new StringBuilder(text.length());
-        int copied = 0;
-        while (copied < text.length()) {
-            int start = text.indexOf(startMarker, copied);
-            if (start < 0) {
-                break;
-            }
-            int end = text.indexOf(endMarker, start + startMarker.length());
-            if (end < 0) {
-                break;
-            }
-            result.append(text, copied, start);
-            copied = end + endMarker.length();
+        if (!post.isBlank()) {
+            mergedPost.append('\n').append(post.stripLeading());
         }
-        result.append(text, copied, text.length());
-        return result.toString();
+        return new Parts(pre, mergedPost.toString());
     }
 
     private static String extractTableForeignKeys(String input, List<String> deferred) {
@@ -147,6 +125,14 @@ public final class ForeignKeyDdlSplitter {
     }
 
     private static String extractAlterForeignKeys(String input, List<String> deferred) {
+        return filterAlterForeignKeys(input, deferred);
+    }
+
+    private static String removeAlterForeignKeys(String input) {
+        return filterAlterForeignKeys(input, null);
+    }
+
+    private static String filterAlterForeignKeys(String input, List<String> deferred) {
         StringBuilder result = new StringBuilder(input.length());
         int copied = 0;
         int statementStart = 0;
@@ -160,7 +146,9 @@ public final class ForeignKeyDdlSplitter {
             if (ALTER_TABLE.matcher(statement).find()
                     && MOVABLE_ALTER.matcher(maskCommentsAndStrings(statement)).find()) {
                 result.append(input, copied, tokenStart);
-                deferred.add(trimTerminator(statement) + ";");
+                if (deferred != null) {
+                    deferred.add(trimTerminator(statement) + ";");
+                }
                 copied = endWithDelimiter;
             }
             if (statementEnd < 0) {

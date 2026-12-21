@@ -1119,7 +1119,7 @@ public abstract class OracleFamilyDdlRepository implements DdlRepository {
         if (comments.isEmpty()) {
             return;
         }
-        ddl.append("-- ### Table Comments\n\n");
+        ddl.append("\n\n");
         for (String[] row : comments) {
             String escapedComment = row[1].replace("'", "''");
             ddl.append("COMMENT ON TABLE \"" + schema + "\".\"" + row[0]
@@ -1135,7 +1135,7 @@ public abstract class OracleFamilyDdlRepository implements DdlRepository {
         if (comments.isEmpty()) {
             return;
         }
-        ddl.append("-- ### Column Comments\n\n");
+        ddl.append("\n\n");
         for (String[] row : comments) {
             String escapedComment = row[2].replace("'", "''");
             ddl.append("COMMENT ON COLUMN \"" + schema + "\".\"" + row[0]

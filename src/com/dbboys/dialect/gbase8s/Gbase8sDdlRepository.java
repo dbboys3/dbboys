@@ -3047,7 +3047,6 @@ public final class Gbase8sDdlRepository implements DdlRepository {
         // 打印 函数或存储过程
         ddl.append(DdlRepository.sectionStart(section));
         for(int i=0;i<procedureInfoArrayList.size();i++){
-            ddl.append("-- ").append(section).append(" : ").append(procedureInfoArrayList.get(i).getName()).append("\n");
             ddl.append(formatProcedureDdl(
                     procedureInfoArrayList.get(i), displaysqlmode));
             completed[0] = advanceDatabaseExportProgress(progressCallback, completed);
@@ -3082,7 +3081,6 @@ public final class Gbase8sDdlRepository implements DdlRepository {
         }
         ddl.append(DdlRepository.sectionStart(DdlRepository.SECTION_PACKAGE));
         for (String packageName : packageNames){
-            ddl.append("-- package : ").append(packageName).append("\n");
             if (displaysqlmode){
                 ddl.append("SET ENVIRONMENT SQLMODE 'Oracle';\n");
             }
@@ -3752,7 +3750,6 @@ public final class Gbase8sDdlRepository implements DdlRepository {
         StringBuilder commBuilder = new StringBuilder();
         for (int i=0; i<tableInfoArrayList.size();i++){
             Table tableInfo = tableInfoArrayList.get(i);
-            ddl.append("-- table : ").append(tableInfo.getTableOwner()).append(".").append(tableInfo.getName()).append("\n");
             // 单独的表注释语句（for oracle and gbase mode）
             if (tableInfo.getTableComm() != null){
                 commBuilder.append("COMMENT ON TABLE ").append(getName(tableInfo.getName(),tableInfo.getTableSqlMode()))
@@ -3917,7 +3914,6 @@ public final class Gbase8sDdlRepository implements DdlRepository {
         }
         ddl.append(DdlRepository.sectionStart(DdlRepository.SECTION_SYNONYM));
         for(int i=0;i<synonymInfoArrayList.size();i++){
-            ddl.append("-- synonym : " + synonymInfoArrayList.get(i).getName()).append(".").append(synonymInfoArrayList.get(i).getName()).append("\n");
             ddl.append(formatSynonymDdl(
                     synonymInfoArrayList.get(i), displaysqlmode)).append("\n\n");
             completed[0] = advanceDatabaseExportProgress(progressCallback, completed);
@@ -3967,7 +3963,6 @@ public final class Gbase8sDdlRepository implements DdlRepository {
         }
         ddl.append(DdlRepository.sectionStart(DdlRepository.SECTION_SEQUENCE));
         for (int i=0;i<sequenceInfoArrayList.size();i++){
-            ddl.append("-- sequence : " + sequenceInfoArrayList.get(i).getSeqOwner()).append(".").append(sequenceInfoArrayList.get(i).getName()).append("\n");
             ddl.append(formatSequenceDdl(
                     sequenceInfoArrayList.get(i), displaysqlmode)).append("\n\n");
             completed[0] = advanceDatabaseExportProgress(progressCallback, completed);
@@ -4033,7 +4028,6 @@ public final class Gbase8sDdlRepository implements DdlRepository {
         }
         ddl.append(DdlRepository.sectionStart(DdlRepository.SECTION_VIEW));
         for (int i=0;i<viewInfoArrayList.size();i++){
-            ddl.append("-- view : ").append(viewInfoArrayList.get(i).getName()).append("\n");
             ddl.append(formatViewDdl(
                     viewInfoArrayList.get(i), displaysqlmode)).append("\n");
             completed[0] = advanceDatabaseExportProgress(progressCallback, completed);
@@ -4335,7 +4329,6 @@ public final class Gbase8sDdlRepository implements DdlRepository {
         }
         ddl.append(DdlRepository.sectionStart(DdlRepository.SECTION_TRIGGER));
         for (int i=0;i<trigArrayList.size();i++){
-            ddl.append("-- trigger : ").append(trigArrayList.get(i).getName()).append("\n");
             ddl.append(formatTriggerDdl(
                     trigArrayList.get(i), displaysqlmode)).append("\n");
             completed[0] = advanceDatabaseExportProgress(progressCallback, completed);

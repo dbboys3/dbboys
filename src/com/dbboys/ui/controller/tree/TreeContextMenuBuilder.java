@@ -1633,8 +1633,8 @@ public class TreeContextMenuBuilder {
                                 : "导出模式";
                         exportDdlAndDataItem.textProperty().bind(I18n.bind(exportKey, exportDefault));
                         treeview_menu.getItems().add(exportDdlAndDataItem);
-                        treeview_menu.getItems().add(exportSqlScriptItem);
                         treeview_menu.getItems().add(exportDdlMenu);
+                        treeview_menu.getItems().add(exportSqlScriptItem);
                     }
 
                     // ---- 删除（置于菜单末尾） ---- //
@@ -1701,10 +1701,10 @@ public class TreeContextMenuBuilder {
                         exportDdlAndDataItem.textProperty().unbind();
                         exportDdlAndDataItem.textProperty().bind(I18n.bind("metadata.menu.export_ddl_data", "导出数据库"));
                         treeview_menu.getItems().add(exportDdlAndDataItem);
+                        treeview_menu.getItems().add(exportDdlMenu);
                         if (DatabaseSqlScriptExportHandler.showOnDatabaseNode(dbNodePlatform)) {
                             treeview_menu.getItems().add(exportSqlScriptItem);
                         }
-                        treeview_menu.getItems().add(exportDdlMenu);
                     }
 
                     // ---- 删除（置于菜单末尾） ---- //

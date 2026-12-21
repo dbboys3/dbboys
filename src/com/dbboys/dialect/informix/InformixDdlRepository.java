@@ -2373,7 +2373,6 @@ public final class InformixDdlRepository implements DdlRepository {
         // 打印 函数或存储过程
         ddl = ddl.append(DdlRepository.sectionStart(section));
         for(int i=0;i<procedureInfoArrayList.size();i++){
-            ddl.append("-- ").append(section).append(" : ").append(procedureInfoArrayList.get(i).getName()).append("\n");
             if (displaysqlmode){
                 ddl.append("SET ENVIRONMENT SQLMODE '").append(procedureInfoArrayList.get(i).getProcSqlMode()).append("';\n");
             }
@@ -2462,7 +2461,6 @@ public final class InformixDdlRepository implements DdlRepository {
             int tabid = tableInfo.getTableId();
             StringBuilder ddl = new StringBuilder();
             // 输出信息中含 表主体（含约束、主键），外部表定义信息（如有），区段信息。
-            ddl.append("-- table : ").append(tableInfo.getTableOwner()).append(".").append(tableInfo.getName()).append("\n");
             ArrayList<ColumnsInfo> currentColumns = columnsInfoList.stream()
                     .filter(c -> c.getTabId() == tabid).collect(Collectors.toCollection(ArrayList::new));
             ArrayList<CheckInfo> currentChecks = checkInfoList.stream()
@@ -2766,7 +2764,6 @@ public final class InformixDdlRepository implements DdlRepository {
         }
         ddl.append(DdlRepository.sectionStart(DdlRepository.SECTION_SYNONYM));
         for(int i=0;i<synonymInfoArrayList.size();i++){
-            ddl.append("-- synonym : " + synonymInfoArrayList.get(i).getName()).append(".").append(synonymInfoArrayList.get(i).getName()).append("\n");
             if (displaysqlmode){
                 ddl.append("SET ENVIRONMENT SQLMODE '").append(synonymInfoArrayList.get(i).getSynonymSqlMode()).append("';\n");
             }
@@ -2838,7 +2835,6 @@ public final class InformixDdlRepository implements DdlRepository {
         }
         ddl.append(DdlRepository.sectionStart(DdlRepository.SECTION_SEQUENCE));
         for (int i=0;i<sequenceInfoArrayList.size();i++){
-            ddl.append("-- sequence : " + sequenceInfoArrayList.get(i).getSeqOwner()).append(".").append(sequenceInfoArrayList.get(i).getName()).append("\n");
             if (displaysqlmode){
                 ddl.append("SET ENVIRONMENT SQLMODE '").append(sequenceInfoArrayList.get(i).getSequenceSqlMode()).append("';\n");
             }
@@ -2933,7 +2929,6 @@ public final class InformixDdlRepository implements DdlRepository {
         }
         ddl.append(DdlRepository.sectionStart(DdlRepository.SECTION_VIEW));
         for (int i=0;i<viewInfoArrayList.size();i++){
-            ddl.append("-- view : ").append(viewInfoArrayList.get(i).getName()).append("\n");
             if (displaysqlmode){
                 ddl.append("SET ENVIRONMENT SQLMODE '").append(viewInfoArrayList.get(i).getViewSqlMode()).append("';\n");
             }
@@ -3226,7 +3221,6 @@ public final class InformixDdlRepository implements DdlRepository {
         }
         ddl.append(DdlRepository.sectionStart(DdlRepository.SECTION_TRIGGER));
         for (int i=0;i<trigArrayList.size();i++){
-            ddl.append("-- trigger : ").append(trigArrayList.get(i).getName()).append("\n");
             if (displaysqlmode){
                 ddl.append("SET ENVIRONMENT SQLMODE '").append(trigArrayList.get(i).getTriggerSqlMode()).append("';\n");
             }
