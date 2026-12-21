@@ -306,7 +306,10 @@ public class DatabaseDdlStreamBaselineTest {
                     case "TABLE" -> "CREATE TABLE \"" + schema + "\".\"" + name
                             + "\" (\n  \"ID\" NUMBER(10,0) NOT NULL ENABLE,\n"
                             + "  \"PID\" NUMBER(10,0),\n"
-                            + "  CONSTRAINT \"PK_" + name + "\" PRIMARY KEY (\"ID\") ENABLE\n)";
+                            + "  CONSTRAINT \"PK_" + name + "\" PRIMARY KEY (\"ID\") ENABLE"
+                            + (singleTableShape ? ",\n  CONSTRAINT \"FK_" + name
+                            + "_PID\" FOREIGN KEY (\"PID\") REFERENCES \"" + schema
+                            + "\".\"PARENT\" (\"ID\") ENABLE" : "") + "\n)";
                     case "INDEX" -> "CREATE INDEX \"" + schema + "\".\"" + name
                             + "\" ON \"" + schema + "\".\"ITEM\" (\"PID\")";
                     case "REF_CONSTRAINT" -> "ALTER TABLE \"" + schema + "\".\"ITEM\" ADD CONSTRAINT \""
@@ -386,6 +389,7 @@ public class DatabaseDdlStreamBaselineTest {
         private final String schema;
         private final Responder responder;
         final List<Call> calls = new ArrayList<>();
+        final List<String> executedStatements = new ArrayList<>();
         final Map<String, List<LinkedHashMap<String, Object>>> importedKeysByTable = new LinkedHashMap<>();
 
         FakeJdbc(String catalog, String schema, Responder responder) {
@@ -443,7 +447,10 @@ public class DatabaseDdlStreamBaselineTest {
                     calls.add(new Call(sql, List.of()));
                     yield resultSet(rows);
                 }
-                case "execute" -> false;
+                case "execute" -> {
+                    executedStatements.add((String) args[0]);
+                    yield false;
+                }
                 case "executeUpdate" -> 0;
                 default -> defaultValue(method.getReturnType());
             });

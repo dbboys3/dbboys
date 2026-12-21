@@ -87,20 +87,6 @@ public final class DamengDdlRepository extends OracleFamilyDdlRepository {
             ORDER BY i.object_name
             """;
 
-    private static final String SQL_TABLE_CONSTRAINTS_PUC = """
-            SELECT constraint_name, constraint_type
-            FROM all_constraints
-            WHERE owner = ?
-              AND table_name = ?
-              AND status = 'ENABLED'
-              AND constraint_type IN ('P','U','C')
-              AND (generated IS NULL OR generated = 'USER NAME')
-            ORDER BY CASE constraint_type
-                       WHEN 'P' THEN 1 WHEN 'U' THEN 2 WHEN 'C' THEN 3
-                     END,
-                     constraint_name
-            """;
-
     private static final String SQL_TABLE_CONSTRAINTS_R = """
             SELECT constraint_name
             FROM all_constraints
@@ -227,12 +213,10 @@ public final class DamengDdlRepository extends OracleFamilyDdlRepository {
         String table = simpleObjectName(objectName).toUpperCase(Locale.ROOT);
         StringBuilder ddl = new StringBuilder();
 
-        setEmbeddedTableConstraintsInMetadata(conn, false, false);
         configureMetadataTransform(conn);
-        ddl.append(getDdl(conn, "TABLE", table, schema)).append("\n\n");
         setEmbeddedTableConstraintsInMetadata(conn, true, true);
+        ddl.append(getDdl(conn, "TABLE", table, schema)).append("\n\n");
         appendStandaloneIndexesForTable(conn, ddl, schema, table);
-        appendConstraintsForTable(conn, ddl, schema, table);
         appendTriggersForTable(conn, triggerDdlOut != null ? triggerDdlOut : ddl, schema, table);
         appendSingleTableComments(conn, ddl, schema, table);
         return ddl.toString().stripTrailing();
@@ -286,38 +270,6 @@ public final class DamengDdlRepository extends OracleFamilyDdlRepository {
         }
         for (String name : names) {
             String objDdl = getDdlSafe(conn, "INDEX", name, schema).trim();
-            if (!objDdl.isEmpty()) {
-                ddl.append(objDdl);
-                if (!objDdl.endsWith(";")) {
-                    ddl.append(";");
-                }
-                ddl.append("\n\n");
-            }
-        }
-    }
-
-    private void appendConstraintsForTable(Connection conn, StringBuilder ddl,
-                                           String schema, String table) throws SQLException {
-        SqlRunner runner = new SqlRunner(conn, QUERY_TIMEOUT);
-        List<String[]> pucRows = runner.query(SQL_TABLE_CONSTRAINTS_PUC, List.of(schema, table),
-                rs -> new String[]{rs.getString(1), rs.getString(2)});
-        List<String> refRows = runner.query(SQL_TABLE_CONSTRAINTS_R, List.of(schema, table),
-                rs -> rs.getString(1));
-        if (pucRows.isEmpty() && refRows.isEmpty()) {
-            return;
-        }
-        for (String[] row : pucRows) {
-            String objDdl = getDdlSafe(conn, "CONSTRAINT", row[0], schema).trim();
-            if (!objDdl.isEmpty()) {
-                ddl.append(objDdl);
-                if (!objDdl.endsWith(";")) {
-                    ddl.append(";");
-                }
-                ddl.append("\n\n");
-            }
-        }
-        for (String consName : refRows) {
-            String objDdl = getDdlSafe(conn, "REF_CONSTRAINT", consName, schema).trim();
             if (!objDdl.isEmpty()) {
                 ddl.append(objDdl);
                 if (!objDdl.endsWith(";")) {

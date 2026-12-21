@@ -523,6 +523,9 @@ public class DatabaseImportHandler {
         if (platform == null) {
             return;
         }
+        if (platform.catalogModel() == DatabasePlatform.CatalogModel.SCHEMA) {
+            return;
+        }
         String bootstrapCatalog = platform.connection().defaultDatabase();
         if (bootstrapCatalog == null || bootstrapCatalog.isBlank()) {
             return;

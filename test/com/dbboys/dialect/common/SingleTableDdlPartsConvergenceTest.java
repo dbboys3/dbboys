@@ -128,6 +128,16 @@ public class SingleTableDdlPartsConvergenceTest {
     }
 
     @Test
+    public void oracleTableDisplayKeepsAllConstraintsInline() throws Exception {
+        assertTableDisplayConstraintsInline(new OracleDdlRepository());
+    }
+
+    @Test
+    public void damengTableDisplayKeepsAllConstraintsInline() throws Exception {
+        assertTableDisplayConstraintsInline(new DamengDdlRepository());
+    }
+
+    @Test
     public void damengSingleTablePartsCleanAndOrdered() throws Exception {
         DdlRepository repo = new DamengDdlRepository();
         DatabaseDdlStreamBaselineTest.FakeJdbc jdbc =
@@ -183,6 +193,26 @@ public class SingleTableDdlPartsConvergenceTest {
         DatabaseDdlStreamBaselineTest.FakeJdbc jdbc = postHelperJdbc();
         String post = invokeIndexAndFkHelper(Gbase8sDdlRepository.class, jdbc.connection(), table, columns);
         assertIndexThenFkPost(post, "GBase 8s");
+    }
+
+    private static void assertTableDisplayConstraintsInline(DdlRepository repo) throws Exception {
+        DatabaseDdlStreamBaselineTest.FakeJdbc jdbc =
+                DatabaseDdlStreamBaselineTest.oracleLikeJdbc("APP", true);
+
+        String ddl = repo.printTableWithDependencies(jdbc.connection(), "ITEM");
+
+        Assert.assertContains(ddl, "CONSTRAINT \"PK_ITEM\" PRIMARY KEY",
+                "primary key remains inline in CREATE TABLE");
+        Assert.assertContains(ddl, "CONSTRAINT \"FK_ITEM_PID\" FOREIGN KEY",
+                "foreign key remains inline in CREATE TABLE");
+        Assert.assertNotContains(ddl, "ADD CONSTRAINT", "constraints are not appended a second time");
+        Assert.assertEquals(0L, jdbc.countCalls("constraint_type IN ('P','U','C')"),
+                "no separate primary/unique/check constraint query");
+        Assert.assertEquals(0L, jdbc.countCalls("constraint_type = 'R'"),
+                "no separate foreign-key constraint query");
+        Assert.assertTrue(jdbc.executedStatements.stream().anyMatch(sql ->
+                        sql.contains("'CONSTRAINTS',TRUE") && sql.contains("'REF_CONSTRAINTS',TRUE")),
+                "metadata transform requests all constraints inline");
     }
 
     private static String[] stream(DdlRepository repo,
