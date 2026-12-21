@@ -732,6 +732,9 @@ public class DownloadManager {
         if (isTextLobExportColumnType(columnType)) {
             return rs.getString(columnIndex);
         }
+        if (isTemporalExportColumnType(columnType)) {
+            return rs.getString(columnIndex);
+        }
         Object value = rs.getObject(columnIndex);
         if (value instanceof byte[] bytes) {
             return BinaryValueSupport.toBase64Prefixed(bytes);
@@ -745,6 +748,13 @@ public class DownloadManager {
 
     private boolean isTextLobExportColumnType(String columnType) {
         return columnType.startsWith("TEXT") || columnType.startsWith("CLOB");
+    }
+
+    private boolean isTemporalExportColumnType(String columnType) {
+        return columnType != null && (columnType.startsWith("DATE")
+                || columnType.startsWith("TIME")
+                || columnType.startsWith("DATETIME")
+                || columnType.startsWith("TIMESTAMP"));
     }
 
 
@@ -870,9 +880,14 @@ public class DownloadManager {
             }
             return rawValue == null ? "NULL" : rawValue.toString();
         }
+        String dbType = sqlExportSource == null || sqlExportSource.connect == null
+                ? null : sqlExportSource.connect.getDbtype();
+        String temporalLiteral = SqlInsertWriter.timestampLiteral(
+                rs, columnIndex, columnType, dbType);
+        if (temporalLiteral != null) {
+            return temporalLiteral;
+        }
         if (BinaryValueSupport.isScalarBinaryType(columnType)) {
-            String dbType = sqlExportSource == null || sqlExportSource.connect == null
-                    ? null : sqlExportSource.connect.getDbtype();
             byte[] bytes = BinaryValueSupport.readBinaryBytes(
                     rs, columnIndex, columnType, dbType);
             if (bytes == null && rs.wasNull()) {

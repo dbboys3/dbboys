@@ -666,11 +666,21 @@ public class SqlExportManager {
                 || columnType.startsWith("CLOB")) {
             return rs.getString(columnIndex);
         }
+        if (isTemporalExportColumnType(columnType)) {
+            return rs.getString(columnIndex);
+        }
         Object value = rs.getObject(columnIndex);
         if (value instanceof byte[] bytes) {
             return BinaryValueSupport.toBase64Prefixed(bytes);
         }
         return value;
+    }
+
+    private static boolean isTemporalExportColumnType(String columnType) {
+        return columnType != null && (columnType.startsWith("DATE")
+                || columnType.startsWith("TIME")
+                || columnType.startsWith("DATETIME")
+                || columnType.startsWith("TIMESTAMP"));
     }
 
     private static String escapeJsonValue(String value) {

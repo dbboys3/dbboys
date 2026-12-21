@@ -44,7 +44,13 @@ import java.sql.Timestamp;
 import java.sql.Types;
 import java.text.SimpleDateFormat;
 import java.time.LocalDate;
+import java.time.LocalDateTime;
 import java.time.LocalTime;
+import java.time.OffsetDateTime;
+import java.time.ZoneId;
+import java.time.ZoneOffset;
+import java.time.ZonedDateTime;
+import java.time.format.DateTimeFormatter;
 import java.time.format.DateTimeParseException;
 import java.util.ArrayList;
 import java.util.Base64;
@@ -67,6 +73,8 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Consumer;
 import java.util.function.IntConsumer;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 
@@ -75,6 +83,10 @@ public class TableService extends AbstractMetaObjectService {
     private static final Logger log = LogManager.getLogger(TableService.class);
     private static final int IMPORT_BATCH_SIZE = 500;
     private static final String CSV_BINARY_PREFIX = "base64:";
+    private static final Pattern ZONED_TIMESTAMP_PATTERN = Pattern.compile(
+            "^(\\d{4}-\\d{2}-\\d{2})[ T](\\d{2}:\\d{2}:\\d{2}(?:\\.\\d{1,9})?)"
+                    + "(?:\\s*(Z|[+-]\\d{2}(?::?\\d{2})?(?::?\\d{2})?"
+                    + "|[A-Za-z][A-Za-z0-9_.+\\-]*(?:/[A-Za-z0-9_.+\\-]+)*))?$");
     private final DatabasePlatformResolver platformResolver;
 
     public TableService(ConnectionService connectionService, MetadataReferenceService metadataReferenceService,
@@ -1631,6 +1643,22 @@ public class TableService extends AbstractMetaObjectService {
     }
 
     static String normalizeTemporalImportText(String value) {
+        String normalized = normalizeTemporalDateSeparators(value);
+        normalized = normalized.replace('T', ' ').trim();
+        Matcher timestamp = ZONED_TIMESTAMP_PATTERN.matcher(normalized);
+        if (timestamp.matches()) {
+            return timestamp.group(1) + " " + timestamp.group(2);
+        }
+        if (normalized.indexOf(':') >= 0) {
+            normalized = normalized.replaceFirst(
+                    "\\s*(?:[Zz]|[+-]\\d{2}(?::?\\d{2})?(?::?\\d{2})?"
+                            + "|UTC|GMT|[A-Za-z][A-Za-z0-9_.+\\-]*(?:/[A-Za-z0-9_.+\\-]+)+|[A-Z]{2,5})\\s*$",
+                    "").trim();
+        }
+        return normalized;
+    }
+
+    private static String normalizeTemporalDateSeparators(String value) {
         String normalized = value == null ? "" : value.trim();
         if (normalized.length() >= 10
                 && normalized.charAt(4) == '/'
@@ -1639,17 +1667,48 @@ public class TableService extends AbstractMetaObjectService {
                     + normalized.substring(5, 7) + "-"
                     + normalized.substring(8);
         }
-        normalized = normalized.replace('T', ' ').trim();
-        if (normalized.indexOf(':') >= 0) {
-            normalized = normalized.replaceFirst("\\s*(?:[Zz]|[+-]\\d{2}(?::?\\d{2})?(?::?\\d{2})?)\\s*$", "").trim();
-        }
         return normalized;
     }
 
-    private void bindTemporalImportValue(PreparedStatement preparedStatement,
-                                         int parameterIndex,
-                                         String columnType,
-                                         String value) throws SQLException {
+    static OffsetDateTime parseZonedTemporalImportValue(String value) {
+        String normalized = normalizeTemporalDateSeparators(value).replace('T', ' ').trim();
+        Matcher matcher = ZONED_TIMESTAMP_PATTERN.matcher(normalized);
+        if (!matcher.matches()) {
+            return null;
+        }
+        LocalDateTime local = LocalDateTime.parse(
+                matcher.group(1) + "T" + matcher.group(2), DateTimeFormatter.ISO_LOCAL_DATE_TIME);
+        String zone = matcher.group(3);
+        if (zone == null || zone.isBlank()) {
+            return local.atZone(ZoneId.systemDefault()).toOffsetDateTime();
+        }
+        if ("Z".equalsIgnoreCase(zone)) {
+            return OffsetDateTime.of(local, ZoneOffset.UTC);
+        }
+        if (zone.charAt(0) == '+' || zone.charAt(0) == '-') {
+            return OffsetDateTime.of(local, parseZoneOffset(zone));
+        }
+        return ZonedDateTime.of(local, ZoneId.of(zone)).toOffsetDateTime();
+    }
+
+    private static ZoneOffset parseZoneOffset(String value) {
+        if (value.matches("[+-]\\d{2}")) {
+            return ZoneOffset.of(value + ":00");
+        }
+        if (value.matches("[+-]\\d{4}")) {
+            return ZoneOffset.of(value.substring(0, 3) + ":" + value.substring(3));
+        }
+        if (value.matches("[+-]\\d{6}")) {
+            return ZoneOffset.of(value.substring(0, 3) + ":" + value.substring(3, 5)
+                    + ":" + value.substring(5));
+        }
+        return ZoneOffset.of(value);
+    }
+
+    void bindTemporalImportValue(PreparedStatement preparedStatement,
+                                 int parameterIndex,
+                                 String columnType,
+                                 String value) throws SQLException {
         String normalized = normalizeTemporalImportText(value);
         if (normalized.isBlank()) {
             preparedStatement.setNull(parameterIndex, resolveImportSqlType(columnType));
@@ -1674,6 +1733,25 @@ public class TableService extends AbstractMetaObjectService {
                 throw invalidTemporalValue(value, columnType, e);
             }
             return;
+        }
+        boolean timestampWithZone = columnType.startsWith("TIMESTAMP")
+                && (columnType.contains("WITH TIME ZONE")
+                || columnType.contains("WITH LOCAL TIME ZONE")
+                || columnType.startsWith("TIMESTAMPTZ"));
+        if (timestampWithZone) {
+            try {
+                OffsetDateTime zoned = parseZonedTemporalImportValue(value);
+                if (zoned != null) {
+                    try {
+                        preparedStatement.setObject(parameterIndex, zoned, Types.TIMESTAMP_WITH_TIMEZONE);
+                    } catch (SQLException offsetDateTimeUnsupported) {
+                        preparedStatement.setTimestamp(parameterIndex, Timestamp.from(zoned.toInstant()));
+                    }
+                    return;
+                }
+            } catch (RuntimeException e) {
+                throw invalidTemporalValue(value, columnType, e);
+            }
         }
         try {
             String dateTimeText = normalized;
@@ -1968,6 +2046,12 @@ public class TableService extends AbstractMetaObjectService {
         }
         if (columnType.startsWith("DATE")) {
             return Types.DATE;
+        }
+        if (columnType.startsWith("TIMESTAMP")
+                && (columnType.contains("WITH TIME ZONE")
+                || columnType.contains("WITH LOCAL TIME ZONE")
+                || columnType.startsWith("TIMESTAMPTZ"))) {
+            return Types.TIMESTAMP_WITH_TIMEZONE;
         }
         if (columnType.startsWith("DATETIME") || columnType.startsWith("TIMESTAMP")) {
             return Types.TIMESTAMP;

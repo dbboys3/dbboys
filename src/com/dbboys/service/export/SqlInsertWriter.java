@@ -283,11 +283,36 @@ public final class SqlInsertWriter {
             }
             return rawValue == null ? "NULL" : rawValue.toString();
         }
+        String temporalLiteral = timestampLiteral(rs, columnIndex, columnType, dbType);
+        if (temporalLiteral != null) {
+            return temporalLiteral;
+        }
         String value = readTextOrBinaryValue(rs, meta, columnIndex);
         if (value == null) {
             return "NULL";
         }
         return "'" + value.replace("'", "''") + "'";
+    }
+
+    /** Oracle cannot implicitly cast named-zone text into TIMESTAMP WITH TIME ZONE in portable SQL. */
+    public static String timestampLiteral(ResultSet rs,
+                                          int columnIndex,
+                                          String columnType,
+                                          String dbType) throws SQLException {
+        String type = normalizeColumnType(columnType);
+        String product = dbType == null ? "" : dbType.trim().toUpperCase(Locale.ROOT);
+        boolean oracleWithZone = "ORACLE".equals(product)
+                && type.startsWith("TIMESTAMP")
+                && (type.contains("WITH TIME ZONE") || type.contains("WITH LOCAL TIME ZONE"));
+        if (!oracleWithZone) {
+            return null;
+        }
+        String value = rs.getString(columnIndex);
+        if (value == null && rs.wasNull()) {
+            return "NULL";
+        }
+        return "TO_TIMESTAMP_TZ('" + value.replace("'", "''")
+                + "', 'YYYY-MM-DD HH24:MI:SS.FF TZR')";
     }
 
     private static String readTextOrBinaryValue(ResultSet rs, ResultSetMetaData meta,
