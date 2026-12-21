@@ -952,16 +952,8 @@ public class SqlTabController {
     }
 
     private SqlParser resolveSqlParserFor(Connect connect, String sqlmode) {
-        if (connect == null) {
-            return new com.dbboys.core.DefaultSqlParser();
-        }
-        try {
-            return SqlParserSelector.resolve(
-                    DatabasePlatformResolver.getInstance(), connect, sqlmode);
-        } catch (Exception e) {
-            log.error("Exception caught and handled by fallback (no rethrow)", e);
-            return new com.dbboys.core.DefaultSqlParser();
-        }
+        return SqlParserSelector.resolveOrDefault(
+                DatabasePlatformResolver.getInstance(), connect, sqlmode);
     }
 
 

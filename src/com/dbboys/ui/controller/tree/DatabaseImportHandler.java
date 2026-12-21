@@ -246,7 +246,7 @@ public class DatabaseImportHandler {
                 } catch (SQLException e) {
                     runtime.cancel();
                     logDatabaseImportFailure(baseConnect, dir, bundleRef.get(), runtime, backSqlTask, e);
-                    BackgroundSqlService.handleBackgroundSqlError(backSqlTask, e);
+                    BackgroundSqlService.showBackgroundSqlErrorAlert(backSqlTask, e);
                     throw e;
                 } catch (Exception e) {
                     runtime.cancel();
@@ -626,11 +626,12 @@ public class DatabaseImportHandler {
                             }
                             workerFailures.add(tableName + ": " + message);
                             log.error(
-                                    "Database data import failed. database={}, table={}, worker={}, thread={}",
+                                    "Database data import failed. database={}, table={}, worker={}, thread={}, sql=\n{}\n",
                                     database.getName(),
                                     tableName,
                                     workerNo,
                                     Thread.currentThread().getName(),
+                                    BackgroundSqlService.resolveFailedSql(workerTask),
                                     e
                             );
                         } finally {
@@ -1054,7 +1055,7 @@ public class DatabaseImportHandler {
         Connect currentConnect = task != null && task.getConnect() != null
                 ? task.getConnect() : connect;
         String phase = runtime == null ? "" : runtime.currentPhase.get();
-        String failedSql = task == null ? "" : task.getSql();
+        String failedSql = BackgroundSqlService.resolveFailedSql(task);
         String bundlePath = directory == null ? "" : directory.getAbsolutePath();
         String connectName = currentConnect == null ? "" : currentConnect.getName();
         String driver = currentConnect == null ? "" : currentConnect.getDbtype();

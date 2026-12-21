@@ -46,6 +46,24 @@ public final class SqlParserSelector {
         return resolver.requirePlatform(connect).parser();
     }
 
+    /**
+     * 容错解析：连接未选或 dbtype 为空时静默回退 {@link DefaultSqlParser}；
+     * 解析失败也回退并只打 debug 日志，供 SQL 编辑器等允许空连接的界面初始化使用。
+     */
+    public static SqlParser resolveOrDefault(DatabasePlatformResolver resolver,
+                                             Connect connect,
+                                             String preferredSqlMode) {
+        if (connect == null || connect.getDbtype() == null || connect.getDbtype().isBlank()) {
+            return new DefaultSqlParser();
+        }
+        try {
+            return resolve(resolver, connect, preferredSqlMode);
+        } catch (Exception e) {
+            log.debug("Fallback to DefaultSqlParser for dbtype={}", connect.getDbtype(), e);
+            return new DefaultSqlParser();
+        }
+    }
+
     static String parserDbType(String sqlMode) {
         if (sqlMode == null || sqlMode.isBlank()) {
             return null;

@@ -95,14 +95,30 @@ public class DatabaseServiceImportSqlBatchTest {
             Connect connect = new Connect();
             connect.setDbtype("SQLITE");
 
-            boolean failed = false;
-            try {
-                service.importSqlScriptSync(connect, scriptFile.toFile(), new BackgroundSqlTask());
-            } catch (Exception expected) {
-                failed = true;
+            BackgroundSqlTask task = new BackgroundSqlTask();
+            task.setSql("导入SQL脚本 script.sql");
+            Exception caught = null;
+            try (com.dbboys.test.LogCapture innerCapture =
+                         com.dbboys.test.LogCapture.start("com.dbboys.service.DatabaseService")) {
+                try {
+                    service.importSqlScriptSync(connect, scriptFile.toFile(), task);
+                } catch (Exception expected) {
+                    caught = expected;
+                }
+                Assert.assertEquals(0, innerCapture.errorEvents().size(),
+                        "sync import throws to boundary without logging duplicate stack traces internally");
             }
-
-            Assert.assertTrue(failed, "importSqlScriptSync propagates SQL failure");
+            Assert.assertTrue(caught != null, "importSqlScriptSync propagates SQL failure");
+            Assert.assertEquals("insert into no_such_table values (1)", task.getFailedSql(),
+                    "task.failedSql holds exact failing statement rather than summary title");
+            try (com.dbboys.test.LogCapture boundaryCapture =
+                         com.dbboys.test.LogCapture.start("com.dbboys.service.BackgroundSqlService")) {
+                BackgroundSqlService.handleBackgroundSqlError(task, caught, "file=" + scriptFile);
+                Assert.assertEquals(1, boundaryCapture.errorEvents().size(),
+                        "background boundary handler writes exactly one error log for the failure");
+                Assert.assertContains(boundaryCapture.errorEvents().get(0).getMessage().getFormattedMessage(),
+                        "no_such_table", "single boundary error log contains failing SQL");
+            }
             TrackingProxy importConn = opened.get(0);
             Assert.assertEquals(1, importConn.commits, "first full 500 batch committed");
             Assert.assertEquals(1, importConn.rollbacks, "uncommitted 40-row tail rolled back once");

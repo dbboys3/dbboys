@@ -1241,6 +1241,7 @@ public class TableMigrationService {
 
     private ItemResult failureResult(MigrationContext ctx, WorkerSession ws,
                                      MigrationObjectRef object, FailureSide side, Exception e) {
+        Exception originalFailure = e;
         rollbackTargetQuietly(ctx, ws);
         String errorSql = null;
         if (e instanceof SqlFailedException sqlFailed) {
@@ -1268,6 +1269,7 @@ public class TableMigrationService {
                 object.displayName(), reason));
         logFile(object.displayName() + " FAILED: " + reason
                 + (errorSql == null || errorSql.isBlank() ? "" : ", sql=" + errorSql));
+        log.error("Migration item failed. object={}, side={}, sql=\n{}\n", object.displayName(), side, errorSql, originalFailure);
         return new ItemResult(object, ItemStatus.FAILED, 0, reason, errorSql, null);
     }
 
@@ -1581,6 +1583,7 @@ public class TableMigrationService {
         log(ctx.listener, String.format(
                 I18n.t("migration.log.failed", "%s failed: %s"),
                 displayName, reason));
+        log.error("Migration write batch failed. table={}, side={}, sql=\n{}\n", displayName, side, errorSql, pipe.failure);
         return new ItemResult(pipe.table, ItemStatus.FAILED, copiedRows, reason, errorSql, null);
     }
 

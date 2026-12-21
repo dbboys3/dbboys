@@ -366,9 +366,11 @@ public class TableService extends AbstractMetaObjectService {
                     BackgroundSqlService.handleBackgroundSqlError(backSqlTask, e);
                     throw e;
                 } catch (TableImportException e) {
+                    BackgroundSqlService.logBackgroundSqlError(backSqlTask, e);
                     showImportError(backSqlTask, e.getMessage());
                     throw e;
                 } catch (Exception e) {
+                    BackgroundSqlService.logBackgroundSqlError(backSqlTask, e);
                     String message = e.getMessage();
                     if (message == null || message.isBlank()) {
                         message = I18n.t("metadata.import.error.unknown", "导入失败，请检查文件内容或数据库连接");
@@ -520,6 +522,7 @@ public class TableService extends AbstractMetaObjectService {
             }
             insertSql = buildInsertSql(connect, effectiveTableName, targetColumns);
         }
+        task.setFailedSql(insertSql);
 
         int workerCount = Math.min(writeThreads, rowCount);
         DataGenWriteContext context = new DataGenWriteContext(
@@ -550,7 +553,6 @@ public class TableService extends AbstractMetaObjectService {
                         interrupted = true;
                         task.cancel();
                     } catch (ExecutionException e) {
-                        log.error("Exception caught and handled by fallback (no rethrow)", e);
                         context.recordFailure(e.getCause() == null ? e : e.getCause());
                     }
                 }
@@ -637,7 +639,6 @@ public class TableService extends AbstractMetaObjectService {
             } catch (CancellationException ignored) {
                 // 外部取消或兄弟线程失败触发的停止，不覆盖根因
             } catch (Throwable t) {
-                log.error("Exception caught and handled by fallback (no rethrow)", t);
                 recordFailure(t);
             }
         }
@@ -723,7 +724,6 @@ public class TableService extends AbstractMetaObjectService {
                         }
                         ps.addBatch();
                     } catch (SQLException e) {
-                        log.error("Exception caught and handled by fallback (no rethrow)", e);
                         throwIfStopped();
                         throw new TableImportException(I18n.t("metadata.datagen.error.bind",
                                 "表\"%s\"第 %d 行数据绑定失败：%s")
@@ -966,8 +966,8 @@ public class TableService extends AbstractMetaObjectService {
             }
             CsvImportSchema schema = buildCsvImportSchema(tableName, tableColumns, headerRow);
             return executeStreamingImport(connect, database, backSqlTask, (conn, noLogDatabase) -> {
-                try (PreparedStatement preparedStatement = conn.prepareStatement(
-                        buildInsertSql(connect, tableName, schema.targetColumns))) {
+                try (PreparedStatement preparedStatement = prepareImportStatement(conn,
+                        buildInsertSql(connect, tableName, schema.targetColumns), backSqlTask)) {
                     backSqlTask.setStmt(preparedStatement);
                     int importedRowCount = 0;
                     int batchCount = 0;
@@ -1037,8 +1037,8 @@ public class TableService extends AbstractMetaObjectService {
             }
             CsvImportSchema schema = buildCsvImportSchema(tableName, tableColumns, headerRow);
             return executeStreamingImport(connect, database, backSqlTask, (conn, noLogDatabase) -> {
-                try (PreparedStatement preparedStatement = conn.prepareStatement(
-                        buildInsertSql(connect, tableName, schema.targetColumns))) {
+                try (PreparedStatement preparedStatement = prepareImportStatement(conn,
+                        buildInsertSql(connect, tableName, schema.targetColumns), backSqlTask)) {
                     backSqlTask.setStmt(preparedStatement);
                     int importedRowCount = 0;
                     int batchCount = 0;
@@ -1136,8 +1136,8 @@ public class TableService extends AbstractMetaObjectService {
                 PreparedStatement preparedStatement = null;
                 try {
                     List<ColumnsInfo> activeColumns = initialColumns;
-                    preparedStatement = conn.prepareStatement(
-                            buildInsertSql(connect, tableName, activeColumns));
+                    preparedStatement = prepareImportStatement(conn,
+                            buildInsertSql(connect, tableName, activeColumns), backSqlTask);
                     backSqlTask.setStmt(preparedStatement);
                     int importedRowCount = 0;
                     int batchCount = 0;
@@ -1156,8 +1156,8 @@ public class TableService extends AbstractMetaObjectService {
                             }
                             activeColumns = new ArrayList<>(resolveMatchedImportColumns(tableColumns, sourceColumns));
                             closeStatementQuietly(activeStatement);
-                            preparedStatement = conn.prepareStatement(
-                                    buildInsertSql(connect, tableName, activeColumns));
+                            preparedStatement = prepareImportStatement(conn,
+                                    buildInsertSql(connect, tableName, activeColumns), backSqlTask);
                             backSqlTask.setStmt(preparedStatement);
                             activeStatement = preparedStatement;
                         }
@@ -1193,8 +1193,8 @@ public class TableService extends AbstractMetaObjectService {
                             }
                             activeColumns = new ArrayList<>(resolveMatchedImportColumns(tableColumns, sourceColumns));
                             closeStatementQuietly(activeStatement);
-                            preparedStatement = conn.prepareStatement(
-                                    buildInsertSql(connect, tableName, activeColumns));
+                            preparedStatement = prepareImportStatement(conn,
+                                    buildInsertSql(connect, tableName, activeColumns), backSqlTask);
                             backSqlTask.setStmt(preparedStatement);
                             activeStatement = preparedStatement;
                         }
@@ -1628,7 +1628,6 @@ public class TableService extends AbstractMetaObjectService {
             preparedStatement.executeBatch();
             checkImportCancelled(backSqlTask);
         } catch (BatchUpdateException e) {
-            log.error("Exception caught and handled by fallback (no rethrow)", e);
             if (backSqlTask != null && backSqlTask.isCancelled()) {
                 throw new CancellationException("import cancelled");
             }
@@ -1641,7 +1640,6 @@ public class TableService extends AbstractMetaObjectService {
                     e
             );
         } catch (SQLException e) {
-            log.error("Exception caught and handled by fallback (no rethrow)", e);
             if (backSqlTask != null && backSqlTask.isCancelled()) {
                 throw new CancellationException("import cancelled");
             }
@@ -1687,6 +1685,14 @@ public class TableService extends AbstractMetaObjectService {
         try (Connection conn = connectionService().getConnectionWithSessionInit(connect)) {
             return new ArrayList<>(platformResolver.metadata(connect).getColumns(conn, tableName));
         }
+    }
+
+    private PreparedStatement prepareImportStatement(Connection conn, String insertSql,
+                                                     BackgroundSqlTask task) throws SQLException {
+        if (task != null) {
+            task.setFailedSql(insertSql);
+        }
+        return conn.prepareStatement(insertSql);
     }
 
     private String buildInsertSql(Connect connect, String tableName,

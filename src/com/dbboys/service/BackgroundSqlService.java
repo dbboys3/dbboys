@@ -86,23 +86,38 @@ public class BackgroundSqlService {
         AppState.getStatusBackSqlCountLabel().setText(text);
     }
 
-        public static void handleBackgroundSqlError(BackgroundSqlTask backSqlTask, Exception e) {
+    public static void handleBackgroundSqlError(BackgroundSqlTask backSqlTask, Exception e) {
+        handleBackgroundSqlError(backSqlTask, e, null);
+    }
+
+    public static void handleBackgroundSqlError(BackgroundSqlTask backSqlTask, Exception e, String context) {
         if (backSqlTask != null && backSqlTask.isCancelled()) {
             return;
         }
+        logBackgroundSqlError(backSqlTask, e, context);
+        showBackgroundSqlErrorAlert(backSqlTask, e);
+    }
+
+    /** 只显示后台任务错误弹窗（调用方已自行记录错误日志时使用，避免重复打日志）。 */
+    public static void showBackgroundSqlErrorAlert(BackgroundSqlTask backSqlTask, Exception e) {
+        if (backSqlTask != null && backSqlTask.isCancelled()) {
+            return;
+        }
+        String databaseName = resolveTaskDatabaseName(backSqlTask);
+        String displayConnectName = resolveTaskConnectName(backSqlTask);
+        String displaySql = resolveFailedSql(backSqlTask);
         runOnFx(() -> {
             if (e instanceof SQLException se) {
                 if (se.getErrorCode() != -213) {
-                    String databaseName = resolveTaskDatabaseName(backSqlTask);
                     AppErrorHandler.showErrorAlert(
                             I18n.t("backsql.error.title", "后台任务错误"),
                             I18n.t(
                                     "backsql.error.content",
                                     "连接名称: %s/%s\n执行任务: %s\n错误信息: %s %s"
                             ).formatted(
-                                    backSqlTask.getConnect().getName(),
+                                    displayConnectName,
                                     databaseName,
-                                    ErrorMessageUtil.truncateForDialog(backSqlTask.getSql()),
+                                    ErrorMessageUtil.truncateForDialog(displaySql),
                                     se.getErrorCode(),
                                     ErrorMessageUtil.truncateForDialog(se.getMessage())
                             )
@@ -112,6 +127,55 @@ public class BackgroundSqlService {
                 AppErrorHandler.handle(e);
             }
         });
+    }
+
+    /** 将后台任务报错 SQL 原文与异常堆栈写入日志（不依赖 FX 线程、不做弹窗截断）。 */
+    public static void logBackgroundSqlError(BackgroundSqlTask backSqlTask, Exception e) {
+        logBackgroundSqlError(backSqlTask, e, null);
+    }
+
+    public static void logBackgroundSqlError(BackgroundSqlTask backSqlTask, Exception e, String context) {
+        String sqlState = "";
+        int errorCode = 0;
+        Throwable current = e;
+        while (current != null) {
+            if (current instanceof SQLException sqlException) {
+                sqlState = sqlException.getSQLState() == null ? "" : sqlException.getSQLState();
+                errorCode = sqlException.getErrorCode();
+                break;
+            }
+            current = current.getCause();
+        }
+        log.error("Background SQL task failed. connection={}, database={}, sqlState={}, errorCode={}, context={}, sql=\n{}\n",
+                resolveTaskConnectName(backSqlTask),
+                resolveTaskDatabaseName(backSqlTask),
+                sqlState,
+                errorCode,
+                context == null ? "" : context,
+                resolveFailedSql(backSqlTask),
+                e);
+    }
+
+    /** 优先取执行线程记录的最近 SQL 原文，未设置时回退任务 sql 字段（兼容仅设置 task.sql 的调用方）。 */
+    public static String resolveFailedSql(BackgroundSqlTask task) {
+        if (task == null) {
+            return "";
+        }
+        String failedSql = task.getFailedSql();
+        if (failedSql != null && !failedSql.isBlank()) {
+            return failedSql;
+        }
+        return task.getSql() == null ? "" : task.getSql();
+    }
+
+    private static String resolveTaskConnectName(BackgroundSqlTask task) {
+        if (task == null) {
+            return "";
+        }
+        if (task.getConnect() != null && task.getConnect().getName() != null) {
+            return task.getConnect().getName();
+        }
+        return task.getConnectName() == null ? "" : task.getConnectName();
     }
 
     /** 后台任务展示“连接名/当前库”；任务记录优先，缺失时回退到会话库。 */

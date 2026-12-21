@@ -606,11 +606,10 @@ public class DatabaseService extends AbstractMetaObjectService {
                 } catch (CancellationException e) {
                     throw e;
                 } catch (SQLException e) {
-                    logImportSqlError(connect, file, backSqlTask, e);
-                    BackgroundSqlService.handleBackgroundSqlError(backSqlTask, e);
+                    BackgroundSqlService.handleBackgroundSqlError(backSqlTask, e, "file=" + file.getAbsolutePath());
                     throw e;
                 } catch (Exception e) {
-                    logImportSqlError(connect, file, backSqlTask, e);
+                    BackgroundSqlService.logBackgroundSqlError(backSqlTask, e, "file=" + file.getAbsolutePath());
                     String message = e.getMessage();
                     if (message == null || message.isBlank()) {
                         message = I18n.t("metadata.import_sql.error.unknown", "导入SQL脚本失败，请检查脚本内容或数据库连接");
@@ -635,26 +634,19 @@ public class DatabaseService extends AbstractMetaObjectService {
         backSqlTask.setFuture(BackgroundSqlService.backSqlExecutor.submit(bgTask));
     }
 
+    /** 同步导入 SQL 脚本：异常直接抛给调用方，由最外层后台任务边界统一记录一次日志。 */
     public int importSqlScriptSync(Connect connect, File file, BackgroundSqlTask backSqlTask) throws Exception {
         if (connect == null || file == null) {
             return 0;
         }
 
         BackgroundSqlTask effectiveTask = backSqlTask == null ? new BackgroundSqlTask() : backSqlTask;
-        try {
-            String scriptText = readSqlScript(file);
-            if (scriptText.isBlank()) {
-                throw new IOException(I18n.t("metadata.import_sql.error.empty_file", "SQL脚本为空：%s")
-                        .formatted(file.getName()));
-            }
-
-            return executeSqlScript(connect, scriptText, file.getName(), effectiveTask);
-        } catch (CancellationException e) {
-            throw e;
-        } catch (Exception e) {
-            logSynchronousImportSqlError(connect, file, effectiveTask, e);
-            throw e;
+        String scriptText = readSqlScript(file);
+        if (scriptText.isBlank()) {
+            throw new IOException(I18n.t("metadata.import_sql.error.empty_file", "SQL脚本为空：%s")
+                    .formatted(file.getName()));
         }
+        return executeSqlScript(connect, scriptText, file.getName(), effectiveTask);
     }
 
     private int executeSqlScript(Connect connect,
@@ -779,6 +771,9 @@ public class DatabaseService extends AbstractMetaObjectService {
             log.info("GBase trigger import SQL:\n{}", sql);
         } else if (!(upper.startsWith("BEGIN") || upper.startsWith("DECLARE")) && sql.endsWith(";")) {
             sql = sql.substring(0, sql.length() - 1).trim();
+        }
+        if (backSqlTask != null) {
+            backSqlTask.setFailedSql(sql);
         }
         if (multiLineSql) {
             try (Statement stmt = conn.createStatement()) {
@@ -911,70 +906,6 @@ public class DatabaseService extends AbstractMetaObjectService {
         int safeExecutedCount = Math.max(0, executedCount);
         int safeTotalStatements = Math.max(safeExecutedCount, Math.max(0, totalStatements));
         return safeExecutedCount + "/" + safeTotalStatements;
-    }
-
-    private void logImportSqlError(Connect connect, File file,
-                                   BackgroundSqlTask task, Exception e) {
-        String connectName = connect == null ? "" : connect.getName();
-        String databaseName = connect == null ? "" : connect.getEffectiveCatalog();
-        String fileName = file == null ? "" : file.getAbsolutePath();
-        String failedSql = task == null || task.getSql() == null ? "" : task.getSql();
-        String sqlState = "";
-        int errorCode = 0;
-        Throwable current = e;
-        while (current != null) {
-            if (current instanceof SQLException sqlException) {
-                sqlState = sqlException.getSQLState();
-                errorCode = sqlException.getErrorCode();
-                break;
-            }
-            current = current.getCause();
-        }
-        log.error(
-                "Import SQL script failed. connect={}, database={}, file={}, sqlState={}, errorCode={}, failedSql=\n{}",
-                connectName,
-                databaseName,
-                fileName,
-                sqlState,
-                errorCode,
-                failedSql,
-                e
-        );
-    }
-
-    private void logSynchronousImportSqlError(Connect connect,
-                                              File file,
-                                              BackgroundSqlTask task,
-                                              Exception e) {
-        String connectName = connect == null ? "" : connect.getName();
-        String driver = connect == null ? "" : connect.getDbtype();
-        String catalog = connect == null ? "" : connect.getCatalog();
-        String sessionCatalog = connect == null ? "" : connect.getSessionCatalog();
-        String fileName = file == null ? "" : file.getAbsolutePath();
-        String failedSql = task == null || task.getSql() == null ? "" : task.getSql();
-        String sqlState = "";
-        int errorCode = 0;
-        Throwable current = e;
-        while (current != null) {
-            if (current instanceof SQLException sqlException) {
-                sqlState = sqlException.getSQLState();
-                errorCode = sqlException.getErrorCode();
-                break;
-            }
-            current = current.getCause();
-        }
-        log.error(
-                "Synchronous SQL import failed. connect={}, driver={}, catalog={}, sessionCatalog={}, file={}, sqlState={}, errorCode={}, failedSql={}",
-                connectName,
-                driver,
-                catalog,
-                sessionCatalog,
-                fileName,
-                sqlState,
-                errorCode,
-                failedSql,
-                e
-        );
     }
 
     private void showImportError(String message) {

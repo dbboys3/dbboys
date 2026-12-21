@@ -100,7 +100,6 @@ public class SqlConnectionHandler {
                     conn = connectionService.createConnection(newVal);
                     connectionService.changeCommitMode(conn, ctrl.sqlCommitModeChoiceBox.getSelectionModel().getSelectedIndex());
                 } catch (Exception e) {
-                    log.error("Exception caught and handled by fallback (no rethrow)", e);
                     closeQuietly(conn);
                     conn = null;
                     if (isCurrentConnectionAttempt(requestId)) {

@@ -590,6 +590,10 @@ public class TableDataGeneratorDialog {
             Throwable ex = generateTask.getException();
             boolean cancelled = ex instanceof CancellationException
                     || activeBackSqlTask != null && activeBackSqlTask.isCancelled();
+            if (!cancelled && ex != null) {
+                String failedSql = activeBackSqlTask == null ? null : activeBackSqlTask.getFailedSql();
+                log.error("Data generation failed. table={}, sql=\n{}\n", tableName, failedSql, ex);
+            }
             handleGenerateStopped(cancelled, ex);
         });
         AppExecutor.runTask(generateTask);

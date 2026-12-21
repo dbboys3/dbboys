@@ -650,10 +650,17 @@ public class TreeNavigator {
 
     public static DatabasePlatform resolvePlatform(TreeItem<TreeData> treeItem) {
         try {
+            TreeItem<TreeData> metaItem = getMetaConnTreeItem(treeItem);
+            if (metaItem == null || !(metaItem.getValue() instanceof Connect)) {
+                return null;
+            }
             Connect connect = getMetaConnect(treeItem);
+            if (connect == null || connect.getDbtype() == null) {
+                return null;
+            }
             return resolvePlatformByDbtype(connect.getDbtype());
         } catch (Exception e) {
-            log.error("Exception caught and handled by fallback (no rethrow)", e);
+            log.debug("Resolve platform skipped during transient tree node update", e);
             return null;
         }
     }

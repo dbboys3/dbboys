@@ -211,6 +211,7 @@ public interface MetaObjectService {
                     BackgroundSqlService.updateBackSqlUIOnStart();
 
                     String execSql = stripTrailingSemicolon(sql);
+                    backSqlTask.setFailedSql(execSql);
                     try (Statement stmt = conn.createStatement()) {
                         backSqlTask.setStmt(stmt);
                         int affectRows = executeMaintenanceSql(stmt, execSql);
@@ -222,11 +223,9 @@ public interface MetaObjectService {
                     updateResult.setMark(I18n.t("backsql.history.mark.ui_task", "界面操作任务,独立事务"));
                     LocalDbRepository.saveSqlHistory(updateResult);
                 } catch (SQLException e) {
-                    LOG.error("Exception caught and handled by fallback (no rethrow)", e);
                     BackgroundSqlService.handleBackgroundSqlError(backSqlTask, e);
                     throw new Exception("error");
                 } catch (Exception e) {
-                    LOG.error("Exception caught and handled by fallback (no rethrow)", e);
                     BackgroundSqlService.handleBackgroundSqlError(backSqlTask, e);
                     throw new Exception("error");
                 } finally {
@@ -287,6 +286,7 @@ public interface MetaObjectService {
                             break;
                         }
                         String execSql = stripTrailingSemicolon(sql);
+                        backSqlTask.setFailedSql(execSql);
                         long beginTime = System.currentTimeMillis();
                         UpdateResult updateResult = new UpdateResult();
                         String effectiveDb2 = connect.getEffectiveCatalog();
@@ -319,11 +319,9 @@ public interface MetaObjectService {
                         LocalDbRepository.saveSqlHistory(updateResult);
                     }
                 } catch (SQLException e) {
-                    LOG.error("Exception caught and handled by fallback (no rethrow)", e);
                     BackgroundSqlService.handleBackgroundSqlError(backSqlTask, e);
                     throw new Exception("error");
                 } catch (Exception e) {
-                    LOG.error("Exception caught and handled by fallback (no rethrow)", e);
                     BackgroundSqlService.handleBackgroundSqlError(backSqlTask, e);
                     throw new Exception("error");
                 } finally {

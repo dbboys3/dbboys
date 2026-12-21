@@ -1120,23 +1120,14 @@ public class CustomTreeCell extends TreeCell<TreeData> {
     }
 
     private void applyMetadataDecorationPolicy(TreeItem<TreeData> treeItem) {
-        boolean showDescriptions = showMetadataDescriptions(treeItem);
+        DatabasePlatform platform = safeResolvePlatform(treeItem);
+        boolean showDescriptions = platform == null || platform.has(PlatformCapability.SHOW_METADATA_DESCRIPTIONS);
         descripLabel.setVisible(showDescriptions);
         descripLabel.setManaged(showDescriptions);
 
-        boolean showWarnings = showMetadataWarnings(treeItem);
+        boolean showWarnings = platform == null || platform.has(PlatformCapability.SHOW_METADATA_WARNINGS);
         warnIconGroup.setVisible(showWarnings);
         warnIconGroup.setManaged(showWarnings);
-    }
-
-    private boolean showMetadataDescriptions(TreeItem<TreeData> treeItem) {
-        DatabasePlatform platform = safeResolvePlatform(treeItem);
-        return platform == null || platform.has(PlatformCapability.SHOW_METADATA_DESCRIPTIONS);
-    }
-
-    private boolean showMetadataWarnings(TreeItem<TreeData> treeItem) {
-        DatabasePlatform platform = safeResolvePlatform(treeItem);
-        return platform == null || platform.has(PlatformCapability.SHOW_METADATA_WARNINGS);
     }
 
     private boolean showMetadataTooltips(TreeItem<TreeData> treeItem) {

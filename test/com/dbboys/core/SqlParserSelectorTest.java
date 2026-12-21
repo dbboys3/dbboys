@@ -13,6 +13,50 @@ import com.dbboys.test.Test;
  */
 public class SqlParserSelectorTest {
 
+    @Test
+    public void resolveOrDefaultHandlesNullOrBlankDbTypeWithoutErrorLogs() {
+        DatabasePlatformResolver resolver = resolver();
+        try (com.dbboys.test.LogCapture capture =
+                     com.dbboys.test.LogCapture.start("com.dbboys.core.SqlParserSelector")) {
+            Assert.assertTrue(SqlParserSelector.resolveOrDefault(resolver, null, null)
+                    instanceof com.dbboys.core.DefaultSqlParser, "null connect uses DefaultSqlParser");
+
+            com.dbboys.model.Connect empty = new com.dbboys.model.Connect();
+            Assert.assertTrue(SqlParserSelector.resolveOrDefault(resolver, empty, null)
+                    instanceof com.dbboys.core.DefaultSqlParser, "null dbtype uses DefaultSqlParser");
+
+            empty.setDbtype("");
+            Assert.assertTrue(SqlParserSelector.resolveOrDefault(resolver, empty, "mysql")
+                    instanceof com.dbboys.core.DefaultSqlParser, "empty dbtype uses DefaultSqlParser");
+
+            empty.setDbtype("   ");
+            Assert.assertTrue(SqlParserSelector.resolveOrDefault(resolver, empty, null)
+                    instanceof com.dbboys.core.DefaultSqlParser, "blank dbtype uses DefaultSqlParser");
+
+            Assert.assertEquals(0, capture.errorEvents().size(),
+                    "no Unsupported database type ERROR logged for unselected connection");
+        }
+    }
+
+    @Test
+    public void resolveOrDefaultFallsBackForUnknownDbTypeAndResolvesMysqlParser() {
+        DatabasePlatformResolver resolver = resolver();
+        try (com.dbboys.test.LogCapture capture =
+                     com.dbboys.test.LogCapture.start("com.dbboys.core.SqlParserSelector")) {
+            com.dbboys.model.Connect unknown = new com.dbboys.model.Connect();
+            unknown.setDbtype("NO_SUCH_DATABASE_TYPE");
+            Assert.assertTrue(SqlParserSelector.resolveOrDefault(resolver, unknown, null)
+                    instanceof com.dbboys.core.DefaultSqlParser, "unknown dbtype falls back to DefaultSqlParser");
+
+            com.dbboys.model.Connect mysql = new com.dbboys.model.Connect();
+            mysql.setDbtype("MYSQL");
+            Assert.assertTrue(SqlParserSelector.resolveOrDefault(resolver, mysql, null)
+                    instanceof com.dbboys.dialect.mysql.MysqlSqlParser, "MYSQL dbtype resolves MysqlSqlParser");
+
+            Assert.assertEquals(0, capture.errorEvents().size(), "fallback and valid resolution log no ERRORs");
+        }
+    }
+
     private static final class ParserPlatform implements DatabasePlatform {
         private final String dbType;
         private final SqlParser parser;

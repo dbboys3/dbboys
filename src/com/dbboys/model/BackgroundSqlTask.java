@@ -23,6 +23,7 @@ public class BackgroundSqlTask {
     private String databaseName;
     private final StringProperty sql = new SimpleStringProperty("");
     private final StringProperty progress = new SimpleStringProperty("");
+    private volatile String failedSql;
     private String operate;
     private Connect connect;
     private volatile Connection connection;
@@ -86,6 +87,15 @@ public class BackgroundSqlTask {
 
     public StringProperty sqlProperty() {
         return sql;
+    }
+
+    /** 后台执行线程记录的最近/失败 SQL 原文（不占用界面任务标题 sql 属性）。 */
+    public String getFailedSql() {
+        return failedSql;
+    }
+
+    public void setFailedSql(String failedSql) {
+        this.failedSql = failedSql;
     }
 
     public String getOperate() {

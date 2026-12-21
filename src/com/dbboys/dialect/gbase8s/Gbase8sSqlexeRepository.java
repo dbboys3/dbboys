@@ -143,8 +143,8 @@ public class Gbase8sSqlexeRepository implements SqlexeRepository, SqlModeCapabil
         try {
             setSessionMode(conn, SQLMODE_GBASE);
         } catch (SQLException e) {
-            log.error("Exception caught and handled by fallback (no rethrow)", e);
             if (e.getErrorCode() == -201 || e.getErrorCode() == -19840) {
+                log.debug("GBase sqlmode switch unsupported, run in current session mode");
                 return action.run();
             }
             throw e;
@@ -177,13 +177,13 @@ public class Gbase8sSqlexeRepository implements SqlexeRepository, SqlModeCapabil
         }
     }
 
-    /** 只读执行探测查询，成功返回 true（不区分报错原因，仅用于模式特征判别）。 */
+    /** 只读执行探测查询，成功返回 true（探针失败是模式判别的正常分支，降级 debug 日志，不打 ERROR）。 */
     private static boolean tryQuery(Connection conn, String sql) {
-        try {
-            conn.createStatement().executeQuery(sql).close();
+        try (java.sql.Statement stmt = conn.createStatement();
+             java.sql.ResultSet ignored = stmt.executeQuery(sql)) {
             return true;
         } catch (SQLException e) {
-            log.error("Exception caught and handled by fallback (no rethrow)", e);
+            log.debug("SQL mode probe query not applicable: {}", sql, e);
             return false;
         }
     }
@@ -194,8 +194,8 @@ public class Gbase8sSqlexeRepository implements SqlexeRepository, SqlModeCapabil
             stmt.execute(sql);
             return true;
         } catch (SQLException e) {
-            log.error("Exception caught and handled by fallback (no rethrow)", e);
             if (e.getErrorCode() == -201 || e.getErrorCode() == -19840) {
+                log.debug("SQL mode switch probe not supported, sql={}", sql);
                 return false;
             }
             throw e;

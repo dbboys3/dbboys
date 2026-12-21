@@ -77,7 +77,6 @@ public final class AppErrorHandler {
     private static String formatExceptionDetails(Throwable e) {
         StringWriter sw = new StringWriter();
         PrintWriter pw = new PrintWriter(sw);
-        pw.println(e.getClass().getName() + (e.getMessage() != null ? ": " + e.getMessage() : ""));
         e.printStackTrace(pw);
         pw.flush();
         return sw.toString();
