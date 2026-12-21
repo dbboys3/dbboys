@@ -316,21 +316,7 @@ public final class DataMasker {
     }
 
     private static boolean isLobTypeName(String typeName) {
-        if (typeName == null) return false;
-        String s = typeName.trim().toLowerCase(Locale.ROOT).replaceAll("\\s+", " ");
-        if (s.matches("n?varchar\\s*\\(\\s*max\\s*\\)") || s.matches("varbinary\\s*\\(\\s*max\\s*\\)")) {
-            return true;
-        }
-        int paren = s.indexOf('(');
-        String base = paren >= 0 ? s.substring(0, paren).trim() : s;
-        return switch (base) {
-            case "clob", "nclob", "dbclob", "clob2", "text", "ntext", "tinytext", "mediumtext", "longtext",
-                 "long", "longvarchar", "long varchar", "character large object",
-                 "national character large object", "nchar large object",
-                 "byte", "blob", "tinyblob", "mediumblob", "longblob", "bytea", "image", "long raw",
-                 "longvarbinary", "long varbinary", "binary large object", "bfile" -> true;
-            default -> false;
-        };
+        return LobTypeSupport.isLargeObject(typeName);
     }
 
     public static String defaultParameter(DataMaskRule rule) {

@@ -27,7 +27,8 @@ public class TableDataTransferHandlerTest {
         for (String typeName : new String[]{
                 "BYTE", "TEXT", "NTEXT", "TINYTEXT", "MEDIUMTEXT", "LONGTEXT",
                 "CLOB", "NCLOB", "DBCLOB", "CLOB2", "BLOB", "TINYBLOB", "MEDIUMBLOB", "LONGBLOB",
-                "BFILE", "BYTEA", "IMAGE", "LONG", "LONG RAW", "LONG VARCHAR", "LONG VARBINARY",
+                "BFILE", "BYTEA", "IMAGE", "LONG", "LONG RAW", "LONG VARCHAR", "LONG VARGRAPHIC",
+                "LONG VARBINARY", "LONG VARCHAR FOR BIT DATA",
                 "CHARACTER LARGE OBJECT", "BINARY LARGE OBJECT",
                 "VARCHAR(MAX)", "nvarchar ( max )", "VARBINARY(MAX)"}) {
             Assert.assertTrue(TableDataTransferHandler.isLobTypeForSqlExport(typeName),

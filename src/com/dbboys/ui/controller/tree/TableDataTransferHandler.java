@@ -6,6 +6,7 @@ import com.dbboys.service.export.DataMaskRuleDetector;
 import com.dbboys.service.export.DataMaskSpec;
 import com.dbboys.service.export.DataMasker;
 import com.dbboys.service.export.ExportProgressFormat;
+import com.dbboys.service.export.LobTypeSupport;
 import com.dbboys.service.export.MaskColumnInfo;
 import com.dbboys.service.export.MaskColumnCategory;
 import com.dbboys.service.GeneratedColumnPolicy;
@@ -20,7 +21,6 @@ import com.dbboys.infra.i18n.I18n;
 import com.dbboys.infra.util.SqlIdentifierUtil;
 import com.dbboys.model.*;
 import com.dbboys.service.migration.MigrationConnections;
-import com.dbboys.ui.controller.ResultSetFetchHelper;
 import com.dbboys.ui.treemodel.*;
 import com.dbboys.ui.dialog.AlertUtil;
 import com.dbboys.ui.notification.NotificationUtil;
@@ -937,11 +937,7 @@ public class TableDataTransferHandler {
     }
 
     static boolean isLobTypeForSqlExport(String columnType) {
-        if (ResultSetFetchHelper.lobKindOf(columnType) != ResultSetFetchHelper.LobKind.NONE) {
-            return true;
-        }
-        String normalized = normalizeColumnType(columnType);
-        return normalized.equals("bfile") || normalized.equals("clob2");
+        return LobTypeSupport.isLargeObject(columnType);
     }
 
     private static String normalizeColumnType(String columnType) {
