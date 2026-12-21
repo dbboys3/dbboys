@@ -49,14 +49,18 @@ public class DatabaseServiceImportSqlBatchTest {
             Files.writeString(scriptFile, script.toString(), StandardCharsets.UTF_8);
 
             List<TrackingProxy> opened = new ArrayList<>();
-            DatabaseService service = newService(dbFile, opened);
+            List<Connect> passedConnects = new ArrayList<>();
+            DatabaseService service = newService(dbFile, opened, passedConnects);
             Connect connect = new Connect();
             connect.setDbtype("SQLITE");
 
             int affected = service.importSqlScriptSync(connect, scriptFile.toFile(), new BackgroundSqlTask());
 
             Assert.assertEquals(1234, affected, "1234 INSERT statements imported");
-            Assert.assertEquals(1, opened.size(), "import opened one connection");
+            Assert.assertEquals(1, opened.size(), "import opened one connection for whole script");
+            Assert.assertEquals(1, passedConnects.size(), "session connection opened exactly once");
+            Assert.assertTrue(passedConnects.get(0) == connect,
+                    "session connection uses original connect without session copy");
             TrackingProxy importConn = opened.get(0);
             Assert.assertEquals(1234, importConn.addBatchCount, "all 1234 INSERTs go through addBatch");
             Assert.assertEquals(3, importConn.executeBatchCount, "executeBatch called 3 times (500, 500, 234)");
@@ -93,7 +97,8 @@ public class DatabaseServiceImportSqlBatchTest {
             Files.writeString(scriptFile, script.toString(), StandardCharsets.UTF_8);
 
             List<TrackingProxy> opened = new ArrayList<>();
-            DatabaseService service = newService(dbFile, opened);
+            List<Connect> passedConnects = new ArrayList<>();
+            DatabaseService service = newService(dbFile, opened, passedConnects);
             Connect connect = new Connect();
             connect.setDbtype("SQLITE");
 
@@ -132,12 +137,14 @@ public class DatabaseServiceImportSqlBatchTest {
         }
     }
 
-    private static DatabaseService newService(Path dbFile, List<TrackingProxy> opened) {
+    private static DatabaseService newService(Path dbFile, List<TrackingProxy> opened,
+                                              List<Connect> passedConnects) {
         ConnectionService connectionService = (ConnectionService) Proxy.newProxyInstance(
                 ConnectionService.class.getClassLoader(),
                 new Class<?>[]{ConnectionService.class},
                 (p, method, args) -> {
                     if ("getConnectionWithSessionInit".equals(method.getName())) {
+                        passedConnects.add((Connect) args[0]);
                         Connection raw = DriverManager.getConnection("jdbc:sqlite:" + dbFile);
                         TrackingProxy tracking = new TrackingProxy(raw);
                         opened.add(tracking);
@@ -292,31 +299,4 @@ public class DatabaseServiceImportSqlBatchTest {
         }
     }
 
-    @Test
-    public void mysqlSessionConnectEnablesRewriteBatchedStatementsWithoutMutatingOriginal() {
-        Connect mysql = new Connect();
-        mysql.setDbtype("MYSQL");
-        mysql.setProps(null);
-        Connect session = DatabaseService.buildScriptImportSessionConnect(mysql);
-        Assert.assertTrue(session != mysql, "MySQL session uses a copy of connect");
-        Assert.assertEquals(null, mysql.getProps(), "original connect props untouched");
-        org.json.JSONArray arr1 = new org.json.JSONArray(session.getProps());
-        Assert.assertEquals(1, arr1.length(), "one rewrite prop entry added");
-        Assert.assertEquals("true", arr1.getJSONObject(0).getString("propValue"), "rewrite value true");
-
-        Connect mysqlWithProps = new Connect();
-        mysqlWithProps.setDbtype("mysql");
-        mysqlWithProps.setProps("[{\"propName\":\"useSSL\",\"propValue\":\"false\"},"
-                + "{\"propName\":\"rewriteBatchedStatements\",\"propValue\":\"false\"}]");
-        Connect session2 = DatabaseService.buildScriptImportSessionConnect(mysqlWithProps);
-        org.json.JSONArray arr2 = new org.json.JSONArray(session2.getProps());
-        Assert.assertEquals(2, arr2.length(), "existing rewrite entry updated in place, not duplicated");
-        Assert.assertEquals("false", arr2.getJSONObject(0).getString("propValue"), "useSSL kept");
-        Assert.assertEquals("true", arr2.getJSONObject(1).getString("propValue"), "rewrite switched to true");
-
-        Connect sqlite = new Connect();
-        sqlite.setDbtype("SQLITE");
-        Assert.assertTrue(DatabaseService.buildScriptImportSessionConnect(sqlite) == sqlite,
-                "non-MySQL connection properties unchanged");
-    }
 }

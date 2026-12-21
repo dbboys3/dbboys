@@ -41,6 +41,8 @@ import java.util.List;
 import java.util.concurrent.CancellationException;
 import java.util.concurrent.Future;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 import java.util.function.BiConsumer;
 import java.util.function.LongConsumer;
 import org.apache.logging.log4j.LogManager;
@@ -50,6 +52,10 @@ import static com.dbboys.service.ddl.DdlTextSupport.ensureTrailingNewline;
 
 public class DatabaseService extends AbstractMetaObjectService {
     private static final Logger log = LogManager.getLogger(DatabaseService.class);
+    private static final Pattern SCRIPT_CREATE_DATABASE_PATTERN = Pattern.compile(
+            "(?is)^create\\s+database\\s+(?:if\\s+not\\s+exists\\s+)?(\"[^\"]+\"|`[^`]+`|[^\\s;]+)");
+    private static final Pattern SCRIPT_DATABASE_COMMAND_PATTERN = Pattern.compile(
+            "(?is)^database\\s+(\"[^\"]+\"|`[^`]+`|[^\\s;]+)\\s*;?$");
     private final DatabasePlatformResolver platformResolver;
 
     public DatabaseService(ConnectionService connectionService, MetadataReferenceService metadataReferenceService,
@@ -719,8 +725,7 @@ public class DatabaseService extends AbstractMetaObjectService {
                                   BackgroundSqlTask backSqlTask,
                                   AtomicInteger executedCount,
                                   AtomicInteger totalStatements) throws Exception {
-        Connect sessionConnect = buildScriptImportSessionConnect(connect);
-        try (Connection conn = connectionService().getConnectionWithSessionInit(sessionConnect)) {
+        try (Connection conn = connectionService().getConnectionWithSessionInit(connect)) {
             if (conn == null) {
                 throw new IOException(I18n.t("metadata.import_sql.error.unknown", "导入SQL脚本失败，请检查脚本内容或数据库连接"));
             }
@@ -743,7 +748,7 @@ public class DatabaseService extends AbstractMetaObjectService {
                                 statement,
                                 multiLineSql,
                                 progressConsumer,
-                                () -> executeSingleStatement(
+                                () -> executeScriptNonInsertStatement(
                                         connect, conn, statement, backSqlTask, multiLineSql)));
                 int affectedRows = walkedAffected + batchCommitter.finish(progressConsumer);
                 if (executedCount.get() == 0) {
@@ -758,32 +763,133 @@ public class DatabaseService extends AbstractMetaObjectService {
         }
     }
 
-    /** MySQL 脚本导入会话默认开启 rewriteBatchedStatements（只改会话用连接副本，不改用户保存的属性）。 */
-    static Connect buildScriptImportSessionConnect(Connect connect) {
-        if (connect == null || !"MYSQL".equalsIgnoreCase(connect.getDbtype())) {
-            return connect;
+    private int executeScriptNonInsertStatement(Connect connect, Connection conn,
+                                                String sql, BackgroundSqlTask backSqlTask,
+                                                boolean multiLineSql) throws Exception {
+        if (!supportsScriptDatabaseCommand(connect)) {
+            return executeSingleStatement(connect, conn, sql, backSqlTask, multiLineSql);
         }
-        Connect sessionConnect = new Connect(connect);
-        String rawProps = connect.getProps();
-        org.json.JSONArray propsArray = rawProps != null && rawProps.trim().startsWith("[")
-                ? new org.json.JSONArray(rawProps)
-                : new org.json.JSONArray();
-        boolean updated = false;
-        for (int i = 0; i < propsArray.length(); i++) {
-            org.json.JSONObject obj = propsArray.optJSONObject(i);
-            if (obj != null && "rewriteBatchedStatements".equals(obj.optString("propName"))) {
-                obj.put("propValue", "true");
-                updated = true;
+
+        String switchTarget = explicitDatabaseCommandTarget(sql);
+        if (switchTarget != null && !switchTarget.isBlank()) {
+            switchImportSessionDatabase(conn, switchTarget, backSqlTask);
+            if (backSqlTask != null) {
+                backSqlTask.setDatabaseName(switchTarget);
+            }
+            return 0;
+        }
+
+        String createdDatabase = scriptCreateDatabaseTarget(sql);
+        if (createdDatabase != null && !createdDatabase.isBlank()) {
+            String cleanCreateSql = stripLeadingSqlTrivia(sql);
+            int affected = executeSingleStatement(
+                    connect, conn, cleanCreateSql, backSqlTask, multiLineSql);
+            switchImportSessionDatabase(conn, createdDatabase, backSqlTask);
+            if (backSqlTask != null) {
+                backSqlTask.setDatabaseName(createdDatabase);
+            }
+            return affected;
+        }
+
+        return executeSingleStatement(connect, conn, sql, backSqlTask, multiLineSql);
+    }
+
+    static boolean supportsScriptDatabaseCommand(Connect connect) {
+        if (connect == null || connect.getDbtype() == null) {
+            return false;
+        }
+        String dbtype = connect.getDbtype().trim();
+        return "GBASE 8S".equalsIgnoreCase(dbtype) || "INFORMIX".equalsIgnoreCase(dbtype);
+    }
+
+    static String scriptCreateDatabaseTarget(String sql) {
+        Matcher matcher = SCRIPT_CREATE_DATABASE_PATTERN.matcher(stripLeadingSqlTrivia(sql));
+        if (!matcher.find()) {
+            return null;
+        }
+        return unquoteScriptDatabaseName(matcher.group(1));
+    }
+
+    static String explicitDatabaseCommandTarget(String sql) {
+        String cleaned = stripLeadingSqlTrivia(sql).strip();
+        Matcher matcher = SCRIPT_DATABASE_COMMAND_PATTERN.matcher(cleaned);
+        if (!matcher.matches()) {
+            return null;
+        }
+        return unquoteScriptDatabaseName(matcher.group(1));
+    }
+
+    private static String stripLeadingSqlTrivia(String sql) {
+        if (sql == null || sql.isEmpty()) {
+            return "";
+        }
+        int i = 0;
+        int n = sql.length();
+        while (i < n) {
+            char c = sql.charAt(i);
+            if (Character.isWhitespace(c) || c == '\uFEFF') {
+                i++;
+                continue;
+            }
+            if (c == '-' && i + 1 < n && sql.charAt(i + 1) == '-') {
+                i += 2;
+                while (i < n && sql.charAt(i) != '\n' && sql.charAt(i) != '\r') {
+                    i++;
+                }
+                continue;
+            }
+            if (c == '/' && i + 1 < n && sql.charAt(i + 1) == '*') {
+                int end = sql.indexOf("*/", i + 2);
+                i = end < 0 ? n : end + 2;
+                continue;
+            }
+            break;
+        }
+        return sql.substring(Math.min(i, n)).stripLeading();
+    }
+
+    private static String unquoteScriptDatabaseName(String raw) {
+        String value = raw == null ? "" : raw.trim();
+        if (value.endsWith(";")) {
+            value = value.substring(0, value.length() - 1).trim();
+        }
+        if (value.length() >= 2 && value.startsWith("\"") && value.endsWith("\"")) {
+            return value.substring(1, value.length() - 1).replace("\"\"", "\"");
+        }
+        if (value.length() >= 2 && value.startsWith("`") && value.endsWith("`")) {
+            return value.substring(1, value.length() - 1);
+        }
+        return value;
+    }
+
+    private static void switchImportSessionDatabase(Connection conn, String databaseName,
+                                                    BackgroundSqlTask backSqlTask) throws SQLException {
+        String name = databaseName == null ? "" : databaseName.trim();
+        if (name.isEmpty()) {
+            return;
+        }
+        String dbIdent = name.matches("[A-Za-z0-9_]+")
+                ? name
+                : "\"" + name.replace("\"", "\"\"") + "\"";
+        String switchSql = "database " + dbIdent;
+        if (backSqlTask != null) {
+            backSqlTask.setFailedSql(switchSql);
+        }
+        try (Statement stmt = conn.createStatement()) {
+            if (backSqlTask != null) {
+                backSqlTask.setStmt(stmt);
+            }
+            stmt.executeUpdate(switchSql);
+        } catch (SQLException e) {
+            if (backSqlTask != null) {
+                backSqlTask.setSql(switchSql);
+            }
+            throw e;
+        } finally {
+            if (backSqlTask != null) {
+                backSqlTask.setStmt(null);
             }
         }
-        if (!updated) {
-            org.json.JSONObject obj = new org.json.JSONObject();
-            obj.put("propName", "rewriteBatchedStatements");
-            obj.put("propValue", "true");
-            propsArray.put(obj);
-        }
-        sessionConnect.setProps(propsArray.toString());
-        return sessionConnect;
     }
 
     private int executeSingleStatement(Connect connect, Connection conn,
