@@ -291,6 +291,8 @@ public class MainController {
     public StackPane markdownSearchIconStackPane;
     @FXML
     public StackPane downloadStackPane;
+    @FXML
+    public javafx.scene.layout.HBox statusRightGroupHBox;
 
     //public Connect sqlConnect=new Connect();
 
@@ -338,7 +340,11 @@ public class MainController {
         downloadStackPane.visibleProperty().bind(
                 Bindings.size(downloadStackPane.getChildren()).greaterThan(0)
         );
-        //downloadStackPane.managedProperty().bind(downloadStackPane.visibleProperty());
+        downloadStackPane.managedProperty().bind(downloadStackPane.visibleProperty());
+        if (statusRightGroupHBox != null) {
+            statusRightGroupHBox.setMaxWidth(javafx.scene.layout.Region.USE_PREF_SIZE);
+            StackPane.setAlignment(statusRightGroupHBox, Pos.CENTER_RIGHT);
+        }
     }
 
     private void setupMainIcons() {

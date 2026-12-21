@@ -14,6 +14,7 @@ import com.dbboys.ui.controller.tree.TableDataTransferHandler.ExportFormat;
 import com.dbboys.ui.controller.tree.TableDataTransferHandler.TableDataExportRequest;
 import com.dbboys.ui.dialog.AlertUtil;
 import com.dbboys.ui.dialog.ExportProgressSupport;
+import com.dbboys.service.export.ExportProgressFormat;
 import com.dbboys.ui.notification.NotificationUtil;
 import javafx.application.Platform;
 import javafx.concurrent.Task;
@@ -82,11 +83,10 @@ public class DatabaseDdlExportHandler {
         Task<Void> exportTask = new Task<>() {
             @Override
             protected Void call() throws Exception {
-                String countingMessage = I18n.t("metadata.export.ddl_data.progress.counting", "对象统计");
-                String loadingMessage = I18n.t("metadata.export.ddl_data.progress.ddl_indeterminate", "DDL");
-                String loadingProgressPattern = I18n.t("metadata.export.ddl_data.progress.ddl", "DDL %d/%d");
-                String loadingTablesMessage = I18n.t("metadata.export.ddl_data.loading.tables", "表列表");
-                String exportingTablesPattern = I18n.t("metadata.export.ddl_data.progress.tables", "表 %d/%d");
+                String countingMessage = ExportProgressFormat.preparing(
+                        I18n.t("metadata.export.ddl_data.progress.counting", "对象统计"));
+                String loadingTablesMessage = ExportProgressFormat.preparing(
+                        I18n.t("metadata.export.ddl_data.loading.tables", "表列表"));
                 if (TableDataTransferHandler.isDatabaseExportCancelled(this, runtime)) {
                     return null;
                 }
@@ -121,12 +121,21 @@ public class DatabaseDdlExportHandler {
                         postWriter.write(postDataSessionSql);
                         TreeViewUtil.databaseService.streamDatabaseDdlParts(exportBaseConnect, database,
                                 com.dbboys.core.DdlSink.of(preWriter), com.dbboys.core.DdlSink.of(postWriter),
-                                ExportProgressSupport.bind(
-                                        () -> TableDataTransferHandler.isDatabaseExportCancelled(this, runtime)
-                                                || isCancelled() || Thread.currentThread().isInterrupted(),
-                                        (completed, total) -> updateProgress(completed, total),
-                                        this::updateMessage,
-                                        loadingProgressPattern, loadingMessage));
+                                (completed, total) -> {
+                                    if (TableDataTransferHandler.isDatabaseExportCancelled(this, runtime)
+                                            || isCancelled() || Thread.currentThread().isInterrupted()) {
+                                        throw new CancellationException("Database DDL export cancelled");
+                                    }
+                                    long safeCompleted = completed == null ? 0L : Math.max(0L, completed);
+                                    if (total != null && total > 0) {
+                                        long safeTotal = Math.max(safeCompleted, total);
+                                        updateProgress(0.3 * Math.min(1d, safeCompleted / (double) safeTotal), 1d);
+                                        updateMessage(ExportProgressFormat.ddl(safeCompleted, safeTotal, ""));
+                                    } else {
+                                        updateProgress(-1, 1);
+                                        updateMessage(ExportProgressFormat.ddl(safeCompleted, 0, ""));
+                                    }
+                                });
                     }
                     ensureTrailingNewline(preDdlFile);
                     ensureTrailingNewline(postDdlFile);
@@ -140,19 +149,22 @@ public class DatabaseDdlExportHandler {
                         throw new CancellationException("Database DDL export cancelled");
                     }
                     int totalTables = tables.size();
-                    updateProgress(0, Math.max(1, totalTables));
-                    updateMessage(exportingTablesPattern.formatted(0, totalTables));
+                    updateProgress(0.3, 1d);
+                    updateMessage(ExportProgressFormat.parallelData(0, Math.max(1, totalTables), 0));
                     List<String> failures = exportDatabaseCsvFiles(
                             exportBaseConnect,
                             exportDir,
                             tables,
                             completed -> {
-                                updateProgress(completed, Math.max(1, totalTables));
-                                updateMessage(exportingTablesPattern.formatted(completed, totalTables));
+                                double fraction = totalTables > 0
+                                        ? Math.min(0.99, 0.3 + 0.7 * ((double) completed / totalTables)) : 0.99;
+                                updateProgress(fraction, 1d);
                             },
                             () -> TableDataTransferHandler.isDatabaseExportCancelled(this, runtime),
                             runtime,
-                                autoMask
+                            autoMask,
+                            (doneTables, doneRows) ->
+                                    updateMessage(ExportProgressFormat.parallelData(doneTables, totalTables, doneRows))
                     );
                     if (!failures.isEmpty()) {
                         throw new Exception(buildDatabaseExportFailureMessage(failures));
@@ -183,10 +195,7 @@ public class DatabaseDdlExportHandler {
                 }
             }
         };
-        DatabasePlatform taskPlatform = TreeNavigator.resolvePlatform(selectedItem);
-        String taskNameKey = taskPlatform != null ? taskPlatform.getExportTaskNameI18nKey() : "metadata.export.ddl_data.task_name";
-        String taskNameDefault = taskPlatform != null ? taskPlatform.getExportTaskNameDefaultText() : "导出数据库\"%s\"";
-        String taskDisplayName = I18n.t(taskNameKey, taskNameDefault).formatted(database.getName());
+        String taskDisplayName = database.getName() + ".dbb";
         File exportUiFile = databaseSchemaBundle
                 ? new File(exportDir, "00_create_database.sql")
                 : preDdlFile;
@@ -199,7 +208,8 @@ public class DatabaseDdlExportHandler {
                                                        java.util.function.IntConsumer progressUpdater,
                                                        java.util.function.BooleanSupplier cancelChecker,
                                                        DatabaseExportRuntime runtime,
-                                                       boolean autoMask) throws Exception {
+                                                       boolean autoMask,
+                                                       java.util.function.BiConsumer<Long, Long> liveProgress) throws Exception {
         List<TableDataExportRequest> exportRequests = new ArrayList<>();
         if (tables != null) {
             for (Table table : tables) {
@@ -223,7 +233,8 @@ public class DatabaseDdlExportHandler {
                 cancelChecker,
                 runtime,
                 "Database data export cancelled",
-                "Database"
+                "Database",
+                liveProgress
         );
     }
 
@@ -335,7 +346,8 @@ public class DatabaseDdlExportHandler {
                                 loadingSchemaPattern.formatted(currentSchemaIndex, totalSchemas, schema.getName())),
                         () -> TableDataTransferHandler.isDatabaseExportCancelled(task, runtime),
                         runtime,
-                        autoMask
+                        autoMask,
+                        null
                 );
                 if (!failures.isEmpty()) {
                     throw new Exception(buildDatabaseExportFailureMessage(failures));

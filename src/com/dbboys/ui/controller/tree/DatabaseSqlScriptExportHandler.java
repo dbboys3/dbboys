@@ -17,6 +17,7 @@ import com.dbboys.model.Table;
 import com.dbboys.model.TreeData;
 import com.dbboys.service.export.DataMaskConfig;
 import com.dbboys.service.export.DatabaseSqlScriptExporter;
+import com.dbboys.service.export.ExportProgressFormat;
 import com.dbboys.ui.dialog.AlertUtil;
 import com.dbboys.ui.dialog.SqlExportManager;
 import com.dbboys.ui.icon.IconFactory;
@@ -250,8 +251,6 @@ public final class DatabaseSqlScriptExportHandler {
         };
 
         File tempFile = new File(file.getAbsolutePath() + ".download");
-        String taskDisplayName = I18n.t("metadata.export_sql_script.task_name", "导出SQL脚本\"%s\"")
-                .formatted(database.getName());
         Task<Void> exportTask = new Task<>() {
             private double lastProgress = 0d;
             private long lastUpdateMs = 0L;
@@ -274,10 +273,7 @@ public final class DatabaseSqlScriptExportHandler {
             protected Void call() throws Exception {
                 boolean moved = false;
                 try (BufferedWriter writer = Files.newBufferedWriter(tempFile.toPath(), StandardCharsets.UTF_8)) {
-                    final String ddlMessage = I18n.t("metadata.menu.ddl.loading.message", "正在导出DDL...");
-                    final String dataMessage = I18n.t("metadata.export.progress.data", "正在导出数据...");
-                    final String tablePattern = I18n.t("metadata.export.multi.progress.tables", "表 %d/%d");
-                    reportProgress(0, ddlMessage, true);
+                    reportProgress(0, ExportProgressFormat.ddl(0, 0, ""), true);
 
                     Connection dataConn = AppContext.get(ConnectionService.class)
                             .getConnectionWithSessionInit(new Connect(exportBaseConnect));
@@ -301,21 +297,17 @@ public final class DatabaseSqlScriptExportHandler {
                                             : (doneRows <= 0 ? 0 : (double) doneRows / (doneRows + 1000d));
                                     double fraction = 0.3 + 0.65 * (tableIndex + rowFraction)
                                             / Math.max(1, totalTables);
-                                    String rowProgress = totalRows > 0
-                                            ? doneRows + "/" + totalRows : doneRows + "/?";
-                                    String message = dataMessage + " "
-                                            + tablePattern.formatted(tableIndex + 1, Math.max(1, totalTables))
-                                            + " " + rowProgress;
-                                    reportProgress(fraction, message,
+                                    reportProgress(fraction,
+                                            ExportProgressFormat.data(
+                                                    tableIndex + 1, totalTables, tableName, doneRows, totalRows),
                                             totalRows > 0 && doneRows >= totalRows);
                                 },
                                 (completed, total) -> {
                                     double fraction = total > 0
                                             ? 0.3 * Math.min(1d, (double) completed / total)
                                             : lastProgress;
-                                    String loading = total > 0
-                                            ? ddlMessage + " (" + completed + "/" + total + ")" : ddlMessage;
-                                    reportProgress(fraction, loading, false);
+                                    reportProgress(fraction,
+                                            ExportProgressFormat.ddl(completed, total, ""), false);
                                 },
                                 () -> cancelRequested.get() || isCancelled()
                                         || Thread.currentThread().isInterrupted(),
@@ -329,7 +321,7 @@ public final class DatabaseSqlScriptExportHandler {
                     }
                     writer.flush();
 
-                    reportProgress(1, dataMessage, true);
+                    reportProgress(0.99, ExportProgressFormat.saving(), true);
                     checkCancelled(cancelRequested, this);
                     TableDdlDataExportHandler.moveReplacing(tempFile.toPath(), file.toPath());
                     moved = true;
@@ -356,7 +348,7 @@ public final class DatabaseSqlScriptExportHandler {
                 }
             }
         };
-        SqlExportManager.addCustomExportTask(taskDisplayName, file, true, exportTask, cancelAction);
+        SqlExportManager.addCustomExportTask(file.getName(), file, true, exportTask, cancelAction);
     }
 
     static String qualifyTableForLobCheck(DatabasePlatform platform, CatalogNode database, String tableName) {

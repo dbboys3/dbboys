@@ -14,6 +14,7 @@ import com.dbboys.model.Connect;
 import com.dbboys.model.Table;
 import com.dbboys.model.TreeData;
 import com.dbboys.service.export.DataMaskConfig;
+import com.dbboys.service.export.ExportProgressFormat;
 import com.dbboys.service.export.SqlInsertWriter;
 import com.dbboys.service.ddl.TableDataDdlSplitter;
 import com.dbboys.ui.dialog.AlertUtil;
@@ -292,9 +293,7 @@ public final class TableDdlDataExportHandler {
         };
 
         File tempFile = new File(file.getAbsolutePath() + ".download");
-        String ddlMessage = I18n.t("metadata.menu.ddl.loading.message", "正在导出DDL...");
         int totalTables = plans.size();
-        String tableProgressPattern = I18n.t("metadata.export.multi.progress.tables", "表 %d/%d");
 
         Task<Void> exportTask = new Task<>() {
             private double lastProgress = 0d;
@@ -318,12 +317,10 @@ public final class TableDdlDataExportHandler {
                 boolean moved = false;
                 String currentTableName = "";
                 try {
-                    final String dataMessage = I18n.t("metadata.export.progress.data", "正在导出数据...");
-                    final String postMessage = I18n.t("metadata.export.multi.progress.post_ddl", "正在导出索引/外键/触发器...");
                     List<TableDataDdlSplitter.Parts> ddlPartsList = new ArrayList<>(
                             java.util.Collections.nCopies(totalTables, null));
                     int[] fetchedTables = {0};
-                    reportProgress(0, ddlMessage, true);
+                    reportProgress(0, ExportProgressFormat.ddl(0, totalTables, ""), true);
                     try (BufferedWriter writer = Files.newBufferedWriter(tempFile.toPath(), StandardCharsets.UTF_8)) {
                         for (List<Integer> group : groupPlanIndicesBySession(plans)) {
                             checkCancelled(this, cancelRequested);
@@ -347,8 +344,7 @@ public final class TableDdlDataExportHandler {
                                             ddlPartsList.set(planIndex, exportParts);
                                             int done = ++fetchedTables[0];
                                             reportProgress(0.3 * done / totalTables,
-                                                    ddlMessage + "（"
-                                                            + tableProgressPattern.formatted(done, totalTables) + "）",
+                                                    ExportProgressFormat.ddl(done, totalTables, plan.table().getName()),
                                                     true);
                                         }
                                     });
@@ -366,8 +362,9 @@ public final class TableDdlDataExportHandler {
                                 final int planIndex = i;
                                 TableExportPlan plan = plans.get(i);
                                 currentTableName = plan.table().getName();
+                                final String tableName = currentTableName;
                                 int tableNumber = planIndex + 1;
-                                String tableProgress = tableProgressPattern.formatted(tableNumber, totalTables);
+                                final long[] rowState = {0L, plan.totalRowsHint()};
                                 checkCancelled(this, cancelRequested);
                                 String planConnectionKey = connectionKey(plan.connect());
                                 if (exportConnection == null
@@ -391,23 +388,25 @@ public final class TableDdlDataExportHandler {
                                         plan,
                                         effectiveMaskConfig,
                                         (done, total) -> {
-                                            String progressText = total > 0
-                                                    ? done + "/" + total : done + "/?";
+                                            rowState[0] = done;
+                                            if (total > 0) {
+                                                rowState[1] = total;
+                                            }
                                             double rowFraction = total > 0
                                                     ? Math.min(1d, (double) done / total)
                                                     : (done <= 0 ? 0 : (double) done / (done + 1000d));
                                             double fraction = 0.3 + 0.6 * (planIndex + rowFraction) / totalTables;
-                                            String message = (multiTable
-                                                    ? tableProgress + " " : dataMessage + " ")
-                                                    + progressText;
-                                            reportProgress(fraction, message,
+                                            reportProgress(fraction,
+                                                    ExportProgressFormat.data(
+                                                            tableNumber, totalTables, tableName, done, total),
                                                     total > 0 && done >= total);
                                         },
                                         () -> cancelRequested.get() || isCancelled()
                                 );
+                                long completedRows = rowState[0] > 0 ? rowState[0] : rowState[1];
                                 reportProgress(0.3 + 0.6 * tableNumber / totalTables,
-                                        (multiTable ? tableProgress : dataMessage + " ")
-                                                + (plan.totalRowsHint() > 0 ? "0/" + plan.totalRowsHint() : ""),
+                                        ExportProgressFormat.data(tableNumber, totalTables, tableName,
+                                                completedRows, rowState[1]),
                                         true);
                             }
                         } finally {
@@ -418,17 +417,16 @@ public final class TableDdlDataExportHandler {
                         for (int i = 0; i < plans.size(); i++) {
                             TableExportPlan plan = plans.get(i);
                             currentTableName = plan.table().getName();
-                            String tableProgress = tableProgressPattern.formatted(i + 1, totalTables);
                             checkCancelled(this, cancelRequested);
                             writePostDdlSection(writer, ddlPartsList.get(i).postDataSql());
                             reportProgress(0.9 + 0.1 * (i + 1) / totalTables,
-                                    multiTable ? postMessage + "（" + tableProgress + "）" : postMessage,
+                                    ExportProgressFormat.postDdl(i + 1, totalTables, currentTableName),
                                     true);
                         }
                         writer.flush();
                     }
 
-                    reportProgress(1, dataMessage, true);
+                    reportProgress(0.99, ExportProgressFormat.saving(), true);
                     checkCancelled(this, cancelRequested);
                     moveReplacing(tempFile.toPath(), file.toPath());
                     moved = true;

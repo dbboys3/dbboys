@@ -5,6 +5,7 @@ import com.dbboys.service.export.DataMaskRule;
 import com.dbboys.service.export.DataMaskRuleDetector;
 import com.dbboys.service.export.DataMaskSpec;
 import com.dbboys.service.export.DataMasker;
+import com.dbboys.service.export.ExportProgressFormat;
 import com.dbboys.service.export.MaskColumnInfo;
 import com.dbboys.service.export.MaskColumnCategory;
 import com.dbboys.service.datagen.RandomDataGenerator;
@@ -323,25 +324,48 @@ public class TableDataTransferHandler {
 
         DatabaseExportRuntime runtime = new DatabaseExportRuntime();
         int totalTables = exportRequests.size();
-        String progressPattern = I18n.t("metadata.export.multi.progress.tables", "表 %d/%d");
         String formatLabel = format.name();
+        long hintSum = 0L;
+        boolean allHintsKnown = !exportRequests.isEmpty();
+        for (TableDataExportRequest request : exportRequests) {
+            if (request.totalRowsHint > 0) {
+                hintSum += request.totalRowsHint;
+            } else {
+                allHintsKnown = false;
+                break;
+            }
+        }
+        final long totalRowsHintSum = allHintsKnown ? hintSum : -1L;
         Task<Void> exportTask = new Task<>() {
+            private double lastFraction = 0d;
+            private final long[] lastDoneRows = {0L};
+
+            private void reportLive(long completedTables, long doneRows, boolean force) {
+                lastDoneRows[0] = doneRows;
+                double fraction = totalRowsHintSum > 0
+                        ? Math.min(0.99, doneRows / (double) totalRowsHintSum)
+                        : (totalTables > 0 ? Math.min(0.99, (double) completedTables / totalTables) : 0d);
+                if (fraction > lastFraction || force) {
+                    lastFraction = Math.max(lastFraction, fraction);
+                    updateProgress(lastFraction, 1d);
+                }
+                updateMessage(ExportProgressFormat.parallelData(completedTables, totalTables, doneRows));
+            }
+
             @Override
             protected Void call() throws Exception {
-                updateProgress(0, Math.max(1, totalTables));
-                updateMessage(progressPattern.formatted(0, totalTables));
+                updateProgress(0, 1d);
+                updateMessage(ExportProgressFormat.parallelData(0, totalTables, 0));
                 try {
                     List<String> failures = exportTableDataFilesParallel(
                             exportRequests,
                             format,
-                            completed -> {
-                                updateProgress(completed, Math.max(1, totalTables));
-                                updateMessage(progressPattern.formatted(completed, totalTables));
-                            },
+                            completed -> { },
                             () -> isDatabaseExportCancelled(this, runtime),
                             runtime,
                             "Table data export cancelled",
-                            "Selected table"
+                            "Selected table",
+                            (completedTables, doneRows) -> reportLive(completedTables, doneRows, false)
                     );
                     if (!failures.isEmpty()) {
                         throw new Exception(buildSelectedTableExportFailureMessage(failures));
@@ -351,6 +375,7 @@ public class TableDataTransferHandler {
                                     .formatted(totalTables, dir.getAbsolutePath())
                     ));
                     updateProgress(1, 1);
+                    updateMessage(ExportProgressFormat.parallelData(totalTables, totalTables, lastDoneRows[0]));
                     return null;
                 } catch (CancellationException e) {
                     runtime.cancel();
@@ -361,7 +386,7 @@ public class TableDataTransferHandler {
                 }
             }
         };
-        String taskDisplayName = I18n.t("metadata.export.multi.task.summary", "导出%d张表数据(%s)")
+        String taskDisplayName = I18n.t("export.progress.title.tables", "%d 张表 (%s)")
                 .formatted(totalTables, formatLabel);
         File taskPlaceholder = new File(
                 dir,
@@ -377,6 +402,18 @@ public class TableDataTransferHandler {
                                                      DatabaseExportRuntime runtime,
                                                      String cancelMessage,
                                                      String logPrefix) throws Exception {
+        return exportTableDataFilesParallel(exportRequests, format, progressUpdater, cancelChecker,
+                runtime, cancelMessage, logPrefix, null);
+    }
+
+    static List<String> exportTableDataFilesParallel(List<TableDataExportRequest> exportRequests,
+                                                     ExportFormat format,
+                                                     java.util.function.IntConsumer progressUpdater,
+                                                     java.util.function.BooleanSupplier cancelChecker,
+                                                     DatabaseExportRuntime runtime,
+                                                     String cancelMessage,
+                                                     String logPrefix,
+                                                     java.util.function.BiConsumer<Long, Long> liveProgress) throws Exception {
         List<TableDataExportRequest> validRequests = new ArrayList<>();
         if (exportRequests != null) {
             for (TableDataExportRequest request : exportRequests) {
@@ -408,6 +445,9 @@ public class TableDataTransferHandler {
         runtime.executorRef.set(executor);
         ConcurrentLinkedQueue<TableDataExportRequest> requestQueue = new ConcurrentLinkedQueue<>(validRequests);
         AtomicInteger completedTables = new AtomicInteger(0);
+        java.util.concurrent.atomic.AtomicLong totalRowsWritten = new java.util.concurrent.atomic.AtomicLong(0L);
+        java.util.concurrent.atomic.AtomicLong lastLiveNotifyMs =
+                new java.util.concurrent.atomic.AtomicLong(System.currentTimeMillis());
         try {
             List<Future<List<String>>> futures = new ArrayList<>();
             for (int workerIndex = 0; workerIndex < maxConcurrency; workerIndex++) {
@@ -431,13 +471,28 @@ public class TableDataTransferHandler {
                                 DataMaskConfig effectiveMaskConfig = request.autoMask
                                         ? buildAutoMaskConfig(conn, request.sql, cancelChecker)
                                         : request.maskConfig;
+                                java.util.function.BiConsumer<Long, Long> rowProgress = null;
+                                if (liveProgress != null) {
+                                    final long[] tableRows = {0L};
+                                    rowProgress = (done, total) -> {
+                                        long current = done == null ? 0L : done;
+                                        long delta = current - tableRows[0];
+                                        tableRows[0] = current;
+                                        long accumulated = totalRowsWritten.addAndGet(delta);
+                                        long now = System.currentTimeMillis();
+                                        long prev = lastLiveNotifyMs.get();
+                                        if (now - prev >= 200 && lastLiveNotifyMs.compareAndSet(prev, now)) {
+                                            liveProgress.accept((long) completedTables.get(), accumulated);
+                                        }
+                                    };
+                                }
                                 boolean exported = SqlExportManager.exportSqlToFile(
                                         conn,
                                         request.sql,
                                         request.file,
                                         format.name().toLowerCase(Locale.ROOT),
                                         request.totalRowsHint,
-                                        null,
+                                        rowProgress,
                                         cancelChecker,
                                         request.sqlInsertTableName,
                                         request.sqlInsertColumnsSql,
@@ -472,6 +527,9 @@ public class TableDataTransferHandler {
                                 int completed = completedTables.incrementAndGet();
                                 if (progressUpdater != null) {
                                     progressUpdater.accept(completed);
+                                }
+                                if (liveProgress != null) {
+                                    liveProgress.accept((long) completed, totalRowsWritten.get());
                                 }
                             }
                         }

@@ -14,6 +14,7 @@ import com.dbboys.service.export.DataMaskConfig;
 import com.dbboys.service.export.DataMaskSpec;
 import com.dbboys.service.export.DataMasker;
 import com.dbboys.service.export.ExportColumnFilter;
+import com.dbboys.service.export.ExportProgressFormat;
 import com.dbboys.service.export.SqlInsertWriter;
 import com.dbboys.ui.icon.IconFactory;
 import com.dbboys.ui.icon.IconPaths;
@@ -86,6 +87,7 @@ public class DownloadManager {
     private final Label nameLabel;
     private final Label progressLabel;
     private final Label speedLabel;
+    private final Label queueLabel;
     private final Button pauseButton;
     private final Button resumeButton;
     private final Button stopButton;
@@ -140,17 +142,23 @@ public class DownloadManager {
         }
 
         progressBar = new ProgressBar(0);
-        progressBar.setPrefWidth(100);
+        progressBar.setPrefWidth(110);
+        progressBar.setMinWidth(80);
         nameLabel = new Label();
         nameLabel.setTranslateY(-0.5);
         progressLabel = new Label("0%");
-        progressLabel.setMinWidth(20);
+        progressLabel.setMinWidth(32);
+        progressLabel.setPrefWidth(32);
         progressLabel.setTranslateY(-0.5);
         speedLabel = new Label();
         speedLabel.setTranslateY(-0.5);
+        queueLabel = new Label();
+        queueLabel.setVisible(false);
+        queueLabel.setManaged(false);
         nameLabel.getStyleClass().add("download");
         progressLabel.getStyleClass().add("download");
         speedLabel.getStyleClass().add("download");
+        queueLabel.getStyleClass().add("download");
 
         pauseButton = new Button("");
         Tooltip pauseTooltip = new Tooltip();
@@ -214,26 +222,15 @@ public class DownloadManager {
             ));
             speedLabel.textProperty().bind(I18n.bind("download.label.waiting", "等待开始..."));
 
-        } else if (source instanceof SqlExportManager.ResultSetExportSource) {
-            HBox line = new HBox(6, nameLabel, speedLabel, progressBar, progressLabel, stopButton);
-            line.setAlignment(Pos.CENTER_RIGHT);
-            rootPane = line;
-            nameLabel.textProperty().bind(Bindings.createStringBinding(
-                    () -> I18n.t("download.label.exporting_prefix", "正在导出：") + file.getName(),
-                    I18n.localeProperty()
-            ));
-        } else if (source instanceof SqlExportManager.SqlExportSource) {
-            HBox line = new HBox(6, nameLabel, speedLabel, progressBar, progressLabel, stopButton);
-            line.setAlignment(Pos.CENTER_RIGHT);
-            rootPane = line;
+        } else if (source instanceof SqlExportManager.ResultSetExportSource
+                || source instanceof SqlExportManager.SqlExportSource) {
+            rootPane = buildExportLine();
             nameLabel.textProperty().bind(Bindings.createStringBinding(
                     () -> I18n.t("download.label.exporting_prefix", "正在导出：") + file.getName(),
                     I18n.localeProperty()
             ));
         } else if (source instanceof SqlExportManager.CustomExportSource) {
-            HBox line = new HBox(6, nameLabel, speedLabel, progressBar, progressLabel, stopButton);
-            line.setAlignment(Pos.CENTER_RIGHT);
-            rootPane = line;
+            rootPane = buildExportLine();
             nameLabel.textProperty().bind(Bindings.createStringBinding(
                     () -> I18n.t("download.label.exporting_prefix", "正在导出：") + customExportSource.displayName,
                     I18n.localeProperty()
@@ -253,6 +250,41 @@ public class DownloadManager {
             StackPane.setAlignment(rootPane, Pos.CENTER_LEFT);
         }
 
+    }
+
+    private HBox buildExportLine() {
+        nameLabel.setMinWidth(0);
+        nameLabel.setMaxWidth(240);
+        speedLabel.setMinWidth(0);
+        speedLabel.setMaxWidth(380);
+        HBox.setHgrow(speedLabel, javafx.scene.layout.Priority.NEVER);
+        HBox.setHgrow(nameLabel, javafx.scene.layout.Priority.NEVER);
+        HBox.setHgrow(progressBar, javafx.scene.layout.Priority.NEVER);
+        HBox.setHgrow(progressLabel, javafx.scene.layout.Priority.NEVER);
+        HBox.setHgrow(stopButton, javafx.scene.layout.Priority.NEVER);
+        HBox.setHgrow(queueLabel, javafx.scene.layout.Priority.NEVER);
+        Tooltip nameTip = new Tooltip();
+        nameTip.textProperty().bind(nameLabel.textProperty());
+        nameLabel.setTooltip(nameTip);
+        Tooltip messageTip = new Tooltip();
+        messageTip.textProperty().bind(speedLabel.textProperty());
+        speedLabel.setTooltip(messageTip);
+        Tooltip cancelTip = new Tooltip();
+        cancelTip.textProperty().bind(I18n.bind("download.tooltip.cancel_export", "取消导出"));
+        stopButton.setTooltip(cancelTip);
+        HBox line = new HBox(6, nameLabel, speedLabel, queueLabel, progressBar, progressLabel, stopButton);
+        line.setAlignment(Pos.CENTER_RIGHT);
+        line.getStyleClass().add("download-task-row");
+        return line;
+    }
+
+    public void setQueuePosition(int position, int total) {
+        boolean show = total > 1 && position >= 1 && position <= total;
+        queueLabel.setVisible(show);
+        queueLabel.setManaged(show);
+        if (show) {
+            queueLabel.setText("[" + position + "/" + total + "]");
+        }
     }
 
     public Node getRootPane() {
@@ -402,11 +434,7 @@ public class DownloadManager {
                 }
                 Platform.runLater(() -> AlertUtil.CustomAlert(I18n.t("download.error.title", "下载失败"), ex == null ? "" : ex.getMessage()));
             });
-            progressBar.progressProperty().bind(task.progressProperty());
-            // 百分比显示在 progressLabel，行数/总行数显示在 speedLabel
-            progressLabel.textProperty().bind(task.progressProperty().multiply(100).asString("%.0f%%"));
-            speedLabel.textProperty().unbind();
-            speedLabel.textProperty().bind(task.messageProperty());
+            bindExportProgressLabels();
         } else if (source instanceof SqlExportManager.SqlExportSource) {
             task = createSqlExportTask(sqlExportSource, file);
             task.setOnFailed(e -> {
@@ -417,10 +445,7 @@ public class DownloadManager {
                 }
                 Platform.runLater(() -> AlertUtil.CustomAlert(I18n.t("download.error.title", "下载失败"), ex == null ? "" : ex.getMessage()));
             });
-            progressBar.progressProperty().bind(task.progressProperty());
-            progressLabel.textProperty().bind(task.progressProperty().multiply(100).asString("%.0f%%"));
-            speedLabel.textProperty().unbind();
-            speedLabel.textProperty().bind(task.messageProperty());
+            bindExportProgressLabels();
         } else if (source instanceof SqlExportManager.CustomExportSource) {
             task = customExportSource.task;
             task.setOnSucceeded(e -> {
@@ -436,14 +461,8 @@ public class DownloadManager {
                 }
                 Platform.runLater(() -> AlertUtil.CustomAlert(I18n.t("download.error.title", "下载失败"), ex == null ? "" : ex.getMessage()));
             });
-            progressBar.progressProperty().bind(task.progressProperty());
-            progressLabel.textProperty().bind(Bindings.createStringBinding(() -> {
-                double progress = task.getProgress();
-                return progress < 0 ? "" : String.format("%.0f%%", progress * 100);
-            }, task.progressProperty()));
-            speedLabel.textProperty().unbind();
-            speedLabel.textProperty().bind(task.messageProperty());
-        } 
+            bindExportProgressLabels();
+        }
 
         if (taskExecutor != null) {
             taskExecutor.submit(task);
@@ -454,25 +473,24 @@ public class DownloadManager {
 
     
 
+    private void bindExportProgressLabels() {
+        progressBar.progressProperty().bind(task.progressProperty());
+        progressLabel.textProperty().bind(Bindings.createStringBinding(
+                () -> ExportProgressFormat.percentText(task.getProgress()), task.progressProperty()));
+        speedLabel.textProperty().unbind();
+        speedLabel.textProperty().bind(task.messageProperty());
+    }
+
     private Task<Void> createResultSetExportTask(String format, ResultSet rs, ResultSetMetaData meta, File file, long totalRows) {
         return new Task<>() {
             @Override
             protected Void call() throws Exception {
-                if (totalRows > 0) {
-                    updateProgress(0, totalRows);
-                    updateMessage("0/" + totalRows);
-                } else {
-                    updateProgress(-1,1); // indeterminate
-                    updateMessage("0/?");
-                }
-                java.util.function.Consumer<String> msg = this::updateMessage;
+                updateProgress(totalRows > 0 ? 0 : -1, totalRows > 0 ? totalRows : 1);
+                updateMessage(ExportProgressFormat.simpleData(0, totalRows));
+                java.util.function.Consumer<String> msg = text -> updateMessage(text);
                 java.util.function.BiConsumer<Long, Long> progressCb = (done, total) -> {
-                    if (total > 0) {
-                        updateProgress(done, total);
-                        updateMessage(done + "/" + total);
-                    } else {
-                        updateMessage(done + "/?");
-                    }
+                    updateProgress(total > 0 ? done : -1, total > 0 ? total : 1);
+                    updateMessage(ExportProgressFormat.simpleData(done, total));
                 };
                 try {
                     SqlExportManager.logExportColumnMetadata(meta, "resultSetExport format=" + format);
@@ -526,6 +544,8 @@ public class DownloadManager {
                         return null;
                     }
 
+                    updateProgress(-1, 1);
+                    updateMessage(ExportProgressFormat.preparing(null));
                     if (queryTotalRows <= 0) {
                         try (PreparedStatement cps = conn.prepareStatement("select count(*) from (" + source.sql + ") t")) {
                             try (ResultSet crs = cps.executeQuery()) {
@@ -552,22 +572,13 @@ public class DownloadManager {
                                     meta,
                                     "sqlExport format=" + source.format + " sql=" + source.sql
                             );
-                            if (queryTotalRows > 0) {
-                                updateProgress(0, queryTotalRows);
-                                updateMessage("0/" + queryTotalRows);
-                            } else {
-                                updateProgress(-1, 1);
-                                updateMessage("0/?");
-                            }
+                            updateProgress(queryTotalRows > 0 ? 0 : -1, queryTotalRows > 0 ? queryTotalRows : 1);
+                            updateMessage(ExportProgressFormat.simpleData(0, queryTotalRows));
 
-                            java.util.function.Consumer<String> msg = this::updateMessage;
+                            java.util.function.Consumer<String> msg = text -> updateMessage(text);
                             java.util.function.BiConsumer<Long, Long> progressCb = (done, total) -> {
-                                if (total > 0) {
-                                    updateProgress(done, total);
-                                    updateMessage(done + "/" + total);
-                                } else {
-                                    updateMessage(done + "/?");
-                                }
+                                updateProgress(total > 0 ? done : -1, total > 0 ? total : 1);
+                                updateMessage(ExportProgressFormat.simpleData(done, total));
                             };
 
                             switch (source.format.toLowerCase()) {
@@ -575,7 +586,7 @@ public class DownloadManager {
                                     if (!writeCsvStreaming(rs, meta, file, progressCb, msg, queryTotalRows,
                                             () -> cancelled || isCancelled() || Thread.currentThread().isInterrupted())) {
                                         updateProgress(1, 1);
-                                        updateMessage("0/0");
+                                        updateMessage(ExportProgressFormat.simpleData(0, 0));
                                     }
                                 }
                                 case "json" -> writeJsonStreaming(rs, meta, file, progressCb, msg, queryTotalRows);
@@ -654,7 +665,7 @@ public class DownloadManager {
                 row++;
                 if (progressUpdater != null) progressUpdater.accept(row, totalRows);
                 if (row % 200 == 0 && messageUpdater != null) {
-                    messageUpdater.accept(totalRows > 0 ? (row + "/" + totalRows) : (row + "/?"));
+                    messageUpdater.accept(ExportProgressFormat.simpleData(row, totalRows));
                 }
             }
         }
@@ -757,7 +768,7 @@ public class DownloadManager {
                 row++;
                 if (progressUpdater != null) progressUpdater.accept(row, totalRows);
                 if (row % 200 == 0 && messageUpdater != null) {
-                    messageUpdater.accept(totalRows > 0 ? (row + "/" + totalRows) : (row + "/?"));
+                    messageUpdater.accept(ExportProgressFormat.simpleData(row, totalRows));
                 }
             }
             writer.write("]");
@@ -797,7 +808,7 @@ public class DownloadManager {
                 row++;
                 if (progressUpdater != null) progressUpdater.accept(row, totalRows);
                 if (row % 200 == 0 && messageUpdater != null) {
-                    messageUpdater.accept(totalRows > 0 ? (row + "/" + totalRows) : (row + "/?"));
+                    messageUpdater.accept(ExportProgressFormat.simpleData(row, totalRows));
                 }
             }
         }

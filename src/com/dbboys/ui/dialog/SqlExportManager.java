@@ -837,11 +837,8 @@ public class SqlExportManager {
 
         Platform.runLater(() -> {
             hostStackPane.getChildren().add(wrapper.getRootPane());
-            queue.currentIndex = queue.tasks.size() - 1;
-            for (DownloadManager existing : queue.tasks) {
-                existing.getRootPane().setVisible(existing == wrapper);
-            }
-            wrapper.getRootPane().setVisible(true);
+            queue.currentIndex = queue.tasks.indexOf(wrapper);
+            applyQueueVisibility(queue);
         });
 
         wrapper.start(); // 鍚姩涓嬭浇
@@ -860,17 +857,25 @@ public class SqlExportManager {
 
     private static void showNext(DownloadQueue queue) {
         if (queue.tasks.isEmpty()) return;
-        if (queue.currentIndex < 0 || queue.currentIndex >= queue.tasks.size()) {
+        if (queue.tasks.size() > 1) {
+            queue.currentIndex = (queue.currentIndex + 1) % queue.tasks.size();
+        } else {
             queue.currentIndex = 0;
         }
-        if (queue.tasks.size() == 1) {
-            queue.tasks.get(0).getRootPane().setVisible(true);
-            return;
+        applyQueueVisibility(queue);
+    }
+
+    private static void applyQueueVisibility(DownloadQueue queue) {
+        int total = queue.tasks.size();
+        if (total == 0) return;
+        if (queue.currentIndex < 0 || queue.currentIndex >= total) {
+            queue.currentIndex = 0;
         }
-        for (int i = 0; i < queue.tasks.size(); i++) {
-            queue.tasks.get(i).getRootPane().setVisible(i == queue.currentIndex);
+        for (int i = 0; i < total; i++) {
+            DownloadManager task = queue.tasks.get(i);
+            task.getRootPane().setVisible(i == queue.currentIndex);
+            task.setQueuePosition(i + 1, total);
         }
-        queue.currentIndex = (queue.currentIndex + 1) % queue.tasks.size();
     }
 
     /** 鍋滄鎵€鏈変换鍔?*/
@@ -997,15 +1002,13 @@ public class SqlExportManager {
             if (hostStackPane != null && wrapper.getRootPane().getParent() == hostStackPane) {
                 hostStackPane.getChildren().remove(wrapper.getRootPane());
             }
-            if (queue.currentIndex >= queue.tasks.size()) {
-                queue.currentIndex = 0;
-            }
-            if (!queue.tasks.isEmpty()) {
-                for (int i = 0; i < queue.tasks.size(); i++) {
-                    queue.tasks.get(i).getRootPane().setVisible(i == queue.currentIndex);
-                }
-            } else {
+            if (queue.tasks.isEmpty()) {
                 queueByStackPane.remove(hostStackPane);
+            } else {
+                if (index < queue.currentIndex) {
+                    queue.currentIndex--;
+                }
+                applyQueueVisibility(queue);
             }
         });
     }
