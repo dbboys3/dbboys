@@ -722,31 +722,33 @@ public class DatabaseService extends AbstractMetaObjectService {
                                   BackgroundSqlTask backSqlTask,
                                   AtomicInteger executedCount,
                                   AtomicInteger totalStatements) throws Exception {
-        try (Connection conn = connectionService().getConnectionWithSessionInit(connect)) {
+        Connect sessionConnect = buildScriptImportSessionConnect(connect);
+        try (Connection conn = connectionService().getConnectionWithSessionInit(sessionConnect)) {
             if (conn == null) {
                 throw new IOException(I18n.t("metadata.import_sql.error.unknown", "导入SQL脚本失败，请检查脚本内容或数据库连接"));
             }
             backSqlTask.setConnection(conn);
 
-            SqlImportBatchCommitter batchCommitter = new SqlImportBatchCommitter(conn);
+            java.util.function.IntConsumer progressConsumer = completedCount -> {
+                int done = executedCount.addAndGet(completedCount);
+                updateImportSqlProgress(backSqlTask, done, totalStatements.get());
+            };
+            SqlImportBatchCommitter batchCommitter =
+                    new SqlImportBatchCommitter(conn, backSqlTask);
             try {
-                int affectedRows = SqlImportStatementWalker.walk(
+                int walkedAffected = SqlImportStatementWalker.walk(
                         platformResolver,
                         connect,
                         parser,
                         scriptText,
                         () -> isImportSqlCancelled(backSqlTask),
-                        (statement, multiLineSql) -> {
-                            int affected = batchCommitter.execute(statement, () ->
-                                    executeSingleStatement(
-                                            connect, conn, statement, backSqlTask, multiLineSql));
-                            updateImportSqlProgress(
-                                    backSqlTask,
-                                    executedCount.incrementAndGet(),
-                                    totalStatements.get());
-                            return affected;
-                        });
-                batchCommitter.finish();
+                        (statement, multiLineSql) -> batchCommitter.execute(
+                                statement,
+                                multiLineSql,
+                                progressConsumer,
+                                () -> executeSingleStatement(
+                                        connect, conn, statement, backSqlTask, multiLineSql)));
+                int affectedRows = walkedAffected + batchCommitter.finish(progressConsumer);
                 if (executedCount.get() == 0) {
                     throw new IOException(I18n.t("metadata.import_sql.error.no_statements", "SQL脚本中没有可执行语句：%s")
                             .formatted(scriptName));
@@ -757,6 +759,34 @@ public class DatabaseService extends AbstractMetaObjectService {
                 throw e;
             }
         }
+    }
+
+    /** MySQL 脚本导入会话默认开启 rewriteBatchedStatements（只改会话用连接副本，不改用户保存的属性）。 */
+    static Connect buildScriptImportSessionConnect(Connect connect) {
+        if (connect == null || !"MYSQL".equalsIgnoreCase(connect.getDbtype())) {
+            return connect;
+        }
+        Connect sessionConnect = new Connect(connect);
+        String rawProps = connect.getProps();
+        org.json.JSONArray propsArray = rawProps != null && rawProps.trim().startsWith("[")
+                ? new org.json.JSONArray(rawProps)
+                : new org.json.JSONArray();
+        boolean updated = false;
+        for (int i = 0; i < propsArray.length(); i++) {
+            org.json.JSONObject obj = propsArray.optJSONObject(i);
+            if (obj != null && "rewriteBatchedStatements".equals(obj.optString("propName"))) {
+                obj.put("propValue", "true");
+                updated = true;
+            }
+        }
+        if (!updated) {
+            org.json.JSONObject obj = new org.json.JSONObject();
+            obj.put("propName", "rewriteBatchedStatements");
+            obj.put("propValue", "true");
+            propsArray.put(obj);
+        }
+        sessionConnect.setProps(propsArray.toString());
+        return sessionConnect;
     }
 
     private int executeSingleStatement(Connect connect, Connection conn,

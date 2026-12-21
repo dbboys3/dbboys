@@ -1,13 +1,20 @@
 package com.dbboys.service;
 
+import com.dbboys.model.BackgroundSqlTask;
+
+import java.sql.BatchUpdateException;
 import java.sql.Connection;
 import java.sql.SQLException;
+import java.sql.Statement;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.function.IntConsumer;
 
 /**
- * SQL 脚本导入时连续 INSERT 的批量提交协调器：
- * 连续 INSERT 切到手动提交，每累计约 {@link #DEFAULT_INSERT_COMMIT_ROWS} 行提交一次；
- * 遇到非 INSERT 语句或脚本正常结束时提交剩余行并恢复原 autoCommit；
- * 出错或取消时由调用方调用 {@link #rollbackOnError(Throwable)} 回滚当前未提交批。
+ * SQL 脚本导入时连续 INSERT 的 JDBC addBatch 执行与提交协调器：
+ * 连续 INSERT 用复用的 Statement 执行 addBatch，每攒满一批（默认 500 条）执行 executeBatch 并 commit；
+ * 遇到非 INSERT 语句先 flush 当前批并恢复原 autoCommit；脚本正常结束由调用方调 finish flush 尾批；
+ * 出错或取消时由调用方调 rollbackOnError 回滚当前未提交批。
  */
 final class SqlImportBatchCommitter {
     static final int DEFAULT_INSERT_COMMIT_ROWS = 500;
@@ -18,52 +25,67 @@ final class SqlImportBatchCommitter {
     }
 
     private final Connection conn;
-    private final int commitRows;
+    private final BackgroundSqlTask task;
+    private final int batchSize;
     private final boolean originalAutoCommit;
-    private boolean insertRunActive;
-    private long pendingRows;
+    private final List<String> batchSqls = new ArrayList<>();
+    private Statement batchStatement;
+    private boolean manualCommitActive;
     private boolean finished;
 
-    SqlImportBatchCommitter(Connection conn) throws SQLException {
-        this(conn, DEFAULT_INSERT_COMMIT_ROWS);
+    SqlImportBatchCommitter(Connection conn, BackgroundSqlTask task) throws SQLException {
+        this(conn, DEFAULT_INSERT_COMMIT_ROWS, task);
     }
 
-    SqlImportBatchCommitter(Connection conn, int commitRows) throws SQLException {
+    SqlImportBatchCommitter(Connection conn, int batchSize, BackgroundSqlTask task) throws SQLException {
         if (conn == null) {
             throw new IllegalArgumentException("Connection must not be null");
         }
         this.conn = conn;
-        this.commitRows = Math.max(1, commitRows);
+        this.batchSize = Math.max(1, batchSize);
+        this.task = task;
         this.originalAutoCommit = conn.getAutoCommit();
     }
 
-    int execute(String sql, SqlCall call) throws Exception {
-        if (!isInsertStatement(sql)) {
-            flushInsertRun();
-            return call.run();
-        }
-        if (!insertRunActive) {
-            if (conn.getAutoCommit()) {
-                conn.setAutoCommit(false);
+    int execute(String sql,
+                boolean multiLineSql,
+                IntConsumer progressConsumer,
+                SqlCall nonInsertCall) throws Exception {
+        if (multiLineSql || !isInsertStatement(sql)) {
+            int flushed = flushBatch(progressConsumer);
+            endManualRun();
+            int affected = nonInsertCall.run();
+            if (progressConsumer != null) {
+                progressConsumer.accept(1);
             }
-            insertRunActive = true;
-            pendingRows = 0;
+            return flushed + affected;
         }
-        int affected = call.run();
-        pendingRows += Math.max(1, affected);
-        if (pendingRows >= commitRows) {
-            conn.commit();
-            pendingRows = 0;
+
+        String batchItem = normalizeInsertSql(sql);
+        if (task != null) {
+            task.setFailedSql(batchItem);
         }
-        return affected;
+        ensureManualCommit();
+        if (batchStatement == null) {
+            batchStatement = conn.createStatement();
+        }
+        batchStatement.addBatch(batchItem);
+        batchSqls.add(batchItem);
+        if (batchSqls.size() >= batchSize) {
+            return flushBatch(progressConsumer);
+        }
+        return 0;
     }
 
-    void finish() throws SQLException {
+    int finish(IntConsumer progressConsumer) throws SQLException {
         if (finished) {
-            return;
+            return 0;
         }
-        flushInsertRun();
+        int tailAffected = flushBatch(progressConsumer);
+        endManualRun();
+        closeBatchStatementQuietly();
         finished = true;
+        return tailAffected;
     }
 
     void rollbackOnError(Throwable cause) {
@@ -71,7 +93,7 @@ final class SqlImportBatchCommitter {
             return;
         }
         try {
-            if (insertRunActive) {
+            if (manualCommitActive) {
                 try {
                     conn.rollback();
                 } catch (Exception e) {
@@ -80,8 +102,9 @@ final class SqlImportBatchCommitter {
                     }
                 }
             }
-            insertRunActive = false;
-            pendingRows = 0;
+            batchSqls.clear();
+            clearStatementBatchQuietly();
+            closeBatchStatementQuietly();
             try {
                 restoreAutoCommit();
             } catch (Exception e) {
@@ -89,27 +112,116 @@ final class SqlImportBatchCommitter {
                     cause.addSuppressed(e);
                 }
             }
+            manualCommitActive = false;
         } finally {
             finished = true;
         }
     }
 
-    private void flushInsertRun() throws SQLException {
-        if (!insertRunActive) {
+    private int flushBatch(IntConsumer progressConsumer) throws SQLException {
+        int count = batchSqls.size();
+        if (count == 0) {
+            return 0;
+        }
+        try {
+            if (task != null) {
+                task.setStmt(batchStatement);
+                task.setFailedSql(batchSqls.get(count - 1));
+            }
+            int[] updateCounts = batchStatement.executeBatch();
+            long affected = sumAffected(updateCounts, count);
+            if (task != null) {
+                task.setFailedSql(batchSqls.get(count - 1));
+            }
+            conn.commit();
+            if (progressConsumer != null) {
+                progressConsumer.accept(count);
+            }
+            return (int) Math.min(affected, Integer.MAX_VALUE);
+        } catch (Exception e) {
+            if (task != null) {
+                int failedIndex = count - 1;
+                if (e instanceof BatchUpdateException bue && bue.getUpdateCounts() != null) {
+                    failedIndex = Math.min(bue.getUpdateCounts().length, count - 1);
+                }
+                if (failedIndex < 0) {
+                    failedIndex = 0;
+                }
+                task.setFailedSql(batchSqls.get(failedIndex));
+            }
+            throw e;
+        } finally {
+            clearStatementBatchQuietly();
+            batchSqls.clear();
+            if (task != null) {
+                task.setStmt(null);
+            }
+        }
+    }
+
+    private void ensureManualCommit() throws SQLException {
+        if (!manualCommitActive) {
+            if (conn.getAutoCommit()) {
+                conn.setAutoCommit(false);
+            }
+            manualCommitActive = true;
+        }
+    }
+
+    private void endManualRun() throws SQLException {
+        if (!manualCommitActive) {
             return;
         }
-        if (pendingRows > 0) {
-            conn.commit();
-            pendingRows = 0;
-        }
         restoreAutoCommit();
-        insertRunActive = false;
+        manualCommitActive = false;
     }
 
     private void restoreAutoCommit() throws SQLException {
         if (conn.getAutoCommit() != originalAutoCommit) {
             conn.setAutoCommit(originalAutoCommit);
         }
+    }
+
+    private void clearStatementBatchQuietly() {
+        if (batchStatement != null) {
+            try {
+                batchStatement.clearBatch();
+            } catch (Exception ignored) {
+                // best-effort cleanup
+            }
+        }
+    }
+
+    private void closeBatchStatementQuietly() {
+        if (batchStatement != null) {
+            try {
+                batchStatement.close();
+            } catch (Exception ignored) {
+                // best-effort cleanup
+            } finally {
+                batchStatement = null;
+            }
+        }
+    }
+
+    private static long sumAffected(int[] updateCounts, int statementCount) {
+        if (updateCounts == null) {
+            return statementCount;
+        }
+        long affected = 0;
+        for (int value : updateCounts) {
+            if (value > 0) {
+                affected += value;
+            } else if (value == Statement.SUCCESS_NO_INFO) {
+                affected += 1;
+            }
+        }
+        return affected;
+    }
+
+    private static String normalizeInsertSql(String sql) {
+        String text = sql == null ? "" : sql.strip();
+        return text.endsWith(";") ? text.substring(0, text.length() - 1).trim() : text;
     }
 
     static boolean isInsertStatement(String sql) {
