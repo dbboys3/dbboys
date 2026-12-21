@@ -111,8 +111,9 @@ public final class SqlInsertWriter {
                             ? "dbboys_resultset_table"
                             : metaTable.trim();
                 }
+                String dbType = BinaryValueSupport.detectDbType(conn);
                 return writeRows(rs, meta, writer, queryTotalRows, progressUpdater, cancelChecker,
-                        targetTable, insertColumnsSql, maskConfig, lobNullColumnNames);
+                        targetTable, insertColumnsSql, maskConfig, lobNullColumnNames, false, dbType);
             }
         }
     }
@@ -160,13 +161,30 @@ public final class SqlInsertWriter {
                                  DataMaskConfig maskConfig,
                                  Set<String> lobNullColumnNames,
                                  boolean rsPositionedOnFirstRow) throws Exception {
+        return writeRows(rs, meta, writer, totalRows, progressUpdater, cancelChecker,
+                insertTableName, insertColumnsSql, maskConfig, lobNullColumnNames,
+                rsPositionedOnFirstRow, null);
+    }
+
+    public static long writeRows(ResultSet rs,
+                                 ResultSetMetaData meta,
+                                 Writer writer,
+                                 long totalRows,
+                                 BiConsumer<Long, Long> progressUpdater,
+                                 BooleanSupplier cancelChecker,
+                                 String insertTableName,
+                                 String insertColumnsSql,
+                                 DataMaskConfig maskConfig,
+                                 Set<String> lobNullColumnNames,
+                                 boolean rsPositionedOnFirstRow,
+                                 String dbType) throws Exception {
         int columnCount = meta.getColumnCount();
         String prefix = SqlIdentifierUtil.sqlInsertPrefix(insertTableName, insertColumnsSql);
         boolean[] nullColumns = nullValueColumnFlags(meta, lobNullColumnNames);
         checkCancelled(cancelChecker);
         long row = 0;
         if (rsPositionedOnFirstRow) {
-            writeCurrentRow(rs, meta, writer, prefix, columnCount, nullColumns, maskConfig);
+            writeCurrentRow(rs, meta, writer, prefix, columnCount, nullColumns, maskConfig, dbType);
             row++;
             if (progressUpdater != null) {
                 progressUpdater.accept(row, totalRows);
@@ -174,7 +192,7 @@ public final class SqlInsertWriter {
         }
         while (rs.next()) {
             checkCancelled(cancelChecker);
-            writeCurrentRow(rs, meta, writer, prefix, columnCount, nullColumns, maskConfig);
+            writeCurrentRow(rs, meta, writer, prefix, columnCount, nullColumns, maskConfig, dbType);
             row++;
             if (progressUpdater != null) {
                 progressUpdater.accept(row, totalRows);
@@ -189,14 +207,15 @@ public final class SqlInsertWriter {
                                         String prefix,
                                         int columnCount,
                                         boolean[] nullColumns,
-                                        DataMaskConfig maskConfig) throws Exception {
+                                        DataMaskConfig maskConfig,
+                                        String dbType) throws Exception {
         writer.write(prefix);
         writer.write("(");
         for (int i = 1; i <= columnCount; i++) {
             if (i > 1) {
                 writer.write(", ");
             }
-            writer.write(nullColumns[i] ? "NULL" : literalAt(rs, meta, i, maskConfig));
+            writer.write(nullColumns[i] ? "NULL" : literalAt(rs, meta, i, maskConfig, dbType));
         }
         writer.write(");\n");
     }
@@ -232,7 +251,9 @@ public final class SqlInsertWriter {
     }
 
     private static String literalAt(ResultSet rs, ResultSetMetaData meta,
-                                    int columnIndex, DataMaskConfig maskConfig) throws Exception {
+                                    int columnIndex,
+                                    DataMaskConfig maskConfig,
+                                    String dbType) throws Exception {
         DataMaskSpec maskSpec = DataMasker.activeSpecAt(maskConfig, meta, columnIndex);
         if (maskSpec != null) {
             return DataMasker.readMaskedSqlLiteral(rs, columnIndex, maskSpec);
@@ -245,6 +266,13 @@ public final class SqlInsertWriter {
             return rawValue.toString();
         }
         String columnType = normalizeColumnType(meta.getColumnTypeName(columnIndex));
+        if (BinaryValueSupport.isScalarBinaryType(columnType)) {
+            byte[] bytes = rs.getBytes(columnIndex);
+            if (bytes == null && rs.wasNull()) {
+                return "NULL";
+            }
+            return BinaryValueSupport.sqlHexLiteral(bytes, dbType);
+        }
         if (isNumericTypeName(columnType)) {
             return rawValue == null ? "NULL" : rawValue.toString();
         }

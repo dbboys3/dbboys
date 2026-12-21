@@ -116,6 +116,23 @@ public class TableDataTransferHandlerTest {
     }
 
     @Test
+    public void mysqlSqlInsertTargetStripsDatabaseQualifierOnly() {
+        Assert.assertEquals("`test_all_type`",
+                SqlIdentifierUtil.sqlInsertTableName("MYSQL", "`testdb`.`test_all_type`"),
+                "MySQL quoted database qualifier removed");
+        Assert.assertEquals("test_all_type",
+                SqlIdentifierUtil.sqlInsertTableName("MYSQL", "testdb.test_all_type"),
+                "MySQL unquoted database qualifier removed");
+        Assert.assertEquals("insert into `test_all_type` values",
+                SqlIdentifierUtil.sqlInsertPrefix(
+                        SqlIdentifierUtil.sqlInsertTableName("MYSQL", "`testdb`.`test_all_type`"), null),
+                "MySQL INSERT uses unqualified target table");
+        Assert.assertEquals("\"app_schema\".\"item\"",
+                SqlIdentifierUtil.sqlInsertTableName("POSTGRESQL", "\"app_schema\".\"item\""),
+                "non-MySQL INSERT target behavior unchanged");
+    }
+
+    @Test
     public void lobNullColumnNamesHandlesVarcharMaxAndEmptyOrNullInputs() {
         List<ColumnsInfo> maxColumns = List.of(
                 namedColumn("id", "INT", 10),

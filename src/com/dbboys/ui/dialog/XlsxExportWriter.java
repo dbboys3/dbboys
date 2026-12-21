@@ -4,6 +4,7 @@ import com.dbboys.service.export.DataMaskConfig;
 import com.dbboys.service.export.DataMaskSpec;
 import com.dbboys.service.export.DataMasker;
 import com.dbboys.service.export.ExportColumnFilter;
+import com.dbboys.service.export.BinaryValueSupport;
 import org.apache.poi.ss.SpreadsheetVersion;
 import org.apache.poi.ss.usermodel.Cell;
 import org.apache.poi.ss.usermodel.CellStyle;
@@ -21,7 +22,6 @@ import java.nio.file.StandardCopyOption;
 import java.sql.ResultSet;
 import java.sql.ResultSetMetaData;
 import java.sql.SQLException;
-import java.util.Base64;
 import java.util.Locale;
 import java.util.concurrent.CancellationException;
 import java.util.function.BiConsumer;
@@ -169,10 +169,10 @@ final class XlsxExportWriter {
             return;
         }
         String type = normalizeType(meta.getColumnTypeName(columnIndex));
-        if (type.startsWith("BYTE") || type.startsWith("BLOB")) {
+        if (BinaryValueSupport.isBinaryTransferType(type)) {
             byte[] bytes = rs.getBytes(columnIndex);
             if (bytes != null) {
-                cell.setCellValue("base64:" + Base64.getEncoder().encodeToString(bytes));
+                cell.setCellValue(safeCellText(BinaryValueSupport.toBase64Prefixed(bytes)));
             }
             return;
         }

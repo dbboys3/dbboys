@@ -15,6 +15,7 @@ import com.dbboys.infra.util.SqlIdentifierUtil;
 import com.dbboys.service.export.DataMaskConfig;
 import com.dbboys.service.export.DataMaskSpec;
 import com.dbboys.service.export.DataMasker;
+import com.dbboys.service.export.BinaryValueSupport;
 import com.dbboys.service.export.SqlInsertWriter;
 import com.dbboys.service.migration.MigrationConnections;
 
@@ -47,7 +48,6 @@ import java.sql.ResultSet;
 import java.sql.ResultSetMetaData;
 import java.sql.SQLException;
 import java.util.ArrayList;
-import java.util.Base64;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
@@ -60,7 +60,6 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 public class SqlExportManager {
     private static final Logger log = LogManager.getLogger(SqlExportManager.class);
-    private static final String EXPORT_BINARY_PREFIX = "base64:";
     private static final int SQL_EXPORT_MAX_CONCURRENCY = 8;
     private static final ExecutorService SQL_EXPORT_POOL = Executors.newFixedThreadPool(SQL_EXPORT_MAX_CONCURRENCY, r -> {
         Thread t = new Thread(r);
@@ -108,22 +107,32 @@ public class SqlExportManager {
      */
     public static String resolveSqlInsertTableName(ResultSetMetaData meta, String override, String sql)
             throws SQLException {
+        return resolveSqlInsertTableName(meta, override, sql, null);
+    }
+
+    public static String resolveSqlInsertTableName(ResultSetMetaData meta,
+                                                   String override,
+                                                   String sql,
+                                                   String dbType) throws SQLException {
+        String resolved = null;
         if (override != null && !override.isBlank()) {
-            return override.trim();
-        }
-        if (meta != null) {
+            resolved = override.trim();
+        } else if (meta != null) {
             String t = meta.getTableName(1);
             if (t != null && !t.isBlank()) {
-                return t.trim();
+                resolved = t.trim();
             }
         }
-        if (sql != null && !sql.isBlank()) {
+        if (resolved == null && sql != null && !sql.isBlank()) {
             String inferred = tryInferTableFromSelectSql(sql);
             if (inferred != null && !inferred.isBlank()) {
-                return inferred;
+                resolved = inferred;
             }
         }
-        return "dbboys_resultset_table";
+        if (resolved == null || resolved.isBlank()) {
+            resolved = "dbboys_resultset_table";
+        }
+        return SqlIdentifierUtil.sqlInsertTableName(dbType, resolved);
     }
 
     static String tryInferTableFromSelectSql(String sql) {
@@ -447,6 +456,7 @@ public class SqlExportManager {
             throwIfExportCancelled(cancelChecker);
             try (ResultSet rs = ps.executeQuery()) {
                 ResultSetMetaData meta = rs.getMetaData();
+                String dbType = BinaryValueSupport.detectDbType(conn);
                 logExportColumnMetadata(meta, "exportSqlToFile format=" + format + " sql=" + sql);
                 return switch (format == null ? "" : format.toLowerCase(Locale.ROOT)) {
                     case "csv" -> writeCsvFile(rs, meta, file, queryTotalRows, progressUpdater, cancelChecker, maskConfig);
@@ -463,10 +473,11 @@ public class SqlExportManager {
                                 queryTotalRows,
                                 progressUpdater,
                                 cancelChecker,
-                                resolveSqlInsertTableName(meta, sqlInsertTargetTable, sql),
+                                resolveSqlInsertTableName(meta, sqlInsertTargetTable, sql, dbType),
                                 sqlInsertColumnsSql,
                                 maskConfig,
-                                lobNullColumnNames
+                                lobNullColumnNames,
+                                dbType
                         );
                     }
                     default -> throw new IllegalArgumentException("Unknown format: " + format);
@@ -536,9 +547,9 @@ public class SqlExportManager {
             return DataMasker.readMaskedText(rs, columnIndex, maskSpec);
         }
         String columnType = normalizeExportColumnType(meta.getColumnTypeName(columnIndex));
-        if (columnType.startsWith("BYTE") || columnType.startsWith("BLOB")) {
+        if (BinaryValueSupport.isBinaryTransferType(columnType)) {
             byte[] bytes = rs.getBytes(columnIndex);
-            return bytes == null ? null : "base64:" + Base64.getEncoder().encodeToString(bytes);
+            return BinaryValueSupport.toBase64Prefixed(bytes);
         }
         return rs.getString(columnIndex);
     }
@@ -625,14 +636,15 @@ public class SqlExportManager {
                                         String insertTableName,
                                         String insertColumnsSql,
                                         DataMaskConfig maskConfig,
-                                        java.util.Set<String> lobNullColumnNames) throws Exception {
+                                        java.util.Set<String> lobNullColumnNames,
+                                        String dbType) throws Exception {
         throwIfExportCancelled(cancelChecker);
         if (!rs.next()) {
             return false;
         }
         try (BufferedWriter writer = new BufferedWriter(new OutputStreamWriter(new FileOutputStream(file), StandardCharsets.UTF_8))) {
             SqlInsertWriter.writeRows(rs, meta, writer, totalRows, progressUpdater, cancelChecker,
-                    insertTableName, insertColumnsSql, maskConfig, lobNullColumnNames, true);
+                    insertTableName, insertColumnsSql, maskConfig, lobNullColumnNames, true, dbType);
         }
         return true;
     }
@@ -644,18 +656,17 @@ public class SqlExportManager {
             return DataMasker.readMaskedValue(rs, columnIndex, maskSpec);
         }
         String columnType = normalizeExportColumnType(meta.getColumnTypeName(columnIndex));
-        if (columnType.startsWith("BYTE") || columnType.startsWith("BLOB")) {
+        if (BinaryValueSupport.isBinaryTransferType(columnType)) {
             byte[] bytes = rs.getBytes(columnIndex);
-            return bytes == null ? null : EXPORT_BINARY_PREFIX + Base64.getEncoder().encodeToString(bytes);
+            return BinaryValueSupport.toBase64Prefixed(bytes);
         }
-        if (columnType.startsWith("RAW")
-                || columnType.startsWith("TEXT")
+        if (columnType.startsWith("TEXT")
                 || columnType.startsWith("CLOB")) {
             return rs.getString(columnIndex);
         }
         Object value = rs.getObject(columnIndex);
-        if (value instanceof byte[]) {
-            return rs.getString(columnIndex);
+        if (value instanceof byte[] bytes) {
+            return BinaryValueSupport.toBase64Prefixed(bytes);
         }
         return value;
     }

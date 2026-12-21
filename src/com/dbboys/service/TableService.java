@@ -18,6 +18,7 @@ import com.dbboys.service.datagen.DataGenerationLoadResult;
 import com.dbboys.service.datagen.DataGenRule;
 import com.dbboys.service.datagen.GeneratedValueBinder;
 import com.dbboys.service.datagen.RandomDataGenerator;
+import com.dbboys.service.export.BinaryValueSupport;
 import com.dbboys.model.*;
 import javafx.concurrent.Task;
 import org.json.JSONArray;
@@ -1847,10 +1848,7 @@ public class TableService extends AbstractMetaObjectService {
     }
 
     private boolean isBinaryImportColumnType(String columnType) {
-        if (columnType == null || columnType.isEmpty()) {
-            return false;
-        }
-        return columnType.startsWith("BYTE") || columnType.startsWith("BLOB");
+        return BinaryValueSupport.isBinaryTransferType(columnType);
     }
 
     private boolean isNumericImportColumnType(String columnType) {
@@ -1944,7 +1942,11 @@ public class TableService extends AbstractMetaObjectService {
             return columnType.startsWith("CLOB") ? Types.CLOB : Types.VARCHAR;
         }
         if (isBinaryImportColumnType(columnType)) {
-            return columnType.startsWith("BLOB") ? Types.BLOB : Types.LONGVARBINARY;
+            if (columnType.startsWith("BLOB")) {
+                return Types.BLOB;
+            }
+            return BinaryValueSupport.isScalarBinaryType(columnType)
+                    ? Types.VARBINARY : Types.LONGVARBINARY;
         }
         if (columnType.startsWith("TINYINT")) {
             return Types.TINYINT;

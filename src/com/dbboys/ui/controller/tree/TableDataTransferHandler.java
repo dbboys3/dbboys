@@ -251,6 +251,7 @@ public class TableDataTransferHandler {
 
             String exportTable = SqlIdentifierUtil.qualifiedTable(
                     connect, table.getTableOwner(), table.getName());
+            String sqlInsertTable = SqlIdentifierUtil.sqlInsertTableName(connect.getDbtype(), exportTable);
             SqlTableExportShape exportShape = sqlTableExportShape(
                     connect, exportTable, sqlColumnsByTable.get(tableItem));
             Set<String> lobNullColumns = format == ExportFormat.SQL
@@ -263,7 +264,7 @@ public class TableDataTransferHandler {
                     format.name().toLowerCase(),
                     true,
                     table.getNrows(),
-                    exportTable,
+                    sqlInsertTable,
                     exportShape.insertColumnsSql(),
                     maskConfig,
                     null,
@@ -304,6 +305,7 @@ public class TableDataTransferHandler {
             File file = new File(dir, table.getName() + extension);
             String exportTable = SqlIdentifierUtil.qualifiedTable(
                     connect, table.getTableOwner(), table.getName());
+            String sqlInsertTable = SqlIdentifierUtil.sqlInsertTableName(connect.getDbtype(), exportTable);
             SqlTableExportShape exportShape = sqlTableExportShape(
                     connect, exportTable, sqlColumnsByTable.get(tableItem));
             Set<String> lobNullColumns = format == ExportFormat.SQL
@@ -316,7 +318,7 @@ public class TableDataTransferHandler {
                     file,
                     exportShape.selectSql(),
                     table.getNrows(),
-                    exportTable,
+                    sqlInsertTable,
                     exportShape.insertColumnsSql(),
                     maskConfig,
                     autoMask,

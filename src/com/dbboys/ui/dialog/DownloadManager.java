@@ -13,6 +13,7 @@ import com.dbboys.infra.util.SqlIdentifierUtil;
 import com.dbboys.service.export.DataMaskConfig;
 import com.dbboys.service.export.DataMaskSpec;
 import com.dbboys.service.export.DataMasker;
+import com.dbboys.service.export.BinaryValueSupport;
 import com.dbboys.service.export.ExportColumnFilter;
 import com.dbboys.service.export.ExportProgressFormat;
 import com.dbboys.service.export.SqlInsertWriter;
@@ -49,7 +50,6 @@ import java.sql.ResultSet;
 import java.sql.ResultSetMetaData;
 import java.sql.SQLException;
 import java.util.ArrayList;
-import java.util.Base64;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
@@ -62,7 +62,6 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 public class DownloadManager {
     private static final Logger log = LogManager.getLogger(DownloadManager.class);
-    private static final String CSV_BINARY_PREFIX = "base64:";
 
     private Task<Void> task;
     private final Object source;
@@ -618,7 +617,8 @@ public class DownloadManager {
                                         SqlExportManager.resolveSqlInsertTableName(
                                                 meta,
                                                 source.sqlInsertTargetTable,
-                                                source.sql
+                                                source.sql,
+                                                source.connect == null ? null : source.connect.getDbtype()
                                         ),
                                         source.sqlInsertColumnsSql
                                 );
@@ -704,7 +704,7 @@ public class DownloadManager {
         String columnType = normalizeColumnType(meta.getColumnTypeName(columnIndex));
         if (isBinaryExportColumnType(columnType)) {
             byte[] bytes = rs.getBytes(columnIndex);
-            return bytes == null ? null : CSV_BINARY_PREFIX + Base64.getEncoder().encodeToString(bytes);
+            return BinaryValueSupport.toBase64Prefixed(bytes);
         }
         return rs.getString(columnIndex);
     }
@@ -725,32 +725,26 @@ public class DownloadManager {
         String columnType = normalizeColumnType(meta.getColumnTypeName(columnIndex));
         if (isBinaryExportColumnType(columnType)) {
             byte[] bytes = rs.getBytes(columnIndex);
-            return bytes == null ? null : CSV_BINARY_PREFIX + Base64.getEncoder().encodeToString(bytes);
-        }
-        if (isRawExportColumnType(columnType)) {
-            return rs.getString(columnIndex);
+            return BinaryValueSupport.toBase64Prefixed(bytes);
         }
         if (isTextLobExportColumnType(columnType)) {
             return rs.getString(columnIndex);
         }
         Object value = rs.getObject(columnIndex);
-        if (value instanceof byte[]) {
-            return rs.getString(columnIndex);
+        if (value instanceof byte[] bytes) {
+            return BinaryValueSupport.toBase64Prefixed(bytes);
         }
         return value;
     }
 
     private boolean isBinaryExportColumnType(String columnType) {
-        return columnType.startsWith("BYTE") || columnType.startsWith("BLOB");
+        return BinaryValueSupport.isBinaryTransferType(columnType);
     }
 
     private boolean isTextLobExportColumnType(String columnType) {
         return columnType.startsWith("TEXT") || columnType.startsWith("CLOB");
     }
 
-    private boolean isRawExportColumnType(String columnType) {
-        return columnType.startsWith("RAW");
-    }
 
     private String normalizeColumnType(String columnType) {
         if (columnType == null) {
@@ -873,6 +867,15 @@ public class DownloadManager {
                 return b ? "1" : "0";
             }
             return rawValue == null ? "NULL" : rawValue.toString();
+        }
+        if (BinaryValueSupport.isScalarBinaryType(columnType)) {
+            byte[] bytes = rs.getBytes(columnIndex);
+            if (bytes == null && rs.wasNull()) {
+                return "NULL";
+            }
+            String dbType = sqlExportSource == null || sqlExportSource.connect == null
+                    ? "" : sqlExportSource.connect.getDbtype();
+            return BinaryValueSupport.sqlHexLiteral(bytes, dbType);
         }
 
         String value = readCsvCellValue(rs, meta, columnIndex);

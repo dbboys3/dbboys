@@ -4,6 +4,7 @@ import com.dbboys.infra.i18n.I18n;
 import com.dbboys.infra.db.LobValueReader;
 import com.dbboys.ui.dialog.AlertUtil;
 import com.dbboys.infra.util.SqlErrorUtil;
+import com.dbboys.service.export.BinaryValueSupport;
 import com.dbboys.service.export.LobTypeSupport;
 import javafx.application.Platform;
 import javafx.collections.FXCollections;
@@ -159,8 +160,12 @@ public class ResultSetFetchHelper {
         Map<ObservableList<String>, Map<Integer, byte[]>> binaryCells = new IdentityHashMap<>();
         ResultSetMetaData meta = resultSet.getMetaData();
         LobKind[] lobKinds = new LobKind[columnCount + 1];
+        boolean[] scalarBinary = new boolean[columnCount + 1];
         for (int z = 1; z <= columnCount; z++) {
-            lobKinds[z] = lobKindOf(meta.getColumnTypeName(z));
+            String typeName = meta.getColumnTypeName(z);
+            lobKinds[z] = lobKindOf(typeName);
+            scalarBinary[z] = lobKinds[z] == LobKind.NONE
+                    && BinaryValueSupport.isScalarBinaryType(typeName);
         }
         int fetched = 0;
         while (fetched < perpage && resultSet.next()) {
@@ -188,6 +193,9 @@ public class ResultSetFetchHelper {
                         row.add(binaryLobPreview(bytes, truncated));
                         binaryCells.computeIfAbsent(row, k -> new HashMap<>()).put(z, bytes);
                     }
+                } else if (scalarBinary[z]) {
+                    byte[] bytes = resultSet.getBytes(z);
+                    row.add(bytes == null ? null : BinaryValueSupport.toHex(bytes));
                 } else {
                     row.add(resultSet.getString(z));
                 }

@@ -30,6 +30,15 @@ public final class SqlIdentifierUtil {
         return "insert into " + target + (columns.isEmpty() ? "" : " (" + columns + ")") + " values";
     }
 
+    /** MySQL SQL data exports must target the current database without a schema/database qualifier. */
+    public static String sqlInsertTableName(String dbType, String qualifiedTableName) {
+        String value = qualifiedTableName == null ? "" : qualifiedTableName.trim();
+        if ("MYSQL".equalsIgnoreCase(dbType) || "MARIADB".equalsIgnoreCase(dbType)) {
+            return lastIdentifierSegment(value);
+        }
+        return value;
+    }
+
     private static boolean isInformixFamilyProduct(Connect connect) {
         if (connect == null || connect.getDbtype() == null) {
             return false;
@@ -41,8 +50,24 @@ public final class SqlIdentifierUtil {
 
     private static String lastIdentifierSegment(String name) {
         String value = name == null ? "" : name.trim();
-        int cut = Math.max(value.lastIndexOf('.'), value.lastIndexOf(':'));
-        return cut >= 0 ? value.substring(cut + 1).trim() : value;
+        if (value.isBlank()) {
+            return "";
+        }
+        List<String> parts = splitQualifiedName(value);
+        for (int i = parts.size() - 1; i >= 0; i--) {
+            String part = parts.get(i).trim();
+            if (part.isEmpty()) {
+                continue;
+            }
+            int cut = part.lastIndexOf(':');
+            if (cut >= 0) {
+                part = part.substring(cut + 1).trim();
+            }
+            if (!part.isEmpty()) {
+                return part;
+            }
+        }
+        return value;
     }
 
     public static String quoteIdentifier(Connect connect, String identifier) {
