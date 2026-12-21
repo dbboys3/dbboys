@@ -532,6 +532,62 @@ public class TableDdlDataExportHandlerTest {
         Assert.assertEquals(List.of(2), groups.get(2), "third group keeps original index");
     }
 
+    @Test
+    public void insertTargetOmitsSchemaQualifierWhileSelectKeepsIt() throws Exception {
+        Connect pg = new Connect();
+        pg.setDbtype("POSTGRESQL");
+        Table pgTable = new Table("item");
+        pgTable.setTableOwner("app_schema");
+        TableDdlDataExportHandler.TableExportPlan pgPlan = new TableDdlDataExportHandler.TableExportPlan(
+                pgTable, null, pg, pg,
+                SqlIdentifierUtil.qualifiedTable(pg, pgTable.getTableOwner(), pgTable.getName()),
+                Set.of(), -1);
+        Assert.assertEquals("select * from \"app_schema\".\"item\"", pgPlan.selectSql(),
+                "PG source select keeps schema qualifier");
+        Assert.assertEquals("\"item\"", pgPlan.insertTableName(),
+                "PG insert target omits schema qualifier");
+
+        Connect mysql = new Connect();
+        mysql.setDbtype("MYSQL");
+        Table mysqlTable = new Table("order_log");
+        mysqlTable.setTableOwner("biz");
+        TableDdlDataExportHandler.TableExportPlan mysqlPlan =
+                new TableDdlDataExportHandler.TableExportPlan(
+                        mysqlTable, null, mysql, mysql,
+                        SqlIdentifierUtil.qualifiedTable(mysql, "biz", "order_log"),
+                        Set.of(), -1);
+        Assert.assertEquals("select * from `biz`.`order_log`", mysqlPlan.selectSql(),
+                "MySQL source select keeps schema qualifier");
+        Assert.assertEquals("`order_log`", mysqlPlan.insertTableName(),
+                "MySQL insert target omits schema qualifier");
+
+        Connect sqlserver = new Connect();
+        sqlserver.setDbtype("SQLSERVER");
+        Assert.assertEquals("[item]", new TableDdlDataExportHandler.TableExportPlan(
+                pgTable, null, sqlserver, sqlserver, "x", Set.of(), -1).insertTableName(),
+                "SQL Server insert target omits schema qualifier");
+
+        try (Connection conn = DriverManager.getConnection("jdbc:sqlite::memory:")) {
+            try (Statement st = conn.createStatement()) {
+                st.execute("CREATE TABLE dept (id INTEGER, name VARCHAR(20))");
+                st.execute("INSERT INTO dept VALUES (1, '研发')");
+            }
+            Connect sqlite = new Connect();
+            sqlite.setDbtype("SQLITE");
+            Table dept = new Table("dept");
+            dept.setTableOwner("main");
+            TableDdlDataExportHandler.TableExportPlan plan =
+                    new TableDdlDataExportHandler.TableExportPlan(
+                            dept, null, sqlite, sqlite, "\"main\".\"dept\"", Set.of(), 1);
+            StringWriter out = new StringWriter();
+            long rows = TableDdlDataExportHandler.writeTableData(
+                    conn, out, plan, DataMaskConfig.none(), null, null);
+            Assert.assertEquals(1L, rows, "qualified source select reads the row");
+            Assert.assertEquals("insert into \"dept\" values(1, '研发');\n", out.toString().strip() + "\n",
+                    "generated INSERT target omits main schema qualifier");
+        }
+    }
+
     private static TableDdlDataExportHandler.TableExportPlan plan(
             String tableName, Connect metaConnect, Database database) {
         Connect dataConnect = new Connect(metaConnect);

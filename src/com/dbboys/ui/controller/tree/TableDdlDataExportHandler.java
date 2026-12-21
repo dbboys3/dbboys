@@ -61,6 +61,15 @@ public final class TableDdlDataExportHandler {
         String selectSql() {
             return "select * from " + exportTable;
         }
+
+        /** INSERT 目标表名不带模式限定；源表查询 selectSql 仍用带限定的 exportTable。 */
+        String insertTableName() {
+            String rawName = table != null ? table.getName() : null;
+            if (rawName == null || rawName.isBlank()) {
+                return exportTable;
+            }
+            return SqlIdentifierUtil.quoteIdentifier(connect, rawName);
+        }
     }
 
     private TableDdlDataExportHandler() {
@@ -384,7 +393,7 @@ public final class TableDdlDataExportHandler {
                 plan.totalRowsHint(),
                 progressUpdater,
                 cancelChecker,
-                plan.exportTable(),
+                plan.insertTableName(),
                 null,
                 maskConfig,
                 plan.lobNullColumns()

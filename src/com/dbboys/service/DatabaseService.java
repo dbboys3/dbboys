@@ -736,26 +736,34 @@ public class DatabaseService extends AbstractMetaObjectService {
             }
             backSqlTask.setConnection(conn);
 
-            int affectedRows = SqlImportStatementWalker.walk(
-                    platformResolver,
-                    connect,
-                    parser,
-                    scriptText,
-                    () -> isImportSqlCancelled(backSqlTask),
-                    (statement, multiLineSql) -> {
-                        int affected = executeSingleStatement(
-                                connect, conn, statement, backSqlTask, multiLineSql);
-                        updateImportSqlProgress(
-                                backSqlTask,
-                                executedCount.incrementAndGet(),
-                                totalStatements.get());
-                        return affected;
-                    });
-            if (executedCount.get() == 0) {
-                throw new IOException(I18n.t("metadata.import_sql.error.no_statements", "SQL脚本中没有可执行语句：%s")
-                        .formatted(scriptName));
+            SqlImportBatchCommitter batchCommitter = new SqlImportBatchCommitter(conn);
+            try {
+                int affectedRows = SqlImportStatementWalker.walk(
+                        platformResolver,
+                        connect,
+                        parser,
+                        scriptText,
+                        () -> isImportSqlCancelled(backSqlTask),
+                        (statement, multiLineSql) -> {
+                            int affected = batchCommitter.execute(statement, () ->
+                                    executeSingleStatement(
+                                            connect, conn, statement, backSqlTask, multiLineSql));
+                            updateImportSqlProgress(
+                                    backSqlTask,
+                                    executedCount.incrementAndGet(),
+                                    totalStatements.get());
+                            return affected;
+                        });
+                batchCommitter.finish();
+                if (executedCount.get() == 0) {
+                    throw new IOException(I18n.t("metadata.import_sql.error.no_statements", "SQL脚本中没有可执行语句：%s")
+                            .formatted(scriptName));
+                }
+                return affectedRows;
+            } catch (Exception | Error e) {
+                batchCommitter.rollbackOnError(e);
+                throw e;
             }
-            return affectedRows;
         }
     }
 
