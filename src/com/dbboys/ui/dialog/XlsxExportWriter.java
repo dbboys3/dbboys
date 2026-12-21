@@ -70,6 +70,9 @@ final class XlsxExportWriter {
         if (rs == null || meta == null || file == null) {
             throw new IllegalArgumentException("ResultSet, meta and file are required");
         }
+        if (!rs.next()) {
+            return false;
+        }
         File tempFile = new File(file.getAbsolutePath() + ".xlsx.tmp");
         if (tempFile.exists()) {
             tempFile.delete();
@@ -101,9 +104,6 @@ final class XlsxExportWriter {
             long maxDataRows = (long) SpreadsheetVersion.EXCEL2007.getMaxRows() - 1L;
             while (true) {
                 throwIfCancelled(cancelChecker);
-                if (!rs.next()) {
-                    break;
-                }
                 if (dataRow >= maxDataRows) {
                     throw new SQLException("XLSX 单工作表最多支持 "
                             + SpreadsheetVersion.EXCEL2007.getMaxRows() + " 行（含表头）");
@@ -117,6 +117,9 @@ final class XlsxExportWriter {
                 dataRow++;
                 if (progressUpdater != null) {
                     progressUpdater.accept(dataRow, totalRows);
+                }
+                if (!rs.next()) {
+                    break;
                 }
             }
             throwIfCancelled(cancelChecker);

@@ -451,13 +451,12 @@ public class SqlExportManager {
                 return switch (format == null ? "" : format.toLowerCase(Locale.ROOT)) {
                     case "csv" -> writeCsvFile(rs, meta, file, queryTotalRows, progressUpdater, cancelChecker, maskConfig);
                     case "json" -> {
-                        writeJsonFile(rs, meta, file, queryTotalRows, progressUpdater, cancelChecker, maskConfig);
-                        yield true;
+                        yield writeJsonFile(rs, meta, file, queryTotalRows, progressUpdater, cancelChecker, maskConfig);
                     }
                     case "xlsx" -> XlsxExportWriter.writeXlsx(
                             rs, meta, file, queryTotalRows, progressUpdater, cancelChecker, maskConfig);
                     case "sql" -> {
-                        writeSqlFile(
+                        yield writeSqlFile(
                                 rs,
                                 meta,
                                 file,
@@ -469,7 +468,6 @@ public class SqlExportManager {
                                 maskConfig,
                                 lobNullColumnNames
                         );
-                        yield true;
                     }
                     default -> throw new IllegalArgumentException("Unknown format: " + format);
                 };
@@ -566,19 +564,22 @@ public class SqlExportManager {
         return "\"" + value.replace("\"", "\"\"") + "\"";
     }
 
-    private static void writeJsonFile(ResultSet rs,
-                                      ResultSetMetaData meta,
-                                      File file,
-                                      long totalRows,
-                                      java.util.function.BiConsumer<Long, Long> progressUpdater,
-                                      BooleanSupplier cancelChecker,
-                                      DataMaskConfig maskConfig) throws Exception {
+    private static boolean writeJsonFile(ResultSet rs,
+                                         ResultSetMetaData meta,
+                                         File file,
+                                         long totalRows,
+                                         java.util.function.BiConsumer<Long, Long> progressUpdater,
+                                         BooleanSupplier cancelChecker,
+                                         DataMaskConfig maskConfig) throws Exception {
         int columnCount = meta.getColumnCount();
         throwIfExportCancelled(cancelChecker);
+        if (!rs.next()) {
+            return false;
+        }
         try (BufferedWriter writer = new BufferedWriter(new OutputStreamWriter(new FileOutputStream(file), StandardCharsets.UTF_8))) {
             writer.write("[");
             long row = 0;
-            while (rs.next()) {
+            while (true) {
                 throwIfExportCancelled(cancelChecker);
                 if (row > 0) {
                     writer.write(",\n");
@@ -606,26 +607,34 @@ public class SqlExportManager {
                 writer.write("}");
                 row++;
                 updateExportProgress(progressUpdater, row, totalRows);
+                if (!rs.next()) {
+                    break;
+                }
             }
             writer.write("]");
         }
+        return true;
     }
 
-    private static void writeSqlFile(ResultSet rs,
-                                     ResultSetMetaData meta,
-                                     File file,
-                                     long totalRows,
-                                     java.util.function.BiConsumer<Long, Long> progressUpdater,
-                                     BooleanSupplier cancelChecker,
-                                     String insertTableName,
-                                     String insertColumnsSql,
-                                     DataMaskConfig maskConfig,
-                                     java.util.Set<String> lobNullColumnNames) throws Exception {
+    private static boolean writeSqlFile(ResultSet rs,
+                                        ResultSetMetaData meta,
+                                        File file,
+                                        long totalRows,
+                                        java.util.function.BiConsumer<Long, Long> progressUpdater,
+                                        BooleanSupplier cancelChecker,
+                                        String insertTableName,
+                                        String insertColumnsSql,
+                                        DataMaskConfig maskConfig,
+                                        java.util.Set<String> lobNullColumnNames) throws Exception {
         throwIfExportCancelled(cancelChecker);
+        if (!rs.next()) {
+            return false;
+        }
         try (BufferedWriter writer = new BufferedWriter(new OutputStreamWriter(new FileOutputStream(file), StandardCharsets.UTF_8))) {
             SqlInsertWriter.writeRows(rs, meta, writer, totalRows, progressUpdater, cancelChecker,
-                    insertTableName, insertColumnsSql, maskConfig, lobNullColumnNames);
+                    insertTableName, insertColumnsSql, maskConfig, lobNullColumnNames, true);
         }
+        return true;
     }
 
     private static Object readJsonExportValue(ResultSet rs, ResultSetMetaData meta,

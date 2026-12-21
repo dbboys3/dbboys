@@ -149,6 +149,22 @@ public class XlsxExportWriterTest {
         }
     }
 
+    @Test
+    public void emptyResultCreatesNoXlsxFile() throws Exception {
+        File out = File.createTempFile("dbboys-export-empty-", ".xlsx");
+        Assert.assertTrue(out.delete(), "temp name released so absence can be asserted");
+        try {
+            ResultSet rs = mockResultSet(List.of());
+            boolean ok = XlsxExportWriter.writeXlsx(rs, rs.getMetaData(), out, "Data", 0L,
+                    null, () -> false, DataMaskConfig.none());
+            Assert.assertFalse(ok, "empty result returns false");
+            Assert.assertFalse(out.exists(), "empty result creates no xlsx file");
+            Assert.assertFalse(new File(out.getAbsolutePath() + ".xlsx.tmp").exists(), "no xlsx temp file left behind");
+        } finally {
+            out.delete();
+        }
+    }
+
     private static ResultSet mockResultSet(List<Object[]> rows) {
         int[] cursor = {-1};
         boolean[] wasNull = {false};

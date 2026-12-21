@@ -487,8 +487,10 @@ public class DownloadManager {
             protected Void call() throws Exception {
                 updateProgress(totalRows > 0 ? 0 : -1, totalRows > 0 ? totalRows : 1);
                 updateMessage(ExportProgressFormat.simpleData(0, totalRows));
+                long[] lastDoneRows = {0L};
                 java.util.function.Consumer<String> msg = text -> updateMessage(text);
                 java.util.function.BiConsumer<Long, Long> progressCb = (done, total) -> {
+                    lastDoneRows[0] = done;
                     updateProgress(total > 0 ? done : -1, total > 0 ? total : 1);
                     updateMessage(ExportProgressFormat.simpleData(done, total));
                 };
@@ -514,7 +516,17 @@ public class DownloadManager {
                     }
                     if (!cancelled) {
                         updateProgress(1,1);
-                        Platform.runLater(() -> NotificationUtil.showMainNotification(I18n.t("download.notice.export_completed", "瀵煎嚭宸插畬鎴愶紒")));
+                        if (lastDoneRows[0] > 0) {
+                            Platform.runLater(() -> NotificationUtil.showMainNotification(
+                                    I18n.t("download.notice.export_completed", "导出已完成！")));
+                        } else {
+                            if (file.exists()) {
+                                file.delete();
+                            }
+                            updateMessage(ExportProgressFormat.simpleData(0, 0));
+                            Platform.runLater(() -> NotificationUtil.showMainNotification(
+                                    I18n.t("download.notice.export_empty", "表为空，未生成导出文件")));
+                        }
                         if (autoCloseOnComplete) stackPaneRemoveSelf();
                     }
                 } finally {
@@ -538,6 +550,7 @@ public class DownloadManager {
         return new Task<>() {
             @Override
             protected Void call() throws Exception {
+                long[] lastDoneRows = {0L};
                 long queryTotalRows = source.totalRowsHint > 0 ? source.totalRowsHint : -1;
                 try (Connection conn = com.dbboys.app.AppContext.get(ConnectionService.class).getConnectionWithSessionInit(source.connect)) {
                     if (cancelled || isCancelled() || Thread.currentThread().isInterrupted()) {
@@ -577,6 +590,7 @@ public class DownloadManager {
 
                             java.util.function.Consumer<String> msg = text -> updateMessage(text);
                             java.util.function.BiConsumer<Long, Long> progressCb = (done, total) -> {
+                                lastDoneRows[0] = done;
                                 updateProgress(total > 0 ? done : -1, total > 0 ? total : 1);
                                 updateMessage(ExportProgressFormat.simpleData(done, total));
                             };
@@ -616,7 +630,17 @@ public class DownloadManager {
 
                 if (!cancelled) {
                     updateProgress(1, 1);
-                    Platform.runLater(() -> NotificationUtil.showMainNotification(I18n.t("download.notice.export_completed", "瀵煎嚭宸插畬鎴愶紒")));
+                    if (lastDoneRows[0] > 0) {
+                        Platform.runLater(() -> NotificationUtil.showMainNotification(
+                                I18n.t("download.notice.export_completed", "导出已完成！")));
+                    } else {
+                        if (file.exists()) {
+                            file.delete();
+                        }
+                        updateMessage(ExportProgressFormat.simpleData(0, 0));
+                        Platform.runLater(() -> NotificationUtil.showMainNotification(
+                                I18n.t("download.notice.export_empty", "表为空，未生成导出文件")));
+                    }
                     if (autoCloseOnComplete) {
                         stackPaneRemoveSelf();
                     }
@@ -735,15 +759,18 @@ public class DownloadManager {
         return columnType.trim().toUpperCase(Locale.ROOT);
     }
 
-    private void writeJsonStreaming(ResultSet rs, ResultSetMetaData meta, File file,
-                                    java.util.function.BiConsumer<Long, Long> progressUpdater,
-                                    java.util.function.Consumer<String> messageUpdater,
-                                    long totalRows) throws Exception {
+    private boolean writeJsonStreaming(ResultSet rs, ResultSetMetaData meta, File file,
+                                       java.util.function.BiConsumer<Long, Long> progressUpdater,
+                                       java.util.function.Consumer<String> messageUpdater,
+                                       long totalRows) throws Exception {
         int[] included = ExportColumnFilter.includedColumnIndices(meta, excludedColumnIndices);
+        if (!rs.next()) {
+            return false;
+        }
         try (BufferedWriter writer = new BufferedWriter(new OutputStreamWriter(new FileOutputStream(file), StandardCharsets.UTF_8))) {
             writer.write("[");
             long row = 0;
-            while (!cancelled && rs.next()) {
+            while (!cancelled) {
                 if (row > 0) writer.write(",\n");
                 writer.write("{");
                 for (int k = 0; k < included.length; k++) {
@@ -770,32 +797,39 @@ public class DownloadManager {
                 if (row % 200 == 0 && messageUpdater != null) {
                     messageUpdater.accept(ExportProgressFormat.simpleData(row, totalRows));
                 }
+                if (!rs.next()) {
+                    break;
+                }
             }
             writer.write("]");
         }
+        return true;
     }
 
-    private void writeSqlStreaming(ResultSet rs, ResultSetMetaData meta, File file,
-                                   java.util.function.BiConsumer<Long, Long> progressUpdater,
-                                   java.util.function.Consumer<String> messageUpdater,
-                                   long totalRows,
-                                   String insertTableName) throws Exception {
-        writeSqlStreaming(rs, meta, file, progressUpdater, messageUpdater, totalRows, insertTableName, null);
+    private boolean writeSqlStreaming(ResultSet rs, ResultSetMetaData meta, File file,
+                                      java.util.function.BiConsumer<Long, Long> progressUpdater,
+                                      java.util.function.Consumer<String> messageUpdater,
+                                      long totalRows,
+                                      String insertTableName) throws Exception {
+        return writeSqlStreaming(rs, meta, file, progressUpdater, messageUpdater, totalRows, insertTableName, null);
     }
 
-    private void writeSqlStreaming(ResultSet rs, ResultSetMetaData meta, File file,
-                                   java.util.function.BiConsumer<Long, Long> progressUpdater,
-                                   java.util.function.Consumer<String> messageUpdater,
-                                   long totalRows,
-                                   String insertTableName,
-                                   String insertColumnsSql) throws Exception {
+    private boolean writeSqlStreaming(ResultSet rs, ResultSetMetaData meta, File file,
+                                      java.util.function.BiConsumer<Long, Long> progressUpdater,
+                                      java.util.function.Consumer<String> messageUpdater,
+                                      long totalRows,
+                                      String insertTableName,
+                                      String insertColumnsSql) throws Exception {
         int[] included = ExportColumnFilter.includedColumnIndices(meta, excludedColumnIndices);
         boolean[] nullColumns = SqlInsertWriter.nullValueColumnFlags(meta, lobNullColumnNames);
         String prefix = SqlIdentifierUtil.sqlInsertPrefix(insertTableName, insertColumnsSql);
+        if (!rs.next()) {
+            return false;
+        }
 
         try (BufferedWriter writer = new BufferedWriter(new OutputStreamWriter(new FileOutputStream(file), StandardCharsets.UTF_8))) {
             long row = 0;
-            while (!cancelled && rs.next()) {
+            while (!cancelled) {
                 writer.write(prefix);
                 writer.write("(");
                 for (int k = 0; k < included.length; k++) {
@@ -810,8 +844,12 @@ public class DownloadManager {
                 if (row % 200 == 0 && messageUpdater != null) {
                     messageUpdater.accept(ExportProgressFormat.simpleData(row, totalRows));
                 }
+                if (!rs.next()) {
+                    break;
+                }
             }
         }
+        return true;
     }
 
     private String readSqlCellLiteral(ResultSet rs, ResultSetMetaData meta, int columnIndex) throws Exception {

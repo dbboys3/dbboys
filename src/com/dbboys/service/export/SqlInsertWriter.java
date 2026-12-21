@@ -141,28 +141,64 @@ public final class SqlInsertWriter {
                                  String insertColumnsSql,
                                  DataMaskConfig maskConfig,
                                  Set<String> lobNullColumnNames) throws Exception {
+        return writeRows(rs, meta, writer, totalRows, progressUpdater, cancelChecker,
+                insertTableName, insertColumnsSql, maskConfig, lobNullColumnNames, false);
+    }
+
+    /**
+     * @param rsPositionedOnFirstRow true 表示调用前已 {@code rs.next()} 定位到首行，需先写当前行再继续遍历；
+     *                               false 表示从 next() 开始遍历全部行。
+     */
+    public static long writeRows(ResultSet rs,
+                                 ResultSetMetaData meta,
+                                 Writer writer,
+                                 long totalRows,
+                                 BiConsumer<Long, Long> progressUpdater,
+                                 BooleanSupplier cancelChecker,
+                                 String insertTableName,
+                                 String insertColumnsSql,
+                                 DataMaskConfig maskConfig,
+                                 Set<String> lobNullColumnNames,
+                                 boolean rsPositionedOnFirstRow) throws Exception {
         int columnCount = meta.getColumnCount();
         String prefix = SqlIdentifierUtil.sqlInsertPrefix(insertTableName, insertColumnsSql);
         boolean[] nullColumns = nullValueColumnFlags(meta, lobNullColumnNames);
         checkCancelled(cancelChecker);
         long row = 0;
+        if (rsPositionedOnFirstRow) {
+            writeCurrentRow(rs, meta, writer, prefix, columnCount, nullColumns, maskConfig);
+            row++;
+            if (progressUpdater != null) {
+                progressUpdater.accept(row, totalRows);
+            }
+        }
         while (rs.next()) {
             checkCancelled(cancelChecker);
-            writer.write(prefix);
-            writer.write("(");
-            for (int i = 1; i <= columnCount; i++) {
-                if (i > 1) {
-                    writer.write(", ");
-                }
-                writer.write(nullColumns[i] ? "NULL" : literalAt(rs, meta, i, maskConfig));
-            }
-            writer.write(");\n");
+            writeCurrentRow(rs, meta, writer, prefix, columnCount, nullColumns, maskConfig);
             row++;
             if (progressUpdater != null) {
                 progressUpdater.accept(row, totalRows);
             }
         }
         return row;
+    }
+
+    private static void writeCurrentRow(ResultSet rs,
+                                        ResultSetMetaData meta,
+                                        Writer writer,
+                                        String prefix,
+                                        int columnCount,
+                                        boolean[] nullColumns,
+                                        DataMaskConfig maskConfig) throws Exception {
+        writer.write(prefix);
+        writer.write("(");
+        for (int i = 1; i <= columnCount; i++) {
+            if (i > 1) {
+                writer.write(", ");
+            }
+            writer.write(nullColumns[i] ? "NULL" : literalAt(rs, meta, i, maskConfig));
+        }
+        writer.write(");\n");
     }
 
     /**

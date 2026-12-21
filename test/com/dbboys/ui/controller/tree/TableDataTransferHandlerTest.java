@@ -6,11 +6,15 @@ import com.dbboys.model.ColumnsInfo;
 import com.dbboys.service.export.DataMaskConfig;
 import com.dbboys.service.export.DataMaskRule;
 import com.dbboys.service.export.DataMaskSpec;
+import com.dbboys.service.export.SqlInsertWriter;
 import com.dbboys.test.Assert;
 import com.dbboys.test.Test;
 
+import java.io.StringWriter;
 import java.sql.Connection;
 import java.sql.DriverManager;
+import java.sql.PreparedStatement;
+import java.sql.ResultSet;
 import java.sql.Statement;
 import java.util.List;
 import java.util.Locale;
@@ -163,6 +167,24 @@ public class TableDataTransferHandlerTest {
                     "auto detection ignores numeric columns even when values look like phone numbers");
             Assert.assertNull(config.findSpec("born", "born"),
                     "auto detection ignores date columns");
+        }
+    }
+
+    @Test
+    public void writeRowsWithPositionedFirstRowDoesNotSkipIt() throws Exception {
+        try (Connection conn = DriverManager.getConnection("jdbc:sqlite::memory:");
+             Statement st = conn.createStatement()) {
+            st.execute("CREATE TABLE t (id INTEGER, name VARCHAR(10))");
+            st.execute("INSERT INTO t VALUES (7, 'x')");
+            try (PreparedStatement ps = conn.prepareStatement("select * from t");
+                 ResultSet rs = ps.executeQuery()) {
+                Assert.assertTrue(rs.next(), "first row available");
+                StringWriter out = new StringWriter();
+                long rows = SqlInsertWriter.writeRows(rs, rs.getMetaData(), out, 1, null, null,
+                        "t", null, DataMaskConfig.none(), null, true);
+                Assert.assertEquals(1L, rows, "positioned first row included");
+                Assert.assertContains(out.toString(), "values(7, 'x');", "first row literal written");
+            }
         }
     }
 
