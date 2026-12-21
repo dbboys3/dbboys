@@ -629,6 +629,7 @@ public class PopupWindowUtil {
         VBox contentBox = new VBox(16, sqlPreviewPane, buttonBar);
         contentBox.setPadding(new Insets(16, 20, 18, 20));
         contentBox.getStyleClass().add("bg-default");
+        contentBox.getStyleClass().add("alert-body");
         contentBox.setFillWidth(true);
         VBox.setVgrow(sqlPreviewPane, Priority.ALWAYS);
 

@@ -201,7 +201,7 @@ public class TableDataTransferHandler {
                         && !AlertUtil.CustomAlertConfirm(
                                 I18n.t("common.hint", "提示"),
                                 I18n.t("metadata.export.confirm.lob_loss_sql",
-                                        "所选表包含大对象，导出为 SQL 时大对象会丢失，是否继续导出？"))) {
+                                        "为保证数据SQL脚本通用性，大对象会丢失"))) {
                     return;
                 }
             } catch (Exception e) {

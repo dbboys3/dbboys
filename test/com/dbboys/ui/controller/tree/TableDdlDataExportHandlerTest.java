@@ -404,6 +404,49 @@ public class TableDdlDataExportHandlerTest {
     }
 
     @Test
+    public void lobCheckAndLossMessagesLocalizedInAllBundles() {
+        Locale original = I18n.getLocale();
+        try {
+            I18n.setLocale(Locale.CHINA);
+            Assert.assertEquals("正在检查是否包含大对象...",
+                    I18n.t("metadata.export.lob_check.checking"), "zh_CN checking message");
+            Assert.assertEquals("为保证数据SQL脚本通用性，大对象会丢失",
+                    I18n.t("metadata.export.confirm.lob_loss_sql"), "zh_CN LOB loss message");
+
+            I18n.setLocale(Locale.TRADITIONAL_CHINESE);
+            Assert.assertEquals("正在檢查是否包含大物件...",
+                    I18n.t("metadata.export.lob_check.checking"), "zh_TW checking message");
+            Assert.assertTrue(I18n.t("metadata.export.confirm.lob_loss_sql").contains("丟失"),
+                    "zh_TW LOB loss message");
+
+            I18n.setLocale(Locale.ENGLISH);
+            Assert.assertEquals("Checking for large objects...",
+                    I18n.t("metadata.export.lob_check.checking"), "en checking message");
+            Assert.assertEquals("To ensure SQL script portability, large objects will be lost",
+                    I18n.t("metadata.export.confirm.lob_loss_sql"), "en LOB loss message");
+        } finally {
+            I18n.setLocale(original);
+        }
+    }
+
+    @Test
+    public void containsLargeObjectsReflectsLobColumnPlans() {
+        Connect connect = new Connect();
+        connect.setDbtype("SQLITE");
+        TableDdlDataExportHandler.TableExportPlan noLob = new TableDdlDataExportHandler.TableExportPlan(
+                new Table("plain_t"), null, connect, connect, "plain_t", Set.of(), 1);
+        TableDdlDataExportHandler.TableExportPlan withLob = new TableDdlDataExportHandler.TableExportPlan(
+                new Table("lob_t"), null, connect, connect, "lob_t", Set.of("ATTACHMENT"), 1);
+
+        Assert.assertFalse(TableDdlDataExportHandler.containsLargeObjects(null), "null plans have no LOB");
+        Assert.assertFalse(TableDdlDataExportHandler.containsLargeObjects(List.of()), "empty plans have no LOB");
+        Assert.assertFalse(TableDdlDataExportHandler.containsLargeObjects(List.of(noLob)),
+                "non-LOB table alone does not trigger LOB prompt");
+        Assert.assertTrue(TableDdlDataExportHandler.containsLargeObjects(List.of(noLob, withLob)),
+                "any table with LOB columns triggers LOB prompt");
+    }
+
+    @Test
     public void postDdlSectionWritesRawTriggerTextWithoutAddingSemicolon() throws Exception {
         StringWriter blankOut = new StringWriter();
         TableDdlDataExportHandler.writePostDdlSection(blankOut, null);

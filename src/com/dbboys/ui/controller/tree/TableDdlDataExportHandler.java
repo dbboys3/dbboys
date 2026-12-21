@@ -2,6 +2,7 @@ package com.dbboys.ui.controller.tree;
 
 import com.dbboys.app.AppContext;
 import com.dbboys.app.AppErrorHandler;
+import com.dbboys.app.AppExecutor;
 import com.dbboys.app.AppState;
 import com.dbboys.core.ConnectionService;
 import com.dbboys.core.DdlRepository;
@@ -17,13 +18,24 @@ import com.dbboys.service.export.SqlInsertWriter;
 import com.dbboys.service.ddl.TableDataDdlSplitter;
 import com.dbboys.ui.dialog.AlertUtil;
 import com.dbboys.ui.dialog.SqlExportManager;
+import com.dbboys.ui.icon.IconFactory;
 import com.dbboys.ui.notification.NotificationUtil;
 import com.dbboys.ui.util.BrowsePathUtil;
 import javafx.application.Platform;
 import javafx.concurrent.Task;
+import javafx.geometry.Pos;
+import javafx.scene.control.Button;
+import javafx.scene.control.ButtonBar;
+import javafx.scene.control.ButtonType;
+import javafx.scene.control.Label;
+import javafx.scene.control.ProgressBar;
 import javafx.scene.control.TreeItem;
 import javafx.scene.control.TreeView;
+import javafx.scene.image.ImageView;
+import javafx.scene.layout.HBox;
+import javafx.scene.layout.VBox;
 import javafx.stage.FileChooser;
+import javafx.stage.WindowEvent;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 
@@ -88,29 +100,148 @@ public final class TableDdlDataExportHandler {
         if (tableItems.isEmpty()) {
             return;
         }
-        boolean multiTable = tableItems.size() > 1;
-        List<TableExportPlan> plans = new ArrayList<>();
-        try {
-            for (TreeItem<TreeData> tableItem : tableItems) {
-                TableExportPlan plan = buildExportPlan(tableItem);
-                if (plan == null) {
-                    return;
+
+        String checkingMessage = I18n.t("metadata.export.lob_check.checking", "正在检查是否包含大对象...");
+        Label messageLabel = new Label(checkingMessage);
+        messageLabel.setWrapText(true);
+        messageLabel.getStyleClass().add("alert-message-label");
+        ProgressBar progressBar = new ProgressBar(0);
+        progressBar.setPrefWidth(300);
+        progressBar.setMaxWidth(Double.MAX_VALUE);
+
+        Task<LobCheckResult> checkTask = new Task<>() {
+            @Override
+            protected LobCheckResult call() throws Exception {
+                updateMessage(checkingMessage);
+                updateProgress(0, Math.max(1, tableItems.size()));
+                List<TableExportPlan> plans = new ArrayList<>(tableItems.size());
+                int total = tableItems.size();
+                for (int i = 0; i < total; i++) {
+                    checkLobCheckCancelled(this);
+                    TableExportPlan plan = buildExportPlan(tableItems.get(i));
+                    if (plan == null) {
+                        throw new IOException(I18n.t(
+                                "metadata.notice.database_not_found", "未找到当前数据库，数据库已被删除！"));
+                    }
+                    plans.add(plan);
+                    updateMessage(checkingMessage + " (" + (i + 1) + "/" + total + ")");
+                    updateProgress(i + 1, Math.max(1, total));
                 }
-                plans.add(plan);
+                return new LobCheckResult(List.copyOf(plans), containsLargeObjects(plans));
             }
-        } catch (Exception e) {
-            AppErrorHandler.handle(e);
+        };
+        checkTask.messageProperty().addListener((obs, oldVal, newVal) -> {
+            if (newVal != null && !newVal.isBlank()) {
+                messageLabel.setText(newVal);
+            }
+        });
+        progressBar.progressProperty().bind(checkTask.progressProperty());
+
+        ImageView loadingIcon = IconFactory.loadingImageView(0.8);
+        HBox header = new HBox(10, loadingIcon, messageLabel);
+        header.setAlignment(Pos.CENTER_LEFT);
+        VBox content = new VBox(12, header, progressBar);
+        content.setAlignment(Pos.CENTER_LEFT);
+        content.setPrefWidth(320);
+
+        ButtonType cancelType = new ButtonType(I18n.t("common.cancel", "取消"), ButtonBar.ButtonData.CANCEL_CLOSE);
+        AlertUtil.ContentDialog dialog = AlertUtil.createContentDialog(
+                I18n.t("metadata.menu.export_table_ddl_data", "导出SQL脚本"),
+                content, 380, 150, AppState.getWindow(), cancelType);
+
+        AtomicBoolean proceedAfterCheck = new AtomicBoolean(false);
+        Runnable cancelCheckAction = () -> {
+            checkTask.cancel(true);
+            closeDialogQuietly(dialog);
+        };
+        Button cancelButton = dialog.getButton(cancelType);
+        if (cancelButton != null) {
+            cancelButton.setOnAction(event -> cancelCheckAction.run());
+        }
+        if (dialog.getFrame() != null && dialog.getFrame().closeButton != null) {
+            dialog.getFrame().closeButton.setOnAction(event -> cancelCheckAction.run());
+        }
+        dialog.getStage().addEventHandler(WindowEvent.WINDOW_HIDDEN, event -> {
+            if (!proceedAfterCheck.get()) {
+                checkTask.cancel(true);
+                setTablesRunning(tableItems, false);
+            }
+        });
+
+        checkTask.setOnSucceeded(event -> {
+            proceedAfterCheck.set(true);
+            closeDialogQuietly(dialog);
+            setTablesRunning(tableItems, false);
+            LobCheckResult result = checkTask.getValue();
+            if (result != null && !result.plans().isEmpty()) {
+                continueAfterLobCheck(tableItems, result.plans(), result.containsLob());
+            }
+        });
+        checkTask.setOnFailed(event -> {
+            proceedAfterCheck.set(true);
+            closeDialogQuietly(dialog);
+            setTablesRunning(tableItems, false);
+            Throwable error = checkTask.getException();
+            AppErrorHandler.handle(error != null ? error : new IOException("LOB check failed"));
+        });
+        checkTask.setOnCancelled(event -> {
+            closeDialogQuietly(dialog);
+            setTablesRunning(tableItems, false);
+        });
+
+        setTablesRunning(tableItems, true);
+        dialog.getStage().show();
+        AppExecutor.runTask(checkTask);
+    }
+
+    private record LobCheckResult(List<TableExportPlan> plans, boolean containsLob) {
+    }
+
+    static boolean containsLargeObjects(List<TableExportPlan> plans) {
+        if (plans == null) {
+            return false;
+        }
+        for (TableExportPlan plan : plans) {
+            if (plan != null && plan.lobNullColumns() != null && !plan.lobNullColumns().isEmpty()) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static void checkLobCheckCancelled(Task<?> task) {
+        if (task.isCancelled() || Thread.currentThread().isInterrupted()) {
+            throw new CancellationException("LOB check cancelled");
+        }
+    }
+
+    private static void setTablesRunning(List<TreeItem<TreeData>> tableItems, boolean running) {
+        if (tableItems == null) {
             return;
         }
-        boolean containsLob = plans.stream()
-                .anyMatch(plan -> plan.lobNullColumns() != null && !plan.lobNullColumns().isEmpty());
+        for (TreeItem<TreeData> item : tableItems) {
+            if (item != null && item.getValue() != null) {
+                item.getValue().setRunning(running);
+            }
+        }
+    }
+
+    private static void closeDialogQuietly(AlertUtil.ContentDialog dialog) {
+        if (dialog != null && dialog.getStage() != null && dialog.getStage().isShowing()) {
+            dialog.getStage().close();
+        }
+    }
+
+    private static void continueAfterLobCheck(List<TreeItem<TreeData>> tableItems,
+                                              List<TableExportPlan> plans,
+                                              boolean containsLob) {
         if (containsLob && !AlertUtil.CustomAlertConfirm(
                 I18n.t("common.hint", "提示"),
-                I18n.t("metadata.export.confirm.lob_loss_sql",
-                        "所选表包含大对象，导出为 SQL 时大对象会丢失，是否继续导出？"))) {
+                I18n.t("metadata.export.confirm.lob_loss_sql", "为保证数据SQL脚本通用性，大对象会丢失"))) {
             return;
         }
 
+        boolean multiTable = plans.size() > 1;
         FileChooser chooser = new FileChooser();
         chooser.setTitle(I18n.t("metadata.menu.export_table_ddl_data", "导出SQL脚本"));
         chooser.getExtensionFilters().add(new FileChooser.ExtensionFilter("SQL", "*.sql"));
@@ -309,10 +440,6 @@ public final class TableDdlDataExportHandler {
         CatalogNode database = TreeNavigator.getCurrentDatabase(tableItem);
         Connect metaConnect = TreeNavigator.getMetaConnect(tableItem);
         if (database == null || metaConnect == null) {
-            AlertUtil.CustomAlert(
-                    I18n.t("common.error", "错误"),
-                    I18n.t("metadata.notice.database_not_found", "未找到当前数据库，数据库已被删除！")
-            );
             return null;
         }
         Connect connect = TreeObjectCrudHandler.buildObjectConnect(tableItem, false);
