@@ -454,6 +454,85 @@ public class DatabaseSqlScriptExporterTest {
         }
     }
 
+    @Test
+    public void writeScriptAppliesFixedMaskConfigAndPerTableLobNullColumns() throws Exception {
+        Path dir = Files.createTempDirectory("dbboys-db-sql-mask-lob");
+        Path srcDb = dir.resolve("src.db");
+        Path dstDb = dir.resolve("dst.db");
+        Path scriptFile = dir.resolve("masked.sql");
+        try {
+            try (Connection c = DriverManager.getConnection("jdbc:sqlite:" + srcDb);
+                 Statement st = c.createStatement()) {
+                st.execute("CREATE TABLE dept (id INTEGER PRIMARY KEY, name VARCHAR(50), memo VARCHAR(50))");
+                st.execute("CREATE TABLE emp (id INTEGER PRIMARY KEY, name VARCHAR(50), payload VARCHAR(50))");
+                st.execute("INSERT INTO dept VALUES (1, 'Alice', 'dept-note-1'), (2, 'Bob', 'dept-note-2')");
+                st.execute("INSERT INTO emp VALUES (1, 'Carol', 'secret-lob-1'), (2, 'Dave', 'secret-lob-2')");
+            }
+
+            SqliteDialect platform = new SqliteDialect();
+            DatabaseService sourceService = newSqliteService(platform, srcDb);
+            Connect srcConnect = new Connect();
+            srcConnect.setDbtype("SQLITE");
+            srcConnect.setCatalog("main");
+            srcConnect.setProps("[]");
+            Database database = new Database("main");
+
+            DataMaskConfig fixedMask = new DataMaskConfig(java.util.Map.of(
+                    "name", new com.dbboys.service.export.DataMaskSpec(
+                            com.dbboys.service.export.DataMaskRule.NULL, "")));
+
+            StringWriter scriptWriter = new StringWriter();
+            long writtenRows;
+            try (Connection dataConn = DriverManager.getConnection("jdbc:sqlite:" + srcDb)) {
+                writtenRows = DatabaseSqlScriptExporter.writeScript(
+                        scriptWriter,
+                        sourceService,
+                        srcConnect,
+                        database,
+                        "",
+                        "",
+                        dataConn,
+                        (conn, selectSql, cancelChecker) -> fixedMask,
+                        null,
+                        null,
+                        () -> false,
+                        table -> "emp".equalsIgnoreCase(table.getName())
+                                ? java.util.Set.of("payload") : java.util.Set.of());
+            }
+            Assert.assertEquals(4L, writtenRows, "all 4 rows exported with fixed mask and LOB provider");
+
+            String script = scriptWriter.toString();
+            Assert.assertNotContains(script, "Alice", "mask rule nulls dept.name");
+            Assert.assertNotContains(script, "Carol", "mask rule nulls emp.name too");
+            Assert.assertNotContains(script, "secret-lob-1", "LOB provider column nulled even for VARCHAR type");
+            Assert.assertContains(script, "dept-note-1", "unmasked column keeps original value");
+            Files.writeString(scriptFile, script, StandardCharsets.UTF_8);
+
+            DatabaseService targetService = newSqliteService(platform, dstDb);
+            Connect dstConnect = new Connect();
+            dstConnect.setDbtype("SQLITE");
+            dstConnect.setCatalog("main");
+            dstConnect.setProps("[]");
+            targetService.importSqlScriptSync(dstConnect, scriptFile.toFile(), new BackgroundSqlTask());
+
+            try (Connection c = DriverManager.getConnection("jdbc:sqlite:" + dstDb);
+                 Statement st = c.createStatement()) {
+                Assert.assertEquals(2L, queryCount(st, "SELECT COUNT(*) FROM dept"), "dept rows replayed");
+                Assert.assertEquals(2L, queryCount(st, "SELECT COUNT(*) FROM dept WHERE name IS NULL"),
+                        "dept.name masked to NULL in both rows");
+                Assert.assertEquals(2L, queryCount(st, "SELECT COUNT(*) FROM dept WHERE memo IS NOT NULL"),
+                        "dept.memo not masked");
+                Assert.assertEquals(2L, queryCount(st, "SELECT COUNT(*) FROM emp"), "emp rows replayed");
+                Assert.assertEquals(2L, queryCount(st, "SELECT COUNT(*) FROM emp WHERE name IS NULL"),
+                        "emp.name masked to NULL in both rows");
+                Assert.assertEquals(2L, queryCount(st, "SELECT COUNT(*) FROM emp WHERE payload IS NULL"),
+                        "emp.payload nulled via per-table LOB provider");
+            }
+        } finally {
+            cleanupDir(dir);
+        }
+    }
+
     private static DatabaseService newSqliteService(SqliteDialect platform, Path dbFile) {
         ConnectionService connectionService = (ConnectionService) Proxy.newProxyInstance(
                 ConnectionService.class.getClassLoader(),

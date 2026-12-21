@@ -60,6 +60,22 @@ public final class DatabaseSqlScriptExporter {
                                    TableProgressListener tableProgress,
                                    BiConsumer<Long, Long> ddlProgress,
                                    BooleanSupplier cancelChecker) throws Exception {
+        return writeScript(out, databaseService, exportConnect, database, bootstrapSql, dataSessionSql,
+                dataConnection, maskConfigProvider, tableProgress, ddlProgress, cancelChecker, null);
+    }
+
+    public static long writeScript(Writer out,
+                                   DatabaseService databaseService,
+                                   Connect exportConnect,
+                                   CatalogNode database,
+                                   String bootstrapSql,
+                                   String dataSessionSql,
+                                   Connection dataConnection,
+                                   MaskConfigProvider maskConfigProvider,
+                                   TableProgressListener tableProgress,
+                                   BiConsumer<Long, Long> ddlProgress,
+                                   BooleanSupplier cancelChecker,
+                                   java.util.function.Function<Table, Set<String>> lobNullColumnsProvider) throws Exception {
         if (out == null || databaseService == null || exportConnect == null
                 || database == null || dataConnection == null) {
             throw new IllegalArgumentException("SQL script export arguments must not be null");
@@ -115,6 +131,8 @@ public final class DatabaseSqlScriptExporter {
                     DataMaskConfig maskConfig = maskConfigProvider != null
                             ? maskConfigProvider.provide(dataConnection, selectSql, effectiveCancel)
                             : DataMaskConfig.none();
+                    Set<String> lobNullColumns = lobNullColumnsProvider != null
+                            ? lobNullColumnsProvider.apply(table) : NULL_LOB_COLUMNS;
                     writtenRows += SqlInsertWriter.writeFromQuery(
                             dataConnection,
                             selectSql,
@@ -125,7 +143,7 @@ public final class DatabaseSqlScriptExporter {
                             insertTable,
                             null,
                             maskConfig,
-                            NULL_LOB_COLUMNS);
+                            lobNullColumns);
                 } catch (UncheckedIOException e) {
                     throw e.getCause();
                 } catch (Exception e) {
