@@ -13,6 +13,7 @@ import com.dbboys.model.ColumnsInfo;
 import com.dbboys.model.Connect;
 import com.dbboys.model.Table;
 import com.dbboys.model.TreeData;
+import com.dbboys.service.GeneratedColumnPolicy;
 import com.dbboys.service.export.DataMaskConfig;
 import com.dbboys.service.export.ExportProgressFormat;
 import com.dbboys.service.export.SqlInsertWriter;
@@ -69,9 +70,29 @@ public final class TableDdlDataExportHandler {
                            Connect connect,
                            String exportTable,
                            Set<String> lobNullColumns,
-                           long totalRowsHint) {
+                           long totalRowsHint,
+                           List<String> insertColumnNames) {
+        TableExportPlan(Table table,
+                        CatalogNode database,
+                        Connect metaConnect,
+                        Connect connect,
+                        String exportTable,
+                        Set<String> lobNullColumns,
+                        long totalRowsHint) {
+            this(table, database, metaConnect, connect, exportTable, lobNullColumns, totalRowsHint, null);
+        }
+
         String selectSql() {
+            if (insertColumnNames != null) {
+                return "select " + GeneratedColumnPolicy.quoteColumnList(connect, insertColumnNames)
+                        + " from " + exportTable;
+            }
             return "select * from " + exportTable;
+        }
+
+        String insertColumnsSql() {
+            return insertColumnNames == null
+                    ? null : GeneratedColumnPolicy.quoteColumnList(connect, insertColumnNames);
         }
 
         /** INSERT 目标表名不带模式限定；源表查询 selectSql 仍用带限定的 exportTable。 */
@@ -130,13 +151,15 @@ public final class TableDdlDataExportHandler {
                         tableNames.add(plans.get(index).table().getName());
                     }
                     java.util.Map<String, List<ColumnsInfo>> columnsByTable =
-                            TreeViewUtil.tableService.getColumnsForLobCheck(
+                            TreeViewUtil.tableService.getColumnsForSqlExport(
                                     first.metaConnect(), first.database(), tableNames);
                     for (Integer index : group) {
                         TableExportPlan plan = plans.get(index);
                         List<ColumnsInfo> columns = columnsByTable.get(plan.table().getName());
-                        plans.set(index, withLobColumns(
-                                plan, TableDataTransferHandler.lobNullColumnNames(columns)));
+                        plans.set(index, withColumns(
+                                plan,
+                                TableDataTransferHandler.lobNullColumnNames(columns),
+                                GeneratedColumnPolicy.insertColumnsIfGenerated(columns)));
                     }
                     processed += group.size();
                     updateMessage(checkingMessage + " (" + processed + "/" + total + ")");
@@ -483,7 +506,9 @@ public final class TableDdlDataExportHandler {
         );
     }
 
-    private static TableExportPlan withLobColumns(TableExportPlan plan, Set<String> lobNullColumns) {
+    private static TableExportPlan withColumns(TableExportPlan plan,
+                                              Set<String> lobNullColumns,
+                                              List<String> insertColumnNames) {
         return new TableExportPlan(
                 plan.table(),
                 plan.database(),
@@ -491,7 +516,8 @@ public final class TableDdlDataExportHandler {
                 plan.connect(),
                 plan.exportTable(),
                 lobNullColumns == null ? Set.of() : lobNullColumns,
-                plan.totalRowsHint()
+                plan.totalRowsHint(),
+                insertColumnNames
         );
     }
 
@@ -557,7 +583,7 @@ public final class TableDdlDataExportHandler {
                 progressUpdater,
                 cancelChecker,
                 plan.insertTableName(),
-                null,
+                plan.insertColumnsSql(),
                 maskConfig,
                 plan.lobNullColumns()
         );

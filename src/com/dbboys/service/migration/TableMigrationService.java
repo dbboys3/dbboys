@@ -21,6 +21,7 @@ import com.dbboys.model.MigrationObjectRef;
 import com.dbboys.model.Sql;
 import com.dbboys.model.TableConstraint;
 import com.dbboys.service.BackgroundSqlService;
+import com.dbboys.service.JdbcRawValueSupport;
 import com.dbboys.service.ddl.DdlNormalizer;
 import com.dbboys.service.ddl.DdlTextSupport;
 import com.dbboys.service.ddl.ForeignKeyDdlBuilder;
@@ -2392,20 +2393,11 @@ public class TableMigrationService {
     }
 
     static boolean isRawParameterType(String typeName) {
-        if (typeName == null) {
-            return false;
-        }
-        String normalized = typeName.trim().toUpperCase(Locale.ROOT);
-        return normalized.equals("RAW") || normalized.startsWith("RAW(");
+        return JdbcRawValueSupport.isRawTypeName(typeName);
     }
 
     static String toHex(byte[] bytes) {
-        StringBuilder sb = new StringBuilder(bytes.length * 2);
-        for (byte b : bytes) {
-            sb.append(Character.forDigit((b >> 4) & 0xF, 16))
-                    .append(Character.forDigit(b & 0xF, 16));
-        }
-        return sb.toString().toUpperCase(Locale.ROOT);
+        return JdbcRawValueSupport.toHex(bytes);
     }
 
     /** null 绑定时使用的 JDBC 类型：按列类型族给出具体类型（Oracle 不接受 Types.OTHER）。 */

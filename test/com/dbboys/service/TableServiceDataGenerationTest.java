@@ -17,6 +17,7 @@ import java.lang.reflect.InvocationHandler;
 import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Proxy;
 import java.math.BigDecimal;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.sql.Connection;
@@ -231,6 +232,81 @@ public class TableServiceDataGenerationTest {
                     Assert.assertEquals(16, rs.getBytes("payload").length, "binary generated and stored");
                 }
                 Assert.assertEquals(120, seen, "all generated rows read back");
+            }
+        }
+    }
+
+    @Test
+    public void csvAndJsonImportsIgnoreGeneratedTargetColumns() throws Exception {
+        try (DbFixture db = new DbFixture()) {
+            db.executeSql("create table gen_import (base integer not null, "
+                    + "doubled integer generated always as (base * 2) stored)");
+
+            SqliteDialect delegatePlatform = new SqliteDialect();
+            com.dbboys.core.MetadataRepository delegateMetadata = delegatePlatform.metadata();
+            InvocationHandler metadataHandler = (proxy, method, args) -> {
+                Object result = invokeReal(delegateMetadata, method, args);
+                if ("getColumns".equals(method.getName()) && result instanceof List<?> columns) {
+                    for (Object value : columns) {
+                        if (value instanceof ColumnsInfo column && "doubled".equalsIgnoreCase(column.getColName())) {
+                            column.setGenerationExpression("base * 2");
+                            column.setIsNullable(false);
+                        }
+                    }
+                }
+                return result;
+            };
+            com.dbboys.core.MetadataRepository metadata =
+                    (com.dbboys.core.MetadataRepository) Proxy.newProxyInstance(
+                            getClass().getClassLoader(),
+                            new Class<?>[]{com.dbboys.core.MetadataRepository.class},
+                            metadataHandler);
+            com.dbboys.core.DatabasePlatform generatedPlatform =
+                    (com.dbboys.core.DatabasePlatform) Proxy.newProxyInstance(
+                            getClass().getClassLoader(),
+                            new Class<?>[]{com.dbboys.core.DatabasePlatform.class},
+                            (proxy, method, args) -> {
+                                if ("getDbType".equals(method.getName())) {
+                                    return "SQLITE_GENERATED";
+                                }
+                                if ("metadata".equals(method.getName())) {
+                                    return metadata;
+                                }
+                                return invokeReal(delegatePlatform, method, args);
+                            });
+            db.platforms.register(generatedPlatform);
+
+            Connect generatedConnect = new Connect();
+            generatedConnect.setDbtype("SQLITE_GENERATED");
+            Path csv = Files.createTempFile("dbboys-import-generated-", ".csv");
+            Path json = Files.createTempFile("dbboys-import-generated-", ".json");
+            try {
+                Files.writeString(csv, "base\n1\n2\n", StandardCharsets.UTF_8);
+                int csvRows = db.service.importTableDataSync(
+                        generatedConnect, new com.dbboys.model.Database("main"),
+                        "gen_import", csv.toFile(), new BackgroundSqlTask());
+                Assert.assertEquals(2, csvRows, "CSV imports writable column without requiring generated column");
+
+                Files.writeString(json, "[{\"base\":3,\"doubled\":999}]", StandardCharsets.UTF_8);
+                int jsonRows = db.service.importTableDataSync(
+                        generatedConnect, new com.dbboys.model.Database("main"),
+                        "gen_import", json.toFile(), new BackgroundSqlTask());
+                Assert.assertEquals(1, jsonRows, "JSON imports writable columns only");
+
+                try (Statement statement = db.adminConn.createStatement();
+                     ResultSet rs = statement.executeQuery(
+                             "select base, doubled from gen_import order by base")) {
+                    int[][] expected = {{1, 2}, {2, 4}, {3, 6}};
+                    for (int[] row : expected) {
+                        Assert.assertTrue(rs.next(), "imported row exists");
+                        Assert.assertEquals(row[0], rs.getInt("base"), "base column imported");
+                        Assert.assertEquals(row[1], rs.getInt("doubled"),
+                                "generated column recomputed instead of taking input value");
+                    }
+                }
+            } finally {
+                Files.deleteIfExists(csv);
+                Files.deleteIfExists(json);
             }
         }
     }

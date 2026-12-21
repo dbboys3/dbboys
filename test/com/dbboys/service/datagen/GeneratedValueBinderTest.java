@@ -103,6 +103,23 @@ public class GeneratedValueBinderTest {
         Assert.assertEquals(new Timestamp(1000L), calls.get(10).args[1], "typed timestamp value");
     }
 
+    @Test
+    public void bindsRawAsUppercaseHexWhileOtherBinaryUsesBytes() throws Exception {
+        PreparedStatement[] holder = new PreparedStatement[1];
+        List<Call> calls = calls(holder);
+        PreparedStatement ps = holder[0];
+        byte[] raw = new byte[]{0x01, (byte) 0xAB, 0x0F};
+
+        GeneratedValueBinder.bind(ps, 1, "RAW(32)", raw, false);
+        GeneratedValueBinder.bind(ps, 2, "RAW(16)", "base64:Ab8=", false);
+        GeneratedValueBinder.bind(ps, 3, "VARBINARY(16)", raw, false);
+
+        assertCall(calls.get(0), "setString", 1, "01AB0F");
+        assertCall(calls.get(1), "setString", 2, "01BF");
+        Assert.assertEquals("setBytes", calls.get(2).method, "non-RAW binary keeps setBytes");
+        Assert.assertEquals(raw, calls.get(2).args[1], "non-RAW binary bytes preserved");
+    }
+
     private static void assertCall(Call call, String method, Object... expectedArgs) {
         Assert.assertEquals(method, call.method, "jdbc method");
         Assert.assertEquals(expectedArgs.length, call.args.length, "jdbc arg count");

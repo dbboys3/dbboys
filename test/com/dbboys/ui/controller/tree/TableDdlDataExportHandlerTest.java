@@ -631,6 +631,40 @@ public class TableDdlDataExportHandlerTest {
         }
     }
 
+    @Test
+    public void generatedColumnPlanWritesExplicitInsertColumns() throws Exception {
+        Connect sqlite = new Connect();
+        sqlite.setDbtype("SQLITE");
+        Table sourceTable = new Table("source");
+        TableDdlDataExportHandler.TableExportPlan plan =
+                new TableDdlDataExportHandler.TableExportPlan(
+                        sourceTable, null, sqlite, sqlite, "\"main\".\"source\"",
+                        Set.of(), 1, List.of("base"));
+
+        try (Connection source = DriverManager.getConnection("jdbc:sqlite::memory:");
+             Connection target = DriverManager.getConnection("jdbc:sqlite::memory:");
+             Statement sourceSt = source.createStatement();
+             Statement targetSt = target.createStatement()) {
+            sourceSt.execute("CREATE TABLE source (base INTEGER, doubled INTEGER)");
+            sourceSt.execute("INSERT INTO source VALUES (10, 999)");
+            targetSt.execute("CREATE TABLE source (base INTEGER, "
+                    + "doubled INTEGER GENERATED ALWAYS AS (base * 2) STORED)");
+
+            StringWriter out = new StringWriter();
+            long rows = TableDdlDataExportHandler.writeTableData(
+                    source, out, plan, DataMaskConfig.none(), null, null);
+            Assert.assertEquals(1L, rows, "one row exported");
+            Assert.assertEquals("insert into \"source\" (\"base\") values(10);\n",
+                    out.toString(), "generated column table uses explicit INSERT columns");
+            targetSt.execute(out.toString());
+            try (ResultSet rs = targetSt.executeQuery("SELECT base, doubled FROM source")) {
+                Assert.assertTrue(rs.next(), "row imported into generated-column target");
+                Assert.assertEquals(10, rs.getInt("base"), "base column imported");
+                Assert.assertEquals(20, rs.getInt("doubled"), "target database recomputes generated column");
+            }
+        }
+    }
+
     private static TableDdlDataExportHandler.TableExportPlan plan(
             String tableName, Connect metaConnect, Database database) {
         Connect dataConnect = new Connect(metaConnect);

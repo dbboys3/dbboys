@@ -50,6 +50,65 @@ import java.util.concurrent.atomic.AtomicInteger;
 public class DatabaseSqlScriptExporterTest {
 
     @Test
+    public void generatedColumnTableUsesExplicitInsertColumnsWhileOrdinaryTableStaysUnchanged()
+            throws Exception {
+        Path dir = Files.createTempDirectory("dbboys-db-sql-generated");
+        Path srcDb = dir.resolve("src.db");
+        Path dstDb = dir.resolve("dst.db");
+        Path scriptFile = dir.resolve("data.sql");
+        try {
+            try (Connection c = DriverManager.getConnection("jdbc:sqlite:" + srcDb);
+                 Statement st = c.createStatement()) {
+                st.execute("CREATE TABLE items (base INTEGER NOT NULL, "
+                        + "doubled INTEGER GENERATED ALWAYS AS (base * 2) STORED)");
+                st.execute("CREATE TABLE logs (message VARCHAR(20))");
+                st.execute("INSERT INTO items(base) VALUES (10)");
+                st.execute("INSERT INTO logs VALUES ('ok')");
+            }
+
+            SqliteDialect platform = new SqliteDialect();
+            DatabaseService sourceService = newSqliteService(platform, srcDb);
+            Connect srcConnect = new Connect();
+            srcConnect.setDbtype("SQLITE");
+            srcConnect.setCatalog("main");
+            srcConnect.setProps("[]");
+            Database database = new Database("main");
+
+            StringWriter out = new StringWriter();
+            try (Connection dataConn = DriverManager.getConnection("jdbc:sqlite:" + srcDb)) {
+                long rows = DatabaseSqlScriptExporter.writeScript(
+                        out, sourceService, srcConnect, database, "", "", dataConn,
+                        null, null, null, () -> false, null,
+                        table -> "items".equalsIgnoreCase(table.getName()) ? List.of("base") : null);
+                Assert.assertEquals(2L, rows, "both table rows exported");
+            }
+
+            String script = out.toString();
+            Assert.assertContains(script, "insert into \"items\" (\"base\") values(10);",
+                    "generated-column table uses explicit non-generated INSERT column");
+            Assert.assertContains(script, "insert into \"logs\" values('ok');",
+                    "ordinary table keeps legacy INSERT without column names");
+            Files.writeString(scriptFile, script, StandardCharsets.UTF_8);
+
+            Connect dstConnect = new Connect();
+            dstConnect.setDbtype("SQLITE");
+            dstConnect.setCatalog("main");
+            dstConnect.setProps("[]");
+            DatabaseService targetService = newSqliteService(platform, dstDb);
+            targetService.importSqlScriptSync(dstConnect, scriptFile.toFile(), new BackgroundSqlTask());
+            try (Connection c = DriverManager.getConnection("jdbc:sqlite:" + dstDb);
+                 Statement st = c.createStatement();
+                 ResultSet rs = st.executeQuery("SELECT base, doubled FROM items")) {
+                Assert.assertTrue(rs.next(), "generated-column table row replayed");
+                Assert.assertEquals(10, rs.getInt("base"), "base value replayed");
+                Assert.assertEquals(20, rs.getInt("doubled"), "target database recomputed generated column");
+            }
+        } finally {
+            cleanupDir(dir);
+        }
+    }
+
+    @Test
     public void sqliteFullDatabaseScriptStreamsDdlInsertPostDdlAndReplays() throws Exception {
         Path dir = Files.createTempDirectory("dbboys-db-sql-export");
         Path srcDb = dir.resolve("src.db");

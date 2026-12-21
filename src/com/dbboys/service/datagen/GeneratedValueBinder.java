@@ -1,5 +1,7 @@
 package com.dbboys.service.datagen;
 
+import com.dbboys.service.JdbcRawValueSupport;
+
 import java.math.BigDecimal;
 import java.nio.charset.StandardCharsets;
 import java.sql.Date;
@@ -29,7 +31,7 @@ public final class GeneratedValueBinder {
             return;
         }
         if (value instanceof byte[] bytes) {
-            ps.setBytes(parameterIndex, bytes);
+            bindBytes(ps, parameterIndex, type, bytes);
             return;
         }
         if (value instanceof String text) {
@@ -116,7 +118,7 @@ public final class GeneratedValueBinder {
             return;
         }
         if (RandomDataGenerator.isBinaryType(type)) {
-            ps.setBytes(parameterIndex, decodeBinary(text));
+            bindBytes(ps, parameterIndex, type, decodeBinary(text));
             return;
         }
         ps.setString(parameterIndex, text);
@@ -176,6 +178,17 @@ public final class GeneratedValueBinder {
             }
         }
         return value.getBytes(StandardCharsets.UTF_8);
+    }
+
+    private static void bindBytes(PreparedStatement ps,
+                                  int parameterIndex,
+                                  String columnType,
+                                  byte[] bytes) throws SQLException {
+        if (JdbcRawValueSupport.isRawTypeName(columnType)) {
+            ps.setString(parameterIndex, JdbcRawValueSupport.toHex(bytes));
+        } else {
+            ps.setBytes(parameterIndex, bytes);
+        }
     }
 
     static int sqlTypeForSetNull(String type) {

@@ -3,6 +3,7 @@ package com.dbboys.ui.controller.tree;
 import com.dbboys.infra.i18n.I18n;
 import com.dbboys.infra.util.SqlIdentifierUtil;
 import com.dbboys.model.ColumnsInfo;
+import com.dbboys.model.Connect;
 import com.dbboys.service.export.DataMaskConfig;
 import com.dbboys.service.export.DataMaskRule;
 import com.dbboys.service.export.DataMaskSpec;
@@ -186,6 +187,31 @@ public class TableDataTransferHandlerTest {
                 Assert.assertContains(out.toString(), "values(7, 'x');", "first row literal written");
             }
         }
+    }
+
+    @Test
+    public void sqlExportUsesExplicitColumnsOnlyWhenTableHasGeneratedColumn() {
+        Connect mysql = new Connect();
+        mysql.setDbtype("MYSQL");
+        ColumnsInfo id = namedColumn("id", "BIGINT", 20);
+        id.setIsAutoincrement(true);
+        ColumnsInfo name = namedColumn("name", "VARCHAR", 50);
+        ColumnsInfo normalized = namedColumn("normalized_name", "VARCHAR", 50);
+        normalized.setGenerationExpression("upper(name)");
+
+        TableDataTransferHandler.SqlTableExportShape ordinary =
+                TableDataTransferHandler.sqlTableExportShape(mysql, "`biz`.`users`", List.of(id, name));
+        Assert.assertEquals("select * from `biz`.`users`", ordinary.selectSql(),
+                "table without generated columns keeps legacy select *");
+        Assert.assertNull(ordinary.insertColumnsSql(),
+                "auto-increment alone keeps legacy INSERT without column names");
+
+        TableDataTransferHandler.SqlTableExportShape generated =
+                TableDataTransferHandler.sqlTableExportShape(mysql, "`biz`.`users`", List.of(id, name, normalized));
+        Assert.assertEquals("select `id`,`name` from `biz`.`users`", generated.selectSql(),
+                "generated column excluded from export query");
+        Assert.assertEquals("`id`,`name`", generated.insertColumnsSql(),
+                "generated-column table uses explicit INSERT columns");
     }
 
     private static ColumnsInfo column(String type, int length) {

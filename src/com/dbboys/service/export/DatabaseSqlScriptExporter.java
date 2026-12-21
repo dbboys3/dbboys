@@ -9,6 +9,7 @@ import com.dbboys.model.CatalogNode;
 import com.dbboys.model.Connect;
 import com.dbboys.model.Schema;
 import com.dbboys.model.Table;
+import com.dbboys.service.GeneratedColumnPolicy;
 import com.dbboys.service.DatabaseService;
 
 import java.io.BufferedReader;
@@ -27,6 +28,7 @@ import java.util.Set;
 import java.util.concurrent.CancellationException;
 import java.util.function.BiConsumer;
 import java.util.function.BooleanSupplier;
+import java.util.function.Function;
 
 /**
  * 库/模式导出为单个 SQL 脚本（前置 DDL → 会话定位 SQL → INSERT 数据 → 后置 DDL）。
@@ -61,7 +63,7 @@ public final class DatabaseSqlScriptExporter {
                                    BiConsumer<Long, Long> ddlProgress,
                                    BooleanSupplier cancelChecker) throws Exception {
         return writeScript(out, databaseService, exportConnect, database, bootstrapSql, dataSessionSql,
-                dataConnection, maskConfigProvider, tableProgress, ddlProgress, cancelChecker, null);
+                dataConnection, maskConfigProvider, tableProgress, ddlProgress, cancelChecker, null, null);
     }
 
     public static long writeScript(Writer out,
@@ -75,7 +77,25 @@ public final class DatabaseSqlScriptExporter {
                                    TableProgressListener tableProgress,
                                    BiConsumer<Long, Long> ddlProgress,
                                    BooleanSupplier cancelChecker,
-                                   java.util.function.Function<Table, Set<String>> lobNullColumnsProvider) throws Exception {
+                                   Function<Table, Set<String>> lobNullColumnsProvider) throws Exception {
+        return writeScript(out, databaseService, exportConnect, database, bootstrapSql, dataSessionSql,
+                dataConnection, maskConfigProvider, tableProgress, ddlProgress, cancelChecker,
+                lobNullColumnsProvider, null);
+    }
+
+    public static long writeScript(Writer out,
+                                   DatabaseService databaseService,
+                                   Connect exportConnect,
+                                   CatalogNode database,
+                                   String bootstrapSql,
+                                   String dataSessionSql,
+                                   Connection dataConnection,
+                                   MaskConfigProvider maskConfigProvider,
+                                   TableProgressListener tableProgress,
+                                   BiConsumer<Long, Long> ddlProgress,
+                                   BooleanSupplier cancelChecker,
+                                   Function<Table, Set<String>> lobNullColumnsProvider,
+                                   Function<Table, List<String>> insertColumnsProvider) throws Exception {
         if (out == null || databaseService == null || exportConnect == null
                 || database == null || dataConnection == null) {
             throw new IllegalArgumentException("SQL script export arguments must not be null");
@@ -121,7 +141,10 @@ public final class DatabaseSqlScriptExporter {
             for (int i = 0; i < totalTables; i++) {
                 checkCancelled(effectiveCancel);
                 Table table = tables.get(i);
-                String selectSql = selectSql(exportConnect, database, table);
+                List<String> insertColumns = insertColumnsProvider == null
+                        ? null : insertColumnsProvider.apply(table);
+                String selectSql = selectSql(exportConnect, database, table, insertColumns);
+                String insertColumnsSql = insertColumnsSql(exportConnect, insertColumns);
                 String insertTable = insertTableName(exportConnect, table);
                 int tableIndex = i;
                 BiConsumer<Long, Long> rowProgress = tableProgress == null
@@ -141,7 +164,7 @@ public final class DatabaseSqlScriptExporter {
                             rowProgress,
                             effectiveCancel,
                             insertTable,
-                            null,
+                            insertColumnsSql,
                             maskConfig,
                             lobNullColumns);
                 } catch (UncheckedIOException e) {
@@ -217,11 +240,26 @@ public final class DatabaseSqlScriptExporter {
     }
 
     public static String selectSql(Connect connect, CatalogNode database, Table table) {
+        return selectSql(connect, database, table, null);
+    }
+
+    public static String selectSql(Connect connect,
+                                   CatalogNode database,
+                                   Table table,
+                                   List<String> explicitColumns) {
         String owner = table.getTableOwner();
         if ((owner == null || owner.isBlank()) && database instanceof Schema) {
             owner = database.getName();
         }
-        return "select * from " + SqlIdentifierUtil.qualifiedTable(connect, owner, table.getName());
+        String projection = explicitColumns == null
+                ? "*" : GeneratedColumnPolicy.quoteColumnList(connect, explicitColumns);
+        return "select " + projection + " from "
+                + SqlIdentifierUtil.qualifiedTable(connect, owner, table.getName());
+    }
+
+    public static String insertColumnsSql(Connect connect, List<String> explicitColumns) {
+        return explicitColumns == null
+                ? null : GeneratedColumnPolicy.quoteColumnList(connect, explicitColumns);
     }
 
     public static String insertTableName(Connect connect, Table table) {

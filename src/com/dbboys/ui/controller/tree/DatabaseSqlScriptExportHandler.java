@@ -15,6 +15,7 @@ import com.dbboys.model.Connect;
 import com.dbboys.model.Schema;
 import com.dbboys.model.Table;
 import com.dbboys.model.TreeData;
+import com.dbboys.service.GeneratedColumnPolicy;
 import com.dbboys.service.export.DataMaskConfig;
 import com.dbboys.service.export.DatabaseSqlScriptExporter;
 import com.dbboys.service.export.ExportProgressFormat;
@@ -98,7 +99,9 @@ public final class DatabaseSqlScriptExportHandler {
         startLobCheck(exportBaseConnect, database, platform, bootstrapSql, dataSessionSql);
     }
 
-    private record LobCheckResult(Map<String, Set<String>> lobNullByTable, boolean containsLob) {
+    private record LobCheckResult(Map<String, Set<String>> lobNullByTable,
+                                  Map<String, List<String>> insertColumnsByTable,
+                                  boolean containsLob) {
     }
 
     private static void startLobCheck(Connect exportBaseConnect,
@@ -127,6 +130,7 @@ public final class DatabaseSqlScriptExportHandler {
                 updateProgress(0, Math.max(1, tableList.size()));
 
                 Map<String, Set<String>> lobNullByTable = new TreeMap<>(String.CASE_INSENSITIVE_ORDER);
+                Map<String, List<String>> insertColumnsByTable = new TreeMap<>(String.CASE_INSENSITIVE_ORDER);
                 boolean containsLob = false;
                 if (!tableList.isEmpty()) {
                     MetadataRepository repo = platform.metadata();
@@ -139,22 +143,17 @@ public final class DatabaseSqlScriptExportHandler {
                                     throw new CancellationException("LOB check cancelled");
                                 }
                                 int end = Math.min(start + LOB_CHECK_BATCH_SIZE, tableList.size());
-                                List<String> queryNames = new ArrayList<>(end - start);
-                                for (int i = start; i < end; i++) {
-                                    queryNames.add(qualifyTableForLobCheck(
-                                            platform, database, tableList.get(i).getName()));
-                                }
-                                Map<String, List<ColumnsInfo>> fetchedColumns =
-                                        repo.getColumnsForLobCheck(conn, database.getName(), queryNames);
                                 for (int i = start; i < end; i++) {
                                     String name = tableList.get(i).getName();
-                                    List<ColumnsInfo> columns = fetchedColumns != null
-                                            ? fetchedColumns.get(queryNames.get(i - start)) : null;
-                                    if (columns == null) {
-                                        columns = List.of();
-                                    }
+                                    String queryName = qualifyTableForLobCheck(platform, database, name);
+                                    List<ColumnsInfo> columns = repo.getColumns(conn, queryName);
                                     Set<String> lobColumns = TableDataTransferHandler.lobNullColumnNames(columns);
                                     lobNullByTable.put(name, lobColumns);
+                                    List<String> insertColumns =
+                                            GeneratedColumnPolicy.insertColumnsIfGenerated(columns);
+                                    if (insertColumns != null) {
+                                        insertColumnsByTable.put(name, insertColumns);
+                                    }
                                     if (!lobColumns.isEmpty()) {
                                         containsLob = true;
                                     }
@@ -167,7 +166,7 @@ public final class DatabaseSqlScriptExportHandler {
                         }
                     }
                 }
-                return new LobCheckResult(lobNullByTable, containsLob);
+                return new LobCheckResult(lobNullByTable, insertColumnsByTable, containsLob);
             }
         };
 
@@ -232,7 +231,7 @@ public final class DatabaseSqlScriptExportHandler {
             return;
         }
         startExport(exportBaseConnect, database, file, bootstrapSql, dataSessionSql,
-                bulkMaskChoice, result.lobNullByTable());
+                bulkMaskChoice, result.lobNullByTable(), result.insertColumnsByTable());
     }
 
     private static void startExport(Connect exportBaseConnect,
@@ -241,7 +240,8 @@ public final class DatabaseSqlScriptExportHandler {
                                     String bootstrapSql,
                                     String dataSessionSql,
                                     boolean autoMask,
-                                    Map<String, Set<String>> lobNullByTable) {
+                                    Map<String, Set<String>> lobNullByTable,
+                                    Map<String, List<String>> insertColumnsByTable) {
         AtomicBoolean cancelRequested = new AtomicBoolean(false);
         AtomicReference<Connection> activeDataConnection = new AtomicReference<>();
         Runnable cancelAction = () -> {
@@ -314,6 +314,10 @@ public final class DatabaseSqlScriptExportHandler {
                                 table -> {
                                     Set<String> lobColumns = lobNullByTable.get(table.getName());
                                     return lobColumns != null ? lobColumns : Set.of();
+                                },
+                                table -> {
+                                    List<String> insertColumns = insertColumnsByTable.get(table.getName());
+                                    return insertColumns != null ? insertColumns : null;
                                 });
                     } finally {
                         activeDataConnection.compareAndSet(dataConn, null);

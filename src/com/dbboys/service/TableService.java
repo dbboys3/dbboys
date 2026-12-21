@@ -225,6 +225,26 @@ public class TableService extends AbstractMetaObjectService {
         });
     }
 
+    /**
+     * SQL 数据导出专用列读取：完整列元数据用于识别生成列，整组复用一条独立会话。
+     */
+    public Map<String, List<ColumnsInfo>> getColumnsForSqlExport(
+            Connect connect, CatalogNode database, List<String> tableNames) throws Exception {
+        Map<String, List<ColumnsInfo>> result = new LinkedHashMap<>();
+        if (tableNames == null || tableNames.isEmpty()) {
+            return result;
+        }
+        return withDedicatedMetaSession(connect, database, conn -> {
+            MetadataRepository repo = platformResolver.metadata(connect);
+            for (String name : tableNames) {
+                String queryName = qualifyForSchema(connect, database, name);
+                List<ColumnsInfo> columns = repo.getColumns(conn, queryName);
+                result.put(name, columns == null ? List.of() : List.copyOf(columns));
+            }
+            return result;
+        });
+    }
+
     public Table getTable(Connect connect, CatalogNode database,String objectName) throws Exception {
         return withMetaSession(connect, database, conn -> platformResolver.metadata(connect).getTable(conn, database.getName(), objectName));
     }
@@ -1434,6 +1454,9 @@ public class TableService extends AbstractMetaObjectService {
                                                           Map<String, String> sourceColumns) {
         List<ColumnsInfo> matchedColumns = new ArrayList<>();
         for (ColumnsInfo column : tableColumns) {
+            if (GeneratedColumnPolicy.isGeneratedColumn(column)) {
+                continue;
+            }
             String normalizedColumnName = normalizeFieldName(column.getColName());
             if (sourceColumns.containsKey(normalizedColumnName)) {
                 matchedColumns.add(column);
@@ -1559,7 +1582,7 @@ public class TableService extends AbstractMetaObjectService {
             return;
         }
         if (normalizedValue instanceof byte[] bytesValue) {
-            preparedStatement.setBytes(parameterIndex, bytesValue);
+            bindImportBinaryValue(preparedStatement, parameterIndex, columnType, bytesValue);
             return;
         }
         if (normalizedValue instanceof String stringValue) {
@@ -1582,7 +1605,8 @@ public class TableService extends AbstractMetaObjectService {
             return;
         }
         if (isBinaryImportColumnType(columnType)) {
-            preparedStatement.setBytes(parameterIndex, decodeBinaryImportValue(value));
+            bindImportBinaryValue(preparedStatement, parameterIndex, columnType,
+                    decodeBinaryImportValue(value));
             return;
         }
         if (isNumericImportColumnType(columnType)) {
@@ -1755,7 +1779,8 @@ public class TableService extends AbstractMetaObjectService {
     }
 
     private boolean isRequiredImportColumn(ColumnsInfo column) {
-        if (column == null || column.isIsNullable() || column.isIsAutoincrement()) {
+        if (column == null || GeneratedColumnPolicy.isGeneratedColumn(column)
+                || column.isIsNullable() || column.isIsAutoincrement()) {
             return false;
         }
         String defaultType = column.getColDefType();
@@ -1898,6 +1923,17 @@ public class TableService extends AbstractMetaObjectService {
             }
         }
         return value.getBytes(StandardCharsets.UTF_8);
+    }
+
+    private void bindImportBinaryValue(PreparedStatement preparedStatement,
+                                       int parameterIndex,
+                                       String columnType,
+                                       byte[] bytes) throws SQLException {
+        if (JdbcRawValueSupport.isRawTypeName(columnType)) {
+            preparedStatement.setString(parameterIndex, JdbcRawValueSupport.toHex(bytes));
+        } else {
+            preparedStatement.setBytes(parameterIndex, bytes);
+        }
     }
 
     private int resolveImportSqlType(String columnType) {

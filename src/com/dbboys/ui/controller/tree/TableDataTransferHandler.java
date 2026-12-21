@@ -8,6 +8,7 @@ import com.dbboys.service.export.DataMasker;
 import com.dbboys.service.export.ExportProgressFormat;
 import com.dbboys.service.export.MaskColumnInfo;
 import com.dbboys.service.export.MaskColumnCategory;
+import com.dbboys.service.GeneratedColumnPolicy;
 import com.dbboys.service.datagen.RandomDataGenerator;
 import com.dbboys.ui.dialog.DataMaskSettingsDialog;
 import java.util.LinkedHashMap;
@@ -250,18 +251,20 @@ public class TableDataTransferHandler {
 
             String exportTable = SqlIdentifierUtil.qualifiedTable(
                     connect, table.getTableOwner(), table.getName());
+            SqlTableExportShape exportShape = sqlTableExportShape(
+                    connect, exportTable, sqlColumnsByTable.get(tableItem));
             Set<String> lobNullColumns = format == ExportFormat.SQL
                     ? lobNullColumnNames(sqlColumnsByTable.get(tableItem))
                     : null;
             SqlExportManager.addSqlExportTask(
                     connect,
-                    "select * from " + exportTable,
+                    exportShape.selectSql(),
                     file,
                     format.name().toLowerCase(),
                     true,
                     table.getNrows(),
                     exportTable,
-                    null,
+                    exportShape.insertColumnsSql(),
                     maskConfig,
                     null,
                     lobNullColumns
@@ -301,6 +304,8 @@ public class TableDataTransferHandler {
             File file = new File(dir, table.getName() + extension);
             String exportTable = SqlIdentifierUtil.qualifiedTable(
                     connect, table.getTableOwner(), table.getName());
+            SqlTableExportShape exportShape = sqlTableExportShape(
+                    connect, exportTable, sqlColumnsByTable.get(tableItem));
             Set<String> lobNullColumns = format == ExportFormat.SQL
                     ? lobNullColumnNames(sqlColumnsByTable.get(tableItem))
                     : null;
@@ -309,10 +314,10 @@ public class TableDataTransferHandler {
                     databaseName,
                     new Connect(connect),
                     file,
-                    "select * from " + exportTable,
+                    exportShape.selectSql(),
                     table.getNrows(),
                     exportTable,
-                    null,
+                    exportShape.insertColumnsSql(),
                     maskConfig,
                     autoMask,
                     lobNullColumns
@@ -875,6 +880,23 @@ public class TableDataTransferHandler {
             }
         }
         return names;
+    }
+
+    record SqlTableExportShape(String selectSql, String insertColumnsSql) {
+    }
+
+    /** 包含生成列的表改用显式列清单；普通表保持原有 select * 和无列名 INSERT。 */
+    static SqlTableExportShape sqlTableExportShape(Connect connect,
+                                                   String exportTable,
+                                                   List<ColumnsInfo> columns) {
+        List<String> insertColumns = GeneratedColumnPolicy.insertColumnsIfGenerated(columns);
+        if (insertColumns == null) {
+            return new SqlTableExportShape("select * from " + exportTable, null);
+        }
+        String quotedColumns = GeneratedColumnPolicy.quoteColumnList(connect, insertColumns);
+        return new SqlTableExportShape(
+                "select " + quotedColumns + " from " + exportTable,
+                quotedColumns);
     }
 
     private static boolean collectSqlExportColumns(
