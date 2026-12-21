@@ -823,7 +823,10 @@ public final class TypeMapper {
             boolean generated = generationExpression != null
                     && !generationExpression.isBlank();
             if (generated) {
-                line.append(" GENERATED ALWAYS AS (").append(generationExpression.trim()).append(")");
+                String renderedExpression = rewriteGenerationExpressionForTarget(
+                        generationExpression.trim(), sourceDbType, targetDbType,
+                        quoteMysqlIdentifiers, quoteOracleIdentifiers);
+                line.append(" GENERATED ALWAYS AS (").append(renderedExpression).append(")");
                 String storage = column.getGenerationStorage();
                 if ("VIRTUAL".equalsIgnoreCase(storage) && postgresProduct) {
                     storage = "";
@@ -984,6 +987,107 @@ public final class TypeMapper {
             return "ALTER TABLE " + tableName + " ADD CONSTRAINT PRIMARY KEY (" + cols + ")";
         }
         return "ALTER TABLE " + tableName + " ADD PRIMARY KEY (" + cols + ")";
+    }
+
+    /** Converts identifier quoting inside generated expressions to the target dialect. */
+    private static String rewriteGenerationExpressionForTarget(
+            String expression,
+            String sourceDbType,
+            String targetDbType,
+            boolean mysqlQuoteIdentifiers,
+            boolean oracleQuoteIdentifiers) {
+        if (expression == null || expression.isBlank()) {
+            return "";
+        }
+        boolean mysqlTarget = is(targetDbType, "MYSQL");
+        boolean oracleTarget = is(targetDbType, "ORACLE");
+        boolean sourceMysql = is(sourceDbType, "MYSQL");
+        boolean sourceSqlserver = is(sourceDbType, "SQLSERVER");
+        StringBuilder result = new StringBuilder(expression.length());
+        for (int i = 0; i < expression.length();) {
+            char ch = expression.charAt(i);
+            if (ch == '\'') {
+                int end = scanSqlQuoted(expression, i, '\'');
+                result.append(expression, i, end);
+                i = end;
+                continue;
+            }
+            if (ch == '-' && i + 1 < expression.length()
+                    && expression.charAt(i + 1) == '-') {
+                int end = expression.indexOf('\n', i + 2);
+                end = end < 0 ? expression.length() : end + 1;
+                result.append(expression, i, end);
+                i = end;
+                continue;
+            }
+            if (ch == '/' && i + 1 < expression.length()
+                    && expression.charAt(i + 1) == '*') {
+                int end = expression.indexOf("*/", i + 2);
+                end = end < 0 ? expression.length() : end + 2;
+                result.append(expression, i, end);
+                i = end;
+                continue;
+            }
+            boolean doubleQuotedIdentifier = ch == '"' && !sourceMysql;
+            boolean identifierQuote = ch == '`' || doubleQuotedIdentifier
+                    || (ch == '[' && sourceSqlserver);
+            if (identifierQuote) {
+                int end = scanExpressionIdentifier(expression, i, ch);
+                if (end > i + 1 && end <= expression.length()
+                        && expression.charAt(end - 1) == (ch == '[' ? ']' : ch)) {
+                    String identifier = unescapeExpressionIdentifier(
+                            expression.substring(i + 1, end - 1), ch);
+                    result.append(renderExpressionIdentifier(
+                            identifier, mysqlTarget, oracleTarget,
+                            mysqlQuoteIdentifiers, oracleQuoteIdentifiers));
+                    i = end;
+                    continue;
+                }
+            }
+            result.append(ch);
+            i++;
+        }
+        return result.toString();
+    }
+
+    private static int scanExpressionIdentifier(String text, int start, char quote) {
+        if (quote == '[') {
+            int i = start + 1;
+            while (i < text.length()) {
+                if (text.charAt(i) == ']') {
+                    if (i + 1 < text.length() && text.charAt(i + 1) == ']') {
+                        i += 2;
+                        continue;
+                    }
+                    return i + 1;
+                }
+                i++;
+            }
+            return text.length();
+        }
+        return scanSqlQuoted(text, start, quote);
+    }
+
+    private static String unescapeExpressionIdentifier(String identifier, char quote) {
+        if (quote == '[') {
+            return identifier.replace("]]", "]");
+        }
+        return identifier.replace(String.valueOf(quote) + quote, String.valueOf(quote));
+    }
+
+    private static String renderExpressionIdentifier(String identifier,
+                                                     boolean mysqlTarget,
+                                                     boolean oracleTarget,
+                                                     boolean mysqlQuoteIdentifiers,
+                                                     boolean oracleQuoteIdentifiers) {
+        if (mysqlTarget) {
+            return mysqlQuoteIdentifiers ? quoteMysqlName(identifier) : identifier;
+        }
+        if (oracleTarget) {
+            return oracleQuoteIdentifiers
+                    ? quoteOracleName(identifier) : unquotedOracleName(identifier);
+        }
+        return identifier;
     }
 
     /**

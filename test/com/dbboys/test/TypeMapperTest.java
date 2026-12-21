@@ -1271,6 +1271,31 @@ public class TypeMapperTest {
     }
 
     @Test
+    public void oracleGeneratedExpressionsUseMysqlIdentifierQuotes() {
+        ColumnsInfo total = col("T_SUM", "NUMBER", 0, 16, 0);
+        total.setGenerationExpression("\"T_INTEGER\" + 100");
+        total.setGenerationStorage("VIRTUAL");
+        ColumnsInfo upperName = col("T_UPPER_NAME", "VARCHAR", 0, 64, 0);
+        upperName.setGenerationExpression("UPPER(\"T_VARCHAR\")");
+        upperName.setGenerationStorage("VIRTUAL");
+
+        String sql = TypeMapper.buildCreateTableScript(
+                "ORACLE", "MYSQL", "test_all_type", List.of(total, upperName),
+                null, null, new ArrayList<>(), Map.of(), true, false,
+                List.of(), "ORACLE", "MYSQL", false);
+
+        Assert.assertContains(sql, "`t_sum`", "MySQL generated column name uses backticks");
+        Assert.assertContains(sql,
+                "GENERATED ALWAYS AS (`t_integer` + 100) VIRTUAL",
+                "Oracle identifier quotes become MySQL backticks in numeric generated expression");
+        Assert.assertContains(sql,
+                "GENERATED ALWAYS AS (UPPER(`t_varchar`)) VIRTUAL",
+                "Oracle identifier quotes become MySQL backticks in string generated expression");
+        Assert.assertNotContains(sql, "_utf8mb4'T_INTEGER'",
+                "generated expression must not turn column identifier into a string literal");
+    }
+
+    @Test
     public void gbaseMysqlGeneratedColumnsAndConstraintsSurviveMigration() {
         ColumnsInfo id = col("ID", "DECIMAL", 0, 19, 0);
         ColumnsInfo uniqueCode = col("UNIQUE_CODE", "VARCHAR", 0, 32, 0);
