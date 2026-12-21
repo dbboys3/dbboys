@@ -61,7 +61,7 @@ public final class TextFileDecoder {
                             bytes, offset, bytes.length - offset))
                     .toString();
         } catch (CharacterCodingException ex) {
-            log.error("Exception caught and handled by fallback (no rethrow)", ex);
+            log.debug("Strict charset decode failed during encoding detection, trying fallback", ex);
             return null;
         }
     }

@@ -202,6 +202,8 @@ public class TreeContextMenuBuilder {
                 MenuItemUtil.createMenuItemI18n("metadata.menu.export_ddl_data", exportDdlAndDataIcon);
         CustomShortcutMenuItem exportTableDdlDataItem = MenuItemUtil.createMenuItemI18n("metadata.menu.export_table_ddl_data",
                 IconFactory.group(IconPaths.METADATA_DDL_MENU, 0.65, 0.65));
+        CustomShortcutMenuItem exportSqlScriptItem = MenuItemUtil.createMenuItemI18n("metadata.menu.export_sql_script",
+                IconFactory.group(IconPaths.METADATA_DDL_MENU, 0.65, 0.65));
 
         CustomShortcutMenuItem exportDdlToFile =
                 MenuItemUtil.createMenuItemI18n("metadata.menu.ddl.to_file", null);
@@ -1003,6 +1005,7 @@ public class TreeContextMenuBuilder {
 
         exportDdlAndDataItem.setOnAction(event -> DatabaseDdlExportHandler.exportDatabaseDdlAndData(treeView));
         exportTableDdlDataItem.setOnAction(event -> TableDdlDataExportHandler.exportTableDdlAndData(treeView));
+        exportSqlScriptItem.setOnAction(event -> DatabaseSqlScriptExportHandler.exportSqlScript(treeView));
 
         exportDdlToNewSqlEditarea.setOnAction(event -> TreeDdlViewHandler.handleDatabaseDdlAction(treeView, (treeData, ddlText) -> {
             AppState.getNewSqlFileMenuItem().fire();
@@ -1630,6 +1633,7 @@ public class TreeContextMenuBuilder {
                                 : "导出模式";
                         exportDdlAndDataItem.textProperty().bind(I18n.bind(exportKey, exportDefault));
                         treeview_menu.getItems().add(exportDdlAndDataItem);
+                        treeview_menu.getItems().add(exportSqlScriptItem);
                         treeview_menu.getItems().add(exportDdlMenu);
                     }
 
@@ -1697,6 +1701,9 @@ public class TreeContextMenuBuilder {
                         exportDdlAndDataItem.textProperty().unbind();
                         exportDdlAndDataItem.textProperty().bind(I18n.bind("metadata.menu.export_ddl_data", "导出数据库"));
                         treeview_menu.getItems().add(exportDdlAndDataItem);
+                        if (DatabaseSqlScriptExportHandler.showOnDatabaseNode(dbNodePlatform)) {
+                            treeview_menu.getItems().add(exportSqlScriptItem);
+                        }
                         treeview_menu.getItems().add(exportDdlMenu);
                     }
 
