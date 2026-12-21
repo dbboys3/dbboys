@@ -139,15 +139,27 @@ public class TableService extends AbstractMetaObjectService {
         return getTableDdlParts(connect, database, List.of(tableName)).get(0);
     }
 
-    /** 同一库/模式下批量读取表导出 DDL：共用一个元数据会话，按 tableNames 入参顺序返回。 */
+    /** 同一库/模式下批量读取表导出 DDL：共用一个独立专用元数据会话，按 tableNames 入参顺序返回。 */
     public List<DdlRepository.TableDdlParts> getTableDdlParts(Connect connect, CatalogNode database,
                                                               List<String> tableNames) throws Exception {
-        return withMetaSession(connect, database, conn -> {
+        return getTableDdlParts(connect, database, tableNames, null);
+    }
+
+    /** 批量读取导出 DDL，每完成一张表立即通过 perTableCallback 回调索引（组内序号）与 DDL。 */
+    public List<DdlRepository.TableDdlParts> getTableDdlParts(
+            Connect connect, CatalogNode database,
+            List<String> tableNames,
+            java.util.function.BiConsumer<Integer, DdlRepository.TableDdlParts> perTableCallback) throws Exception {
+        return withDedicatedMetaSession(connect, database, conn -> {
             DdlRepository ddlRepository = platformResolver.ddl(connect);
             List<DdlRepository.TableDdlParts> parts = new ArrayList<>(tableNames.size());
-            for (String tableName : tableNames) {
-                parts.add(ddlRepository.printTableDdlParts(
-                        conn, MetaObjectService.qualifyDdlObjectName(connect, database, tableName)));
+            for (int i = 0; i < tableNames.size(); i++) {
+                DdlRepository.TableDdlParts part = ddlRepository.printTableDdlParts(
+                        conn, MetaObjectService.qualifyDdlObjectName(connect, database, tableNames.get(i)));
+                parts.add(part);
+                if (perTableCallback != null) {
+                    perTableCallback.accept(i, part);
+                }
             }
             return parts;
         });
@@ -179,6 +191,13 @@ public class TableService extends AbstractMetaObjectService {
     public ArrayList<ColumnsInfo> getColumns(Connect connect, CatalogNode database,String objectName) throws Exception {
         return withMetaSession(connect, database, conn -> new ArrayList<>(
                 platformResolver.metadata(connect).getColumns(conn, qualifyForSchema(connect, database, objectName))));
+    }
+
+    /** 独立专用会话读取单表列元数据（不在树共享连接上切库）。 */
+    public ArrayList<ColumnsInfo> getColumnsDedicated(Connect connect, CatalogNode database,
+                                                      String tableName) throws Exception {
+        return withDedicatedMetaSession(connect, database, conn -> new ArrayList<>(
+                platformResolver.metadata(connect).getColumns(conn, qualifyForSchema(connect, database, tableName))));
     }
 
     /**

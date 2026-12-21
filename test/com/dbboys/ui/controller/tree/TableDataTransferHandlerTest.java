@@ -70,7 +70,9 @@ public class TableDataTransferHandlerTest {
         try {
             I18n.setLocale(Locale.CHINA);
             String zhCn = I18n.t("metadata.export.confirm.lob_loss_sql");
-            Assert.assertContains(zhCn, "大对象会丢失", "simplified Chinese LOB loss message");
+            Assert.assertEquals(
+                    "当前导出的部分表包含大对象，为保证导出SQL的通用性，大对象数据列将会被置空，是否需要继续导出为SQL脚本？",
+                    zhCn, "simplified Chinese LOB loss message");
             Assert.assertNotEquals("metadata.export.confirm.lob_loss_sql", zhCn, "zh_CN key exists");
 
             I18n.setLocale(Locale.TRADITIONAL_CHINESE);

@@ -97,16 +97,31 @@ public final class DatabaseSqlScriptExportHandler {
         String taskDisplayName = I18n.t("metadata.export_sql_script.task_name", "导出SQL脚本\"%s\"")
                 .formatted(database.getName());
         Task<Void> exportTask = new Task<>() {
-            private long lastDdlUpdateMs;
-            private long lastRowUpdateMs;
+            private double lastProgress = 0d;
+            private long lastUpdateMs = 0L;
             private String currentTableName = "";
+
+            private void reportProgress(double fraction, String message, boolean force) {
+                double clamped = Math.max(lastProgress, Math.min(1d, Math.max(0d, fraction)));
+                lastProgress = clamped;
+                long now = System.currentTimeMillis();
+                if (force || now - lastUpdateMs >= 100) {
+                    lastUpdateMs = now;
+                    updateProgress(clamped, 1d);
+                    if (message != null) {
+                        updateMessage(message);
+                    }
+                }
+            }
 
             @Override
             protected Void call() throws Exception {
                 boolean moved = false;
                 try (BufferedWriter writer = Files.newBufferedWriter(tempFile.toPath(), StandardCharsets.UTF_8)) {
-                    updateProgress(-1, 1);
-                    updateMessage(I18n.t("metadata.menu.ddl.loading.message", "正在导出DDL..."));
+                    final String ddlMessage = I18n.t("metadata.menu.ddl.loading.message", "正在导出DDL...");
+                    final String dataMessage = I18n.t("metadata.export.progress.data", "正在导出数据...");
+                    final String tablePattern = I18n.t("metadata.export.multi.progress.tables", "表 %d/%d");
+                    reportProgress(0, ddlMessage, true);
 
                     Connection dataConn = AppContext.get(ConnectionService.class)
                             .getConnectionWithSessionInit(new Connect(exportBaseConnect));
@@ -125,30 +140,26 @@ public final class DatabaseSqlScriptExportHandler {
                                         : DataMaskConfig.none(),
                                 (tableIndex, totalTables, tableName, doneRows, totalRows) -> {
                                     currentTableName = tableName;
-                                    long now = System.currentTimeMillis();
-                                    if (now - lastRowUpdateMs < 200
-                                            && doneRows != totalRows && doneRows > 0) {
-                                        return;
-                                    }
-                                    lastRowUpdateMs = now;
+                                    double rowFraction = totalRows > 0
+                                            ? Math.min(1d, (double) doneRows / totalRows)
+                                            : (doneRows <= 0 ? 0 : (double) doneRows / (doneRows + 1000d));
+                                    double fraction = 0.3 + 0.65 * (tableIndex + rowFraction)
+                                            / Math.max(1, totalTables);
                                     String rowProgress = totalRows > 0
                                             ? doneRows + "/" + totalRows : doneRows + "/?";
-                                    updateMessage(I18n.t("metadata.export.multi.progress.tables", "表 %d/%d")
-                                            .formatted(tableIndex + 1, Math.max(1, totalTables))
-                                            + " " + rowProgress);
-                                    double fraction = totalRows > 0
-                                            ? Math.min(1d, (double) doneRows / totalRows) : 0d;
-                                    updateProgress((tableIndex + fraction) / Math.max(1, totalTables), 1d);
+                                    String message = dataMessage + " "
+                                            + tablePattern.formatted(tableIndex + 1, Math.max(1, totalTables))
+                                            + " " + rowProgress;
+                                    reportProgress(fraction, message,
+                                            totalRows > 0 && doneRows >= totalRows);
                                 },
                                 (completed, total) -> {
-                                    long now = System.currentTimeMillis();
-                                    if (now - lastDdlUpdateMs < 200) {
-                                        return;
-                                    }
-                                    lastDdlUpdateMs = now;
-                                    String loading = I18n.t("metadata.menu.ddl.loading.message", "正在导出DDL...");
-                                    updateMessage(total > 0
-                                            ? loading + " (" + completed + "/" + total + ")" : loading);
+                                    double fraction = total > 0
+                                            ? 0.3 * Math.min(1d, (double) completed / total)
+                                            : lastProgress;
+                                    String loading = total > 0
+                                            ? ddlMessage + " (" + completed + "/" + total + ")" : ddlMessage;
+                                    reportProgress(fraction, loading, false);
                                 },
                                 () -> cancelRequested.get() || isCancelled()
                                         || Thread.currentThread().isInterrupted());
@@ -158,6 +169,7 @@ public final class DatabaseSqlScriptExportHandler {
                     }
                     writer.flush();
 
+                    reportProgress(1, dataMessage, true);
                     checkCancelled(cancelRequested, this);
                     TableDdlDataExportHandler.moveReplacing(tempFile.toPath(), file.toPath());
                     moved = true;

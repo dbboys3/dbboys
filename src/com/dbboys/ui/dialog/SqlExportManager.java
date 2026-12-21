@@ -837,10 +837,11 @@ public class SqlExportManager {
 
         Platform.runLater(() -> {
             hostStackPane.getChildren().add(wrapper.getRootPane());
-            wrapper.getRootPane().setVisible(false); // 榛樿闅愯棌
-            if (queue.tasks.size() == 1) {
-                wrapper.getRootPane().setVisible(true); // 绗竴涓樉绀?
+            queue.currentIndex = queue.tasks.size() - 1;
+            for (DownloadManager existing : queue.tasks) {
+                existing.getRootPane().setVisible(existing == wrapper);
             }
+            wrapper.getRootPane().setVisible(true);
         });
 
         wrapper.start(); // 鍚姩涓嬭浇
@@ -859,16 +860,17 @@ public class SqlExportManager {
 
     private static void showNext(DownloadQueue queue) {
         if (queue.tasks.isEmpty()) return;
-
-        // 闅愯棌褰撳墠鏄剧ず
-        if (queue.currentIndex < queue.tasks.size()) {
-            queue.tasks.get(queue.currentIndex).getRootPane().setVisible(false);
+        if (queue.currentIndex < 0 || queue.currentIndex >= queue.tasks.size()) {
+            queue.currentIndex = 0;
         }
-
+        if (queue.tasks.size() == 1) {
+            queue.tasks.get(0).getRootPane().setVisible(true);
+            return;
+        }
+        for (int i = 0; i < queue.tasks.size(); i++) {
+            queue.tasks.get(i).getRootPane().setVisible(i == queue.currentIndex);
+        }
         queue.currentIndex = (queue.currentIndex + 1) % queue.tasks.size();
-
-        // 鏄剧ず涓嬩竴涓?
-        queue.tasks.get(queue.currentIndex).getRootPane().setVisible(true);
     }
 
     /** 鍋滄鎵€鏈変换鍔?*/
@@ -983,26 +985,29 @@ public class SqlExportManager {
     }
 
     public static void removeDownload(DownloadManager wrapper, StackPane hostStackPane) {
-        DownloadQueue queue = queueByStackPane.get(hostStackPane);
-        if (queue == null) {
-            return;
-        }
-        int index = queue.tasks.indexOf(wrapper);
-        if (index == -1) return;
-
-        queue.tasks.remove(wrapper);
-
-        // 淇 currentIndex锛岄伩鍏嶈秺鐣?
-        if (queue.currentIndex >= queue.tasks.size()) {
-            queue.currentIndex = 0;
-        }
-
-        // 如果移除的是当前显示的任务，需要展示下一个
-        if (!queue.tasks.isEmpty()) {
-            queue.tasks.get(queue.currentIndex).getRootPane().setVisible(true);
-        } else {
-            queueByStackPane.remove(hostStackPane);
-        }
+        Platform.runLater(() -> {
+            DownloadQueue queue = queueByStackPane.get(hostStackPane);
+            if (queue == null) {
+                return;
+            }
+            int index = queue.tasks.indexOf(wrapper);
+            if (index == -1) return;
+            queue.tasks.remove(index);
+            wrapper.getRootPane().setVisible(false);
+            if (hostStackPane != null && wrapper.getRootPane().getParent() == hostStackPane) {
+                hostStackPane.getChildren().remove(wrapper.getRootPane());
+            }
+            if (queue.currentIndex >= queue.tasks.size()) {
+                queue.currentIndex = 0;
+            }
+            if (!queue.tasks.isEmpty()) {
+                for (int i = 0; i < queue.tasks.size(); i++) {
+                    queue.tasks.get(i).getRootPane().setVisible(i == queue.currentIndex);
+                }
+            } else {
+                queueByStackPane.remove(hostStackPane);
+            }
+        });
     }
 
     /**

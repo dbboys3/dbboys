@@ -201,7 +201,7 @@ public class TableDataTransferHandler {
                         && !AlertUtil.CustomAlertConfirm(
                                 I18n.t("common.hint", "提示"),
                                 I18n.t("metadata.export.confirm.lob_loss_sql",
-                                        "为保证数据SQL脚本通用性，大对象会丢失"))) {
+                                        "当前导出的部分表包含大对象，为保证导出SQL的通用性，大对象数据列将会被置空，是否需要继续导出为SQL脚本？"))) {
                     return;
                 }
             } catch (Exception e) {
@@ -619,7 +619,7 @@ public class TableDataTransferHandler {
         javafx.scene.control.ButtonType result = AlertUtil.createContentDialog(
                 I18n.t("export.mask.bulk_prompt.title", "数据脱敏"),
                 label,
-                520,
+                400,
                 javafx.scene.layout.Region.USE_COMPUTED_SIZE,
                 AppState.getWindow(),
                 rawButton, maskButton, cancelButton).showAndWait();
@@ -722,7 +722,7 @@ public class TableDataTransferHandler {
             String exportTable = SqlIdentifierUtil.qualifiedTable(
                     connect, table.getTableOwner(), table.getName());
             try {
-                List<ColumnsInfo> columns = TreeViewUtil.tableService.getColumns(metaConnect, database, table.getName());
+                List<ColumnsInfo> columns = TreeViewUtil.tableService.getColumnsDedicated(metaConnect, database, table.getName());
                 if (columns == null || columns.isEmpty()) {
                     continue;
                 }
@@ -784,7 +784,7 @@ public class TableDataTransferHandler {
             if (database == null || metaConnect == null) {
                 continue;
             }
-            List<ColumnsInfo> columns = TreeViewUtil.tableService.getColumns(metaConnect, database, table.getName());
+            List<ColumnsInfo> columns = TreeViewUtil.tableService.getColumnsDedicated(metaConnect, database, table.getName());
             if (columns == null) {
                 continue;
             }

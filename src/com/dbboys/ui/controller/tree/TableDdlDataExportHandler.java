@@ -28,7 +28,6 @@ import javafx.scene.control.Button;
 import javafx.scene.control.ButtonBar;
 import javafx.scene.control.ButtonType;
 import javafx.scene.control.Label;
-import javafx.scene.control.ProgressBar;
 import javafx.scene.control.TreeItem;
 import javafx.scene.control.TreeView;
 import javafx.scene.image.ImageView;
@@ -105,10 +104,6 @@ public final class TableDdlDataExportHandler {
         Label messageLabel = new Label(checkingMessage);
         messageLabel.setWrapText(true);
         messageLabel.getStyleClass().add("alert-message-label");
-        ProgressBar progressBar = new ProgressBar(0);
-        progressBar.setPrefWidth(300);
-        progressBar.setMaxWidth(Double.MAX_VALUE);
-
         Task<LobCheckResult> checkTask = new Task<>() {
             @Override
             protected LobCheckResult call() throws Exception {
@@ -154,19 +149,17 @@ public final class TableDdlDataExportHandler {
                 messageLabel.setText(newVal);
             }
         });
-        progressBar.progressProperty().bind(checkTask.progressProperty());
 
         ImageView loadingIcon = IconFactory.loadingImageView(0.8);
         HBox header = new HBox(10, loadingIcon, messageLabel);
         header.setAlignment(Pos.CENTER_LEFT);
-        VBox content = new VBox(12, header, progressBar);
+        VBox content = new VBox(12, header);
         content.setAlignment(Pos.CENTER_LEFT);
-        content.setPrefWidth(320);
 
         ButtonType cancelType = new ButtonType(I18n.t("common.cancel", "取消"), ButtonBar.ButtonData.CANCEL_CLOSE);
         AlertUtil.ContentDialog dialog = AlertUtil.createContentDialog(
                 I18n.t("metadata.menu.export_table_ddl_data", "导出SQL脚本"),
-                content, 380, 150, AppState.getWindow(), cancelType);
+                content, 400, javafx.scene.layout.Region.USE_COMPUTED_SIZE, AppState.getWindow(), cancelType);
 
         AtomicBoolean proceedAfterCheck = new AtomicBoolean(false);
         Runnable cancelCheckAction = () -> {
@@ -256,7 +249,8 @@ public final class TableDdlDataExportHandler {
                                               boolean containsLob) {
         if (containsLob && !AlertUtil.CustomAlertConfirm(
                 I18n.t("common.hint", "提示"),
-                I18n.t("metadata.export.confirm.lob_loss_sql", "为保证数据SQL脚本通用性，大对象会丢失"))) {
+                I18n.t("metadata.export.confirm.lob_loss_sql",
+                        "当前导出的部分表包含大对象，为保证导出SQL的通用性，大对象数据列将会被置空，是否需要继续导出为SQL脚本？"))) {
             return;
         }
 
@@ -303,18 +297,34 @@ public final class TableDdlDataExportHandler {
         String tableProgressPattern = I18n.t("metadata.export.multi.progress.tables", "表 %d/%d");
 
         Task<Void> exportTask = new Task<>() {
+            private double lastProgress = 0d;
+            private long lastUpdateMs = 0L;
+
+            private void reportProgress(double fraction, String message, boolean force) {
+                double clamped = Math.max(lastProgress, Math.min(1d, Math.max(0d, fraction)));
+                lastProgress = clamped;
+                long now = System.currentTimeMillis();
+                if (force || now - lastUpdateMs >= 100) {
+                    lastUpdateMs = now;
+                    updateProgress(clamped, 1d);
+                    if (message != null) {
+                        updateMessage(message);
+                    }
+                }
+            }
+
             @Override
             protected Void call() throws Exception {
                 boolean moved = false;
                 String currentTableName = "";
                 try {
-                    double progressUnits = Math.max(1d, totalTables * 3d);
-                    updateProgress(0, progressUnits);
+                    final String dataMessage = I18n.t("metadata.export.progress.data", "正在导出数据...");
+                    final String postMessage = I18n.t("metadata.export.multi.progress.post_ddl", "正在导出索引/外键/触发器...");
+                    List<TableDataDdlSplitter.Parts> ddlPartsList = new ArrayList<>(
+                            java.util.Collections.nCopies(totalTables, null));
+                    int[] fetchedTables = {0};
+                    reportProgress(0, ddlMessage, true);
                     try (BufferedWriter writer = Files.newBufferedWriter(tempFile.toPath(), StandardCharsets.UTF_8)) {
-                        List<TableDataDdlSplitter.Parts> ddlPartsList = new ArrayList<>(
-                                java.util.Collections.nCopies(totalTables, null));
-                        // 第一阶段：按元数据会话分组复用会话读取表结构（仍按选择顺序写文件），不夹带后置索引/外键/触发器。
-                        int fetchedTables = 0;
                         for (List<Integer> group : groupPlanIndicesBySession(plans)) {
                             checkCancelled(this, cancelRequested);
                             TableExportPlan first = plans.get(group.get(0));
@@ -322,25 +332,26 @@ public final class TableDdlDataExportHandler {
                             for (Integer planIndex : group) {
                                 tableNames.add(plans.get(planIndex).table().getName());
                             }
-                            List<DdlRepository.TableDdlParts> fetched = TreeViewUtil.tableService.getTableDdlParts(
-                                    first.metaConnect(), first.database(), tableNames);
-                            for (int k = 0; k < group.size(); k++) {
-                                int planIndex = group.get(k);
-                                TableExportPlan plan = plans.get(planIndex);
-                                currentTableName = plan.table().getName();
-                                String tableProgress = tableProgressPattern.formatted(fetchedTables + 1, totalTables);
-                                updateMessage(multiTable
-                                        ? ddlMessage + "（" + tableProgress + "）" : ddlMessage);
-                                checkCancelled(this, cancelRequested);
-                                DdlRepository.TableDdlParts ddlParts = fetched.get(k);
-                                TableDataDdlSplitter.Parts exportParts = TableDataDdlSplitter.splitForExport(
-                                        plan.connect().getDbtype(),
-                                        ddlParts.preDataSql(),
-                                        ddlParts.postDataSql());
-                                ddlPartsList.set(planIndex, exportParts);
-                                fetchedTables++;
-                                updateProgress(fetchedTables, progressUnits);
-                            }
+                            final List<Integer> groupIndices = group;
+                            TreeViewUtil.tableService.getTableDdlParts(
+                                    first.metaConnect(), first.database(), tableNames,
+                                    (k, ddlParts) -> {
+                                        if (k >= 0 && k < groupIndices.size()) {
+                                            int planIndex = groupIndices.get(k);
+                                            TableExportPlan plan = plans.get(planIndex);
+                                            TableDataDdlSplitter.Parts exportParts =
+                                                    TableDataDdlSplitter.splitForExport(
+                                                            plan.connect().getDbtype(),
+                                                            ddlParts.preDataSql(),
+                                                            ddlParts.postDataSql());
+                                            ddlPartsList.set(planIndex, exportParts);
+                                            int done = ++fetchedTables[0];
+                                            reportProgress(0.3 * done / totalTables,
+                                                    ddlMessage + "（"
+                                                            + tableProgressPattern.formatted(done, totalTables) + "）",
+                                                    true);
+                                        }
+                                    });
                         }
                         for (int i = 0; i < totalTables; i++) {
                             checkCancelled(this, cancelRequested);
@@ -348,7 +359,6 @@ public final class TableDdlDataExportHandler {
                         }
                         writer.flush();
 
-                        // 第二阶段：按选择顺序导入全部表数据并应用脱敏。
                         Connection exportConnection = null;
                         String activeConnectionKey = null;
                         try {
@@ -383,45 +393,42 @@ public final class TableDdlDataExportHandler {
                                         (done, total) -> {
                                             String progressText = total > 0
                                                     ? done + "/" + total : done + "/?";
-                                            if (multiTable) {
-                                                updateMessage(tableProgress + " " + progressText);
-                                                double fraction = total > 0
-                                                        ? Math.min(1d, (double) done / total) : 0d;
-                                                updateProgress(totalTables + planIndex + fraction, progressUnits);
-                                            } else {
-                                                updateMessage(progressText);
-                                                if (total > 0) {
-                                                    updateProgress(1d + (double) done / total, progressUnits);
-                                                }
-                                            }
+                                            double rowFraction = total > 0
+                                                    ? Math.min(1d, (double) done / total)
+                                                    : (done <= 0 ? 0 : (double) done / (done + 1000d));
+                                            double fraction = 0.3 + 0.6 * (planIndex + rowFraction) / totalTables;
+                                            String message = (multiTable
+                                                    ? tableProgress + " " : dataMessage + " ")
+                                                    + progressText;
+                                            reportProgress(fraction, message,
+                                                    total > 0 && done >= total);
                                         },
                                         () -> cancelRequested.get() || isCancelled()
                                 );
-                                updateProgress(totalTables + tableNumber, progressUnits);
+                                reportProgress(0.3 + 0.6 * tableNumber / totalTables,
+                                        (multiTable ? tableProgress : dataMessage + " ")
+                                                + (plan.totalRowsHint() > 0 ? "0/" + plan.totalRowsHint() : ""),
+                                        true);
                             }
                         } finally {
                             closeQuietly(activeConnection.getAndSet(null));
                         }
                         writer.flush();
 
-                        // 第三阶段：全部 INSERT 完成后再创建索引、外键和触发器。
-                        String dependencyMessage = I18n.t(
-                                "metadata.export.multi.progress.post_ddl",
-                                "正在导出索引/外键/触发器...");
                         for (int i = 0; i < plans.size(); i++) {
                             TableExportPlan plan = plans.get(i);
                             currentTableName = plan.table().getName();
                             String tableProgress = tableProgressPattern.formatted(i + 1, totalTables);
-                            updateMessage(multiTable
-                                    ? dependencyMessage + "（" + tableProgress + "）"
-                                    : dependencyMessage);
                             checkCancelled(this, cancelRequested);
                             writePostDdlSection(writer, ddlPartsList.get(i).postDataSql());
-                            updateProgress(totalTables * 2d + i + 1, progressUnits);
+                            reportProgress(0.9 + 0.1 * (i + 1) / totalTables,
+                                    multiTable ? postMessage + "（" + tableProgress + "）" : postMessage,
+                                    true);
                         }
                         writer.flush();
                     }
 
+                    reportProgress(1, dataMessage, true);
                     checkCancelled(this, cancelRequested);
                     moveReplacing(tempFile.toPath(), file.toPath());
                     moved = true;
@@ -449,6 +456,7 @@ public final class TableDdlDataExportHandler {
                 }
             }
         };
+
         SqlExportManager.addCustomExportTask(file.getName(), file, true, exportTask, cancelAction);
     }
 

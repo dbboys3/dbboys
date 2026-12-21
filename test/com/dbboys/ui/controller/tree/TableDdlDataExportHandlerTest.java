@@ -410,19 +410,19 @@ public class TableDdlDataExportHandlerTest {
             I18n.setLocale(Locale.CHINA);
             Assert.assertEquals("正在检查是否包含大对象...",
                     I18n.t("metadata.export.lob_check.checking"), "zh_CN checking message");
-            Assert.assertEquals("为保证数据SQL脚本通用性，大对象会丢失",
+            Assert.assertEquals("当前导出的部分表包含大对象，为保证导出SQL的通用性，大对象数据列将会被置空，是否需要继续导出为SQL脚本？",
                     I18n.t("metadata.export.confirm.lob_loss_sql"), "zh_CN LOB loss message");
 
             I18n.setLocale(Locale.TRADITIONAL_CHINESE);
             Assert.assertEquals("正在檢查是否包含大物件...",
                     I18n.t("metadata.export.lob_check.checking"), "zh_TW checking message");
-            Assert.assertTrue(I18n.t("metadata.export.confirm.lob_loss_sql").contains("丟失"),
+            Assert.assertTrue(I18n.t("metadata.export.confirm.lob_loss_sql").contains("置空"),
                     "zh_TW LOB loss message");
 
             I18n.setLocale(Locale.ENGLISH);
             Assert.assertEquals("Checking for large objects...",
                     I18n.t("metadata.export.lob_check.checking"), "en checking message");
-            Assert.assertEquals("To ensure SQL script portability, large objects will be lost",
+            Assert.assertEquals("Some of the tables being exported contain large objects. To ensure SQL portability, large object data columns will be set to NULL. Do you want to continue exporting as a SQL script?",
                     I18n.t("metadata.export.confirm.lob_loss_sql"), "en LOB loss message");
         } finally {
             I18n.setLocale(original);
