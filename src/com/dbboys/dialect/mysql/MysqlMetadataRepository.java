@@ -6,6 +6,9 @@ import com.dbboys.model.*;
 
 import java.sql.*;
 import java.util.ArrayList;
+import java.util.Collections;
+import java.util.HashMap;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -259,6 +262,67 @@ public final class MysqlMetadataRepository implements MetadataRepository {
                 return rs.next() ? blankToEmpty(rs.getString(1)) : "";
             }
         }
+    }
+
+    @Override
+    public Map<String, List<ColumnsInfo>> getColumnsForLobCheck(
+            Connection conn, String databaseName, List<String> tableNames) throws SQLException {
+        Map<String, List<ColumnsInfo>> columnsByLowerTable = new HashMap<>();
+        List<String> bareNames = new ArrayList<>();
+        Set<String> seenBares = new HashSet<>();
+        for (String tableName : tableNames == null ? List.<String>of() : tableNames) {
+            String bare = MetadataRepository.unqualifiedTableName(tableName);
+            String lower = bare.toLowerCase(Locale.ROOT);
+            columnsByLowerTable.computeIfAbsent(lower, k -> new ArrayList<>());
+            if (!bare.isEmpty() && seenBares.add(lower)) {
+                bareNames.add(bare);
+            }
+        }
+        String db = currentDatabase(conn, databaseName);
+        final int chunkSize = 200;
+        for (int start = 0; start < bareNames.size(); start += chunkSize) {
+            List<String> chunk = bareNames.subList(start, Math.min(start + chunkSize, bareNames.size()));
+            String placeholders = String.join(",", Collections.nCopies(chunk.size(), "?"));
+            String sql = "select table_name, column_name, data_type, column_type, character_maximum_length, "
+                    + "numeric_precision, numeric_scale from information_schema.columns "
+                    + "where table_schema = ? and table_name in (" + placeholders + ")";
+            try (PreparedStatement ps = conn.prepareStatement(sql)) {
+                ps.setString(1, db);
+                for (int i = 0; i < chunk.size(); i++) {
+                    ps.setString(i + 2, chunk.get(i));
+                }
+                try (ResultSet rs = ps.executeQuery()) {
+                    while (rs.next()) {
+                        List<ColumnsInfo> list = columnsByLowerTable.get(
+                                rs.getString("table_name").trim().toLowerCase(Locale.ROOT));
+                        if (list == null) {
+                            continue;
+                        }
+                        ColumnsInfo ci = new ColumnsInfo();
+                        ci.setColName(rs.getString("column_name"));
+                        String columnType = blankToEmpty(rs.getString("column_type"));
+                        if (!columnType.isEmpty()) {
+                            applyMysqlColumnTypeFromDefinition(ci, columnType);
+                        } else {
+                            ci.setColType(blankToEmpty(rs.getString("data_type")).toUpperCase(Locale.ROOT));
+                            int length = firstPositive(rs.getLong("character_maximum_length"),
+                                    rs.getLong("numeric_precision"));
+                            ci.setColLength(length);
+                            ci.setTypeP(length);
+                            ci.setTypeS(Math.max(rs.getInt("numeric_scale"), 0));
+                        }
+                        list.add(ci);
+                    }
+                }
+            }
+        }
+        Map<String, List<ColumnsInfo>> result = new LinkedHashMap<>();
+        for (String tableName : tableNames == null ? List.<String>of() : tableNames) {
+            String key = MetadataRepository.unqualifiedTableName(tableName)
+                    .toLowerCase(Locale.ROOT);
+            result.put(tableName, columnsByLowerTable.getOrDefault(key, List.of()));
+        }
+        return result;
     }
 
     @Override

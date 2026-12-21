@@ -6,6 +6,7 @@ import com.dbboys.core.ConnectionService;
 import com.dbboys.core.DatabasePlatformResolver;
 import com.dbboys.core.DdlRepository;
 import com.dbboys.core.MetaObjectService;
+import com.dbboys.core.MetadataRepository;
 import com.dbboys.core.MetaObjectService.DdlFetcher;
 import com.dbboys.app.AppErrorHandler;
 import com.dbboys.infra.db.LocalDbRepository;
@@ -178,6 +179,31 @@ public class TableService extends AbstractMetaObjectService {
     public ArrayList<ColumnsInfo> getColumns(Connect connect, CatalogNode database,String objectName) throws Exception {
         return withMetaSession(connect, database, conn -> new ArrayList<>(
                 platformResolver.metadata(connect).getColumns(conn, qualifyForSchema(connect, database, objectName))));
+    }
+
+    /**
+     * 大对象检查专用批量列读取：整组只开一次独立专用会话连接（不占用/改动树共享连接），
+     * 方言支持时用一条轻量批量 SQL 只取类型所需字段。
+     */
+    public Map<String, List<ColumnsInfo>> getColumnsForLobCheck(
+            Connect connect, CatalogNode database, List<String> tableNames) throws Exception {
+        Map<String, List<ColumnsInfo>> result = new LinkedHashMap<>();
+        if (tableNames == null || tableNames.isEmpty()) {
+            return result;
+        }
+        return withDedicatedMetaSession(connect, database, conn -> {
+            MetadataRepository repo = platformResolver.metadata(connect);
+            List<String> queryNames = new ArrayList<>(tableNames.size());
+            for (String name : tableNames) {
+                queryNames.add(qualifyForSchema(connect, database, name));
+            }
+            String databaseName = database == null ? null : database.getName();
+            Map<String, List<ColumnsInfo>> fetched = repo.getColumnsForLobCheck(conn, databaseName, queryNames);
+            for (int i = 0; i < tableNames.size(); i++) {
+                result.put(tableNames.get(i), fetched.getOrDefault(queryNames.get(i), List.of()));
+            }
+            return result;
+        });
     }
 
     public Table getTable(Connect connect, CatalogNode database,String objectName) throws Exception {

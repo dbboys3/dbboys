@@ -116,16 +116,35 @@ public final class TableDdlDataExportHandler {
                 updateProgress(0, Math.max(1, tableItems.size()));
                 List<TableExportPlan> plans = new ArrayList<>(tableItems.size());
                 int total = tableItems.size();
-                for (int i = 0; i < total; i++) {
-                    checkLobCheckCancelled(this);
-                    TableExportPlan plan = buildExportPlan(tableItems.get(i));
+                for (TreeItem<TreeData> tableItem : tableItems) {
+                    TableExportPlan plan = buildExportPlanBase(tableItem);
                     if (plan == null) {
                         throw new IOException(I18n.t(
                                 "metadata.notice.database_not_found", "未找到当前数据库，数据库已被删除！"));
                     }
                     plans.add(plan);
-                    updateMessage(checkingMessage + " (" + (i + 1) + "/" + total + ")");
-                    updateProgress(i + 1, Math.max(1, total));
+                }
+
+                int processed = 0;
+                for (List<Integer> group : groupPlanIndicesBySession(plans)) {
+                    checkLobCheckCancelled(this);
+                    TableExportPlan first = plans.get(group.get(0));
+                    List<String> tableNames = new ArrayList<>(group.size());
+                    for (Integer index : group) {
+                        tableNames.add(plans.get(index).table().getName());
+                    }
+                    java.util.Map<String, List<ColumnsInfo>> columnsByTable =
+                            TreeViewUtil.tableService.getColumnsForLobCheck(
+                                    first.metaConnect(), first.database(), tableNames);
+                    for (Integer index : group) {
+                        TableExportPlan plan = plans.get(index);
+                        List<ColumnsInfo> columns = columnsByTable.get(plan.table().getName());
+                        plans.set(index, withLobColumns(
+                                plan, TableDataTransferHandler.lobNullColumnNames(columns)));
+                    }
+                    processed += group.size();
+                    updateMessage(checkingMessage + " (" + processed + "/" + total + ")");
+                    updateProgress(processed, Math.max(1, total));
                 }
                 return new LobCheckResult(List.copyOf(plans), containsLargeObjects(plans));
             }
@@ -433,7 +452,7 @@ public final class TableDdlDataExportHandler {
         SqlExportManager.addCustomExportTask(file.getName(), file, true, exportTask, cancelAction);
     }
 
-    private static TableExportPlan buildExportPlan(TreeItem<TreeData> tableItem) throws Exception {
+    private static TableExportPlan buildExportPlanBase(TreeItem<TreeData> tableItem) {
         if (tableItem == null || !(tableItem.getValue() instanceof Table table)) {
             return null;
         }
@@ -446,7 +465,6 @@ public final class TableDdlDataExportHandler {
         if (connect == null) {
             return null;
         }
-        List<ColumnsInfo> columns = TreeViewUtil.tableService.getColumns(metaConnect, database, table.getName());
         String exportTable = SqlIdentifierUtil.qualifiedTable(connect, table.getTableOwner(), table.getName());
         return new TableExportPlan(
                 table,
@@ -454,8 +472,20 @@ public final class TableDdlDataExportHandler {
                 metaConnect,
                 connect,
                 exportTable,
-                TableDataTransferHandler.lobNullColumnNames(columns),
+                Set.of(),
                 table.getNrows()
+        );
+    }
+
+    private static TableExportPlan withLobColumns(TableExportPlan plan, Set<String> lobNullColumns) {
+        return new TableExportPlan(
+                plan.table(),
+                plan.database(),
+                plan.metaConnect(),
+                plan.connect(),
+                plan.exportTable(),
+                lobNullColumns == null ? Set.of() : lobNullColumns,
+                plan.totalRowsHint()
         );
     }
 

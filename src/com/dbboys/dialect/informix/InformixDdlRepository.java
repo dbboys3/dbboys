@@ -369,7 +369,7 @@ public final class InformixDdlRepository implements DdlRepository {
      * @param sqlmode
      * @return
      */
-    private static String getColTypeName(int coltype, int collength, int extended_id, int df, String extypename, String sqlmode){
+    static String getColTypeName(int coltype, int collength, int extended_id, int df, String extypename, String sqlmode){
         String coltypeName = null;
         int mycoltype = coltype % 256;
         switch (mycoltype) {

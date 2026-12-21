@@ -79,6 +79,45 @@ public interface MetadataRepository {
 
     ArrayList<ColumnsInfo> getColumns(Connection conn, String tableName) throws SQLException;
 
+    /**
+     * 大对象检查专用批量列查询：只要求 colName/colType/colLength 准确。
+     * 默认逐表委托 getColumns；方言可覆盖为一次轻量 SQL 批量返回，避免默认值/注释/主键等无关开销。
+     * 返回的 Map 以传入 tableNames 的相同字符串元素为 key。
+     */
+    default Map<String, List<ColumnsInfo>> getColumnsForLobCheck(
+            Connection conn, String databaseName, List<String> tableNames) throws SQLException {
+        Map<String, List<ColumnsInfo>> result = new LinkedHashMap<>();
+        if (tableNames == null) {
+            return result;
+        }
+        for (String tableName : tableNames) {
+            if (tableName != null && !result.containsKey(tableName)) {
+                result.put(tableName, getColumns(conn, tableName));
+            }
+        }
+        return result;
+    }
+
+    /** 去掉表名的 schema 前缀与包围引号，供目录表按裸表名过滤。 */
+    static String unqualifiedTableName(String tableName) {
+        if (tableName == null) {
+            return "";
+        }
+        String value = tableName.trim();
+        int dot = value.lastIndexOf('.');
+        if (dot >= 0) {
+            value = value.substring(dot + 1).trim();
+        }
+        if (value.length() >= 2) {
+            if ((value.startsWith("\"") && value.endsWith("\""))
+                    || (value.startsWith("`") && value.endsWith("`"))
+                    || (value.startsWith("[") && value.endsWith("]"))) {
+                value = value.substring(1, value.length() - 1).trim();
+            }
+        }
+        return value;
+    }
+
     List<Index> getIndexes(Connection conn, String databaseName) throws SQLException;
 
     /**

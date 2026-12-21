@@ -435,7 +435,7 @@ public final class Gbase8sDdlRepository implements DdlRepository {
     }
 
     /** GBase 8s TEXT/BYTE 是 LOB，系统目录里的 collength 不是用户可见长度。 */
-    private static void applyColumnTypeInfo(ColumnsInfo column,
+    static void applyColumnTypeInfo(ColumnsInfo column,
                                             String columnType,
                                             int storedLength,
                                             int dbVersion) {
@@ -489,7 +489,7 @@ public final class Gbase8sDdlRepository implements DdlRepository {
      * @param sqlmode
      * @return
      */
-    private static String getColTypeName(int coltype, int collength, int extended_id, int df, String extypename, String sqlmode){
+    static String getColTypeName(int coltype, int collength, int extended_id, int df, String extypename, String sqlmode){
         String coltypeName = null;
         int mycoltype = coltype % 256;
         switch (mycoltype) {
@@ -3268,7 +3268,7 @@ public final class Gbase8sDdlRepository implements DdlRepository {
      * @param flags
      * @return
      */
-    private static String getTableSqlModeByFlags(int flags){
+    static String getTableSqlModeByFlags(int flags){
         String sqlmode = "GBase";
         if ((flags & 16384) == 16384){
             sqlmode = "Oracle";
