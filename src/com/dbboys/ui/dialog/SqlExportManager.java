@@ -548,7 +548,8 @@ public class SqlExportManager {
         }
         String columnType = normalizeExportColumnType(meta.getColumnTypeName(columnIndex));
         if (BinaryValueSupport.isBinaryTransferType(columnType)) {
-            byte[] bytes = rs.getBytes(columnIndex);
+            byte[] bytes = BinaryValueSupport.readBinaryBytes(
+                    rs, columnIndex, columnType, null);
             return BinaryValueSupport.toBase64Prefixed(bytes);
         }
         return rs.getString(columnIndex);
@@ -657,7 +658,8 @@ public class SqlExportManager {
         }
         String columnType = normalizeExportColumnType(meta.getColumnTypeName(columnIndex));
         if (BinaryValueSupport.isBinaryTransferType(columnType)) {
-            byte[] bytes = rs.getBytes(columnIndex);
+            byte[] bytes = BinaryValueSupport.readBinaryBytes(
+                    rs, columnIndex, columnType, null);
             return BinaryValueSupport.toBase64Prefixed(bytes);
         }
         if (columnType.startsWith("TEXT")

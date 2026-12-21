@@ -267,7 +267,8 @@ public final class SqlInsertWriter {
         }
         String columnType = normalizeColumnType(meta.getColumnTypeName(columnIndex));
         if (BinaryValueSupport.isScalarBinaryType(columnType)) {
-            byte[] bytes = rs.getBytes(columnIndex);
+            byte[] bytes = BinaryValueSupport.readBinaryBytes(
+                    rs, columnIndex, columnType, dbType);
             if (bytes == null && rs.wasNull()) {
                 return "NULL";
             }

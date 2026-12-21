@@ -161,8 +161,11 @@ public class ResultSetFetchHelper {
         ResultSetMetaData meta = resultSet.getMetaData();
         LobKind[] lobKinds = new LobKind[columnCount + 1];
         boolean[] scalarBinary = new boolean[columnCount + 1];
+        String[] columnTypes = new String[columnCount + 1];
+        String dbType = BinaryValueSupport.detectDbType(resultSet);
         for (int z = 1; z <= columnCount; z++) {
             String typeName = meta.getColumnTypeName(z);
+            columnTypes[z] = typeName;
             lobKinds[z] = lobKindOf(typeName);
             scalarBinary[z] = lobKinds[z] == LobKind.NONE
                     && BinaryValueSupport.isScalarBinaryType(typeName);
@@ -194,7 +197,8 @@ public class ResultSetFetchHelper {
                         binaryCells.computeIfAbsent(row, k -> new HashMap<>()).put(z, bytes);
                     }
                 } else if (scalarBinary[z]) {
-                    byte[] bytes = resultSet.getBytes(z);
+                    byte[] bytes = BinaryValueSupport.readBinaryBytes(
+                            resultSet, z, columnTypes[z], dbType);
                     row.add(bytes == null ? null : BinaryValueSupport.toHex(bytes));
                 } else {
                     row.add(resultSet.getString(z));

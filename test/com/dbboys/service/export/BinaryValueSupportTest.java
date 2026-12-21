@@ -5,6 +5,8 @@ import com.dbboys.test.Test;
 import com.dbboys.ui.controller.ResultSetFetchHelper;
 
 import java.io.StringWriter;
+import java.lang.reflect.Proxy;
+import java.nio.charset.StandardCharsets;
 import java.sql.Connection;
 import java.sql.DriverManager;
 import java.sql.ResultSet;
@@ -40,6 +42,25 @@ public class BinaryValueSupportTest {
                 BinaryValueSupport.sqlHexLiteral(bytes, "POSTGRESQL"), "PostgreSQL");
         Assert.assertEquals("base64:AasP", BinaryValueSupport.toBase64Prefixed(bytes), "base64");
         Assert.assertEquals("01AB0F", BinaryValueSupport.toHex(bytes), "hex");
+    }
+
+    @Test
+    public void gbaseHexTextGetBytesDoesNotDoubleEncodeRawValue() throws Exception {
+        byte[] asciiHexFromDriver = "ABCD".getBytes(StandardCharsets.US_ASCII);
+        ResultSet rs = (ResultSet) Proxy.newProxyInstance(
+                getClass().getClassLoader(), new Class<?>[]{ResultSet.class},
+                (proxy, method, args) -> switch (method.getName()) {
+                    case "getString" -> "ABCD";
+                    case "getBytes", "getObject" -> asciiHexFromDriver;
+                    case "wasNull" -> false;
+                    default -> null;
+                });
+
+        byte[] actual = BinaryValueSupport.readBinaryBytes(rs, 1, "VARBINARY(20)", "GBASE 8S");
+        Assert.assertEquals("ABCD", BinaryValueSupport.toHex(actual),
+                "GBase hex text is decoded before display/export encoding");
+        Assert.assertEquals("'ABCD'", BinaryValueSupport.sqlHexLiteral(actual, "GBASE 8S"),
+                "GBase SQL literal keeps one hex layer");
     }
 
     @Test

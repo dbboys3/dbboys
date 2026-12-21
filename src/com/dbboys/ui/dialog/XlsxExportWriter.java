@@ -170,7 +170,8 @@ final class XlsxExportWriter {
         }
         String type = normalizeType(meta.getColumnTypeName(columnIndex));
         if (BinaryValueSupport.isBinaryTransferType(type)) {
-            byte[] bytes = rs.getBytes(columnIndex);
+            byte[] bytes = BinaryValueSupport.readBinaryBytes(
+                    rs, columnIndex, type, null);
             if (bytes != null) {
                 cell.setCellValue(safeCellText(BinaryValueSupport.toBase64Prefixed(bytes)));
             }

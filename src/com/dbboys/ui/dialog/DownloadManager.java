@@ -703,7 +703,8 @@ public class DownloadManager {
         }
         String columnType = normalizeColumnType(meta.getColumnTypeName(columnIndex));
         if (isBinaryExportColumnType(columnType)) {
-            byte[] bytes = rs.getBytes(columnIndex);
+            byte[] bytes = BinaryValueSupport.readBinaryBytes(
+                    rs, columnIndex, columnType, null);
             return BinaryValueSupport.toBase64Prefixed(bytes);
         }
         return rs.getString(columnIndex);
@@ -724,7 +725,8 @@ public class DownloadManager {
         }
         String columnType = normalizeColumnType(meta.getColumnTypeName(columnIndex));
         if (isBinaryExportColumnType(columnType)) {
-            byte[] bytes = rs.getBytes(columnIndex);
+            byte[] bytes = BinaryValueSupport.readBinaryBytes(
+                    rs, columnIndex, columnType, null);
             return BinaryValueSupport.toBase64Prefixed(bytes);
         }
         if (isTextLobExportColumnType(columnType)) {
@@ -869,12 +871,13 @@ public class DownloadManager {
             return rawValue == null ? "NULL" : rawValue.toString();
         }
         if (BinaryValueSupport.isScalarBinaryType(columnType)) {
-            byte[] bytes = rs.getBytes(columnIndex);
+            String dbType = sqlExportSource == null || sqlExportSource.connect == null
+                    ? null : sqlExportSource.connect.getDbtype();
+            byte[] bytes = BinaryValueSupport.readBinaryBytes(
+                    rs, columnIndex, columnType, dbType);
             if (bytes == null && rs.wasNull()) {
                 return "NULL";
             }
-            String dbType = sqlExportSource == null || sqlExportSource.connect == null
-                    ? "" : sqlExportSource.connect.getDbtype();
             return BinaryValueSupport.sqlHexLiteral(bytes, dbType);
         }
 
