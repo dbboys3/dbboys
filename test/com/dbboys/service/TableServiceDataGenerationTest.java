@@ -167,6 +167,7 @@ public class TableServiceDataGenerationTest {
                         id integer primary key autoincrement,
                         name varchar(50) not null,
                         id_card varchar(18) not null,
+                        bank_card varchar(19),
                         address varchar(60),
                         phone varchar(11),
                         age integer not null,
@@ -183,6 +184,7 @@ public class TableServiceDataGenerationTest {
             List<ColumnGenerationSpec> specs = List.of(
                     new ColumnGenerationSpec("name", DataGenRule.NAME, ""),
                     new ColumnGenerationSpec("id_card", DataGenRule.ID_CARD, ""),
+                    new ColumnGenerationSpec("bank_card", DataGenRule.BANK_CARD, ""),
                     new ColumnGenerationSpec("address", DataGenRule.ADDRESS, ""),
                     new ColumnGenerationSpec("phone", DataGenRule.PHONE, ""),
                     new ColumnGenerationSpec("age", DataGenRule.RANDOM_INT, "18,60"),
@@ -211,6 +213,8 @@ public class TableServiceDataGenerationTest {
                     Assert.assertTrue(name != null && !name.isBlank(), "generated name non blank");
                     Assert.assertTrue(RandomDataGenerator.isValidIdCard(rs.getString("id_card")),
                             "stored ID card valid checksum");
+                    Assert.assertTrue(RandomDataGenerator.isValidBankCardNumber(rs.getString("bank_card")),
+                            "stored bank card valid checksum");
                     Assert.assertTrue(rs.getString("address") != null && !rs.getString("address").isBlank(),
                             "stored address non blank");
                     Assert.assertTrue(rs.getString("phone").matches("1[3-9][0-9]{9}"), "stored phone format");

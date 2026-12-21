@@ -3,6 +3,7 @@ package com.dbboys.ui.dialog;
 import com.dbboys.app.AppExecutor;
 import com.dbboys.app.AppState;
 import com.dbboys.core.DatabasePlatform;
+import com.dbboys.infra.db.LocalDbRepository;
 import com.dbboys.infra.i18n.I18n;
 import com.dbboys.model.BackgroundSqlTask;
 import com.dbboys.model.CatalogNode;
@@ -11,6 +12,8 @@ import com.dbboys.model.Connect;
 import com.dbboys.model.Schema;
 import com.dbboys.model.Table;
 import com.dbboys.model.TreeData;
+import com.dbboys.model.UpdateResult;
+import com.dbboys.service.BackgroundSqlService;
 import com.dbboys.service.datagen.ColumnGenerationSpec;
 import com.dbboys.service.datagen.DataGenRule;
 import com.dbboys.service.TableService;
@@ -37,9 +40,7 @@ import javafx.scene.control.Button;
 import javafx.scene.control.ButtonBar;
 import javafx.scene.control.ButtonType;
 import javafx.scene.control.ComboBox;
-import javafx.scene.control.ContentDisplay;
 import javafx.scene.control.Label;
-import javafx.scene.control.ProgressBar;
 import javafx.scene.control.TableCell;
 import javafx.scene.control.TableColumn;
 import javafx.scene.control.TableView;
@@ -55,8 +56,11 @@ import javafx.stage.Window;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 
+import java.time.LocalDateTime;
+import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 import java.util.Random;
 import java.util.concurrent.CancellationException;
 
@@ -64,6 +68,8 @@ public class TableDataGeneratorDialog {
     private static final Logger log = LogManager.getLogger(TableDataGeneratorDialog.class);
     private static final double DIALOG_WIDTH = 980;
     private static final double DIALOG_HEIGHT = 680;
+    private static final DateTimeFormatter TASK_TIME_FORMAT =
+            DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss.SSS");
 
     private final Table table;
     private final Connect connect;
@@ -87,9 +93,6 @@ public class TableDataGeneratorDialog {
     };
     private final CustomUserTextField rowCountField = new CustomUserTextField();
     private final CustomUserTextField threadCountField = new CustomUserTextField();
-    private final ProgressBar progressBar = new ProgressBar(0);
-    private final Label progressLabel = new Label();
-    private final VBox progressBox = new VBox(4, progressBar, progressLabel);
     private final Label statusLabel = new Label();
     private final Label paramHintLabel = new Label();
     private final Label constraintHintLabel = new Label();
@@ -100,11 +103,7 @@ public class TableDataGeneratorDialog {
 
     private AlertUtil.ContentDialog dialog;
     private Button generateButton;
-    private Button closeButton;
     private Task<DataGenerationLoadResult> loadTask;
-    private Task<Integer> generateTask;
-    private BackgroundSqlTask activeBackSqlTask;
-    private boolean running = false;
     private long previewSeed = System.nanoTime();
 
     private static final class RowConfig {
@@ -166,12 +165,17 @@ public class TableDataGeneratorDialog {
         constraintHintLabel.setWrapText(true);
         constraintHintLabel.setStyle("-fx-font-size: 12px;");
 
-        Label targetInfoLabel = new Label();
-        targetInfoLabel.setContentDisplay(ContentDisplay.LEFT);
-        targetInfoLabel.setGraphicTextGap(6);
-        targetInfoLabel.setGraphic(
+        Label targetConnectionLabel = new Label();
+        HBox targetConnectionRow = new HBox(6, targetConnectionLabel,
                 DatabaseConnectionIcons.createDatabaseTypeGraphic(connect.getDbtype()));
-        updateTargetInfoLabel(targetInfoLabel, "");
+        targetConnectionRow.setAlignment(Pos.CENTER_LEFT);
+
+        Label targetTableLabel = new Label();
+        targetTableLabel.setStyle("-fx-font-weight: bold;");
+        targetTableLabel.setMinWidth(0);
+        targetTableLabel.setMaxWidth(Double.MAX_VALUE);
+        HBox.setHgrow(targetTableLabel, Priority.ALWAYS);
+        updateTargetInfoLabels(targetConnectionLabel, targetTableLabel, "");
         rowCountLabel.textProperty().bind(I18n.bind("metadata.datagen.row_count", "生成行数"));
         rowCountField.setText("100");
         rowCountField.setPrefWidth(80);
@@ -195,7 +199,7 @@ public class TableDataGeneratorDialog {
             }
         });
 
-        HBox topBar = new HBox(8, rowCountLabel, rowCountField,
+        HBox topBar = new HBox(8, targetTableLabel, rowCountLabel, rowCountField,
                 threadCountLabel, threadCountField, resetButton, refreshPreviewButton);
         topBar.setAlignment(Pos.CENTER_LEFT);
 
@@ -203,15 +207,11 @@ public class TableDataGeneratorDialog {
         statusLabel.setText(I18n.t("metadata.datagen.loading_columns", "正在加载表列信息..."));
         statusLabel.managedProperty().bind(statusLabel.visibleProperty());
 
-        progressBar.setMaxWidth(Double.MAX_VALUE);
-        progressBox.setVisible(false);
-        progressBox.managedProperty().bind(progressBox.visibleProperty());
-
         buildTableColumns();
         VBox.setVgrow(tableView, Priority.ALWAYS);
 
-        VBox content = new VBox(8, targetInfoLabel, topBar, paramHintLabel, constraintHintLabel,
-                statusLabel, tableView, progressBox);
+        VBox content = new VBox(8, targetConnectionRow, topBar, paramHintLabel, constraintHintLabel,
+                statusLabel, tableView);
         content.setPadding(new Insets(4));
         content.setFillWidth(true);
 
@@ -225,7 +225,7 @@ public class TableDataGeneratorDialog {
                 generateType, closeType);
         dialog.getStage().titleProperty().bind(I18n.bind("metadata.datagen.title", "生成数据"));
         generateButton = dialog.getButton(generateType);
-        closeButton = dialog.getButton(closeType);
+        Button closeButton = dialog.getButton(closeType);
         generateButton.textProperty().bind(I18n.bind("metadata.datagen.generate", "生成"));
         closeButton.textProperty().bind(I18n.bind("common.close", "关闭"));
         generateButton.setDefaultButton(true);
@@ -247,7 +247,7 @@ public class TableDataGeneratorDialog {
             }
         });
 
-        startLoadColumns(targetInfoLabel);
+        startLoadColumns(targetConnectionLabel, targetTableLabel);
         dialog.showAndWait();
     }
 
@@ -268,7 +268,7 @@ public class TableDataGeneratorDialog {
         return connectionName;
     }
 
-    private String targetObjectDisplay() {
+    private String targetTableDisplay() {
         StringBuilder path = new StringBuilder();
         if (targetCatalog != null && !targetCatalog.isBlank()) {
             path.append(targetCatalog);
@@ -285,11 +285,25 @@ public class TableDataGeneratorDialog {
         }
         path.append(qualifiedTableName == null || qualifiedTableName.isBlank()
                 ? tableName : qualifiedTableName);
+        return path.toString();
+    }
+
+    private String targetConnectionDisplay(String sqlMode) {
         String connectionName = targetConnectionName();
-        String objectLocation = connectionName.isBlank() ? path.toString()
-                : connectionName + " / " + path;
-        return I18n.t("metadata.datagen.target_object", "目标对象：%s")
-                .formatted(objectLocation + "（" + I18n.t("tablecopy.kind.table", "表") + "）");
+        String dbType = connect == null || connect.getDbtype() == null ? "" : connect.getDbtype().trim();
+        String typeInfo = dbType;
+        if (!dbType.isEmpty() && sqlMode != null && !sqlMode.isBlank()) {
+            typeInfo += "（" + sqlMode.trim() + "）";
+        }
+        String value;
+        if (connectionName.isBlank()) {
+            value = typeInfo;
+        } else if (dbType.isBlank() || connectionName.equalsIgnoreCase(dbType)) {
+            value = typeInfo.isBlank() ? connectionName : typeInfo;
+        } else {
+            value = connectionName + " · " + typeInfo;
+        }
+        return I18n.t("metadata.datagen.target_connection", "目标连接：%s").formatted(value);
     }
 
     private static String[] resolveCatalogSchema(TreeItem<TreeData> item, CatalogNode node) {
@@ -310,16 +324,10 @@ public class TableDataGeneratorDialog {
         };
     }
 
-    private void updateTargetInfoLabel(Label label, String sqlMode) {
-        StringBuilder text = new StringBuilder(targetObjectDisplay());
-        String dbType = connect == null || connect.getDbtype() == null ? "" : connect.getDbtype().trim();
-        if (!dbType.isEmpty()) {
-            text.append(" · ").append(dbType);
-            if (sqlMode != null && !sqlMode.isBlank()) {
-                text.append("（").append(sqlMode.trim()).append("）");
-            }
-        }
-        label.setText(text.toString());
+    private void updateTargetInfoLabels(Label connectionLabel, Label tableLabel, String sqlMode) {
+        connectionLabel.setText(targetConnectionDisplay(sqlMode));
+        tableLabel.setText(I18n.t("metadata.datagen.target_table", "目标表：%s")
+                .formatted(targetTableDisplay()));
     }
 
     private void buildTableColumns() {
@@ -374,7 +382,7 @@ public class TableDataGeneratorDialog {
         };
     }
 
-    private void startLoadColumns(Label targetInfoLabel) {
+    private void startLoadColumns(Label targetConnectionLabel, Label targetTableLabel) {
         loadTask = new Task<>() {
             @Override
             protected DataGenerationLoadResult call() throws Exception {
@@ -387,7 +395,8 @@ public class TableDataGeneratorDialog {
             }
             DataGenerationLoadResult loadResult = loadTask.getValue();
             List<ColumnsInfo> columns = loadResult == null ? List.of() : loadResult.columns();
-            updateTargetInfoLabel(targetInfoLabel, loadResult == null ? "" : loadResult.sqlMode());
+            updateTargetInfoLabels(targetConnectionLabel, targetTableLabel,
+                    loadResult == null ? "" : loadResult.sqlMode());
             buildRows(columns);
             statusLabel.setVisible(columns.isEmpty());
             if (columns.isEmpty()) {
@@ -403,7 +412,7 @@ public class TableDataGeneratorDialog {
             }
             Throwable ex = loadTask.getException();
             log.error("Failed to load columns for data generation: {}", tableName, ex);
-            updateTargetInfoLabel(targetInfoLabel, "");
+            updateTargetInfoLabels(targetConnectionLabel, targetTableLabel, "");
             statusLabel.setVisible(true);
             statusLabel.textProperty().unbind();
             statusLabel.setText(ex != null && ex.getMessage() != null
@@ -455,9 +464,6 @@ public class TableDataGeneratorDialog {
     }
 
     private void resetDefaultRules() {
-        if (running) {
-            return;
-        }
         for (RowConfig row : rows) {
             DataGenRule suggested = RandomDataGenerator.suggestRule(row.column);
             if (row.ruleBox.getItems().contains(suggested)) {
@@ -497,7 +503,7 @@ public class TableDataGeneratorDialog {
     }
 
     private void startGeneration() {
-        if (running || loadTask != null && loadTask.isRunning()) {
+        if (loadTask != null && loadTask.isRunning()) {
             return;
         }
         int rowCount;
@@ -554,97 +560,116 @@ public class TableDataGeneratorDialog {
             return;
         }
 
-        activeBackSqlTask = new BackgroundSqlTask();
         final int totalRows = rowCount;
         final int selectedWriteThreads = writeThreads;
-        generateTask = new Task<>() {
+        String taskSummary = I18n.t("metadata.datagen.task.summary", "生成表数据：%s（%d 行，%d 线程）")
+                .formatted(targetTableDisplay(), totalRows, selectedWriteThreads);
+        long beginMillis = System.currentTimeMillis();
+        String beginTime = LocalDateTime.now().format(TASK_TIME_FORMAT);
+        BackgroundSqlTask backgroundTask = new BackgroundSqlTask();
+        backgroundTask.setConnect(connect);
+        backgroundTask.setBeginTime(beginTime);
+        backgroundTask.setConnectName(targetConnectionName());
+        backgroundTask.setDatabaseName(targetDatabaseName());
+        backgroundTask.setSql(taskSummary);
+        backgroundTask.setProgress(formatGenerationProgress(0, totalRows));
+        BackgroundSqlService.backSqlTaskList.add(backgroundTask);
+        BackgroundSqlService.updateBackSqlUIOnStart();
+
+        Task<Integer> generationTask = new Task<>() {
             @Override
             protected Integer call() throws Exception {
-                updateProgress(0, totalRows);
-                updateMessage(I18n.t("metadata.datagen.progress", "已生成 %d / %d 行").formatted(0, totalRows));
-                return TreeViewUtil.tableService.generateTableDataSync(
-                        connect, database, tableName, specs, totalRows, selectedWriteThreads, activeBackSqlTask, done -> {
-                            updateProgress(done, totalRows);
-                            updateMessage(I18n.t("metadata.datagen.progress", "已生成 %d / %d 行")
-                                    .formatted(done, totalRows));
-                        });
+                int inserted = TreeViewUtil.tableService.generateTableDataSync(
+                        connect, database, tableName, specs, totalRows, selectedWriteThreads, backgroundTask,
+                        done -> BackgroundSqlService.updateTaskProgress(
+                                backgroundTask, formatGenerationProgress(done, totalRows)));
+                recordGenerationHistory(backgroundTask, beginMillis, beginTime, inserted);
+                return inserted;
             }
         };
-        progressBar.progressProperty().bind(generateTask.progressProperty());
-        progressLabel.textProperty().bind(generateTask.messageProperty());
-        progressBox.setVisible(true);
-        setRunningState(true);
-
-        generateTask.setOnSucceeded(e -> {
-            running = false;
-            int inserted = generateTask.getValue() == null ? 0 : generateTask.getValue();
-            progressBar.progressProperty().unbind();
-            progressLabel.textProperty().unbind();
-            dialog.getStage().close();
+        generationTask.setOnSucceeded(e -> {
+            removeBackgroundTask(backgroundTask);
+            int inserted = generationTask.getValue() == null ? 0 : generationTask.getValue();
             NotificationUtil.showMainNotification(
                     I18n.t("metadata.datagen.notice.success", "已为表\"%s\"生成 %d 行数据")
                             .formatted(tableName, inserted));
         });
-        generateTask.setOnCancelled(e -> handleGenerateStopped(true, null));
-        generateTask.setOnFailed(e -> {
-            Throwable ex = generateTask.getException();
-            boolean cancelled = ex instanceof CancellationException
-                    || activeBackSqlTask != null && activeBackSqlTask.isCancelled();
-            if (!cancelled && ex != null) {
-                String failedSql = activeBackSqlTask == null ? null : activeBackSqlTask.getFailedSql();
-                log.error("Data generation failed. table={}, sql=\n{}\n", tableName, failedSql, ex);
-            }
-            handleGenerateStopped(cancelled, ex);
-        });
-        AppExecutor.runTask(generateTask);
-    }
-
-    private void handleGenerateStopped(boolean cancelled, Throwable error) {
-        running = false;
-        progressBar.progressProperty().unbind();
-        progressLabel.textProperty().unbind();
-        progressBox.setVisible(false);
-        if (!dialog.getStage().isShowing()) {
-            return;
-        }
-        setRunningState(false);
-        if (cancelled) {
+        generationTask.setOnCancelled(e -> {
+            removeBackgroundTask(backgroundTask);
             NotificationUtil.showMainNotification(
                     I18n.t("metadata.datagen.notice.cancelled", "已取消生成数据"));
-            return;
-        }
-        String message = deepestMessage(error);
-        log.error("Failed to generate data for table {}", tableName, error);
-        AlertUtil.showAlert(I18n.t("metadata.datagen.error.title", "生成数据失败"),
-                message.isEmpty() ? I18n.t("metadata.datagen.error.title", "生成数据失败") : message,
-                dialog.getStage());
-    }
-
-    private void setRunningState(boolean value) {
-        running = value;
-        generateButton.setDisable(value || rows.isEmpty());
-        resetButton.setDisable(value);
-        refreshPreviewButton.setDisable(value);
-        rowCountField.setDisable(value);
-        threadCountField.setDisable(value);
-        tableView.setDisable(value);
-        closeButton.textProperty().unbind();
-        closeButton.setText(I18n.t(value ? "common.cancel" : "common.close",
-                value ? "取消" : "关闭"));
+        });
+        generationTask.setOnFailed(e -> {
+            removeBackgroundTask(backgroundTask);
+            Throwable ex = generationTask.getException();
+            boolean cancelled = ex instanceof CancellationException
+                    || backgroundTask.isCancelled() || generationTask.isCancelled();
+            if (cancelled) {
+                NotificationUtil.showMainNotification(
+                        I18n.t("metadata.datagen.notice.cancelled", "已取消生成数据"));
+                return;
+            }
+            log.error("Data generation failed. table={}, sql=\n{}\n",
+                    tableName, backgroundTask.getFailedSql(), ex);
+            String message = deepestMessage(ex);
+            AlertUtil.showAlert(I18n.t("metadata.datagen.error.title", "生成数据失败"),
+                    message.isEmpty() ? I18n.t("metadata.datagen.error.title", "生成数据失败") : message,
+                    AppState.getWindow());
+        });
+        backgroundTask.setCancelAction(() -> generationTask.cancel(true));
+        generateButton.setDisable(true);
+        dialog.getStage().close();
+        NotificationUtil.showMainNotification(
+                I18n.t("metadata.datagen.notice.queued", "表\"%s\"的数据生成任务已提交后台执行")
+                        .formatted(tableName));
+        backgroundTask.setFuture(BackgroundSqlService.backSqlExecutor.submit(generationTask));
     }
 
     private void onStageHidden() {
-        boolean wasRunning = running;
-        running = false;
-        if (wasRunning && activeBackSqlTask != null) {
-            activeBackSqlTask.cancel();
-        }
-        if (generateTask != null && generateTask.isRunning()) {
-            generateTask.cancel(true);
-        }
         if (loadTask != null && loadTask.isRunning()) {
             loadTask.cancel(true);
         }
+    }
+
+    private String targetDatabaseName() {
+        if (targetCatalog != null && !targetCatalog.isBlank()) {
+            return targetCatalog;
+        }
+        if (database != null && database.getName() != null && !database.getName().isBlank()) {
+            return database.getName();
+        }
+        return connect == null || connect.getEffectiveCatalog() == null
+                ? "" : connect.getEffectiveCatalog();
+    }
+
+    private static String formatGenerationProgress(int done, int totalRows) {
+        return I18n.t("metadata.datagen.progress", "已生成 %d / %d 行").formatted(done, totalRows);
+    }
+
+    private void recordGenerationHistory(BackgroundSqlTask backgroundTask,
+                                         long beginMillis,
+                                         String beginTime,
+                                         int insertedRows) {
+        long endMillis = System.currentTimeMillis();
+        UpdateResult history = new UpdateResult();
+        history.setConnectId(connect.getId());
+        history.setDatabase(targetDatabaseName());
+        history.setUpdateSql(backgroundTask.getSql());
+        history.setStartTime(beginTime);
+        history.setEndTime(LocalDateTime.now().format(TASK_TIME_FORMAT));
+        history.setElapsedTime(String.format(Locale.ROOT, "%.3f",
+                (endMillis - beginMillis) / 1000.0) + " sec");
+        history.setAffectedRows(insertedRows);
+        history.setMark(I18n.t("backsql.history.mark.data_generation", "表数据生成"));
+        String error = LocalDbRepository.saveSqlHistory(history);
+        if (error != null && !error.isBlank()) {
+            log.warn("Failed to save data generation history. table={}, error={}", tableName, error);
+        }
+    }
+
+    private static void removeBackgroundTask(BackgroundSqlTask backgroundTask) {
+        BackgroundSqlService.backSqlTaskList.remove(backgroundTask);
+        BackgroundSqlService.updateBackSqlUIOnFinish();
     }
 
     private static String deepestMessage(Throwable throwable) {

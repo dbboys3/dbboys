@@ -12,9 +12,11 @@ import java.sql.Date;
 import java.sql.Time;
 import java.sql.Timestamp;
 import java.time.LocalDate;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Random;
+import java.util.Set;
 
 public class RandomDataGeneratorTest {
 
@@ -24,7 +26,7 @@ public class RandomDataGeneratorTest {
         nullable.setIsNullable(true);
         List<DataGenRule> rules = RandomDataGenerator.rulesForColumn(nullable);
         for (DataGenRule expected : new DataGenRule[]{
-                DataGenRule.NAME, DataGenRule.ID_CARD, DataGenRule.ADDRESS, DataGenRule.PHONE,
+                DataGenRule.NAME, DataGenRule.ID_CARD, DataGenRule.BANK_CARD, DataGenRule.ADDRESS, DataGenRule.PHONE,
                 DataGenRule.EMAIL, DataGenRule.USERNAME, DataGenRule.UUID, DataGenRule.RANDOM_STRING,
                 DataGenRule.FIXED, DataGenRule.SKIP, DataGenRule.NULL}) {
             Assert.assertTrue(rules.contains(expected), "character rule list contains " + expected);
@@ -73,6 +75,12 @@ public class RandomDataGeneratorTest {
         Assert.assertEquals(DataGenRule.USERNAME, RandomDataGenerator.suggestRule(column("user_name", "VARCHAR", 30)), "user_name");
         Assert.assertEquals(DataGenRule.ID_CARD, RandomDataGenerator.suggestRule(column("id_card", "VARCHAR", 18)), "id_card");
         Assert.assertEquals(DataGenRule.ID_CARD, RandomDataGenerator.suggestRule(column("cert_no", "VARCHAR", 18)), "cert_no");
+        Assert.assertEquals(DataGenRule.BANK_CARD,
+                RandomDataGenerator.suggestRule(column("bank_card_no", "VARCHAR", 19)), "bank_card_no");
+        Assert.assertEquals(DataGenRule.BANK_CARD,
+                RandomDataGenerator.suggestRule(column("card_no", "VARCHAR", 19)), "card_no");
+        Assert.assertEquals(DataGenRule.BANK_CARD,
+                RandomDataGenerator.suggestRule(column("银行卡号", "VARCHAR", 19)), "银行卡号");
         Assert.assertEquals(DataGenRule.ADDRESS, RandomDataGenerator.suggestRule(column("address", "VARCHAR", 100)), "address");
         Assert.assertEquals(DataGenRule.PHONE, RandomDataGenerator.suggestRule(column("mobile", "VARCHAR", 11)), "mobile");
         Assert.assertEquals(DataGenRule.EMAIL, RandomDataGenerator.suggestRule(column("email", "VARCHAR", 64)), "email");
@@ -94,12 +102,21 @@ public class RandomDataGeneratorTest {
     public void semanticGeneratorsProduceValidFormats() {
         Random random = new Random(20261220L);
         ColumnsInfo text = column("c", "VARCHAR", 100);
+        Set<String> addressPlaces = new HashSet<>();
+        boolean sawProvinceAddress = false;
         for (int i = 0; i < 1000; i++) {
             String name = (String) RandomDataGenerator.generate(DataGenRule.NAME, text, i + 1, "", random);
             Assert.assertTrue(name.matches("[\\u4e00-\\u9fa5]{2,3}"), "Chinese name format: " + name);
 
             String id = (String) RandomDataGenerator.generate(DataGenRule.ID_CARD, text, i + 1, "", random);
             Assert.assertTrue(RandomDataGenerator.isValidIdCard(id), "valid ID card checksum/date: " + id);
+
+            String bankCard = (String) RandomDataGenerator.generate(
+                    DataGenRule.BANK_CARD, text, i + 1, "", random);
+            Assert.assertTrue(bankCard.matches("62[0-9]{14,17}") && bankCard.length() >= 16
+                    && bankCard.length() <= 19, "bank card format: " + bankCard);
+            Assert.assertTrue(RandomDataGenerator.isValidBankCardNumber(bankCard),
+                    "valid bank card Luhn checksum: " + bankCard);
 
             String phone = (String) RandomDataGenerator.generate(DataGenRule.PHONE, text, i + 1, "", random);
             Assert.assertTrue(phone.matches("1[3-9][0-9]{9}"), "phone format: " + phone);
@@ -109,7 +126,16 @@ public class RandomDataGeneratorTest {
 
             String address = (String) RandomDataGenerator.generate(DataGenRule.ADDRESS, text, i + 1, "", random);
             Assert.assertTrue(address.endsWith("号") && address.length() >= 5, "address format: " + address);
+            addressPlaces.add(address.replaceFirst("\\d+号$", ""));
+            sawProvinceAddress |= address.contains("省") || address.contains("自治区");
         }
+        Assert.assertTrue(addressPlaces.size() >= 50, "address places should be varied: " + addressPlaces.size());
+        Assert.assertTrue(sawProvinceAddress, "generated addresses should include province information");
+
+        Assert.assertTrue(RandomDataGenerator.isValidBankCardNumber("4111111111111111"),
+                "known valid bank card passes Luhn check");
+        Assert.assertFalse(RandomDataGenerator.isValidBankCardNumber("4111111111111112"),
+                "known invalid bank card fails Luhn check");
 
         String knownGood = "11010519491231002X";
         Assert.assertTrue(RandomDataGenerator.isValidIdCard(knownGood), "known GB 11643 checksum example");

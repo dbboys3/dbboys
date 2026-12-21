@@ -78,14 +78,41 @@ public final class RandomDataGenerator {
     };
 
     private static final String[][] ADDRESS_PLACES = {
-            {"北京市海淀区", "中关村大街"}, {"北京市朝阳区", "望京街"}, {"上海市浦东新区", "世纪大道"},
-            {"上海市徐汇区", "漕溪北路"}, {"广州市天河区", "体育西路"}, {"深圳市南山区", "科技园南路"},
-            {"杭州市西湖区", "文三路"}, {"宁波市海曙区", "中山西路"}, {"南京市玄武区", "珠江路"},
-            {"苏州市姑苏区", "干将东路"}, {"成都市武侯区", "天府大道"}, {"武汉市洪山区", "光谷大道"},
-            {"西安市雁塔区", "小寨西路"}, {"重庆市渝中区", "民生路"}, {"厦门市思明区", "湖滨南路"},
-            {"青岛市市南区", "香港中路"}, {"长沙市岳麓区", "麓山南路"}, {"合肥市蜀山区", "黄山路"},
-            {"郑州市金水区", "花园路"}, {"济南市历下区", "经十路"}, {"沈阳市和平区", "南京南街"},
-            {"大连市中山区", "人民路"}, {"福州市鼓楼区", "五四路"}, {"昆明市五华区", "东风西路"}
+            {"北京市海淀区", "中关村大街"}, {"北京市朝阳区", "望京街"}, {"北京市丰台区", "南四环西路"},
+            {"上海市浦东新区", "世纪大道"}, {"上海市徐汇区", "漕溪北路"}, {"上海市闵行区", "莘松路"},
+            {"天津市和平区", "南京路"}, {"天津市河西区", "友谊路"}, {"重庆市渝中区", "民生路"},
+            {"重庆市江北区", "建新北路"},
+            {"河北省石家庄市长安区", "中山东路"}, {"河北省保定市莲池区", "裕华西路"},
+            {"山西省太原市小店区", "长风街"}, {"山西省大同市平城区", "御河西路"},
+            {"内蒙古自治区呼和浩特市新城区", "新华东街"}, {"内蒙古自治区包头市昆都仑区", "钢铁大街"},
+            {"辽宁省沈阳市和平区", "南京南街"}, {"辽宁省大连市中山区", "人民路"},
+            {"辽宁省鞍山市铁东区", "园林大道"}, {"吉林省长春市朝阳区", "同志街"},
+            {"吉林省吉林市船营区", "解放中路"}, {"黑龙江省哈尔滨市南岗区", "中山路"},
+            {"黑龙江省大庆市萨尔图区", "世纪大道"}, {"江苏省南京市玄武区", "珠江路"},
+            {"江苏省苏州市姑苏区", "干将东路"}, {"江苏省无锡市梁溪区", "中山路"},
+            {"浙江省杭州市西湖区", "文三路"}, {"浙江省宁波市海曙区", "中山西路"},
+            {"浙江省温州市鹿城区", "锦绣路"}, {"安徽省合肥市蜀山区", "黄山路"},
+            {"安徽省芜湖市镜湖区", "北京中路"}, {"福建省福州市鼓楼区", "五四路"},
+            {"福建省厦门市思明区", "湖滨南路"}, {"福建省泉州市丰泽区", "丰泽街"},
+            {"江西省南昌市东湖区", "八一大道"}, {"江西省赣州市章贡区", "红旗大道"},
+            {"山东省济南市历下区", "经十路"}, {"山东省青岛市市南区", "香港中路"},
+            {"山东省烟台市芝罘区", "南大街"}, {"河南省郑州市金水区", "花园路"},
+            {"河南省洛阳市洛龙区", "开元大道"}, {"湖北省武汉市洪山区", "光谷大道"},
+            {"湖北省宜昌市西陵区", "夷陵大道"}, {"湖南省长沙市岳麓区", "麓山南路"},
+            {"湖南省株洲市天元区", "长江北路"}, {"广东省广州市天河区", "体育西路"},
+            {"广东省深圳市南山区", "科技园南路"}, {"广东省珠海市香洲区", "人民西路"},
+            {"广东省佛山市禅城区", "季华五路"}, {"广西壮族自治区南宁市青秀区", "民族大道"},
+            {"广西壮族自治区桂林市七星区", "七星路"}, {"海南省海口市龙华区", "滨海大道"},
+            {"海南省三亚市吉阳区", "迎宾路"}, {"四川省成都市武侯区", "天府大道"},
+            {"四川省绵阳市涪城区", "临园路"}, {"贵州省贵阳市南明区", "中华南路"},
+            {"贵州省遵义市汇川区", "上海路"}, {"云南省昆明市五华区", "东风西路"},
+            {"云南省大理白族自治州大理市", "苍山路"}, {"西藏自治区拉萨市城关区", "北京东路"},
+            {"陕西省西安市雁塔区", "小寨西路"}, {"陕西省宝鸡市渭滨区", "经二路"},
+            {"甘肃省兰州市城关区", "天水南路"}, {"甘肃省天水市秦州区", "民主西路"},
+            {"青海省西宁市城西区", "五四大街"}, {"宁夏回族自治区银川市兴庆区", "解放东街"},
+            {"宁夏回族自治区吴忠市利通区", "朝阳西路"},
+            {"新疆维吾尔自治区乌鲁木齐市天山区", "人民路"},
+            {"新疆维吾尔自治区伊犁哈萨克自治州伊宁市", "解放西路"}
     };
 
     private static final String[] CITY_NAMES = {
@@ -132,6 +159,7 @@ public final class RandomDataGenerator {
         } else if (isCharacterType(type)) {
             rules.add(DataGenRule.NAME);
             rules.add(DataGenRule.ID_CARD);
+            rules.add(DataGenRule.BANK_CARD);
             rules.add(DataGenRule.ADDRESS);
             rules.add(DataGenRule.PHONE);
             rules.add(DataGenRule.EMAIL);
@@ -167,6 +195,7 @@ public final class RandomDataGenerator {
         } else {
             rules.add(DataGenRule.NAME);
             rules.add(DataGenRule.ID_CARD);
+            rules.add(DataGenRule.BANK_CARD);
             rules.add(DataGenRule.ADDRESS);
             rules.add(DataGenRule.PHONE);
             rules.add(DataGenRule.EMAIL);
@@ -204,6 +233,9 @@ public final class RandomDataGenerator {
                 if (compact.equals("idcard") || compact.equals("idnumber") || compact.equals("certno")
                         || compact.equals("sfz") || compact.equals("sfzh") || compact.equals("identitycard")) {
                     return DataGenRule.ID_CARD;
+                }
+                if (looksLikeBankCardColumn(rawName, compact)) {
+                    return DataGenRule.BANK_CARD;
                 }
                 if (compact.equals("mobile") || compact.equals("mobilephone") || compact.equals("phoneno")
                         || compact.equals("telephone") || compact.equals("telno") || compact.equals("phone")
@@ -452,6 +484,7 @@ public final class RandomDataGenerator {
             case NAME -> chineseName(r);
             case ENGLISH_NAME -> EN_FIRST[r.nextInt(EN_FIRST.length)] + " " + EN_LAST[r.nextInt(EN_LAST.length)];
             case ID_CARD -> idCard(r);
+            case BANK_CARD -> bankCardNumber(r);
             case ADDRESS -> address(r);
             case PHONE -> phone(r);
             case EMAIL -> email(r);
@@ -691,6 +724,13 @@ public final class RandomDataGenerator {
         return t;
     }
 
+    private static boolean looksLikeBankCardColumn(String rawName, String compact) {
+        return compact.contains("bankcard")
+                || compact.equals("cardno") || compact.equals("cardnumber")
+                || compact.equals("creditcard") || compact.equals("creditcardno")
+                || rawName.contains("银行卡");
+    }
+
     private static String chineseName(Random r) {
         String surname = SURNAMES[r.nextInt(SURNAMES.length)];
         String given1 = GIVEN_CHARS[r.nextInt(GIVEN_CHARS.length)];
@@ -717,9 +757,53 @@ public final class RandomDataGenerator {
         return ID_WEIGHTS_CODE[sum % 11];
     }
 
+    private static String bankCardNumber(Random r) {
+        int length = 16 + r.nextInt(4);
+        StringBuilder card = new StringBuilder(length);
+        card.append("62");
+        for (int i = 2; i < length - 1; i++) {
+            card.append(r.nextInt(10));
+        }
+        card.append(bankCardCheckDigit(card));
+        return card.toString();
+    }
+
+    private static char bankCardCheckDigit(CharSequence body) {
+        int sum = 0;
+        boolean doubled = true;
+        for (int i = body.length() - 1; i >= 0; i--) {
+            int digit = body.charAt(i) - '0';
+            if (doubled) {
+                digit *= 2;
+                if (digit > 9) digit -= 9;
+            }
+            sum += digit;
+            doubled = !doubled;
+        }
+        return (char) ('0' + (10 - sum % 10) % 10);
+    }
+
+    public static boolean isValidBankCardNumber(String number) {
+        if (number == null || number.length() < 16 || number.length() > 19) return false;
+        int sum = 0;
+        boolean doubled = false;
+        for (int i = number.length() - 1; i >= 0; i--) {
+            char ch = number.charAt(i);
+            if (ch < '0' || ch > '9') return false;
+            int digit = ch - '0';
+            if (doubled) {
+                digit *= 2;
+                if (digit > 9) digit -= 9;
+            }
+            sum += digit;
+            doubled = !doubled;
+        }
+        return sum % 10 == 0;
+    }
+
     private static String address(Random r) {
         String[] place = ADDRESS_PLACES[r.nextInt(ADDRESS_PLACES.length)];
-        return place[0] + place[1] + (1 + r.nextInt(999)) + "号";
+        return place[0] + place[1] + (1 + r.nextInt(9999)) + "号";
     }
 
     private static String phone(Random r) {
