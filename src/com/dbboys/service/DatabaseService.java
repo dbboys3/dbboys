@@ -56,6 +56,11 @@ public class DatabaseService extends AbstractMetaObjectService {
             "(?is)^create\\s+database\\s+(?:if\\s+not\\s+exists\\s+)?(\"[^\"]+\"|`[^`]+`|[^\\s;]+)");
     private static final Pattern SCRIPT_DATABASE_COMMAND_PATTERN = Pattern.compile(
             "(?is)^database\\s+(\"[^\"]+\"|`[^`]+`|[^\\s;]+)\\s*;?$");
+    private static final Pattern SCRIPT_DB_LOCALE_PATTERN = Pattern.compile(
+            "(?im)^\\s*--\\s*DB_LOCALE\\s*=\\s*(\\S+)\\s*$");
+    private static final String SCRIPT_IMPORT_SYSTEM_DATABASE = "sysmaster";
+    private static final int SCRIPT_BOOTSTRAP_SCAN_LINES = 20;
+
     private final DatabasePlatformResolver platformResolver;
 
     public DatabaseService(ConnectionService connectionService, MetadataReferenceService metadataReferenceService,
@@ -660,8 +665,9 @@ public class DatabaseService extends AbstractMetaObjectService {
         AtomicInteger executedCount = new AtomicInteger();
         AtomicInteger totalStatements = new AtomicInteger(-1);
         SqlParser parser = SqlParserSelector.resolve(platformResolver, connect, null);
+        Connect executionConnect = prepareScriptImportConnect(connect, scriptText);
         Future<Integer> countFuture = startImportSqlCountTask(
-                connect,
+                executionConnect,
                 scriptText,
                 backSqlTask,
                 executedCount,
@@ -670,7 +676,7 @@ public class DatabaseService extends AbstractMetaObjectService {
         );
         try {
             return executeStatements(
-                    connect,
+                    executionConnect,
                     parser,
                     scriptText,
                     scriptName,
@@ -683,6 +689,73 @@ public class DatabaseService extends AbstractMetaObjectService {
                 countFuture.cancel(true);
             }
         }
+    }
+
+    /**
+     * GBase 8s / Informix 脚本包含建库语句时，建库必须在 sysmaster 会话上执行；
+     * 如果脚本头声明了 DB_LOCALE，则用它创建建库连接，后续切库、建对象和数据导入
+     * 继续复用这一条 JDBC 连接。没有建库语句时沿用调用方当前库的连接。
+     */
+    private Connect prepareScriptImportConnect(Connect connect, String scriptText) {
+        if (!supportsScriptDatabaseCommand(connect)) {
+            return connect;
+        }
+        String header = scriptHeader(scriptText, SCRIPT_BOOTSTRAP_SCAN_LINES);
+        String createdDatabase = findScriptCreateDatabaseTarget(header);
+        if (createdDatabase == null || createdDatabase.isBlank()) {
+            return connect;
+        }
+
+        Connect executionConnect = new Connect(connect);
+        executionConnect.setCatalog(SCRIPT_IMPORT_SYSTEM_DATABASE);
+        executionConnect.setSessionCatalog(SCRIPT_IMPORT_SYSTEM_DATABASE);
+        String dbLocale = scriptDbLocale(header);
+        if (!dbLocale.isBlank()) {
+            executionConnect.setProps(connectionService().modifyProps(
+                    executionConnect, "DB_LOCALE", dbLocale));
+        }
+        return executionConnect;
+    }
+
+    /** 只保留脚本开头指定行数，建库与 locale 探测不得扫描整份大脚本。 */
+    static String scriptHeader(String scriptText, int maxLines) {
+        if (scriptText == null || scriptText.isEmpty() || maxLines <= 0) {
+            return "";
+        }
+        int lines = 1;
+        for (int i = 0; i < scriptText.length(); i++) {
+            if (scriptText.charAt(i) == '\n') {
+                lines++;
+                if (lines > maxLines) {
+                    return scriptText.substring(0, i);
+                }
+            }
+        }
+        return scriptText;
+    }
+
+    static String findScriptCreateDatabaseTarget(String header) {
+        if (header == null || header.isBlank()) {
+            return null;
+        }
+        int start = 0;
+        while (start <= header.length()) {
+            int end = header.indexOf('\n', start);
+            boolean hasLine = end >= 0;
+            if (!hasLine) {
+                end = header.length();
+            }
+            int lineEnd = end > start && header.charAt(end - 1) == '\r' ? end - 1 : end;
+            String target = scriptCreateDatabaseTarget(header.substring(start, lineEnd));
+            if (target != null && !target.isBlank()) {
+                return target;
+            }
+            if (!hasLine) {
+                break;
+            }
+            start = end + 1;
+        }
+        return null;
     }
 
     private Future<Integer> startImportSqlCountTask(Connect connect,
@@ -808,6 +881,21 @@ public class DatabaseService extends AbstractMetaObjectService {
             return null;
         }
         return unquoteScriptDatabaseName(matcher.group(1));
+    }
+
+    static String scriptDbLocale(String scriptText) {
+        if (scriptText == null || scriptText.isBlank()) {
+            return "";
+        }
+        Matcher matcher = SCRIPT_DB_LOCALE_PATTERN.matcher(scriptText);
+        if (!matcher.find()) {
+            return "";
+        }
+        String locale = unquoteScriptDatabaseName(matcher.group(1));
+        if (locale.length() >= 2 && locale.startsWith("'") && locale.endsWith("'")) {
+            locale = locale.substring(1, locale.length() - 1).trim();
+        }
+        return locale;
     }
 
     static String explicitDatabaseCommandTarget(String sql) {

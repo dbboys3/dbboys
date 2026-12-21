@@ -47,6 +47,20 @@ public class DatabaseServiceGbaseImportDbSwitchTest {
                 "quoted database name unquoted");
         Assert.assertNull(DatabaseService.scriptCreateDatabaseTarget("create table t (id int);"),
                 "create table is not create database");
+        Assert.assertEquals("header_db", DatabaseService.findScriptCreateDatabaseTarget(
+                        "-- header\ncreate database header_db in datadbs01;\ncreate table t (id int);"),
+                "create database in header parsed before table statements");
+
+        String lineTwentiethAndLater = "select 1;\n".repeat(19)
+                + "create database db20;\ncreate database db21;\n";
+        Assert.assertEquals("db20", DatabaseService.findScriptCreateDatabaseTarget(
+                        DatabaseService.scriptHeader(lineTwentiethAndLater, 20)),
+                "line 20 is included in bootstrap header scan");
+        String onlyFromLineTwentyOne = "select 1;\n".repeat(20)
+                + "create database db21;\n";
+        Assert.assertNull(DatabaseService.findScriptCreateDatabaseTarget(
+                        DatabaseService.scriptHeader(onlyFromLineTwentyOne, 20)),
+                "bootstrap header scan stops after 20 lines");
 
         Assert.assertEquals("gbasedb", DatabaseService.explicitDatabaseCommandTarget("database gbasedb;"),
                 "database db; command extracted");
@@ -54,6 +68,16 @@ public class DatabaseServiceGbaseImportDbSwitchTest {
                 "create database not treated as database switch command");
         Assert.assertNull(DatabaseService.explicitDatabaseCommandTarget("insert into database_t values (1);"),
                 "table named database_t not matched");
+
+        Assert.assertEquals("zh_CN.UTF8", DatabaseService.scriptDbLocale(
+                "-- DB_LOCALE=zh_CN.UTF8\r\ncreate database gbasedb;"),
+                "DB_LOCALE export comment parsed");
+        Assert.assertEquals("GB18030-2000", DatabaseService.scriptDbLocale(
+                "  -- db_locale = 'GB18030-2000'\ncreate database gbasedb;"),
+                "quoted, case-insensitive DB_LOCALE comment parsed");
+        Assert.assertEquals("", DatabaseService.scriptDbLocale(
+                "-- ordinary comment\ncreate database gbasedb;"),
+                "missing DB_LOCALE comment yields empty locale");
     }
 
     @Test
@@ -81,9 +105,10 @@ public class DatabaseServiceGbaseImportDbSwitchTest {
             Files.writeString(scriptFile, script.toString(), StandardCharsets.UTF_8);
 
             List<Connection> openedConnections = new ArrayList<>();
+            List<Connect> openedConnectConfigs = new ArrayList<>();
             List<String> databaseCommandVia = new ArrayList<>();
-            SimSession session = new SimSession(dbFiles, "right_db", dir, databaseCommandVia);
-            DatabaseService service = newService(session, openedConnections);
+            SimSession session = new SimSession(dbFiles, "sysmaster", dir, databaseCommandVia);
+            DatabaseService service = newService(session, openedConnections, openedConnectConfigs);
 
             Connect rightClickConnect = dbConnect("GBASE 8S");
             rightClickConnect.setCatalog("right_db");
@@ -94,6 +119,15 @@ public class DatabaseServiceGbaseImportDbSwitchTest {
 
             Assert.assertEquals(1, openedConnections.size(),
                     "entire script executed on ONE JDBC connection without reconnecting");
+            Assert.assertEquals(1, openedConnectConfigs.size(),
+                    "bootstrap connection opened against sysmaster");
+            Connect bootstrapConnect = openedConnectConfigs.get(0);
+            Assert.assertEquals("sysmaster", bootstrapConnect.getCatalog(),
+                    "CREATE DATABASE script starts in sysmaster");
+            Assert.assertEquals("sysmaster", bootstrapConnect.getSessionCatalog(),
+                    "sysmaster is the JDBC session catalog");
+            Assert.assertEquals("zh_CN.57372", bootstrapConnect.getPropByName("DB_LOCALE"),
+                    "parsed DB_LOCALE is normalized and attached to bootstrap connection");
             Assert.assertTrue(!databaseCommandVia.isEmpty()
                             && databaseCommandVia.stream().allMatch("Statement"::equals),
                     "all session database switches executed via Statement, not prepareStatement: " + databaseCommandVia);
@@ -109,6 +143,56 @@ public class DatabaseServiceGbaseImportDbSwitchTest {
                     "task database name follows current script session database");
             Assert.assertEquals("right_db", rightClickConnect.getCatalog(),
                     "caller's Connect catalog remains unchanged");
+            Assert.assertEquals("", rightClickConnect.getPropByName("DB_LOCALE"),
+                    "caller's DB_LOCALE remains unchanged");
+        } finally {
+            try (var s = Files.list(dir)) {
+                for (Path p : s.toList()) Files.deleteIfExists(p);
+            }
+            Files.deleteIfExists(dir);
+        }
+    }
+
+    @Test
+    public void scriptWithoutCreateDatabaseUsesRightClickedDatabaseConnection() throws Exception {
+        Path dir = Files.createTempDirectory("dbboys-gb-existingdb-test");
+        Path rightDbFile = dir.resolve("right_db.db");
+        Path scriptFile = dir.resolve("script.sql");
+        try {
+            createTableT(rightDbFile);
+            Files.writeString(scriptFile,
+                    "-- DB_LOCALE=GB18030-2000\ninsert into t values (1, 'existing-db');\n",
+                    StandardCharsets.UTF_8);
+
+            Map<String, Path> dbFiles = new HashMap<>();
+            dbFiles.put("right_db", rightDbFile);
+            List<Connection> openedConnections = new ArrayList<>();
+            List<Connect> openedConnectConfigs = new ArrayList<>();
+            SimSession session = new SimSession(
+                    dbFiles, "right_db", dir, new ArrayList<>());
+            DatabaseService service = newService(session, openedConnections, openedConnectConfigs);
+
+            Connect rightClickConnect = dbConnect("GBASE 8S");
+            rightClickConnect.setCatalog("right_db");
+            rightClickConnect.setSessionCatalog("right_db");
+            rightClickConnect.setProps(new Gbase8sDialect().modifyProps(
+                    rightClickConnect, "DB_LOCALE", "en_US.819"));
+
+            service.importSqlScriptSync(
+                    rightClickConnect, scriptFile.toFile(), new BackgroundSqlTask());
+
+            Assert.assertEquals(1, openedConnections.size(),
+                    "script without CREATE DATABASE still uses one connection");
+            Assert.assertEquals(1, openedConnectConfigs.size(),
+                    "existing-database import opened one session connection");
+            Assert.assertTrue(openedConnectConfigs.get(0) == rightClickConnect,
+                    "existing-database import uses the right-clicked database Connect unchanged");
+            Assert.assertEquals("right_db", rightClickConnect.getCatalog(),
+                    "right-clicked catalog retained");
+            Assert.assertEquals("en_US.819", rightClickConnect.getPropByName("DB_LOCALE"),
+                    "script DB_LOCALE comment does not override connection when no database is created");
+            Assert.assertEquals(1L, queryLong(rightDbFile, "SELECT COUNT(*) FROM t"),
+                    "rows import into the right-clicked database");
         } finally {
             try (var s = Files.list(dir)) {
                 for (Path p : s.toList()) Files.deleteIfExists(p);
@@ -120,6 +204,7 @@ public class DatabaseServiceGbaseImportDbSwitchTest {
     private static Connect dbConnect(String dbtype) {
         Connect c = new Connect();
         c.setDbtype(dbtype);
+        c.setProps("[]");
         return c;
     }
 
@@ -138,18 +223,22 @@ public class DatabaseServiceGbaseImportDbSwitchTest {
         }
     }
 
-    private static DatabaseService newService(SimSession sim, List<Connection> openedConnections) {
+    private static DatabaseService newService(SimSession sim,
+                                              List<Connection> openedConnections,
+                                              List<Connect> openedConnectConfigs) {
         Gbase8sDialect platform = new Gbase8sDialect();
         ConnectionService connectionService = (ConnectionService) Proxy.newProxyInstance(
                 ConnectionService.class.getClassLoader(),
                 new Class<?>[]{ConnectionService.class},
                 (p, method, args) -> {
                     if ("getConnectionWithSessionInit".equals(method.getName())) {
+                        openedConnectConfigs.add((Connect) args[0]);
                         openedConnections.add(sim.proxy);
                         return sim.proxy;
                     }
                     if ("modifyProps".equals(method.getName())) {
-                        return ((Connect) args[0]).getProps();
+                        return platform.connection().modifyProps(
+                                (Connect) args[0], (String) args[1], (String) args[2]);
                     }
                     throw new UnsupportedOperationException(method.getName());
                 });

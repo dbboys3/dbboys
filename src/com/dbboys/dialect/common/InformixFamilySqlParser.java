@@ -10,6 +10,8 @@ import java.util.Locale;
  */
 public abstract class InformixFamilySqlParser extends CommonSqlParser {
 
+    private static final String[] GBASE_SQLMODES = {"gbase", "oracle", "mysql"};
+
     @Override
     protected String resolveEffectiveDialect() {
         return "INFORMIX";
@@ -95,14 +97,66 @@ public abstract class InformixFamilySqlParser extends CommonSqlParser {
     public static String detectGbaseSqlmodeChange(String addSql) {
         if (addSql == null || addSql.isBlank()) return null;
         // 语句可能带前导注释（如导出脚本中 "-- trigger : xxx" 与 SET 语句同属一条）
-        String normalized = stripCommentsOnly(addSql).toLowerCase().replaceAll("[ \\t\\r\\n]+", "");
-        if (normalized.startsWith("setenvironmentsqlmode'gbase'")) return "gbase";
-        if (normalized.startsWith("setenvironmentsqlmode'oracle'")) return "oracle";
-        if (normalized.startsWith("setenvironmentsqlmode'mysql'")) return "mysql";
-        if (normalized.startsWith("setenvironmentsqlmode\"gbase\"")) return "gbase";
-        if (normalized.startsWith("setenvironmentsqlmode\"oracle\"")) return "oracle";
-        if (normalized.startsWith("setenvironmentsqlmode\"mysql\"")) return "mysql";
+        // 只解析开头这条语句的前缀；不能对整条大 INSERT/CREATE 语句做全局正则替换。
+        int index = skipSqlTrivia(addSql, 0);
+        index = consumeKeyword(addSql, index, "set");
+        if (index < 0) return null;
+        index = skipSqlTrivia(addSql, index);
+        index = consumeKeyword(addSql, index, "environment");
+        if (index < 0) return null;
+        index = skipSqlTrivia(addSql, index);
+        index = consumeKeyword(addSql, index, "sqlmode");
+        if (index < 0) return null;
+        index = skipSqlTrivia(addSql, index);
+        if (index >= addSql.length()) return null;
+        char quote = addSql.charAt(index);
+        if (quote != '\'' && quote != '"') return null;
+        int modeStart = index + 1;
+        for (String mode : GBASE_SQLMODES) {
+            int modeEnd = modeStart + mode.length();
+            if (modeEnd < addSql.length()
+                    && addSql.regionMatches(true, modeStart, mode, 0, mode.length())
+                    && addSql.charAt(modeEnd) == quote) {
+                return mode;
+            }
+        }
         return null;
+    }
+
+    private static int skipSqlTrivia(String sql, int index) {
+        int length = sql.length();
+        while (index < length) {
+            char current = sql.charAt(index);
+            if (Character.isWhitespace(current) || current == '\uFEFF') {
+                index++;
+                continue;
+            }
+            if (current == '-' && index + 1 < length && sql.charAt(index + 1) == '-') {
+                index += 2;
+                while (index < length && sql.charAt(index) != '\n' && sql.charAt(index) != '\r') {
+                    index++;
+                }
+                continue;
+            }
+            if (current == '/' && index + 1 < length && sql.charAt(index + 1) == '*') {
+                int commentEnd = sql.indexOf("*/", index + 2);
+                if (commentEnd < 0) {
+                    return length;
+                }
+                index = commentEnd + 2;
+                continue;
+            }
+            break;
+        }
+        return index;
+    }
+
+    private static int consumeKeyword(String sql, int index, String keyword) {
+        if (index < 0 || index + keyword.length() > sql.length()
+                || !sql.regionMatches(true, index, keyword, 0, keyword.length())) {
+            return -1;
+        }
+        return index + keyword.length();
     }
 
     @Override

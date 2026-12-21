@@ -1,6 +1,7 @@
 package com.dbboys.infra.util;
 
 import com.dbboys.core.DefaultSqlParser;
+import com.dbboys.dialect.common.InformixFamilySqlParser;
 import com.dbboys.dialect.mysql.MysqlSqlParser;
 import com.dbboys.dialect.oracle.OracleSqlParser;
 import com.dbboys.model.Sql;
@@ -446,7 +447,13 @@ public class SqlParserUtilTest {
                 "mysql mode");
         Assert.assertEquals("gbase", SqlParserUtil.detectGbaseSqlmodeChange("SET ENVIRONMENT SQLMODE 'gbase'"),
                 "gbase mode");
+        Assert.assertEquals("mysql", InformixFamilySqlParser.detectGbaseSqlmodeChange(
+                        "-- exported object header\n/* another header */ SET\n ENVIRONMENT SQLMODE 'MySQL';"),
+                "leading comments and whitespace do not hide sqlmode change");
         Assert.assertNull(SqlParserUtil.detectGbaseSqlmodeChange("SELECT 1"), "no mode change");
+        Assert.assertNull(InformixFamilySqlParser.detectGbaseSqlmodeChange(
+                        "SELECT 'SET ENVIRONMENT SQLMODE ''mysql''' FROM dual"),
+                "sqlmode text inside a statement is not a mode change");
         Assert.assertNull(SqlParserUtil.detectGbaseSqlmodeChange(""), "empty input");
     }
 
