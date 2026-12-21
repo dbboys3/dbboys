@@ -127,7 +127,7 @@ SSH 连接通过 `ssh.<逻辑名>.connection=<dbboys.dat SSH连接名>` 引用�
   无 BEGIN 的单表达式函数。
 - Oracle / Dameng：PL/SQL 过程、函数、包、包体、触发器、匿名块、`AUTHID`、
   外部函数、`/` 结束符。
-- MySQL：`DELIMITER`、存储过程/函数/触发器、游标与条件处理、事件。
+- MySQL：`DELIMITER`、存储过程/函数/触发器（含 `BEGIN...END` 复合体与 `RETURN`/`SELECT`/`INSERT` 单语句体）、游标与条件处理、事件。
 - PostgreSQL：`$tag$` 美元引用、`DO` 块、`LANGUAGE plpgsql`、
   `LANGUAGE SQL BEGIN ATOMIC`、触发器、规则。
 - Informix / GBase 8S：SPL 过程/函数（DEFINE/LET/IF/CASE/FOR/FOREACH/

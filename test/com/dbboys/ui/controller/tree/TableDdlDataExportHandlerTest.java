@@ -9,6 +9,7 @@ import com.dbboys.infra.util.SqlIdentifierUtil;
 import com.dbboys.infra.util.SqlParserUtil;
 import com.dbboys.model.ColumnsInfo;
 import com.dbboys.model.Connect;
+import com.dbboys.model.Database;
 import com.dbboys.model.Sql;
 import com.dbboys.model.Table;
 import com.dbboys.model.TreeData;
@@ -439,16 +440,22 @@ public class TableDdlDataExportHandlerTest {
             }
 
             SqliteDdlRepository repo = new SqliteDdlRepository();
-            DdlRepository.TableDdlParts parts = repo.printTableDdlParts(src, "item");
+            DdlRepository.TableDdlParts rawParts = repo.printTableDdlParts(src, "item");
+            TableDataDdlSplitter.Parts parts = TableDataDdlSplitter.splitForExport(
+                    "SQLITE", rawParts.preDataSql(), rawParts.postDataSql());
             Assert.assertContains(parts.preDataSql(), "CREATE TABLE item", "pre keeps CREATE TABLE");
             Assert.assertContains(parts.preDataSql(), "REFERENCES parent(id)", "foreign key stays in pre DDL");
-            Assert.assertContains(parts.preDataSql(), "idx_item_name", "index stays in pre DDL");
+            Assert.assertNotContains(parts.preDataSql(), "idx_item_name", "index moved out of pre DDL");
             Assert.assertNotContains(parts.preDataSql(), "CREATE TRIGGER", "trigger removed from pre DDL");
+            Assert.assertContains(parts.postDataSql(), "idx_item_name", "index moved to post DDL");
             Assert.assertContains(parts.postDataSql(), "CREATE TRIGGER trg_item", "trigger moved to post DDL");
+            Assert.assertTrue(parts.postDataSql().indexOf("idx_item_name")
+                            < parts.postDataSql().indexOf("CREATE TRIGGER trg_item"),
+                    "post index precedes trigger like database export post order");
             Assert.assertContains(repo.printTableWithDependencies(src, "item"), "CREATE TRIGGER trg_item",
                     "view-DDL method still includes triggers");
             Assert.assertEquals("", repo.printTableDdlParts(src, "parent").postDataSql(),
-                    "table without triggers has empty post DDL");
+                    "table without standalone indexes or triggers has empty post DDL");
 
             Connect connect = new Connect();
             connect.setDbtype("SQLITE");
@@ -462,11 +469,11 @@ public class TableDdlDataExportHandlerTest {
 
             String text = script.toString();
             int ddlPos = text.indexOf("CREATE TABLE item");
-            int indexPos = text.indexOf("idx_item_name");
             int insertPos = text.indexOf("insert into");
+            int indexPos = text.indexOf("CREATE INDEX idx_item_name");
             int triggerPos = text.indexOf("CREATE TRIGGER trg_item");
-            Assert.assertTrue(ddlPos >= 0 && indexPos > ddlPos && insertPos > indexPos && triggerPos > insertPos,
-                    "expected order CREATE TABLE -> CREATE INDEX -> INSERT -> CREATE TRIGGER");
+            Assert.assertTrue(ddlPos >= 0 && insertPos > ddlPos && indexPos > insertPos && triggerPos > indexPos,
+                    "expected order CREATE TABLE -> INSERT -> CREATE INDEX -> CREATE TRIGGER");
 
             try (Connection dst = DriverManager.getConnection("jdbc:sqlite::memory:")) {
                 try (Statement st = dst.createStatement()) {
@@ -497,6 +504,40 @@ public class TableDdlDataExportHandlerTest {
                 }
             }
         }
+    }
+
+    @Test
+    public void groupPlanIndicesBySessionGroupsSameSchemaAndKeepsSelectionOrder() {
+        Connect sharedMeta = new Connect();
+        sharedMeta.setId(7);
+        sharedMeta.setDbtype("ORACLE");
+        Connect otherMeta = new Connect();
+        otherMeta.setId(8);
+        otherMeta.setDbtype("ORACLE");
+        Database dbA = new Database("dbA");
+        Database dbB = new Database("dbB");
+
+        List<TableDdlDataExportHandler.TableExportPlan> plans = List.of(
+                plan("t1", sharedMeta, dbA),
+                plan("t2", otherMeta, dbA),
+                plan("t3", sharedMeta, dbB),
+                plan("t4", sharedMeta, dbA));
+
+        List<List<Integer>> groups = TableDdlDataExportHandler.groupPlanIndicesBySession(plans);
+
+        Assert.assertEquals(3, groups.size(), "different connection or schema forms separate groups");
+        Assert.assertEquals(List.of(0, 3), groups.get(0),
+                "same meta connection and database grouped together in first-seen order");
+        Assert.assertEquals(List.of(1), groups.get(1), "second group keeps original index");
+        Assert.assertEquals(List.of(2), groups.get(2), "third group keeps original index");
+    }
+
+    private static TableDdlDataExportHandler.TableExportPlan plan(
+            String tableName, Connect metaConnect, Database database) {
+        Connect dataConnect = new Connect(metaConnect);
+        return new TableDdlDataExportHandler.TableExportPlan(
+                new Table(tableName), database, metaConnect, dataConnect,
+                tableName, Set.of(), -1);
     }
 
     private static void replaySqliteScript(Connection target, String scriptText) throws Exception {

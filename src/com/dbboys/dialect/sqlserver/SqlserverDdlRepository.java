@@ -324,27 +324,45 @@ public final class SqlserverDdlRepository implements DdlRepository {
         return ddl.toString();
     }
 
-    /** 单表导出 SQL 脚本：建表和索引在数据前，触发器延后到 INSERT 后（语句终止符口径同库导出 statementSink）。 */
+    /** 单表导出 SQL 脚本：前段为建表主体，后段按 索引 → 外键 → 触发器 排列，与库级共用构建函数和 statementSink 终止符规则。 */
     @Override
     public TableDdlParts printTableDdlParts(Connection conn, String objectName) throws Exception {
-        String pre = printTableWithDependencies(conn, objectName);
         String[] parts = SqlserverMetadataRepository.splitQualified(objectName, currentSchema(conn));
+        String schema = parts[0];
+        String table = parts[1];
         SqlRunner runner = runner(conn);
-        List<String> triggerNames = runner.query(SQL_TABLE_TRIGGER_NAMES, List.of(parts[0], parts[1]),
-                rs -> rs.getString(1));
-        StringBuilder post = new StringBuilder();
-        for (String triggerName : triggerNames) {
-            String triggerDdl = printTrigger(conn, qualified(parts[0], triggerName));
-            if (triggerDdl == null || triggerDdl.isBlank()) {
-                continue;
-            }
-            if (post.length() > 0) {
-                post.append("\n\n");
-            }
-            String text = triggerDdl.strip();
-            post.append(text.endsWith(";") ? text : text + ";");
+
+        StringBuilder preBuilder = new StringBuilder();
+        com.dbboys.core.DdlSink preSink = statementSink(com.dbboys.core.DdlSink.of(preBuilder));
+        preSink.append(printTable(conn, qualified(schema, table)));
+
+        StringBuilder postBuilder = new StringBuilder();
+        com.dbboys.core.DdlSink postSink = statementSink(com.dbboys.core.DdlSink.of(postBuilder));
+        List<String[]> indexes = runner.query(SQL_INDEXES_OF_TABLE, List.of(schema, table),
+                rs -> new String[]{rs.getString("name"), rs.getString("type_desc"),
+                        String.valueOf(rs.getBoolean("is_unique"))});
+        for (String[] index : indexes) {
+            postSink.append(buildIndexDdl(conn, schema, table,
+                    index[0], index[1], Boolean.parseBoolean(index[2])));
         }
-        return new TableDdlParts(pre, post.toString());
+
+        List<String[]> foreignKeys = runner.query(SQL_FOREIGN_KEYS_OF_TABLE, List.of(schema, table),
+                rs -> new String[]{
+                        rs.getString("fk_name"), rs.getString("table_name"),
+                        rs.getString("ref_schema_name"), rs.getString("ref_table_name"),
+                        String.valueOf(rs.getShort("delete_referential_action")),
+                        String.valueOf(rs.getShort("update_referential_action")),
+                        rs.getString("columns_csv"), rs.getString("ref_columns_csv")});
+        for (String[] fk : foreignKeys) {
+            postSink.append(buildForeignKeyDdl(schema, fk));
+        }
+
+        List<String> triggerNames = runner.query(SQL_TABLE_TRIGGER_NAMES, List.of(schema, table),
+                rs -> rs.getString(1));
+        for (String triggerName : triggerNames) {
+            postSink.append(printTrigger(conn, qualified(schema, triggerName)));
+        }
+        return new TableDdlParts(preBuilder.toString(), postBuilder.toString());
     }
 
     @Override
@@ -586,6 +604,9 @@ public final class SqlserverDdlRepository implements DdlRepository {
             WHERE s.name = ?
             ORDER BY t.name, fk.name
             """;
+
+    private static final String SQL_FOREIGN_KEYS_OF_TABLE = SQL_FOREIGN_KEYS.replace(
+            "WHERE s.name = ?", "WHERE s.name = ? AND t.name = ?");
 
     @Override
     public String printDatabase(Connection conn, String databaseName) throws Exception {

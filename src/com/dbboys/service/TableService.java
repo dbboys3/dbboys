@@ -135,8 +135,21 @@ public class TableService extends AbstractMetaObjectService {
     /** 表导出为 SQL 脚本的 pre/post DDL：与 getDDL 一样在对应模式的元数据会话里取数。 */
     public DdlRepository.TableDdlParts getTableDdlParts(Connect connect, CatalogNode database,
                                                          String tableName) throws Exception {
-        return withMetaSession(connect, database, conn -> platformResolver.ddl(connect)
-                .printTableDdlParts(conn, MetaObjectService.qualifyDdlObjectName(connect, database, tableName)));
+        return getTableDdlParts(connect, database, List.of(tableName)).get(0);
+    }
+
+    /** 同一库/模式下批量读取表导出 DDL：共用一个元数据会话，按 tableNames 入参顺序返回。 */
+    public List<DdlRepository.TableDdlParts> getTableDdlParts(Connect connect, CatalogNode database,
+                                                              List<String> tableNames) throws Exception {
+        return withMetaSession(connect, database, conn -> {
+            DdlRepository ddlRepository = platformResolver.ddl(connect);
+            List<DdlRepository.TableDdlParts> parts = new ArrayList<>(tableNames.size());
+            for (String tableName : tableNames) {
+                parts.add(ddlRepository.printTableDdlParts(
+                        conn, MetaObjectService.qualifyDdlObjectName(connect, database, tableName)));
+            }
+            return parts;
+        });
     }
 
 

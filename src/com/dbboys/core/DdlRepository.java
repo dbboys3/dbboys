@@ -26,7 +26,7 @@ public interface DdlRepository {
         }
     }
 
-    /** 单表导出 SQL 脚本的分段 DDL：preDataSql 在 INSERT 前写出，postDataSql（触发器，含原生终止符）在 INSERT 后原样写出。 */
+    /** 单表导出 SQL 脚本的分段 DDL：preDataSql（表主体，主键/唯一/CHECK 内联，SQLite/MySQL 等保留原生内联子句）在 INSERT 前写出；postDataSql（独立索引、外键、触发器，含原生终止符）在 INSERT 后原样写出。 */
     record TableDdlParts(String preDataSql, String postDataSql) {
         public TableDdlParts {
             preDataSql = preDataSql == null ? "" : preDataSql;
@@ -107,7 +107,7 @@ public interface DdlRepository {
         return printTable(conn, objectName);
     }
 
-    /** 单表导出 SQL 脚本的 pre/post DDL：默认不拆分触发器，全部放在数据前。 */
+    /** 单表导出 SQL 脚本的 pre/post DDL：默认实现不拆分、全部放在数据前；主流方言覆写为前段表主体、后段索引/外键/触发器。 */
     default TableDdlParts printTableDdlParts(Connection conn, String objectName) throws Exception {
         return new TableDdlParts(printTableWithDependencies(conn, objectName), "");
     }

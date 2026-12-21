@@ -6,6 +6,7 @@ import com.dbboys.dialect.genericjdbc.GeneralJdbcDdlRepository;
 import com.dbboys.dialect.mysql.MysqlDdlRepository;
 import com.dbboys.dialect.postgresql.PostgresqlDdlRepository;
 import com.dbboys.dialect.sqlserver.SqlserverDdlRepository;
+import com.dbboys.service.ddl.TableDataDdlSplitter;
 import com.dbboys.test.Assert;
 import com.dbboys.test.Test;
 
@@ -89,7 +90,7 @@ public class TableDdlPartsRepositoryTest {
     }
 
     @Test
-    public void postgresPartsKeepForeignKeyAndIndexInPreAndDeferTrigger() throws Exception {
+    public void postgresPartsPutTableBodyInPreAndIndexFkTriggerInPost() throws Exception {
         FakeJdbc jdbc = new FakeJdbc("postgres", "public", (sql, params) -> {
             if (sql.contains("pg_get_indexdef(i.indexrelid)")) {
                 return List.of(row("indexdef", "CREATE INDEX idx_item_name ON public.item USING btree (name)"));
@@ -104,9 +105,12 @@ public class TableDdlPartsRepositoryTest {
             if (sql.contains("SELECT t.tgname")) {
                 return List.of(row("tgname", "trg_item"));
             }
-            if (sql.contains("pg_get_constraintdef(c.oid)")) {
+            if (sql.contains("c.contype = 'f'")) {
                 return List.of(row("conname", "fk_item_pid", "def",
                         "FOREIGN KEY (pid) REFERENCES parent(id)"));
+            }
+            if (sql.contains("c.contype IN ('u','c','x')")) {
+                return List.of(row("conname", "uq_item_id", "def", "UNIQUE (id)"));
             }
             if (sql.contains("con.contype = 'p'")) {
                 return List.of(row("conname", "item_pkey", "column_name", "id"));
@@ -121,12 +125,28 @@ public class TableDdlPartsRepositoryTest {
 
         DdlRepository.TableDdlParts parts = repo.printTableDdlParts(conn, "public.item");
 
-        Assert.assertContains(parts.preDataSql(), "FOREIGN KEY (pid) REFERENCES parent(id)",
-                "foreign key stays inline in pre DDL");
-        Assert.assertContains(parts.preDataSql(), "CREATE INDEX idx_item_name", "index stays in pre DDL");
-        Assert.assertNotContains(parts.preDataSql(), "CREATE TRIGGER", "trigger removed from pre DDL");
-        Assert.assertContains(parts.postDataSql(), "CREATE TRIGGER trg_item", "trigger in post DDL");
-        Assert.assertTrue(parts.postDataSql().trim().endsWith(";"), "post trigger ends with semicolon");
+        Assert.assertContains(parts.preDataSql(), "CREATE TABLE", "pre has CREATE TABLE");
+        Assert.assertContains(parts.preDataSql(), "UNIQUE (id)", "unique constraint stays inline in pre");
+        Assert.assertNotContains(parts.preDataSql(), "FOREIGN KEY", "foreign key moved out of pre DDL");
+        Assert.assertNotContains(parts.preDataSql(), "CREATE INDEX", "index moved out of pre DDL");
+        Assert.assertNotContains(parts.preDataSql(), "CREATE TRIGGER", "trigger not in pre DDL");
+
+        String post = parts.postDataSql();
+        Assert.assertContains(post, "CREATE INDEX idx_item_name", "index in post DDL");
+        Assert.assertContains(post, "FOREIGN KEY (pid) REFERENCES parent(id)", "foreign key in post DDL");
+        Assert.assertContains(post, "CREATE TRIGGER trg_item", "trigger in post DDL");
+        Assert.assertTrue(post.indexOf("CREATE INDEX") < post.indexOf("FOREIGN KEY")
+                        && post.indexOf("FOREIGN KEY") < post.indexOf("CREATE TRIGGER"),
+                "post order is index -> foreign key -> trigger");
+        Assert.assertTrue(post.trim().endsWith(";"), "post trigger ends with semicolon");
+        Assert.assertNotContains(post, "-- ### START", "single-table post has no injected section marker");
+
+        TableDataDdlSplitter.Parts exportParts = TableDataDdlSplitter.splitForExport(
+                "POSTGRESQL", parts.preDataSql(), parts.postDataSql());
+        Assert.assertContains(exportParts.preDataSql(), "UNIQUE (id)", "splitter keeps inline unique constraint");
+        Assert.assertNotContains(exportParts.preDataSql(), "FOREIGN KEY", "splitter keeps FK out of pre");
+        Assert.assertNotContains(exportParts.preDataSql(), "CREATE INDEX", "splitter keeps index out of pre");
+        Assert.assertEquals(parts.postDataSql(), exportParts.postDataSql(), "post unchanged by splitter");
         Assert.assertContains(repo.printTableWithDependencies(conn, "public.item"), "CREATE TRIGGER trg_item",
                 "view-DDL output unchanged");
 
@@ -136,13 +156,24 @@ public class TableDdlPartsRepositoryTest {
     }
 
     @Test
-    public void sqlserverPartsKeepIndexesInPreAndAppendTableTriggersToPost() throws Exception {
+    public void sqlserverPartsDeferIndexForeignKeyAndTriggerInOrder() throws Exception {
         FakeJdbc jdbc = new FakeJdbc("TESTDB", "dbo", (sql, params) -> {
+            if (sql.contains("dc.definition AS column_default")) {
+                return List.of(row("name", "id", "type_name", "int", "max_length", 4,
+                        "precision", 10, "scale", 0, "is_nullable", false, "is_identity", false,
+                        "column_default", null));
+            }
             if (sql.contains("SELECT i.name, i.type_desc, i.is_unique")) {
                 return List.of(row("name", "IX_ITEM_NAME", "type_desc", "NONCLUSTERED", "is_unique", false));
             }
             if (sql.contains("ic.is_descending_key")) {
-                return List.of(row("name", "name", "is_descending_key", false));
+                return List.of(row("name", "id", "is_descending_key", false));
+            }
+            if (sql.contains("FROM sys.foreign_keys fk")) {
+                return List.of(row("fk_name", "FK_ITEM_PID", "table_name", "ITEM",
+                        "ref_schema_name", "dbo", "ref_table_name", "PARENT",
+                        "delete_referential_action", (short) 1, "update_referential_action", (short) 0,
+                        "columns_csv", "[id]", "ref_columns_csv", "[id]"));
             }
             if (sql.contains("SELECT tr.name")) {
                 return List.of(row("trname", "TRG_1"), row("trname", "TRG_2"));
@@ -160,17 +191,28 @@ public class TableDdlPartsRepositoryTest {
         DdlRepository.TableDdlParts parts = repo.printTableDdlParts(conn, "ITEM");
 
         Assert.assertContains(parts.preDataSql(), "CREATE TABLE [dbo].[ITEM]", "pre has CREATE TABLE");
-        Assert.assertContains(parts.preDataSql(), "IX_ITEM_NAME", "index stays in pre DDL");
+        Assert.assertNotContains(parts.preDataSql(), "IX_ITEM_NAME", "index moved out of pre DDL");
+        Assert.assertNotContains(parts.preDataSql(), "FOREIGN KEY", "foreign key moved out of pre DDL");
         Assert.assertNotContains(parts.preDataSql(), "TRG_", "triggers absent from pre DDL");
-        Assert.assertEquals(repo.printTableWithDependencies(conn, "ITEM"), parts.preDataSql(),
-                "pre DDL identical to existing table DDL");
 
         String post = parts.postDataSql();
-        Assert.assertContains(post, "CREATE TRIGGER [dbo].[TRG_1]", "post has first trigger");
-        Assert.assertContains(post, "CREATE TRIGGER [dbo].[TRG_2]", "post has second trigger");
-        Assert.assertTrue(post.indexOf("TRG_1") < post.indexOf("TRG_2"), "triggers ordered");
+        int indexPos = post.indexOf("IX_ITEM_NAME");
+        int fkPos = post.indexOf("FK_ITEM_PID");
+        int trg1Pos = post.indexOf("TRG_1");
+        int trg2Pos = post.indexOf("TRG_2");
+        Assert.assertTrue(indexPos >= 0 && fkPos > indexPos && trg1Pos > fkPos && trg2Pos > trg1Pos,
+                "post order is index -> foreign key -> triggers in order: " + post);
+        Assert.assertContains(post, "FOREIGN KEY ([id]) REFERENCES [dbo].[PARENT] ([id])",
+                "SQL Server single-table FK DDL generated");
         Assert.assertTrue(post.trim().endsWith("END;"), "trigger terminator semicolon appended");
-        Assert.assertNotContains(post, "IX_ITEM_NAME", "index not repeated in post DDL");
+        Assert.assertNotContains(post, "-- ### START", "post has no database section markers");
+
+        TableDataDdlSplitter.Parts exportParts = TableDataDdlSplitter.splitForExport(
+                "SQLSERVER", parts.preDataSql(), parts.postDataSql());
+        Assert.assertEquals(parts.preDataSql(), exportParts.preDataSql(), "pre unchanged by splitter");
+        Assert.assertEquals(parts.postDataSql(), exportParts.postDataSql(), "post unchanged by splitter");
+        Assert.assertContains(repo.printTableWithDependencies(conn, "ITEM"), "IX_ITEM_NAME",
+                "view-DDL still includes indexes");
 
         Call triggerCall = jdbc.findCall("SELECT tr.name");
         Assert.assertEquals(List.of("dbo", "ITEM"), triggerCall.params(),
@@ -178,10 +220,17 @@ public class TableDdlPartsRepositoryTest {
     }
 
     @Test
-    public void db2PartsKeepFkAndIndexInPreAndAppendTableTriggersToPost() throws Exception {
+    public void db2PartsDeferIndexForeignKeyAndTriggerInOrder() throws Exception {
         FakeJdbc jdbc = new FakeJdbc("TESTDB", "DB2USR", (sql, params) -> {
             if (sql.contains("SYSIBM.SYSDUMMY1")) {
                 return List.of(row("C1", "DB2USR"));
+            }
+            if (sql.contains("COALESCE(REMARKS, '')") || sql.contains("REMARKS IS NOT NULL")) {
+                return List.of();
+            }
+            if (sql.contains("FROM SYSCAT.COLUMNS")) {
+                return List.of(row("COLNAME", "ID", "TYPENAME", "INTEGER", "LENGTH", 4,
+                        "SCALE", 0, "NULLS", "N", "DEFAULT", null, "IDENTITY", "N", "HIDDEN", "N"));
             }
             if (sql.contains("FROM SYSCAT.INDEXCOLUSE")) {
                 return List.of(row("COLNAME", "NAME", "COLORDER", "A"));
@@ -217,17 +266,26 @@ public class TableDdlPartsRepositoryTest {
         DdlRepository.TableDdlParts parts = repo.printTableDdlParts(conn, "ITEM");
 
         Assert.assertContains(parts.preDataSql(), "CREATE TABLE \"DB2USR\".\"ITEM\"", "pre has CREATE TABLE");
-        Assert.assertContains(parts.preDataSql(), "FOREIGN KEY (", "foreign key stays in pre DDL");
-        Assert.assertContains(parts.preDataSql(), "IDX_ITEM", "index stays in pre DDL");
+        Assert.assertNotContains(parts.preDataSql(), "FOREIGN KEY (", "foreign key moved out of pre DDL");
+        Assert.assertNotContains(parts.preDataSql(), "IDX_ITEM", "index moved out of pre DDL");
         Assert.assertNotContains(parts.preDataSql(), "TRG_A", "trigger absent from pre DDL");
-        Assert.assertEquals(repo.printTableWithDependencies(conn, "ITEM"), parts.preDataSql(),
-                "pre DDL identical to existing table DDL");
 
         String post = parts.postDataSql();
-        Assert.assertContains(post, "CREATE TRIGGER \"DB2USR\".\"TRG_A\"", "post has first trigger");
-        Assert.assertContains(post, "CREATE TRIGGER \"DB2USR\".\"TRG_B\"", "post has second trigger");
-        Assert.assertTrue(post.indexOf("TRG_A") < post.indexOf("TRG_B"), "triggers ordered");
+        int indexPos = post.indexOf("IDX_ITEM");
+        int fkPos = post.indexOf("FOREIGN KEY");
+        int trg1Pos = post.indexOf("TRG_A");
+        int trg2Pos = post.indexOf("TRG_B");
+        Assert.assertTrue(indexPos >= 0 && fkPos > indexPos && trg1Pos > fkPos && trg2Pos > trg1Pos,
+                "post order is index -> foreign key -> triggers in order");
         Assert.assertTrue(post.trim().endsWith("END;"), "DB2 trigger terminator semicolon appended");
+        Assert.assertNotContains(post, "-- ### START", "post has no database section markers");
+
+        TableDataDdlSplitter.Parts exportParts = TableDataDdlSplitter.splitForExport(
+                "DB2", parts.preDataSql(), parts.postDataSql());
+        Assert.assertEquals(parts.preDataSql(), exportParts.preDataSql(), "pre unchanged by splitter");
+        Assert.assertEquals(parts.postDataSql(), exportParts.postDataSql(), "post unchanged by splitter");
+        Assert.assertContains(repo.printTableWithDependencies(conn, "ITEM"), "IDX_ITEM",
+                "view-DDL still includes index");
 
         Call triggerCall = jdbc.findCall("SELECT TRIGSCHEMA, TRIGNAME");
         Assert.assertEquals(List.of("DB2USR", "ITEM"), triggerCall.params(),

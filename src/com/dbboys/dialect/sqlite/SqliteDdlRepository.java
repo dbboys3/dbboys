@@ -33,23 +33,27 @@ public final class SqliteDdlRepository implements DdlRepository {
         return ddl.toString();
     }
 
+    /** 单表导出 SQL 脚本：外键保持内联（SQLite 不支持 ADD FOREIGN KEY），独立索引与触发器放到数据后。 */
     @Override
     public TableDdlParts printTableDdlParts(Connection conn, String objectName) throws Exception {
-        StringBuilder ddl = new StringBuilder(printTable(conn, objectName));
+        String pre = printTable(conn, objectName);
+        List<String> postItems = new ArrayList<>();
         for (String indexSql : printDependencyDdl(conn, "index", objectName)) {
-            ddl.append(";\n\n").append(indexSql);
+            if (indexSql != null && !indexSql.isBlank()) {
+                postItems.add(withSemicolon(indexSql));
+            }
         }
-        StringBuilder triggers = new StringBuilder();
         for (String triggerSql : printDependencyDdl(conn, "trigger", objectName)) {
-            if (triggerSql == null || triggerSql.isBlank()) {
-                continue;
+            if (triggerSql != null && !triggerSql.isBlank()) {
+                postItems.add(withSemicolon(triggerSql));
             }
-            if (triggers.length() > 0) {
-                triggers.append("\n\n");
-            }
-            triggers.append(triggerSql.stripTrailing()).append(';');
         }
-        return new TableDdlParts(ddl.toString(), triggers.toString());
+        return new TableDdlParts(pre, String.join("\n\n", postItems));
+    }
+
+    private static String withSemicolon(String sql) {
+        String text = sql.strip();
+        return text.endsWith(";") ? text : text + ";";
     }
 
     @Override

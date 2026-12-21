@@ -287,11 +287,7 @@ public final class Db2DdlRepository implements DdlRepository {
         StringBuilder ddl = new StringBuilder(printTable(conn, objectName));
         String[] parts = splitQualified(objectName, currentSchema(conn));
         SqlRunner runner = runner(conn);
-        List<String[]> indexes = runner.query(SQL_INDEXES_OF_TABLE, List.of(parts[0], parts[1]),
-                rs -> new String[]{
-                        rs.getString("INDSCHEMA").trim(),
-                        rs.getString("INDNAME").trim(),
-                        rs.getString("UNIQUERULE").trim()});
+        List<String[]> indexes = queryTableIndexes(runner, parts[0], parts[1]);
         for (String[] index : indexes) {
             if ("P".equals(index[2])) {
                 continue; // primary key index already covered by the constraint clause
@@ -302,27 +298,52 @@ public final class Db2DdlRepository implements DdlRepository {
         return ddl.toString();
     }
 
-    /** 单表导出 SQL 脚本：索引和外键在数据前，触发器延后到 INSERT 后（终止符口径同库导出 objectSink）。 */
+    /** 单表导出 SQL 脚本：前段为建表主体，后段按 索引 → 外键 → 触发器 排列，与库级共用构建函数和 objectSink 规则。 */
     @Override
     public TableDdlParts printTableDdlParts(Connection conn, String objectName) throws Exception {
-        String pre = printTableWithDependencies(conn, objectName);
         String[] parts = splitQualified(objectName, currentSchema(conn));
+        String schema = parts[0];
+        String table = parts[1];
         SqlRunner runner = runner(conn);
-        List<String[]> triggers = runner.query(SQL_TABLE_TRIGGERS, List.of(parts[0], parts[1]),
-                rs -> new String[]{rs.getString(1).trim(), rs.getString(2).trim()});
-        StringBuilder post = new StringBuilder();
-        for (String[] trigger : triggers) {
-            String triggerDdl = printTrigger(conn, qualified(trigger[0], trigger[1]));
-            if (triggerDdl == null || triggerDdl.isBlank()) {
+
+        StringBuilder preBuilder = new StringBuilder();
+        com.dbboys.core.DdlSink preSink = objectSink(com.dbboys.core.DdlSink.of(preBuilder));
+        preSink.append(printTable(conn, qualified(schema, table)));
+
+        StringBuilder postBuilder = new StringBuilder();
+        com.dbboys.core.DdlSink postSink = objectSink(com.dbboys.core.DdlSink.of(postBuilder));
+        StringBuilder indexDdl = new StringBuilder();
+        for (String[] index : queryTableIndexes(runner, schema, table)) {
+            if ("P".equals(index[2])) {
                 continue;
             }
-            if (post.length() > 0) {
-                post.append("\n\n");
-            }
-            String text = triggerDdl.strip();
-            post.append(text.endsWith(";") ? text : text + ";");
+            indexDdl.append("\n\n").append(buildIndexDdl(
+                    conn, index[0], index[1], schema, table, "U".equals(index[2])));
         }
-        return new TableDdlParts(pre, post.toString());
+        if (indexDdl.length() > 0) {
+            postSink.append(indexDdl.toString());
+        }
+
+        StringBuilder fkDdl = new StringBuilder();
+        appendForeignKeys(conn, fkDdl, schema, table);
+        if (fkDdl.length() > 0) {
+            postSink.append(fkDdl.toString());
+        }
+
+        List<String[]> triggers = runner.query(SQL_TABLE_TRIGGERS, List.of(schema, table),
+                rs -> new String[]{rs.getString(1).trim(), rs.getString(2).trim()});
+        for (String[] trigger : triggers) {
+            postSink.append(printTrigger(conn, qualified(trigger[0], trigger[1])));
+        }
+        return new TableDdlParts(preBuilder.toString(), postBuilder.toString());
+    }
+
+    private List<String[]> queryTableIndexes(SqlRunner runner, String schema, String table) throws SQLException {
+        return runner.query(SQL_INDEXES_OF_TABLE, List.of(schema, table),
+                rs -> new String[]{
+                        rs.getString("INDSCHEMA").trim(),
+                        rs.getString("INDNAME").trim(),
+                        rs.getString("UNIQUERULE").trim()});
     }
 
     private static void appendForeignKeys(Connection conn, StringBuilder ddl,
@@ -563,11 +584,7 @@ public final class Db2DdlRepository implements DdlRepository {
         // 第二个 SQL：索引 → 外键 → 触发器
         StringBuilder indexDdl = new StringBuilder();
         for (String name : tables) {
-            List<String[]> indexes = runner.query(SQL_INDEXES_OF_TABLE, List.of(schema, name),
-                    rs -> new String[]{
-                            rs.getString("INDSCHEMA").trim(),
-                            rs.getString("INDNAME").trim(),
-                            rs.getString("UNIQUERULE").trim()});
+            List<String[]> indexes = queryTableIndexes(runner, schema, name);
             for (String[] index : indexes) {
                 if ("P".equals(index[2])) {
                     continue; // primary key index already covered by the constraint clause

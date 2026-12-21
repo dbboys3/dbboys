@@ -38,6 +38,7 @@ import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.sql.Connection;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Set;
 import java.util.concurrent.CancellationException;
@@ -151,25 +152,40 @@ public final class TableDdlDataExportHandler {
                     double progressUnits = Math.max(1d, totalTables * 3d);
                     updateProgress(0, progressUnits);
                     try (BufferedWriter writer = Files.newBufferedWriter(tempFile.toPath(), StandardCharsets.UTF_8)) {
-                        List<TableDataDdlSplitter.Parts> ddlPartsList = new ArrayList<>(plans.size());
-                        // 第一阶段：所有表结构先创建，不夹带索引、外键和触发器。
-                        for (int i = 0; i < plans.size(); i++) {
-                            TableExportPlan plan = plans.get(i);
-                            currentTableName = plan.table().getName();
-                            int tableNumber = i + 1;
-                            String tableProgress = tableProgressPattern.formatted(tableNumber, totalTables);
-                            updateMessage(multiTable ? ddlMessage + "（" + tableProgress + "）" : ddlMessage);
+                        List<TableDataDdlSplitter.Parts> ddlPartsList = new ArrayList<>(
+                                java.util.Collections.nCopies(totalTables, null));
+                        // 第一阶段：按元数据会话分组复用会话读取表结构（仍按选择顺序写文件），不夹带后置索引/外键/触发器。
+                        int fetchedTables = 0;
+                        for (List<Integer> group : groupPlanIndicesBySession(plans)) {
                             checkCancelled(this, cancelRequested);
-                            DdlRepository.TableDdlParts ddlParts = TreeViewUtil.tableService.getTableDdlParts(
-                                    plan.metaConnect(), plan.database(), plan.table().getName());
+                            TableExportPlan first = plans.get(group.get(0));
+                            List<String> tableNames = new ArrayList<>(group.size());
+                            for (Integer planIndex : group) {
+                                tableNames.add(plans.get(planIndex).table().getName());
+                            }
+                            List<DdlRepository.TableDdlParts> fetched = TreeViewUtil.tableService.getTableDdlParts(
+                                    first.metaConnect(), first.database(), tableNames);
+                            for (int k = 0; k < group.size(); k++) {
+                                int planIndex = group.get(k);
+                                TableExportPlan plan = plans.get(planIndex);
+                                currentTableName = plan.table().getName();
+                                String tableProgress = tableProgressPattern.formatted(fetchedTables + 1, totalTables);
+                                updateMessage(multiTable
+                                        ? ddlMessage + "（" + tableProgress + "）" : ddlMessage);
+                                checkCancelled(this, cancelRequested);
+                                DdlRepository.TableDdlParts ddlParts = fetched.get(k);
+                                TableDataDdlSplitter.Parts exportParts = TableDataDdlSplitter.splitForExport(
+                                        plan.connect().getDbtype(),
+                                        ddlParts.preDataSql(),
+                                        ddlParts.postDataSql());
+                                ddlPartsList.set(planIndex, exportParts);
+                                fetchedTables++;
+                                updateProgress(fetchedTables, progressUnits);
+                            }
+                        }
+                        for (int i = 0; i < totalTables; i++) {
                             checkCancelled(this, cancelRequested);
-                            TableDataDdlSplitter.Parts exportParts = TableDataDdlSplitter.splitForExport(
-                                    plan.connect().getDbtype(),
-                                    ddlParts.preDataSql(),
-                                    ddlParts.postDataSql());
-                            ddlPartsList.add(exportParts);
-                            writeDdlSection(writer, exportParts.preDataSql());
-                            updateProgress(tableNumber, progressUnits);
+                            writeDdlSection(writer, ddlPartsList.get(i).preDataSql());
                         }
                         writer.flush();
 
@@ -324,6 +340,23 @@ public final class TableDdlDataExportHandler {
 
     private static String value(String text) {
         return text == null ? "" : text;
+    }
+
+    static List<List<Integer>> groupPlanIndicesBySession(List<TableExportPlan> plans) {
+        LinkedHashMap<String, List<Integer>> groups = new LinkedHashMap<>();
+        if (plans != null) {
+            for (int i = 0; i < plans.size(); i++) {
+                TableExportPlan plan = plans.get(i);
+                String key = connectionKey(plan.metaConnect()) + "\n"
+                        + (plan.database() == null ? "" : plan.database().getName());
+                groups.computeIfAbsent(key, ignored -> new ArrayList<>()).add(i);
+            }
+        }
+        List<List<Integer>> result = new ArrayList<>(groups.size());
+        for (List<Integer> indices : groups.values()) {
+            result.add(List.copyOf(indices));
+        }
+        return result;
     }
 
     static List<TreeItem<TreeData>> tableItemsInSelectionOrder(List<TreeItem<TreeData>> selectedItems) {

@@ -5,6 +5,9 @@ import com.dbboys.model.Sql;
 import com.dbboys.test.Assert;
 import com.dbboys.test.Test;
 
+import java.util.ArrayList;
+import java.util.List;
+
 /**
  * MySQL parsing: DELIMITER directives, BEGIN...END routines, triggers, and
  * backtick-quoted identifiers.
@@ -271,6 +274,123 @@ public class MysqlSqlParserTest {
                 + "  INSERT INTO myschema.mytable VALUES (UNIX_TIMESTAMP());";
         Assert.assertEquals(1, parser.countExecutableStatements(sqlText), "one event");
         Assert.assertTrue(parser.isSingleStatement(sqlText), "event is single statement");
+    }
+
+    @Test
+    public void singleStatementRoutineBodiesSplitIntoThreeStatements() {
+        String sqlText = "-- 函数（单语句 RETURN）\n"
+                + "CREATE FUNCTION test_func(p_code VARCHAR(32)) RETURNS INT DETERMINISTIC\n"
+                + "RETURN LENGTH(p_code);\n\n"
+                + "-- 存储过程（OUT 参数，SELECT INTO 单语句体）\n"
+                + "CREATE PROCEDURE test_proc(OUT p_count INT)\n"
+                + "SELECT COUNT(*) INTO p_count FROM test_all_type;\n\n"
+                + "-- 触发器（AFTER INSERT，NEW 引用写日志）\n"
+                + "CREATE TRIGGER test_trg AFTER DELETE ON test_parent\n"
+                + "FOR EACH ROW INSERT INTO test_log(msg) VALUES (NEW.p_name);\n";
+
+        Assert.assertEquals(3, parser.countExecutableStatements(sqlText),
+                "single-statement function, procedure and trigger count as three statements");
+        Assert.assertFalse(parser.isSingleStatement(sqlText), "script contains three statements");
+        Assert.assertListEquals(List.of(
+                        "CREATE FUNCTION",
+                        "CREATE PROCEDURE",
+                        "CREATE TRIGGER"),
+                collectExecutedHeads(sqlText),
+                "each routine/trigger executes as its own statement without swallowing the next one");
+    }
+
+    @Test
+    public void singleStatementTriggerAndProcedureFollowedBySelectSplit() {
+        String triggerThenSelect = "CREATE TRIGGER trg AFTER INSERT ON t "
+                + "FOR EACH ROW INSERT INTO log_t(msg) VALUES ('a;b'); SELECT * FROM t;";
+        Assert.assertEquals(2, parser.countExecutableStatements(triggerThenSelect),
+                "single-statement trigger with semicolon in string plus select count as two");
+        Assert.assertListEquals(List.of("CREATE TRIGGER", "SELECT"),
+                collectExecutedHeads(triggerThenSelect),
+                "single-statement trigger completes at its own terminator");
+
+        String procThenSelect = "CREATE PROCEDURE p(OUT c INT) SELECT COUNT(*) INTO c FROM t; SELECT 1;";
+        Assert.assertEquals(2, parser.countExecutableStatements(procThenSelect),
+                "single-statement SELECT INTO procedure plus select count as two");
+        Assert.assertListEquals(List.of("CREATE PROCEDURE", "SELECT"),
+                collectExecutedHeads(procThenSelect),
+                "single-statement procedure completes at its own terminator");
+    }
+
+    @Test
+    public void functionWithCharacteristicsAndNonBeginBodyFollowedBySelectSplits() {
+        String sqlText = "CREATE FUNCTION f(a VARCHAR(10)) RETURNS INT NO SQL SQL SECURITY INVOKER "
+                + "COMMENT 'demo' DETERMINISTIC RETURN CHAR_LENGTH(a); SELECT 1;";
+        Assert.assertEquals(2, parser.countExecutableStatements(sqlText),
+                "function with routine characteristics and single-statement RETURN splits from select");
+        Assert.assertListEquals(List.of("CREATE FUNCTION", "SELECT"),
+                collectExecutedHeads(sqlText),
+                "characteristics skipped to locate non-BEGIN body");
+    }
+
+    @Test
+    public void beginBodyRoutineStillWaitsForEndBeforeFollowingSelect() {
+        String sqlText = "CREATE FUNCTION f(a INT) RETURNS INT DETERMINISTIC "
+                + "BEGIN DECLARE x INT DEFAULT 1; RETURN a + x; END; SELECT 1;";
+        Assert.assertEquals(2, parser.countExecutableStatements(sqlText),
+                "BEGIN...END function plus select count as two");
+        StringBuilder firstStatement = new StringBuilder();
+        for (String statement : collectExecutedStatements(sqlText)) {
+            if (statement.contains("CREATE FUNCTION")) {
+                firstStatement = new StringBuilder(statement);
+                break;
+            }
+        }
+        Assert.assertTrue(firstStatement.toString().contains("END"),
+                "BEGIN...END function still executes as one statement ending at END");
+        Assert.assertNotContains(firstStatement.toString(), "SELECT 1",
+                "BEGIN...END function does not swallow following select");
+    }
+
+    private static List<String> collectExecutedHeads(String sqlText) {
+        List<String> heads = new ArrayList<>();
+        for (String statement : collectExecutedStatements(sqlText)) {
+            String cleaned = statement.replaceAll("(?m)^\\s*--[^\\n]*", " ").trim();
+            String upper = cleaned.toUpperCase(java.util.Locale.ROOT);
+            if (upper.startsWith("CREATE FUNCTION")) {
+                heads.add("CREATE FUNCTION");
+            } else if (upper.startsWith("CREATE PROCEDURE")) {
+                heads.add("CREATE PROCEDURE");
+            } else if (upper.startsWith("CREATE TRIGGER")) {
+                heads.add("CREATE TRIGGER");
+            } else {
+                heads.add(upper.split("\\s+")[0]);
+            }
+        }
+        return heads;
+    }
+
+    private static List<String> collectExecutedStatements(String sqlText) {
+        MysqlSqlParser walkerParser = new MysqlSqlParser();
+        Sql current = new Sql();
+        List<String> executed = new ArrayList<>();
+        for (SqlParserUtil.Segment segment : SqlParserUtil.split(sqlText)) {
+            String sqlChunk = segment.getText();
+            do {
+                current = walkerParser.modifySql(current, sqlChunk);
+                if (current.getSqlEnd()) {
+                    if (SqlParserUtil.isExecutableStatement(current.getSqlstr())) {
+                        executed.add(current.getSqlstr());
+                    }
+                    String remainder = current.getSqlRemainder();
+                    current.setSqlStr("");
+                    current.setSqlEnd(false);
+                    current.setSqlType("");
+                    sqlChunk = remainder == null ? "" : remainder;
+                } else {
+                    sqlChunk = "";
+                }
+            } while (!sqlChunk.isBlank() && walkerParser.hasMoreStatements(sqlChunk));
+        }
+        if (SqlParserUtil.isExecutableStatement(current.getSqlstr())) {
+            executed.add(current.getSqlstr());
+        }
+        return executed;
     }
 
     @Test

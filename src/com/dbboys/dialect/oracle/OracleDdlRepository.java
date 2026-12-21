@@ -205,11 +205,42 @@ public final class OracleDdlRepository extends OracleFamilyDdlRepository {
         return printTable(conn, objectName);
     }
 
+    /** 单表导出 SQL 脚本：PK/UNIQUE/CHECK 随表内联，独立索引、外键、触发器按库级规则放在数据后。 */
     @Override
     public TableDdlParts printTableDdlParts(Connection conn, String objectName) throws SQLException {
-        StringBuilder triggers = new StringBuilder();
-        String pre = buildTableDdl(conn, objectName, triggers);
-        return new TableDdlParts(pre, triggers.toString().stripTrailing());
+        String schema = currentSchema(conn);
+        String table = simpleObjectName(objectName).toUpperCase(java.util.Locale.ROOT);
+
+        String tableFragment;
+        try {
+            configureMetadataTransform(conn);
+            setEmbeddedTableConstraintsInMetadata(conn, true, false);
+            tableFragment = formatSchemaObjectDdl("TABLE", getDdlSafe(conn, "TABLE", table, schema));
+        } finally {
+            setEmbeddedTableConstraintsInMetadata(conn, true, true);
+        }
+        StringBuilder pre = new StringBuilder(tableFragment.strip());
+        appendSingleTableComments(conn, pre, schema, table);
+
+        SqlRunner runner = new SqlRunner(conn, QUERY_TIMEOUT);
+        StringBuilder post = new StringBuilder();
+        List<String> indexNames = runner.query(SQL_TABLE_STANDALONE_INDEX_NAMES,
+                List.of(schema, schema, table), rs -> rs.getString(1));
+        for (String name : indexNames) {
+            post.append(formatSchemaObjectDdl("INDEX", getDdlSafe(conn, "INDEX", name, schema)));
+        }
+        List<String> fkNames = runner.query(SQL_TABLE_CONSTRAINTS_R,
+                List.of(schema, table), rs -> rs.getString(1));
+        for (String name : fkNames) {
+            post.append(formatSchemaObjectDdl("REF_CONSTRAINT",
+                    getDdlSafe(conn, "REF_CONSTRAINT", name, schema)));
+        }
+        List<String> triggerNames = runner.query(SQL_TABLE_TRIGGERS,
+                List.of(schema, table), rs -> rs.getString(1));
+        for (String name : triggerNames) {
+            post.append(formatSchemaObjectDdl("TRIGGER", getDdlSafe(conn, "TRIGGER", name, schema)));
+        }
+        return new TableDdlParts(pre.toString().strip(), post.toString().strip());
     }
 
     /** 迁移用建表 DDL：PK/UNIQUE/CHECK 内联，外键/索引/触发器由独立迁移对象后置。 */

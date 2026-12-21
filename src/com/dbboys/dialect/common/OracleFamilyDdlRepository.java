@@ -464,6 +464,30 @@ public abstract class OracleFamilyDdlRepository implements DdlRepository {
     }
 
     /**
+     * 库级与单表导出 SQL 脚本共用的单个对象 DDL 格式化：去尾部 SQL*Plus 终止行，
+     * 非 PL/SQL 对象补分号，PL/SQL 对象补换行斜杠，段尾统一空行。
+     */
+    protected String formatSchemaObjectDdl(String objectType, String rawObjDdl) {
+        String objDdl = stripTrailingSqlPlusTerminators(rawObjDdl);
+        if (objDdl.isEmpty()) {
+            return "";
+        }
+        boolean plsqlRoutine = "FUNCTION".equals(objectType) || "PROCEDURE".equals(objectType)
+                || "TRIGGER".equals(objectType);
+        StringBuilder formatted = new StringBuilder(objDdl.length() + 8);
+        formatted.append(objDdl.stripTrailing());
+        if (plsqlRoutine) {
+            formatted.append(objDdl.startsWith("-- ERROR") ? "\n\n" : "\n/\n\n");
+        } else {
+            if (!objDdl.endsWith(";")) {
+                formatted.append(";");
+            }
+            formatted.append("\n\n");
+        }
+        return formatted.toString();
+    }
+
+    /**
      * {@code DBMS_METADATA.GET_DDL('TYPE_BODY', …)} sometimes emits the same {@code CREATE TYPE BODY} unit twice
      * (seen with MAP/ORDER member types). When the second copy is identical, keep one.
      */
@@ -931,14 +955,7 @@ public abstract class OracleFamilyDdlRepository implements DdlRepository {
             if (Thread.currentThread().isInterrupted()) {
                 throw new CancellationException("Export cancelled");
             }
-            String objDdl = stripTrailingSqlPlusTerminators(getDdlSafe(conn, "INDEX", name, schema));
-            if (!objDdl.isEmpty()) {
-                ddl.append(objDdl.stripTrailing());
-                if (!objDdl.endsWith(";")) {
-                    ddl.append(";");
-                }
-                ddl.append("\n\n");
-            }
+            ddl.append(formatSchemaObjectDdl("INDEX", getDdlSafe(conn, "INDEX", name, schema)));
             completed++;
             if (progressCallback != null) {
                 progressCallback.accept(completed);
@@ -961,18 +978,15 @@ public abstract class OracleFamilyDdlRepository implements DdlRepository {
             if (Thread.currentThread().isInterrupted()) {
                 throw new CancellationException("Export cancelled");
             }
-            String objDdl = stripTrailingSqlPlusTerminators(getDdlSafe(conn, "REF_CONSTRAINT", consName, schema));
-            if (!objDdl.isEmpty()) {
+            String fragment = formatSchemaObjectDdl("REF_CONSTRAINT",
+                    getDdlSafe(conn, "REF_CONSTRAINT", consName, schema));
+            if (!fragment.isEmpty()) {
                 if (!sectionStarted) {
                     ddl.append(DdlRepository.sectionStart(DdlRepository.SECTION_FOREIGN_KEY));
                     ddl.append("\n");
                     sectionStarted = true;
                 }
-                ddl.append(objDdl.stripTrailing());
-                if (!objDdl.endsWith(";")) {
-                    ddl.append(";");
-                }
-                ddl.append("\n\n");
+                ddl.append(fragment);
             }
             completed++;
             if (progressCallback != null) {
@@ -997,24 +1011,11 @@ public abstract class OracleFamilyDdlRepository implements DdlRepository {
 
         ddl.append(DdlRepository.sectionStart(label));
         ddl.append("\n");
-        boolean plsqlRoutine = "FUNCTION".equals(objectType) || "PROCEDURE".equals(objectType)
-                || "TRIGGER".equals(objectType);
         for (String name : names) {
             if (Thread.currentThread().isInterrupted()) {
                 throw new CancellationException("Export cancelled");
             }
-            String objDdl = stripTrailingSqlPlusTerminators(getDdlSafe(conn, objectType, name, schema));
-            if (!objDdl.isEmpty()) {
-                ddl.append(objDdl.stripTrailing());
-                if (plsqlRoutine) {
-                    ddl.append(objDdl.startsWith("-- ERROR") ? "\n\n" : "\n/\n\n");
-                } else {
-                    if (!objDdl.endsWith(";")) {
-                        ddl.append(";");
-                    }
-                    ddl.append("\n\n");
-                }
-            }
+            ddl.append(formatSchemaObjectDdl(objectType, getDdlSafe(conn, objectType, name, schema)));
             completed++;
             if (progressCallback != null) {
                 progressCallback.accept(completed);

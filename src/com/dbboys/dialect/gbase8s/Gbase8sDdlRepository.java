@@ -1397,13 +1397,32 @@ public final class Gbase8sDdlRepository implements DdlRepository {
                 () -> printTable(connection, tablename, true, null));
     }
 
-    /** 单表导出 SQL 脚本：索引和外键保持在数据前，触发器延后到 INSERT 后。 */
+    /** 单表导出 SQL 脚本：前段为不含索引/外键/触发器的建表主体，后段按 索引 → 外键 → 触发器 输出并保留 SQLMODE。 */
     @Override
     public TableDdlParts printTableDdlParts(Connection connection, String tablename) throws Exception {
         return Gbase8sSqlexeRepository.executeInGbaseModeEx(connection, () -> {
-            StringBuilder triggers = new StringBuilder();
-            String pre = printTable(connection, tablename, false, triggers);
-            return new TableDdlParts(pre, triggers.toString().stripTrailing());
+            Table tableInfo = getTableInfo(connection, tablename);
+            if ("E".equals(tableInfo.getTableTypeCode())) {
+                StringBuilder extTriggers = new StringBuilder();
+                String extPre = printTable(connection, tablename, false, extTriggers);
+                return new TableDdlParts(extPre, extTriggers.toString().stripTrailing());
+            }
+
+            String pre = printTable(connection, tablename, true, null);
+            String sqlmode = tableInfo.getTableSqlMode();
+            String patternConstraint = "^[cur]\\d+_\\d+";
+            ArrayList<ColumnsInfo> columns = getColInfo(connection, tableInfo);
+            ArrayList<Index> indexes = getIndexesInfo(connection, columns, tablename, sqlmode);
+            ArrayList<ForeignKeyInfo> foreignKeys = getForeignKeyInfo(connection, tablename);
+            ArrayList<String> triggers = getTriggerList(connection, tablename);
+
+            StringBuilder post = new StringBuilder();
+            appendIndexesAndForeignKeysDdl(connection, post, tableInfo, sqlmode, patternConstraint,
+                    columns, indexes, foreignKeys);
+            for (String triggerName : triggers) {
+                post.append("\n").append(printTriggerInternal(connection, triggerName));
+            }
+            return new TableDdlParts(pre.strip(), post.toString().strip());
         });
     }
 
@@ -1479,6 +1498,65 @@ public final class Gbase8sDdlRepository implements DdlRepository {
         }
 
         return ddl.toString();
+    }
+
+    private static void appendIndexesAndForeignKeysDdl(
+            Connection connection, StringBuilder ddl, Table tableInfo, String sqlmode,
+            String patternConstraint, ArrayList<ColumnsInfo> columns,
+            ArrayList<Index> indexes, ArrayList<ForeignKeyInfo> foreignKeys) throws SQLException {
+        for (Index index : indexes) {
+            ddl.append("\nCREATE");
+            if ("U".equals(index.getIndexType())) {
+                ddl.append(" UNIQUE INDEX");
+            } else if ("C".equals(index.getIndexCluster())) {
+                ddl.append(" CLUSTER INDEX");
+            } else {
+                ddl.append(" INDEX");
+            }
+            // 不再打印表owner及索引owner
+            ddl.append(" ").append(getName(getIndexNameBySqlMode(index.getName(), sqlmode),sqlmode)).append(" ON ");
+            ddl.append(getName(tableInfo.getName(),sqlmode)).append("(").append(index.getIndexCols()).append(")");
+            ddl.append(buildFragmentString(getIndexFragmentInfo(connection, index.getName()), false)).append(";");
+        }
+        ddl.append("\n\n");
+
+        ArrayList<String> fkColumns = getColNameListByColumnsInfo(columns);
+        for (ForeignKeyInfo foreignKey : foreignKeys) {
+            if ("Oracle".equals(foreignKey.getForeignKeyModeFunc())
+                || "MySQL".equals(foreignKey.getForeignKeyModeFunc())){
+                ddl.append("SET ENVIRONMENT SQLMODE '").append(sqlmode).append("';\n");
+                ddl.append("ALTER TABLE ").append(getName(foreignKey.getFkTabname()));
+                ddl.append(" ADD ");
+                if (!Pattern.matches(patternConstraint, foreignKey.getFkName())) {
+                    ddl.append("CONSTRAINT ").append(getName(foreignKey.getFkName(),sqlmode));
+                }
+                ddl.append(" FOREIGN KEY(");
+            } else {
+                if(displaySqlMode(getDataBaseProductVersionNumber(connection))){
+                    ddl.append("SET ENVIRONMENT SQLMODE 'GBase';\n");
+                }
+                ddl.append("ALTER TABLE ").append(getName(foreignKey.getFkTabname(),sqlmode));
+                ddl.append(" ADD CONSTRAINT FOREIGN KEY(");
+            }
+            ddl.append(getIdxCols(foreignKey.getFkCols(), fkColumns,sqlmode)).append(") ");
+
+            ArrayList<String> pkColumns = getColNameListByTablename(connection, foreignKey.getPkTabname());
+            ddl.append("REFERENCES ").append(getName(foreignKey.getPkTabname(),sqlmode));
+            ddl.append("(").append(getIdxCols(foreignKey.getPkCols(), pkColumns,sqlmode)).append(")");
+            appendForeignKeyRules(ddl, foreignKey);
+
+            if ("GBase".equals(foreignKey.getForeignKeyModeFunc())) {
+                if (!Pattern.matches(patternConstraint, foreignKey.getFkName())) {
+                    ddl.append(" CONSTRAINT ").append(getName(foreignKey.getFkName(),sqlmode));
+                }
+            }
+            ddl.append(";\n");
+
+            // TODO: Oracle模式也是这么写？？
+            if (foreignKey.isIsdisabled()){
+                ddl.append("SET CONSTRAINTS ").append(getName(foreignKey.getFkName(),sqlmode)).append(" DISABLED;\n");
+            }
+        }
     }
 
     /**
@@ -1757,59 +1835,8 @@ public final class Gbase8sDdlRepository implements DdlRepository {
         
         ddl.append(";\n");
 
-        for (Index index : indexes) {
-            ddl.append("\nCREATE");
-            if ("U".equals(index.getIndexType())) {
-                ddl.append(" UNIQUE INDEX");
-            } else if ("C".equals(index.getIndexCluster())) {
-                ddl.append(" CLUSTER INDEX");
-            } else {
-                ddl.append(" INDEX");
-            }
-            // 不再打印表owner及索引owner
-            ddl.append(" ").append(getName(getIndexNameBySqlMode(index.getName(), sqlmode),sqlmode)).append(" ON ");
-            ddl.append(getName(tableInfo.getName(),sqlmode)).append("(").append(index.getIndexCols()).append(")");
-            ddl.append(buildFragmentString(getIndexFragmentInfo(connection, index.getName()), false)).append(";");
-        }
-        ddl.append("\n\n");
-
-        ArrayList<String> fkColumns = getColNameListByColumnsInfo(columns);
-        for (ForeignKeyInfo foreignKey : foreignKeys) {
-            if ("Oracle".equals(foreignKey.getForeignKeyModeFunc()) 
-                || "MySQL".equals(foreignKey.getForeignKeyModeFunc())){     // Oracle和MySQL模式下，外键约束名称在前
-                ddl.append("SET ENVIRONMENT SQLMODE '").append(sqlmode).append("';\n");
-                ddl.append("ALTER TABLE ").append(getName(foreignKey.getFkTabname()));
-                ddl.append(" ADD ");
-                if (!Pattern.matches(patternConstraint, foreignKey.getFkName())) {
-                    ddl.append("CONSTRAINT ").append(getName(foreignKey.getFkName(),sqlmode));
-                }
-                ddl.append(" FOREIGN KEY(");
-            } else {                                                        // 默认GBase模式
-                if(displaySqlMode(getDataBaseProductVersionNumber(connection))){
-                    ddl.append("SET ENVIRONMENT SQLMODE 'GBase';\n");
-                }
-                ddl.append("ALTER TABLE ").append(getName(foreignKey.getFkTabname(),sqlmode));
-                ddl.append(" ADD CONSTRAINT FOREIGN KEY(");
-            }
-            ddl.append(getIdxCols(foreignKey.getFkCols(), fkColumns,sqlmode)).append(") ");
-
-            ArrayList<String> pkColumns = getColNameListByTablename(connection, foreignKey.getPkTabname());
-            ddl.append("REFERENCES ").append(getName(foreignKey.getPkTabname(),sqlmode));
-            ddl.append("(").append(getIdxCols(foreignKey.getPkCols(), pkColumns,sqlmode)).append(")");
-            appendForeignKeyRules(ddl, foreignKey);
-
-            if ("GBase".equals(foreignKey.getForeignKeyModeFunc())) {
-                if (!Pattern.matches(patternConstraint, foreignKey.getFkName())) {
-                    ddl.append(" CONSTRAINT ").append(getName(foreignKey.getFkName(),sqlmode));
-                }
-            }
-            ddl.append(";\n");
-
-            // TODO: Oracle模式也是这么写？？
-            if (foreignKey.isIsdisabled()){
-                ddl.append("SET CONSTRAINTS ").append(getName(foreignKey.getFkName(),sqlmode)).append(" DISABLED;\n");
-            }
-        }
+        appendIndexesAndForeignKeysDdl(connection, ddl, tableInfo, sqlmode, patternConstraint,
+                columns, indexes, foreignKeys);
 
         if (tableInfo.getTableComm() != null) {
             // mysql创建comment的语法不同

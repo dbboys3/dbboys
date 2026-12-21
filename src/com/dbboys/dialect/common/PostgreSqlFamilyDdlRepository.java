@@ -294,8 +294,7 @@ public abstract class PostgreSqlFamilyDdlRepository implements DdlRepository {
             post.append(DdlRepository.sectionStart(DdlRepository.SECTION_FOREIGN_KEY));
             post.append("\n");
             for (String[] fk : fkRows) {
-                post.append("ALTER TABLE " + qualifyName(schema, fk[0])
-                        + " ADD CONSTRAINT " + quoteIdentifier(fk[1]) + " " + fk[2] + ";");
+                post.append(buildForeignKeyDdl(schema, fk[0], fk[1], fk[2]));
                 post.append("\n\n");
                 completed = notifyProgress(progressCallback, completed);
             }
@@ -488,33 +487,51 @@ public abstract class PostgreSqlFamilyDdlRepository implements DdlRepository {
         return ddl.toString();
     }
 
-    /** 单表导出 SQL 脚本：外键内联在建表、索引随建表后，触发器延后到 INSERT 后。 */
+    /** 单表导出 SQL 脚本：前段为不含外键的建表主体，后段按 索引 → 外键 → 触发器 排列，与库级共用生成规则。 */
     @Override
     public TableDdlParts printTableDdlParts(Connection conn, String objectName) throws Exception {
         String schema = parseSchema(objectName, conn);
         String table = parseObjectName(objectName);
-        StringBuilder ddl = new StringBuilder(printTable(conn, objectName));
-        SqlRunner runner = new SqlRunner(conn, QUERY_TIMEOUT);
+        String pre = printTable(conn, plainQualified(schema, table), false);
 
+        List<String> indexDdls = new ArrayList<>();
         for (String index : listTableIndexes(conn, schema, table)) {
             String indexDdl = printIndex(conn, plainQualified(schema, index));
             if (indexDdl != null && !indexDdl.isBlank()) {
-                ddl.append("\n\n").append(indexDdl);
+                indexDdls.add(indexDdl);
             }
         }
 
-        StringBuilder triggers = new StringBuilder();
+        List<String> fkDdls = new ArrayList<>();
+        for (String[] fk : listTableForeignKeys(conn, schema, table)) {
+            fkDdls.add(buildForeignKeyDdl(schema, table, fk[0], fk[1]));
+        }
+
+        SqlRunner runner = new SqlRunner(conn, QUERY_TIMEOUT);
         List<String> triggerNames = runner.query(SQL_TABLE_TRIGGERS, List.of(schema, table), rs -> rs.getString(1));
+        List<String> triggerDdls = new ArrayList<>();
         for (String trigger : triggerNames) {
             String triggerDdl = printTrigger(conn, plainQualified(schema, trigger));
             if (triggerDdl != null && !triggerDdl.isBlank()) {
-                if (triggers.length() > 0) {
-                    triggers.append("\n\n");
-                }
-                triggers.append(triggerDdl);
+                triggerDdls.add(triggerDdl);
             }
         }
-        return new TableDdlParts(ddl.toString(), triggers.toString());
+
+        StringBuilder post = new StringBuilder();
+        for (List<String> group : List.of(indexDdls, fkDdls, triggerDdls)) {
+            for (String ddl : group) {
+                if (post.length() > 0) {
+                    post.append("\n\n");
+                }
+                post.append(ddl);
+            }
+        }
+        return new TableDdlParts(pre, post.toString());
+    }
+
+    private String buildForeignKeyDdl(String schema, String tableName, String constraintName, String definition) {
+        return "ALTER TABLE " + qualifyName(schema, tableName)
+                + " ADD CONSTRAINT " + quoteIdentifier(constraintName) + " " + definition + ";";
     }
 
     @Override
