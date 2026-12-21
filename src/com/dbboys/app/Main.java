@@ -200,31 +200,9 @@ public class Main extends Application {
                     }
                 });
 
-                // 预热 SQL 编辑界面相关类与 FXML 资源读取缓存，避免首次点击时卡顿。
-                // 不在后台线程实例化 FXML/Node/Controller：SqlTabController 只有带参构造器，
-                // 且 initialize 会注册全局监听与加载连接，临时实例会产生副作用。
-                AppExecutor.runAsync(() -> {
-                    try {
-                        String[] warmUpClasses = {
-                                "javafx.fxml.FXMLLoader",
-                                "com.dbboys.ui.controller.SqlTabController",
-                                "com.dbboys.ui.controller.ResultSetTabController",
-                                "com.dbboys.ui.component.CustomSqlEditCodeArea",
-                                "com.dbboys.ui.component.CustomInfoStackPane",
-                                "com.dbboys.ui.component.CustomTableView"
-                        };
-                        for (String className : warmUpClasses) {
-                            Class.forName(className, false, Main.class.getClassLoader());
-                        }
-                        try (java.io.InputStream in = getClass().getResourceAsStream("/fxml/SqlTab.fxml")) {
-                            if (in != null) {
-                                in.readAllBytes();
-                            }
-                        }
-                    } catch (Exception e) {
-                        log.warn("SQL 界面预热跳过：{}", e.getMessage());
-                    }
-                });
+                // 预热 SQL 编辑界面：后台线程完成 RichTextFX/控制器类初始化与一次性控件构建，
+                // 首次双击打开时不再承担约 1s 的冷初始化成本。详见 SqlEditorWarmup。
+                SqlEditorWarmup.warmupAsync();
     
 
 
