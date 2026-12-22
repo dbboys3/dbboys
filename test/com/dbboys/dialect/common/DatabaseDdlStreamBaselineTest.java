@@ -330,6 +330,47 @@ public class DatabaseDdlStreamBaselineTest {
     }
 
     @Test
+    public void oracleSingleTableDdlFiltersIndexesWithTableScopedQueries() throws Exception {
+        FakeJdbc jdbc = new FakeJdbc("ORCL", "APP", (sql, params) -> {
+            if (sql.contains("DBMS_METADATA.GET_DDL") && params.size() >= 3) {
+                String type = String.valueOf(params.get(0));
+                String name = String.valueOf(params.get(1));
+                if ("TABLE".equals(type)) {
+                    return List.of(row("ddl", "CREATE TABLE \"ITEM\" (ID NUMBER)"));
+                }
+                if ("INDEX".equals(type)) {
+                    return List.of(row("ddl", "CREATE INDEX \"" + name + "\" ON \"ITEM\" (ID)"));
+                }
+            }
+            if (sql.contains("FROM all_indexes ai")) {
+                return List.of(row("index_name", "IX_STANDALONE"), row("index_name", "PK_INDEX"));
+            }
+            if (sql.contains("FROM all_constraints c")
+                    && sql.contains("constraint_type IN ('P', 'U')")) {
+                return List.of(row("index_name", "PK_INDEX"));
+            }
+            return List.of();
+        });
+        OracleDdlRepository repository = new OracleDdlRepository();
+
+        String ddl = repository.printTableWithDependencies(jdbc.connection(), "ITEM");
+
+        Assert.assertContains(ddl, "CREATE INDEX \"IX_STANDALONE\"",
+                "standalone user index is exported");
+        Assert.assertNotContains(ddl, "PK_INDEX",
+                "primary-key backing index is filtered by the table-scoped constraint query");
+        Assert.assertEquals(1L, jdbc.calls.stream()
+                        .filter(call -> call.sql().contains("DBMS_METADATA.GET_DDL"))
+                        .filter(call -> "INDEX".equals(String.valueOf(call.params().get(0))))
+                        .count(),
+                "constraint-backed index is not passed to DBMS_METADATA");
+        Assert.assertEquals(0L, jdbc.countCalls("NOT IN"),
+                "single-table DDL no longer scans constraints with a schema-wide NOT IN subquery");
+        Assert.assertEquals(1L, jdbc.countCalls("FROM all_constraints c"),
+                "constraint-backed indexes are fetched once for the current table");
+    }
+
+    @Test
     public void oracleSchemaRemovalPreservesLiteralsCommentsAndOtherOwners() {
         String ddl = "CREATE OR REPLACE PACKAGE \"APP\".\"DEMO\" AS\n"
                 + "  c CONSTANT VARCHAR2(30) := 'APP.keep';\n"
@@ -422,8 +463,12 @@ public class DatabaseDdlStreamBaselineTest {
                 }
                 return List.of();
             }
-            if (sql.contains("SELECT i.object_name")) {
-                return List.of(row("object_name", "IX_ITEM_PID"));
+            if (sql.contains("FROM all_indexes ai") && sql.contains("ai.generated = 'N'")) {
+                return List.of(row("index_name", "IX_ITEM_PID"));
+            }
+            if (sql.contains("FROM all_constraints c")
+                    && sql.contains("constraint_type IN ('P', 'U')")) {
+                return List.of(row("index_name", "PK_ITEM"));
             }
             if (sql.contains("all_indexes")) {
                 return List.of(row("index_name", "IX_ITEM_PID", "table_name", "ITEM"));

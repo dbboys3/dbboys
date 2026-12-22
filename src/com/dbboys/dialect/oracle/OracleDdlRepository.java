@@ -10,32 +10,35 @@ import com.dbboys.model.MetadataObjectRef;
 import java.sql.Connection;
 import java.sql.SQLException;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Locale;
+import java.util.Set;
 import java.util.concurrent.CancellationException;
 import java.util.function.LongConsumer;
 
 /** Oracle DDL export; shared logic lives in {@link OracleFamilyDdlRepository}. */
 public final class OracleDdlRepository extends OracleFamilyDdlRepository {
 
-    private static final String SQL_TABLE_STANDALONE_INDEX_NAMES = """
-            SELECT i.object_name
-            FROM all_objects i
-            WHERE i.owner = ?
-              AND i.object_type = 'INDEX'
-              AND i.secondary = 'N'
-              AND EXISTS (
-                  SELECT 1 FROM all_indexes ai
-                  WHERE ai.owner = i.owner
-                    AND ai.index_name = i.object_name
-                    AND ai.table_owner = ?
-                    AND ai.table_name = ?)
-              AND i.object_name NOT IN (
-                  SELECT c.index_name
-                  FROM all_constraints c
-                  WHERE c.owner = i.owner
-                    AND c.index_name IS NOT NULL)
-            ORDER BY i.object_name
+    private static final String SQL_TABLE_INDEX_NAMES = """
+            SELECT ai.index_name
+            FROM all_indexes ai
+            WHERE ai.owner = ?
+              AND ai.table_owner = ?
+              AND ai.table_name = ?
+              AND ai.generated = 'N'
+            ORDER BY ai.index_name
+            """;
+
+    private static final String SQL_TABLE_CONSTRAINT_INDEX_NAMES = """
+            SELECT c.index_name
+            FROM all_constraints c
+            WHERE c.owner = ?
+              AND c.table_name = ?
+              AND c.constraint_type IN ('P', 'U')
+              AND c.index_name IS NOT NULL
+            ORDER BY c.index_name
             """;
 
     private static final String SQL_TABLE_CONSTRAINTS_R = """
@@ -139,8 +142,7 @@ public final class OracleDdlRepository extends OracleFamilyDdlRepository {
 
         SqlRunner runner = new SqlRunner(conn, QUERY_TIMEOUT);
         StringBuilder post = new StringBuilder();
-        List<String> indexNames = runner.query(SQL_TABLE_STANDALONE_INDEX_NAMES,
-                List.of(schema, schema, table), rs -> rs.getString(1));
+        List<String> indexNames = listTableStandaloneIndexes(conn, schema, table);
         for (String name : indexNames) {
             post.append(formatSchemaObjectDdl("INDEX", getDdlSafe(conn, "INDEX", name, schema)));
         }
@@ -172,9 +174,7 @@ public final class OracleDdlRepository extends OracleFamilyDdlRepository {
 
     private void appendStandaloneIndexesForTable(Connection conn, StringBuilder ddl,
                                                  String schema, String table) throws SQLException {
-        SqlRunner runner = new SqlRunner(conn, QUERY_TIMEOUT);
-        List<String> names = runner.query(SQL_TABLE_STANDALONE_INDEX_NAMES,
-                List.of(schema, schema, table), rs -> rs.getString(1));
+        List<String> names = listTableStandaloneIndexes(conn, schema, table);
         if (names.isEmpty()) {
             return;
         }
@@ -188,6 +188,27 @@ public final class OracleDdlRepository extends OracleFamilyDdlRepository {
                 ddl.append("\n\n");
             }
         }
+    }
+
+    private List<String> listTableStandaloneIndexes(Connection conn, String schema, String table)
+            throws SQLException {
+        SqlRunner runner = new SqlRunner(conn, QUERY_TIMEOUT);
+        List<String> indexes = runner.query(SQL_TABLE_INDEX_NAMES,
+                List.of(schema, schema, table), rs -> rs.getString(1));
+        if (indexes.isEmpty()) {
+            return List.of();
+        }
+        Set<String> constraintIndexes = new HashSet<>(runner.query(
+                SQL_TABLE_CONSTRAINT_INDEX_NAMES, List.of(schema, table),
+                rs -> rs.getString(1).toUpperCase(Locale.ROOT)));
+        List<String> result = new ArrayList<>(indexes.size());
+        for (String index : indexes) {
+            if (index != null && !index.isBlank()
+                    && !constraintIndexes.contains(index.toUpperCase(Locale.ROOT))) {
+                result.add(index);
+            }
+        }
+        return result;
     }
 
     private void appendTriggersForTable(Connection conn, StringBuilder ddl,
