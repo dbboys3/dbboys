@@ -892,32 +892,36 @@ public class TreeDataLoader {
         CatalogNode database = TreeNavigator.getCurrentDatabase(treeItem);
         AppExecutor.runAsync(() -> {
             try {
-                ObjectList details = withMetadataTimeout(() ->
-                        TreeViewUtil.databaseService.loadObjectFolderCounts(metaConnect, database));
-                if (details == null) {
-                    return;
-                }
-                List items = details.getItems();
-                if (items == null || items.isEmpty()) {
-                    return;
-                }
-                Platform.runLater(() -> {
-                    int index = 0;
-                    for (TreeItem<TreeData> child : treeItem.getChildren()) {
-                        if (!(child.getValue() instanceof ObjectFolder folder)
-                                || index >= items.size()) {
-                            continue;
-                        }
-                        Object description = items.get(index++);
-                        if (description != null) {
-                            folder.setDescription(String.valueOf(description));
-                        }
-                    }
+                withMetadataTimeout(() -> {
+                    TreeViewUtil.databaseService.loadObjectFolderCountsProgressively(
+                            metaConnect, database, (folderIndex, description) -> {
+                                if (description == null || description.isBlank()) {
+                                    return;
+                                }
+                                Platform.runLater(() ->
+                                        updateObjectFolderDescription(treeItem, folderIndex, description));
+                            });
+                    return null;
                 });
             } catch (Exception ignored) {
                 log.warn("Non-fatal exception caught and ignored (fallback behavior unchanged)", ignored);
             }
         });
+    }
+
+    private static void updateObjectFolderDescription(TreeItem<TreeData> treeItem,
+                                                      int targetIndex,
+                                                      String description) {
+        int folderIndex = 0;
+        for (TreeItem<TreeData> child : treeItem.getChildren()) {
+            if (!(child.getValue() instanceof ObjectFolder folder)) {
+                continue;
+            }
+            if (folderIndex++ == targetIndex) {
+                folder.setDescription(description);
+                return;
+            }
+        }
     }
 
     private static <T> T withMetadataTimeout(MetadataWork<T> work) throws Exception {
