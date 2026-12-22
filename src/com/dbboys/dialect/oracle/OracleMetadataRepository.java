@@ -121,6 +121,10 @@ public final class OracleMetadataRepository extends OracleFamilyMetadataReposito
                 cast(null as varchar2(3)) as logging,
                 cast(0 as number) as size_bytes
             from all_tables t
+            join all_objects o
+              on o.owner = t.owner
+             and o.object_name = t.table_name
+             and o.object_type = 'TABLE'
             where t.owner = ?
             order by t.table_name
             """;
@@ -168,6 +172,10 @@ public final class OracleMetadataRepository extends OracleFamilyMetadataReposito
                 s.cycle_flag,
                 s.order_flag
             from all_sequences s
+            join all_objects o
+              on o.owner = s.sequence_owner
+             and o.object_name = s.sequence_name
+             and o.object_type = 'SEQUENCE'
             where s.sequence_owner = ?
               and s.sequence_name not like 'ISEQ$$\\_%' escape '\\'
             order by s.sequence_name
@@ -182,6 +190,10 @@ public final class OracleMetadataRepository extends OracleFamilyMetadataReposito
                 nvl(s.db_link, '') as db_link,
                 cast(null as varchar2(20)) as created_time
             from all_synonyms s
+            join all_objects o
+              on o.owner = s.owner
+             and o.object_name = s.synonym_name
+             and o.object_type = 'SYNONYM'
             where s.owner = ?
             order by s.synonym_name
             """;
@@ -194,6 +206,10 @@ public final class OracleMetadataRepository extends OracleFamilyMetadataReposito
                 trim(t.trigger_type || ' ' || t.triggering_event) as trigger_type,
                 t.status
             from all_triggers t
+            join all_objects o
+              on o.owner = t.owner
+             and o.object_name = t.trigger_name
+             and o.object_type = 'TRIGGER'
             where t.owner = ?
             order by t.trigger_name
             """;
@@ -227,6 +243,10 @@ public final class OracleMetadataRepository extends OracleFamilyMetadataReposito
                 v.view_name,
                 cast(null as varchar2(20)) as created_time
             from all_views v
+            join all_objects o
+              on o.owner = v.owner
+             and o.object_name = v.view_name
+             and o.object_type = 'VIEW'
             where v.owner = ?
             order by v.view_name
             """;
@@ -238,10 +258,14 @@ public final class OracleMetadataRepository extends OracleFamilyMetadataReposito
             """;
 
     private static final String SQL_TYPES = """
-            select type_name, owner, typecode
-            from all_types
-            where owner = ?
-            order by type_name
+            select t.type_name, t.owner, t.typecode
+            from all_types t
+            join all_objects o
+              on o.owner = t.owner
+             and o.object_name = t.type_name
+             and o.object_type = 'TYPE'
+            where t.owner = ?
+            order by t.type_name
             """;
 
     @Override

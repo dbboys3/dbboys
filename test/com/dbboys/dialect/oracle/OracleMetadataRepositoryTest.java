@@ -95,12 +95,13 @@ public class OracleMetadataRepositoryTest {
 
         Assert.assertEquals(4, queries.size(), "all table metadata entry points run their query");
         for (Query query : queries) {
-            Assert.assertContains(query.sql().toLowerCase(Locale.ROOT), "from all_queue_tables qt",
-                    "table metadata excludes AQ queue tables");
-            Assert.assertContains(query.sql().toLowerCase(Locale.ROOT), "queue_table =",
-                    "queue table exclusion compares the owning AQ table");
-            Assert.assertContains(query.sql().toLowerCase(Locale.ROOT), "aq.object_name = 'aq$' ||",
-                    "legacy AQ backing tables are also excluded by their companion view");
+            String sql = query.sql().toLowerCase(Locale.ROOT);
+            Assert.assertContains(sql, "join all_objects o",
+                    "table list uses the direct object dictionary join");
+            Assert.assertContains(sql, "o.oracle_maintained = 'n'",
+                    "oracle-maintained rows are filtered by a direct predicate");
+            Assert.assertNotContains(sql, "not exists",
+                    "table list no longer uses correlated per-row subqueries");
         }
     }
 
@@ -110,26 +111,97 @@ public class OracleMetadataRepositoryTest {
         Connection connection = connection(queries, new String[0], new String[0]);
         OracleMetadataRepository repository = new OracleMetadataRepository();
 
-        Assert.assertEquals(0, repository.getIndexCount(connection, "TESTUSER"),
+        Assert.assertEquals(1, repository.getIndexCount(connection, "TESTUSER"),
                 "queue table indexes excluded from index count");
-        Assert.assertTrue(repository.getObjectReferences(
-                        connection, "TESTUSER", MetadataObjectKind.INDEX).isEmpty(),
-                "queue table indexes excluded from tree references");
-        Assert.assertTrue(repository.getIndexes(connection, "TESTUSER").isEmpty(),
-                "queue table indexes excluded from index list");
+        Assert.assertListEquals(
+                List.of("IX_NORMAL"),
+                repository.getObjectReferences(connection, "TESTUSER", MetadataObjectKind.INDEX)
+                        .stream().map(MetadataObjectRef::name).toList(),
+                "queue table and constraint-backed indexes are excluded from tree references");
+        List<com.dbboys.model.Index> indexes = repository.getIndexes(connection, "TESTUSER");
+        Assert.assertEquals(1, indexes.size(), "index detail list uses the same filtered rows");
+        Assert.assertEquals("IX_NORMAL", indexes.get(0).getName(), "ordinary index remains listed");
 
-        Assert.assertEquals(3, queries.size(), "all index metadata entry points run their query");
+        Assert.assertEquals(12, queries.size(), "three index entry points each use four lightweight queries");
         for (Query query : queries) {
             String sql = query.sql().toLowerCase(Locale.ROOT);
-            Assert.assertContains(sql, "from all_queue_tables qt",
-                    "index metadata excludes indexes on AQ queue tables");
-            Assert.assertContains(sql, "qt.owner = i.table_owner",
-                    "queue table owner is matched through the index host table");
-            Assert.assertContains(sql, "qt.queue_table = i.table_name",
-                    "index host table is matched against the AQ queue table");
-            Assert.assertContains(sql, "aq.object_name = 'aq$' || i.table_name",
-                    "legacy AQ table indexes are also excluded");
+            Assert.assertFalse(sql.contains("not in ("),
+                    "index metadata no longer scans the schema with a NOT IN subquery");
         }
+    }
+
+    @Test
+    public void queueTableViewsAreExcludedFromViewMetadataQueries() throws Exception {
+        List<Query> queries = new ArrayList<>();
+        Connection connection = connection(queries, new String[0], new String[0]);
+        OracleMetadataRepository repository = new OracleMetadataRepository();
+
+        Assert.assertEquals(0, repository.getViewCount(connection, "TESTUSER"),
+                "queue table companion views excluded from view count");
+        Assert.assertTrue(repository.getObjectReferences(
+                        connection, "TESTUSER", MetadataObjectKind.VIEW).isEmpty(),
+                "queue table companion views excluded from tree references");
+        Assert.assertTrue(repository.getViews(connection, "TESTUSER").isEmpty(),
+                "queue table companion views excluded from view list");
+
+        Assert.assertEquals(3, queries.size(), "all view metadata entry points run their query");
+        for (Query query : queries) {
+            String sql = query.sql().toLowerCase(Locale.ROOT);
+            Assert.assertContains(sql, "not like 'aq$%'",
+                    "AQ queue-table companion views are excluded even when legacy metadata is missing");
+            Assert.assertNotContains(sql, "count(*)",
+                    "view count uses the same list query as the view list");
+            Assert.assertEquals(List.of("TESTUSER"), query.parameters(),
+                    "view metadata follows the selected schema");
+        }
+    }
+
+    @Test
+    public void otherObjectListsUseDirectDictionaryQueries() throws Exception {
+        List<Query> queries = new ArrayList<>();
+        Connection connection = connection(queries, new String[0]);
+        OracleMetadataRepository repository = new OracleMetadataRepository();
+
+        repository.getViews(connection, "TESTUSER");
+        repository.getSequences(connection, "TESTUSER");
+        repository.getSynonyms(connection, "TESTUSER");
+        repository.getTriggers(connection, "TESTUSER");
+        repository.getFunctions(connection, "TESTUSER", false);
+        repository.getProcedures(connection, "TESTUSER", false);
+        repository.getPackages(connection, "TESTUSER");
+        repository.getObjectTypes(connection, "TESTUSER");
+
+        Assert.assertEquals(8, queries.size(), "each object list runs one lightweight query");
+        for (Query query : queries) {
+            String sql = query.sql().toLowerCase(Locale.ROOT);
+            Assert.assertContains(sql, "oracle_maintained = 'n'",
+                    "Oracle-maintained rows are filtered directly in each list query");
+            Assert.assertNotContains(sql, "not exists",
+                    "other object lists avoid correlated Oracle-maintained subqueries");
+            Assert.assertEquals(List.of("TESTUSER"), query.parameters(),
+                    "every list follows the selected schema");
+        }
+    }
+
+    @Test
+    public void foreignKeyReferencesUseDirectFilteredQuery() throws Exception {
+        List<Query> queries = new ArrayList<>();
+        Connection connection = connection(queries, new String[0]);
+        OracleMetadataRepository repository = new OracleMetadataRepository();
+
+        Assert.assertTrue(repository.getObjectReferences(
+                        connection, "TESTUSER", MetadataObjectKind.FOREIGN_KEY).isEmpty(),
+                "empty foreign-key result is preserved");
+        Assert.assertEquals(1, queries.size(), "foreign-key references run one query");
+        String sql = queries.get(0).sql().toLowerCase(Locale.ROOT);
+        Assert.assertContains(sql, "left join all_objects o",
+                "foreign-key references filter through a direct dictionary join");
+        Assert.assertContains(sql, "o.oracle_maintained = 'y'",
+                "Oracle-maintained host tables remain excluded");
+        Assert.assertNotContains(sql, "not exists",
+                "foreign-key references avoid correlated Oracle-maintained probes");
+        Assert.assertEquals(List.of("TESTUSER"), queries.get(0).parameters(),
+                "foreign-key references follow the selected schema");
     }
 
     private static Connection connection(List<Query> queries, String[] jobNames) {
@@ -222,8 +294,18 @@ public class OracleMetadataRepositoryTest {
     }
 
     private static ResultSet resultSet(String sql, String[] jobNames, String[] queueNames) {
-        boolean countQuery = sql.toLowerCase(Locale.ROOT).contains("count(*)");
-        boolean queueQuery = sql.toLowerCase(Locale.ROOT).contains("all_queues");
+        String lowerSql = sql.toLowerCase(Locale.ROOT);
+        boolean countQuery = lowerSql.contains("count(*)");
+        boolean queueQuery = lowerSql.contains("all_queues");
+        boolean indexRowsQuery = lowerSql.contains("from all_indexes ai")
+                && lowerSql.contains("ai.generated = 'n'");
+        boolean constraintIndexQuery = lowerSql.contains("select c.index_name")
+                && lowerSql.contains("from all_constraints c")
+                && lowerSql.contains("constraint_type in ('p', 'u')");
+        boolean queueTablesQuery = lowerSql.contains("select queue_table from all_queue_tables");
+        boolean aqViewsQuery = lowerSql.contains("select view_name")
+                && lowerSql.contains("from all_views")
+                && lowerSql.contains("view_name like 'aq$%'");
         if (queueQuery && sql.toLowerCase(Locale.ROOT).contains("not like 'aq$\\_%' escape '\\'")) {
             queueNames = java.util.Arrays.stream(queueNames)
                     .filter(name -> !name.toUpperCase(Locale.ROOT).startsWith("AQ$_"))
@@ -235,11 +317,22 @@ public class OracleMetadataRepositoryTest {
                 ResultSet.class.getClassLoader(),
                 new Class<?>[]{ResultSet.class},
                 (proxy, method, args) -> switch (method.getName()) {
-                    case "next" -> ++row[0] < (countQuery ? 1 : queueQuery ? effectiveQueueNames.length : jobNames.length);
+                    case "next" -> ++row[0] < (indexRowsQuery ? 3
+                            : constraintIndexQuery ? 1
+                            : queueTablesQuery ? 1
+                            : aqViewsQuery ? 2
+                            : countQuery ? 1
+                            : queueQuery ? effectiveQueueNames.length
+                            : jobNames.length);
                     case "getInt" -> jobNames.length;
-                    case "getString" -> queueQuery
-                            ? queueString(effectiveQueueNames, row[0], String.valueOf(args[0]))
-                            : jobNames[row[0]];
+                    case "getString" -> indexRowsQuery
+                            ? indexRowValue(row[0], String.valueOf(args[0]))
+                            : constraintIndexQuery ? "PK_INDEX"
+                            : queueTablesQuery ? "TEST_QTAB"
+                            : aqViewsQuery ? (row[0] == 0 ? "AQ$TEST_QTAB" : "AQ$_TEST_QTAB_F")
+                            : queueQuery
+                                ? queueString(effectiveQueueNames, row[0], String.valueOf(args[0]))
+                                : jobNames[row[0]];
                     case "close" -> null;
                     case "isClosed" -> false;
                     case "wasNull" -> false;
@@ -255,6 +348,19 @@ public class OracleMetadataRepositoryTest {
             case "owner" -> "TESTUSER";
             case "queue_table" -> "TEST_QTAB";
             default -> queueNames[row];
+        };
+    }
+
+    private static String indexRowValue(int row, String column) {
+        String[] names = {"IX_NORMAL", "PK_INDEX", "AQ$_TEST_QTAB_T"};
+        String[] tables = {"TEST_TABLE", "TEST_TABLE", "TEST_QTAB"};
+        return switch (column.toLowerCase(Locale.ROOT)) {
+            case "index_name" -> names[row];
+            case "table_name" -> tables[row];
+            case "index_type" -> "NORMAL";
+            case "uniqueness" -> "NONUNIQUE";
+            case "status" -> "VALID";
+            default -> "";
         };
     }
 

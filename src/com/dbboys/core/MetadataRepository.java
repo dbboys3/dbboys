@@ -226,6 +226,11 @@ public interface MetadataRepository {
 
     int getPackageCount(Connection conn) throws SQLException;
 
+    /** Package count for the selected catalog/schema; defaults to the legacy session-scoped form. */
+    default int getPackageCount(Connection conn, String databaseName) throws SQLException {
+        return getPackageCount(conn);
+    }
+
     List<DBPackage> getPackages(Connection conn, String databaseName) throws SQLException;
 
     default int getObjectTypeCount(Connection conn, String databaseName) throws SQLException {

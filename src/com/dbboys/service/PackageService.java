@@ -48,7 +48,7 @@ public class PackageService extends AbstractMetaObjectService {
         ObjectList objectList = new ObjectList();
         List<DBPackage> result = new ArrayList<>();
         objectList.setItems(result);
-        int count = repo.getPackageCount(conn);
+        int count = repo.getPackageCount(conn, databaseName);
         objectList.setInfo(count + "个");
         return objectList;
     }

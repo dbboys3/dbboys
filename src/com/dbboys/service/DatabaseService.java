@@ -498,13 +498,34 @@ public class DatabaseService extends AbstractMetaObjectService {
     public ObjectList loadObjectDetails(Connect connect, Connection conn, String databaseName) throws SQLException {
         var repo = platformResolver.metadata(connect);
         ObjectList objectList = new ObjectList();
-        List<String> result = new ArrayList<>();
-        objectList.setItems(result);
         objectList.setSuccess(false);
 
         CatalogNode database = repo.getDatabaseInfo(conn, databaseName);
         objectList.setInfo(database);
+        objectList.setItems(collectObjectFolderCounts(connect, conn, databaseName));
+        objectList.setSuccess(true);
+        return objectList;
+    }
 
+    /**
+     * Loads all object-folder counts in one metadata session. The tree uses this
+     * after creating the folder rows so opening a schema does not open a separate
+     * connection for every folder type.
+     */
+    public ObjectList loadObjectFolderCounts(Connect connect, CatalogNode database) throws Exception {
+        return withDedicatedMetaSession(connect, database, conn -> {
+            ObjectList objectList = new ObjectList();
+            objectList.setItems(collectObjectFolderCounts(connect, conn, database.getName()));
+            objectList.setSuccess(true);
+            return objectList;
+        });
+    }
+
+    private List<String> collectObjectFolderCounts(Connect connect,
+                                                   Connection conn,
+                                                   String databaseName) throws SQLException {
+        var repo = platformResolver.metadata(connect);
+        List<String> result = new ArrayList<>();
         boolean filterType = repo.hasSysProcTypeColumn(conn);
         var platform = platformResolver.requirePlatform(connect);
 
@@ -543,7 +564,7 @@ public class DatabaseService extends AbstractMetaObjectService {
         result.add(procCount + "个");
 
         if (platform.has(PlatformCapability.SUPPORTS_PACKAGES)) {
-            int pkgCount = repo.getPackageCount(conn);
+            int pkgCount = repo.getPackageCount(conn, databaseName);
             result.add(pkgCount + "个");
         }
         if (platform.has(PlatformCapability.SUPPORTS_OBJECT_TYPES_FOLDER)) {
@@ -559,8 +580,7 @@ public class DatabaseService extends AbstractMetaObjectService {
             result.add(repo.getRecycleBinCount(conn) + "个");
         }
 
-        objectList.setSuccess(true);
-        return objectList;
+        return result;
     }
 
     public void updateStatistics(Connect connect, String sql, Runnable onSucceededUi) {

@@ -774,40 +774,6 @@ public class TreeDataLoader {
     }
 
     /**
-     * 对象清单已经显示后再加载文件夹描述。详情失败或超时只保留未补全状态，
-     * 不回滚已经显示的对象列表。
-     */
-    private static void loadObjectFolderDescription(TreeItem<TreeData> treeItem,
-                                                    ObjectFolderKind kind,
-                                                    MetaObjectService service) {
-        AppExecutor.runAsync(() -> {
-            try {
-                ObjectList details = withMetadataTimeout(() -> service.loadObjectDetails(
-                        TreeNavigator.getMetaConnect(treeItem),
-                        TreeNavigator.getCurrentDatabase(treeItem)));
-                if (details == null) {
-                    return;
-                }
-                String description = details.getInfo() == null ? null : String.valueOf(details.getInfo());
-                Platform.runLater(() -> {
-                    if (treeItem.getValue() instanceof ObjectFolder folder) {
-                        if (description != null) {
-                            folder.setDescription(description);
-                        }
-                    }
-                    if (details.getItems() != null && !details.getItems().isEmpty()) {
-                        treeItem.getChildren().clear();
-                        appendObjectFolderChildren(treeItem, kind, details);
-                    }
-                });
-            } catch (Exception ignored) {
-                log.warn("Non-fatal exception caught and ignored (fallback behavior unchanged)", ignored);
-                // 描述是渐进增强信息，不能覆盖或清空已经加载的列表。
-            }
-        });
-    }
-
-    /**
      * 名称列表先显示；行数、大小、创建时间、注释等对象级详情独立异步补全。
      * 替换 TreeItem 的 value 而不是重建节点，保持展开状态和选择不变。
      */
@@ -909,20 +875,35 @@ public class TreeDataLoader {
     }
 
     private static void loadDatabaseFolderDescriptions(Connect metaConnect, TreeItem<TreeData> treeItem) {
-        for (TreeItem<TreeData> child : treeItem.getChildren()) {
-            if (!(child.getValue() instanceof ObjectFolder)) {
-                continue;
-            }
-            ObjectFolderKind kind = getObjectFolderKind(child);
-            if (kind == ObjectFolderKind.SYSTEM_TABLE_VIEW) {
-                loadSystemTableFolderDescription(child);
-            } else {
-                MetaObjectService service = getMetaObjectService(kind);
-                if (service != null) {
-                    loadObjectFolderDescription(child, kind, service);
+        CatalogNode database = TreeNavigator.getCurrentDatabase(treeItem);
+        AppExecutor.runAsync(() -> {
+            try {
+                ObjectList details = withMetadataTimeout(() ->
+                        TreeViewUtil.databaseService.loadObjectFolderCounts(metaConnect, database));
+                if (details == null) {
+                    return;
                 }
+                List items = details.getItems();
+                if (items == null || items.isEmpty()) {
+                    return;
+                }
+                Platform.runLater(() -> {
+                    int index = 0;
+                    for (TreeItem<TreeData> child : treeItem.getChildren()) {
+                        if (!(child.getValue() instanceof ObjectFolder folder)
+                                || index >= items.size()) {
+                            continue;
+                        }
+                        Object description = items.get(index++);
+                        if (description != null) {
+                            folder.setDescription(String.valueOf(description));
+                        }
+                    }
+                });
+            } catch (Exception ignored) {
+                log.warn("Non-fatal exception caught and ignored (fallback behavior unchanged)", ignored);
             }
-        }
+        });
     }
 
     private static <T> T withMetadataTimeout(MetadataWork<T> work) throws Exception {

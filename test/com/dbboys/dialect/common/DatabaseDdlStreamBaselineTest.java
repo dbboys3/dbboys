@@ -392,6 +392,9 @@ public class DatabaseDdlStreamBaselineTest {
     @Test
     public void oracleTypeExportKeepsBodyTerminatorWithoutExtraQuery() throws Exception {
         FakeJdbc jdbc = new FakeJdbc("ORCL", "APP", (sql, params) -> {
+            if (sql.contains("from all_types t") && sql.contains("join all_objects o")) {
+                return List.of(row("type_name", "TEST_TYPE", "owner", "APP", "typecode", "OBJECT"));
+            }
             if (sql.contains("DBMS_METADATA.GET_DDL")) {
                 String objectType = String.valueOf(params.get(0));
                 if ("TYPE".equals(objectType)) {
@@ -437,6 +440,17 @@ public class DatabaseDdlStreamBaselineTest {
 
     static FakeJdbc oracleLikeJdbc(String schema, boolean singleTableShape) {
         FakeJdbc jdbc = new FakeJdbc("ORCL", schema, (sql, params) -> {
+            if (sql.contains("from all_tables t") && sql.contains("join all_objects o")) {
+                return List.of(row(
+                        "owner", schema,
+                        "table_name", "ITEM",
+                        "created_time", null,
+                        "table_comment", null,
+                        "num_rows", 0,
+                        "blocks", 0,
+                        "logging", "YES",
+                        "size_bytes", 0));
+            }
             if (sql.contains("DBMS_METADATA.GET_DDL")) {
                 String objectType = String.valueOf(params.get(0));
                 String name = String.valueOf(params.get(1));
@@ -464,7 +478,12 @@ public class DatabaseDdlStreamBaselineTest {
                 return List.of();
             }
             if (sql.contains("FROM all_indexes ai") && sql.contains("ai.generated = 'N'")) {
-                return List.of(row("index_name", "IX_ITEM_PID"));
+                return List.of(row(
+                        "index_name", "IX_ITEM_PID",
+                        "table_name", "ITEM",
+                        "index_type", "NORMAL",
+                        "uniqueness", "NONUNIQUE",
+                        "status", "VALID"));
             }
             if (sql.contains("FROM all_constraints c")
                     && sql.contains("constraint_type IN ('P', 'U')")) {

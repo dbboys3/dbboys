@@ -31,10 +31,12 @@ import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Statement;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 
@@ -194,19 +196,11 @@ public abstract class OracleFamilyMetadataRepository implements MetadataReposito
                 + " and aq.object_name = 'AQ$' || " + tableExpr + ")");
     }
 
-    private String excludeAqQueueTableIndexes(String baseSql, String indexAlias) {
+    private String excludeAqQueueTableViews(String baseSql, String viewExpr) {
         if (!excludesAqQueueTableArtifacts()) {
             return baseSql;
         }
-        String ownerExpr = indexAlias + ".table_owner";
-        String tableExpr = indexAlias + ".table_name";
-        return injectFilter(baseSql, " and not exists (select 1 from all_queue_tables qt"
-                + " where qt.owner = " + ownerExpr
-                + " and qt.queue_table = " + tableExpr + ")"
-                + " and not exists (select 1 from all_objects aq"
-                + " where aq.owner = " + ownerExpr
-                + " and aq.object_type = 'VIEW'"
-                + " and aq.object_name = 'AQ$' || " + tableExpr + ")");
+        return injectFilter(baseSql, " and " + viewExpr + " not like 'AQ$%'");
     }
 
     protected static final String SQL_CURRENT_SCHEMA = """
@@ -934,6 +928,39 @@ public abstract class OracleFamilyMetadataRepository implements MetadataReposito
             order by i.index_name
             """;
 
+    private static final String SQL_ORACLE_INDEX_ROWS = """
+            select ai.index_name,
+                   ai.table_name,
+                   ai.index_type,
+                   ai.uniqueness,
+                   nvl(ai.status, 'VALID') as status
+            from all_indexes ai
+            where ai.owner = ?
+              and ai.generated = 'N'
+            order by ai.index_name
+            """;
+
+    private static final String SQL_ORACLE_CONSTRAINT_INDEX_NAMES = """
+            select c.index_name
+            from all_constraints c
+            where c.owner = ?
+              and c.constraint_type in ('P', 'U')
+              and c.index_name is not null
+            order by c.index_name
+            """;
+
+    private static final String SQL_ORACLE_QUEUE_TABLE_NAMES = """
+            select queue_table from all_queue_tables where owner = ? order by queue_table
+            """;
+
+    private static final String SQL_ORACLE_AQ_VIEW_NAMES = """
+            select view_name
+            from all_views
+            where owner = ?
+              and view_name like 'AQ$%'
+            order by view_name
+            """;
+
     private static final String SQL_USER_INDEX_REFERENCES = """
             select i.index_name,
                    i.table_name
@@ -1318,7 +1345,15 @@ public abstract class OracleFamilyMetadataRepository implements MetadataReposito
 
     @Override
     public int getUserTablesCount(Connection conn) throws SQLException {
-        return countObjectReferences(conn, currentSchema(conn), "TABLE", null);
+        return getUserTablesCount(conn, null);
+    }
+
+    @Override
+    public int getUserTablesCount(Connection conn, String databaseName) throws SQLException {
+        if (excludesAqQueueTableArtifacts()) {
+            return getUserTables(conn, databaseName).size();
+        }
+        return countObjectReferences(conn, resolveBrowsedSchemaOwner(conn, databaseName), "TABLE", null);
     }
 
     @Override
@@ -1343,9 +1378,12 @@ public abstract class OracleFamilyMetadataRepository implements MetadataReposito
         SqlRunner runner = runner(conn);
         String owner = resolveBrowsedSchemaOwner(conn, databaseName);
         try {
-            String sql = filterOracleMaintained(conn, sqlUserTables(), "TABLE", "t.owner", "t.table_name");
-            sql = excludeAqQueueTables(sql, "t.owner", "t.table_name");
-            return runner.query(sql, List.of(owner), rs -> mapTable(rs, owner, false));
+            String sql = excludesAqQueueTableArtifacts()
+                    ? filterOracleMaintainedOnAllObjects(conn, sqlUserTables(), "o")
+                    : filterOracleMaintained(conn, sqlUserTables(),
+                    "TABLE", "t.owner", "t.table_name");
+            List<Table> tables = runner.query(sql, List.of(owner), rs -> mapTable(rs, owner, false));
+            return filterAqQueueTables(conn, owner, tables);
         } catch (SQLException e) {
             logger.error("Exception caught and handled by fallback (no rethrow)", e);
             if (!isOra942ObjectNotExists(e)) {
@@ -1353,8 +1391,8 @@ public abstract class OracleFamilyMetadataRepository implements MetadataReposito
             }
             String fallback = filterOracleMaintained(conn, SQL_USER_TABLES_MINIMAL_FALLBACK,
                     "TABLE", "t.owner", "t.table_name");
-            fallback = excludeAqQueueTables(fallback, "t.owner", "t.table_name");
-            return runner.query(fallback, List.of(owner), rs -> mapTable(rs, owner, false));
+            return filterAqQueueTables(conn, owner,
+                    runner.query(fallback, List.of(owner), rs -> mapTable(rs, owner, false)));
         }
     }
 
@@ -1370,13 +1408,13 @@ public abstract class OracleFamilyMetadataRepository implements MetadataReposito
                 ? injectFilter(detailedBaseSql,
                 " and o.oracle_maintained = 'N'")
                 : detailedBaseSql;
-        detailedSql = excludeAqQueueTables(detailedSql, "t.owner", "t.table_name");
         List<Object> detailedParams = "ORACLE".equalsIgnoreCase(dialectName())
                 ? List.of(owner)
                 : List.of(owner, owner);
         try {
-            return runner.query(detailedSql, detailedParams,
+            List<Table> tables = runner.query(detailedSql, detailedParams,
                     rs -> mapTable(rs, owner, true));
+            return filterAqQueueTables(conn, owner, tables);
         } catch (SQLException e) {
             logger.error("Exception caught and handled by fallback (no rethrow)", e);
             if (!isOra942ObjectNotExists(e)) {
@@ -1387,10 +1425,10 @@ public abstract class OracleFamilyMetadataRepository implements MetadataReposito
                 ? injectFilter(SQL_USER_TABLES_DETAILED_BLOCK_SIZE,
                 " and o.oracle_maintained = 'N'")
                 : SQL_USER_TABLES_DETAILED_BLOCK_SIZE;
-        estimateSql = excludeAqQueueTables(estimateSql, "t.owner", "t.table_name");
         try {
-            return runner.query(estimateSql, List.of(owner),
+            List<Table> tables = runner.query(estimateSql, List.of(owner),
                     rs -> mapTable(rs, owner, true));
+            return filterAqQueueTables(conn, owner, tables);
         } catch (SQLException e) {
             logger.error("Exception caught and handled by fallback (no rethrow)", e);
             if (!isOra942ObjectNotExists(e)) {
@@ -1399,8 +1437,20 @@ public abstract class OracleFamilyMetadataRepository implements MetadataReposito
         }
         String fallback = filterOracleMaintained(conn, SQL_USER_TABLES_MINIMAL_FALLBACK,
                 "TABLE", "t.owner", "t.table_name");
-        fallback = excludeAqQueueTables(fallback, "t.owner", "t.table_name");
-        return runner.query(fallback, List.of(owner), rs -> mapTable(rs, owner, true));
+        return filterAqQueueTables(conn, owner,
+                runner.query(fallback, List.of(owner), rs -> mapTable(rs, owner, true)));
+    }
+
+    private List<Table> filterAqQueueTables(Connection conn, String owner, List<Table> tables)
+            throws SQLException {
+        if (!excludesAqQueueTableArtifacts() || tables == null || tables.isEmpty()) {
+            return tables == null ? List.of() : tables;
+        }
+        Set<String> queueTables = oracleAqQueueTableNames(conn, owner);
+        return tables.stream()
+                .filter(table -> table != null && table.getName() != null
+                        && !queueTables.contains(table.getName().toUpperCase(Locale.ROOT)))
+                .toList();
     }
 
     @Override
@@ -1673,14 +1723,16 @@ public abstract class OracleFamilyMetadataRepository implements MetadataReposito
 
     @Override
     public List<Index> getIndexes(Connection conn, String databaseName) throws SQLException {
-        SqlRunner runner = runner(conn);
         String owner = resolveBrowsedSchemaOwner(conn, databaseName);
+        if (excludesAqQueueTableArtifacts()) {
+            return oracleIndexRows(conn, owner).stream()
+                    .map(row -> mapOracleIndexRow(row, owner))
+                    .toList();
+        }
+        SqlRunner runner = runner(conn);
         // 索引列表不查询段大小，避免 dba/all_segments 查询拖慢列表加载
-        String sql = "ORACLE".equalsIgnoreCase(dialectName())
-                ? filterOracleMaintainedOnAllObjects(conn, sqlIndexes(), "o")
-                : filterOracleMaintained(conn, sqlIndexes(),
-                        "INDEX", "i.owner", "i.index_name");
-        sql = excludeAqQueueTableIndexes(sql, "i");
+        String sql = filterOracleMaintained(conn, sqlIndexes(),
+                "INDEX", "i.owner", "i.index_name");
         return runner.query(sql, List.of(owner, owner),
                 rs -> mapIndex(rs, owner, false));
     }
@@ -1698,23 +1750,78 @@ public abstract class OracleFamilyMetadataRepository implements MetadataReposito
         boolean currentUserSchema = isCurrentUserSchema(conn, owner);
         return switch (kind) {
             case SYSTEM_TABLE -> throw new IllegalStateException("handled above");
-            case TABLE -> objectReferences(conn, owner, "TABLE",
+            case TABLE -> excludesAqQueueTableArtifacts()
+                    ? getUserTables(conn, databaseName).stream()
+                    .map(Table::getName)
+                    .filter(name -> name != null && !name.isBlank())
+                    .map(MetadataObjectRef::new)
+                    .toList()
+                    : objectReferences(conn, owner, "TABLE",
                     filterOracleMaintained, currentUserSchema);
-            case VIEW -> objectReferences(conn, owner, "VIEW",
+            case VIEW -> excludesAqQueueTableArtifacts()
+                    ? getViews(conn, databaseName).stream()
+                    .map(View::getName)
+                    .filter(name -> name != null && !name.isBlank())
+                    .map(MetadataObjectRef::new)
+                    .toList()
+                    : objectReferences(conn, owner, "VIEW",
                     filterOracleMaintained, currentUserSchema);
-            case SEQUENCE -> sequenceReferences(conn, owner,
+            case SEQUENCE -> excludesAqQueueTableArtifacts()
+                    ? getSequences(conn, databaseName).stream()
+                    .map(Sequence::getName)
+                    .filter(name -> name != null && !name.isBlank())
+                    .map(MetadataObjectRef::new)
+                    .toList()
+                    : sequenceReferences(conn, owner,
                     filterOracleMaintained, currentUserSchema);
-            case SYNONYM -> objectReferences(conn, owner, "SYNONYM",
+            case SYNONYM -> excludesAqQueueTableArtifacts()
+                    ? getSynonyms(conn, databaseName).stream()
+                    .map(Synonym::getName)
+                    .filter(name -> name != null && !name.isBlank())
+                    .map(MetadataObjectRef::new)
+                    .toList()
+                    : objectReferences(conn, owner, "SYNONYM",
                     filterOracleMaintained, currentUserSchema);
-            case TRIGGER -> triggerReferences(conn, owner,
+            case TRIGGER -> excludesAqQueueTableArtifacts()
+                    ? getTriggers(conn, databaseName).stream()
+                    .filter(trigger -> trigger != null
+                            && trigger.getName() != null && !trigger.getName().isBlank())
+                    .map(trigger -> new MetadataObjectRef(
+                            trigger.getName(), blankToEmpty(trigger.getTableName())))
+                    .toList()
+                    : triggerReferences(conn, owner,
                     filterOracleMaintained, currentUserSchema);
-            case FUNCTION -> objectReferences(conn, owner, "FUNCTION",
+            case FUNCTION -> excludesAqQueueTableArtifacts()
+                    ? getFunctions(conn, databaseName, false).stream()
+                    .map(Function::getName)
+                    .filter(name -> name != null && !name.isBlank())
+                    .map(MetadataObjectRef::new)
+                    .toList()
+                    : objectReferences(conn, owner, "FUNCTION",
                     filterOracleMaintained, currentUserSchema);
-            case PROCEDURE -> objectReferences(conn, owner, "PROCEDURE",
+            case PROCEDURE -> excludesAqQueueTableArtifacts()
+                    ? getProcedures(conn, databaseName, false).stream()
+                    .map(Procedure::getName)
+                    .filter(name -> name != null && !name.isBlank())
+                    .map(MetadataObjectRef::new)
+                    .toList()
+                    : objectReferences(conn, owner, "PROCEDURE",
                     filterOracleMaintained, currentUserSchema);
-            case PACKAGE -> objectReferences(conn, owner, "PACKAGE",
+            case PACKAGE -> excludesAqQueueTableArtifacts()
+                    ? getPackages(conn, databaseName).stream()
+                    .map(DBPackage::getName)
+                    .filter(name -> name != null && !name.isBlank())
+                    .map(MetadataObjectRef::new)
+                    .toList()
+                    : objectReferences(conn, owner, "PACKAGE",
                     filterOracleMaintained, currentUserSchema);
-            case TYPE -> objectReferences(conn, owner, "TYPE",
+            case TYPE -> excludesAqQueueTableArtifacts()
+                    ? getObjectTypes(conn, databaseName).stream()
+                    .map(Type::getName)
+                    .filter(name -> name != null && !name.isBlank())
+                    .map(MetadataObjectRef::new)
+                    .toList()
+                    : objectReferences(conn, owner, "TYPE",
                     filterOracleMaintained, currentUserSchema);
             case QUEUE -> queueReferences(conn, databaseName);
             case INDEX -> indexReferences(conn, owner,
@@ -1751,6 +1858,10 @@ public abstract class OracleFamilyMetadataRepository implements MetadataReposito
             sql = currentUserSchema
                     ? excludeAqQueueTables(sql, "USER", "user_objects.object_name")
                     : excludeAqQueueTables(sql, "all_objects.owner", "all_objects.object_name");
+        } else if ("VIEW".equals(objectType)) {
+            sql = currentUserSchema
+                    ? excludeAqQueueTableViews(sql, "user_objects.object_name")
+                    : excludeAqQueueTableViews(sql, "all_objects.object_name");
         }
         return runner(conn).query(sql, parameters,
                 rs -> new MetadataObjectRef(rs.getString(1)));
@@ -1803,6 +1914,11 @@ public abstract class OracleFamilyMetadataRepository implements MetadataReposito
                                                      boolean filterOracleMaintained,
                                                      boolean currentUserSchema)
             throws SQLException {
+        if (excludesAqQueueTableArtifacts()) {
+            return oracleIndexRows(conn, owner).stream()
+                    .map(row -> new MetadataObjectRef(row.indexName(), row.tableName()))
+                    .toList();
+        }
         String sql;
         List<Object> parameters;
         if (currentUserSchema && filterOracleMaintained) {
@@ -1814,7 +1930,6 @@ public abstract class OracleFamilyMetadataRepository implements MetadataReposito
                     : SQL_INDEX_REFERENCES_BY_OWNER_BASIC;
             parameters = List.of(owner);
         }
-        sql = excludeAqQueueTableIndexes(sql, "i");
         return runner(conn).query(sql, parameters,
                 rs -> new MetadataObjectRef(
                         rs.getString("index_name"),
@@ -1822,10 +1937,104 @@ public abstract class OracleFamilyMetadataRepository implements MetadataReposito
                                 ? "" : rs.getString("table_name").trim()));
     }
 
+    private List<OracleIndexRow> oracleIndexRows(Connection conn, String owner) throws SQLException {
+        SqlRunner runner = runner(conn);
+        List<OracleIndexRow> rows = runner.query(SQL_ORACLE_INDEX_ROWS, List.of(owner),
+                rs -> new OracleIndexRow(
+                        rs.getString("index_name"),
+                        blankToEmpty(rs.getString("table_name")),
+                        blankToEmpty(rs.getString("index_type")),
+                        blankToEmpty(rs.getString("uniqueness")),
+                        blankToFallback(rs.getString("status"), "VALID")));
+        if (rows.isEmpty()) {
+            return List.of();
+        }
+        Set<String> constraintIndexes = new HashSet<>();
+        for (String name : runner.query(SQL_ORACLE_CONSTRAINT_INDEX_NAMES, List.of(owner),
+                rs -> rs.getString(1))) {
+            if (name != null && !name.isBlank()) {
+                constraintIndexes.add(name.toUpperCase(Locale.ROOT));
+            }
+        }
+        Set<String> queueTables = oracleAqQueueTableNames(conn, owner);
+        List<OracleIndexRow> result = new ArrayList<>(rows.size());
+        for (OracleIndexRow row : rows) {
+            if (row.indexName() == null || row.indexName().isBlank()
+                    || constraintIndexes.contains(row.indexName().toUpperCase(Locale.ROOT))
+                    || queueTables.contains(row.tableName().toUpperCase(Locale.ROOT))) {
+                continue;
+            }
+            result.add(row);
+        }
+        return result;
+    }
+
+    private Set<String> oracleAqQueueTableNames(Connection conn, String owner) throws SQLException {
+        SqlRunner runner = runner(conn);
+        Set<String> queueTables = new HashSet<>();
+        for (String table : runner.query(SQL_ORACLE_QUEUE_TABLE_NAMES, List.of(owner),
+                rs -> rs.getString(1))) {
+            if (table != null && !table.isBlank()) {
+                queueTables.add(table.trim().toUpperCase(Locale.ROOT));
+            }
+        }
+        for (String viewName : runner.query(SQL_ORACLE_AQ_VIEW_NAMES, List.of(owner),
+                rs -> rs.getString(1))) {
+            String queueTable = queueTableFromAqView(viewName);
+            if (!queueTable.isBlank()) {
+                queueTables.add(queueTable.toUpperCase(Locale.ROOT));
+            }
+        }
+        return queueTables;
+    }
+
+    private static String queueTableFromAqView(String viewName) {
+        String value = viewName == null ? "" : viewName.trim();
+        String upper = value.toUpperCase(Locale.ROOT);
+        if (upper.startsWith("AQ$_") && upper.endsWith("_F")) {
+            return value.substring(4, Math.max(4, value.length() - 2));
+        }
+        if (upper.startsWith("AQ$")) {
+            return value.substring(3);
+        }
+        return "";
+    }
+
+    private static Index mapOracleIndexRow(OracleIndexRow row, String owner) {
+        Index index = new Index(row.indexName());
+        index.setDatabase(owner);
+        index.setIndexOwner(owner);
+        index.setTableOwner(owner);
+        index.setTabname(row.tableName());
+        index.setCols("");
+        index.setIdxtype(row.indexType());
+        index.setUnique("UNIQUE".equalsIgnoreCase(row.uniqueness()));
+        index.setLevels("0");
+        index.setUniqvalues("0");
+        index.setPagesize("");
+        index.setTotalpages("0");
+        index.setTotalsize("");
+        index.setIsdisabled(!"VALID".equalsIgnoreCase(row.status()));
+        return index;
+    }
+
+    private record OracleIndexRow(String indexName, String tableName, String indexType,
+                                  String uniqueness, String status) {
+    }
+
     private List<MetadataObjectRef> foreignKeyReferences(Connection conn, String owner,
                                                           boolean filterOracleMaintained,
                                                           boolean currentUserSchema)
             throws SQLException {
+        if (excludesAqQueueTableArtifacts()) {
+            String sql = filterOracleMaintained
+                    ? SQL_FOREIGN_KEY_REFERENCES_BY_OWNER_FILTERED
+                    : SQL_FOREIGN_KEY_REFERENCES_BY_OWNER;
+            return runner(conn).query(sql, List.of(owner),
+                    rs -> new MetadataObjectRef(
+                            rs.getString("constraint_name"),
+                            blankToEmpty(rs.getString("table_name"))));
+        }
         String sql;
         List<Object> parameters;
         if (currentUserSchema) {
@@ -1868,6 +2077,10 @@ public abstract class OracleFamilyMetadataRepository implements MetadataReposito
             sql = currentUserSchema
                     ? excludeAqQueueTables(sql, "USER", "user_objects.object_name")
                     : excludeAqQueueTables(sql, "all_objects.owner", "all_objects.object_name");
+        } else if ("VIEW".equals(objectType)) {
+            sql = currentUserSchema
+                    ? excludeAqQueueTableViews(sql, "user_objects.object_name")
+                    : excludeAqQueueTableViews(sql, "all_objects.object_name");
         }
         if (additionalPredicate != null && !additionalPredicate.isBlank()) {
             sql = sql + additionalPredicate + "\n";
@@ -1927,39 +2140,77 @@ public abstract class OracleFamilyMetadataRepository implements MetadataReposito
 
     @Override
     public int getSequenceCount(Connection conn) throws SQLException {
-        return countObjectReferences(conn, currentSchema(conn), "SEQUENCE",
-                INTERNAL_SEQUENCE_PREDICATE);
+        return getSequenceCount(conn, null);
+    }
+
+    @Override
+    public int getSequenceCount(Connection conn, String databaseName) throws SQLException {
+        if (excludesAqQueueTableArtifacts()) {
+            return getSequences(conn, databaseName).size();
+        }
+        return countObjectReferences(conn, resolveBrowsedSchemaOwner(conn, databaseName),
+                "SEQUENCE", INTERNAL_SEQUENCE_PREDICATE);
     }
 
     @Override
     public List<Sequence> getSequences(Connection conn, String databaseName) throws SQLException {
         SqlRunner runner = runner(conn);
-        String owner = currentSchema(conn);
-        return runner.query(filterOracleMaintained(conn, sqlSequences(), "SEQUENCE", "s.sequence_owner", "s.sequence_name"), List.of(owner), rs -> mapSequence(rs, owner));
+        String owner = resolveBrowsedSchemaOwner(conn, databaseName);
+        String sql = excludesAqQueueTableArtifacts()
+                ? filterOracleMaintainedOnAllObjects(conn, sqlSequences(), "o")
+                : filterOracleMaintained(conn, sqlSequences(),
+                "SEQUENCE", "s.sequence_owner", "s.sequence_name");
+        return runner.query(sql, List.of(owner), rs -> mapSequence(rs, owner));
     }
 
     @Override
     public int getSynonymCount(Connection conn) throws SQLException {
-        return countObjectReferences(conn, currentSchema(conn), "SYNONYM", null);
+        return getSynonymCount(conn, null);
+    }
+
+    @Override
+    public int getSynonymCount(Connection conn, String databaseName) throws SQLException {
+        if (excludesAqQueueTableArtifacts()) {
+            return getSynonyms(conn, databaseName).size();
+        }
+        return countObjectReferences(conn, resolveBrowsedSchemaOwner(conn, databaseName),
+                "SYNONYM", null);
     }
 
     @Override
     public List<Synonym> getSynonyms(Connection conn, String databaseName) throws SQLException {
         SqlRunner runner = runner(conn);
-        String owner = currentSchema(conn);
-        return runner.query(filterOracleMaintained(conn, sqlSynonyms(), "SYNONYM", "s.owner", "s.synonym_name"), List.of(owner), rs -> mapSynonym(rs, owner));
+        String owner = resolveBrowsedSchemaOwner(conn, databaseName);
+        String sql = excludesAqQueueTableArtifacts()
+                ? filterOracleMaintainedOnAllObjects(conn, sqlSynonyms(), "o")
+                : filterOracleMaintained(conn, sqlSynonyms(),
+                "SYNONYM", "s.owner", "s.synonym_name");
+        return runner.query(sql, List.of(owner), rs -> mapSynonym(rs, owner));
     }
 
     @Override
     public int getTriggerCount(Connection conn) throws SQLException {
-        return countObjectReferences(conn, currentSchema(conn), "TRIGGER", null);
+        return getTriggerCount(conn, null);
+    }
+
+    @Override
+    public int getTriggerCount(Connection conn, String databaseName) throws SQLException {
+        if (excludesAqQueueTableArtifacts()) {
+            return getTriggers(conn, databaseName).size();
+        }
+        return countObjectReferences(conn, resolveBrowsedSchemaOwner(conn, databaseName),
+                "TRIGGER", null);
     }
 
     @Override
     public List<Trigger> getTriggers(Connection conn, String databaseName) throws SQLException {
         SqlRunner runner = runner(conn);
-        String owner = currentSchema(conn);
-        return runner.query(filterOracleMaintained(conn, sqlTriggers(), "TRIGGER", "t.owner", "t.trigger_name"), List.of(owner), rs -> mapTrigger(rs, owner));
+        String owner = resolveBrowsedSchemaOwner(conn, databaseName);
+        String sql = excludesAqQueueTableArtifacts()
+                ? filterOracleMaintainedOnAllObjects(conn, sqlTriggers(), "o")
+                : filterOracleMaintained(conn, sqlTriggers(),
+                "TRIGGER", "t.owner", "t.trigger_name");
+        return runner.query(sql, List.of(owner), rs -> mapTrigger(rs, owner));
     }
 
     @Override
@@ -1972,14 +2223,27 @@ public abstract class OracleFamilyMetadataRepository implements MetadataReposito
 
     @Override
     public int getViewCount(Connection conn) throws SQLException {
-        return countObjectReferences(conn, currentSchema(conn), "VIEW", null);
+        return getViewCount(conn, null);
+    }
+
+    @Override
+    public int getViewCount(Connection conn, String databaseName) throws SQLException {
+        if (excludesAqQueueTableArtifacts()) {
+            return getViews(conn, databaseName).size();
+        }
+        return countObjectReferences(conn, resolveBrowsedSchemaOwner(conn, databaseName),
+                "VIEW", null);
     }
 
     @Override
     public List<View> getViews(Connection conn, String databaseName) throws SQLException {
         SqlRunner runner = runner(conn);
-        String owner = currentSchema(conn);
-        return runner.query(filterOracleMaintained(conn, sqlViews(), "VIEW", "v.owner", "v.view_name"), List.of(owner), rs -> {
+        String owner = resolveBrowsedSchemaOwner(conn, databaseName);
+        String sql = excludesAqQueueTableArtifacts()
+                ? filterOracleMaintainedOnAllObjects(conn, sqlViews(), "o")
+                : filterOracleMaintained(conn, sqlViews(), "VIEW", "v.owner", "v.view_name");
+        sql = excludeAqQueueTableViews(sql, "v.view_name");
+        return runner.query(sql, List.of(owner), rs -> {
             View view = new View(rs.getString("view_name"));
             view.setDbname(owner);
             view.setOwner(rs.getString("owner"));
@@ -2001,13 +2265,23 @@ public abstract class OracleFamilyMetadataRepository implements MetadataReposito
 
     @Override
     public int getFunctionCount(Connection conn, boolean filterType) throws SQLException {
-        return countObjectReferences(conn, currentSchema(conn), "FUNCTION", null);
+        return getFunctionCount(conn, filterType, null);
+    }
+
+    @Override
+    public int getFunctionCount(Connection conn, boolean filterType, String databaseName)
+            throws SQLException {
+        if (excludesAqQueueTableArtifacts()) {
+            return getFunctions(conn, databaseName, filterType).size();
+        }
+        return countObjectReferences(conn, resolveBrowsedSchemaOwner(conn, databaseName),
+                "FUNCTION", null);
     }
 
     @Override
     public List<Function> getFunctions(Connection conn, String databaseName, boolean filterType) throws SQLException {
         SqlRunner runner = runner(conn);
-        String owner = currentSchema(conn);
+        String owner = resolveBrowsedSchemaOwner(conn, databaseName);
         return runner.query(filterOracleMaintainedOnAllObjects(conn, SQL_FUNCTIONS, "all_objects"), List.of(owner), rs -> {
             Function function = new Function(rs.getString("object_name"));
             function.setDatabase(owner);
@@ -2019,13 +2293,23 @@ public abstract class OracleFamilyMetadataRepository implements MetadataReposito
 
     @Override
     public int getProcedureCount(Connection conn, boolean filterType) throws SQLException {
-        return countObjectReferences(conn, currentSchema(conn), "PROCEDURE", null);
+        return getProcedureCount(conn, filterType, null);
+    }
+
+    @Override
+    public int getProcedureCount(Connection conn, boolean filterType, String databaseName)
+            throws SQLException {
+        if (excludesAqQueueTableArtifacts()) {
+            return getProcedures(conn, databaseName, filterType).size();
+        }
+        return countObjectReferences(conn, resolveBrowsedSchemaOwner(conn, databaseName),
+                "PROCEDURE", null);
     }
 
     @Override
     public List<Procedure> getProcedures(Connection conn, String databaseName, boolean filterType) throws SQLException {
         SqlRunner runner = runner(conn);
-        String owner = currentSchema(conn);
+        String owner = resolveBrowsedSchemaOwner(conn, databaseName);
         return runner.query(filterOracleMaintainedOnAllObjects(conn, SQL_PROCEDURES, "all_objects"), List.of(owner), rs -> {
             Procedure procedure = new Procedure(rs.getString("object_name"));
             procedure.setDatabase(owner);
@@ -2038,13 +2322,22 @@ public abstract class OracleFamilyMetadataRepository implements MetadataReposito
 
     @Override
     public int getPackageCount(Connection conn) throws SQLException {
-        return countObjectReferences(conn, currentSchema(conn), "PACKAGE", null);
+        return getPackageCount(conn, null);
+    }
+
+    @Override
+    public int getPackageCount(Connection conn, String databaseName) throws SQLException {
+        if (excludesAqQueueTableArtifacts()) {
+            return getPackages(conn, databaseName).size();
+        }
+        return countObjectReferences(conn, resolveBrowsedSchemaOwner(conn, databaseName),
+                "PACKAGE", null);
     }
 
     @Override
     public List<DBPackage> getPackages(Connection conn, String databaseName) throws SQLException {
         SqlRunner runner = runner(conn);
-        String owner = (databaseName == null || databaseName.isBlank()) ? currentSchema(conn) : databaseName;
+        String owner = resolveBrowsedSchemaOwner(conn, databaseName);
         return runner.query(filterOracleMaintainedOnAllObjects(conn, SQL_PACKAGES, "p"), List.of(owner), rs -> {
             DBPackage dbPackage = new DBPackage(rs.getString("package_name"));
             dbPackage.setDatabase(owner);
@@ -2057,9 +2350,12 @@ public abstract class OracleFamilyMetadataRepository implements MetadataReposito
 
     @Override
     public int getObjectTypeCount(Connection conn, String databaseName) throws SQLException {
-        String owner = (databaseName == null || databaseName.isBlank()) ? currentSchema(conn) : databaseName;
         try {
-            return countObjectReferences(conn, owner, "TYPE", null);
+            if (excludesAqQueueTableArtifacts()) {
+                return getObjectTypes(conn, databaseName).size();
+            }
+            return countObjectReferences(conn, resolveBrowsedSchemaOwner(conn, databaseName),
+                    "TYPE", null);
         } catch (SQLException e) {
             logger.error("Exception caught and handled by fallback (no rethrow)", e);
             if (isOra942ObjectNotExists(e)) {
@@ -2072,9 +2368,13 @@ public abstract class OracleFamilyMetadataRepository implements MetadataReposito
     @Override
     public List<Type> getObjectTypes(Connection conn, String databaseName) throws SQLException {
         SqlRunner runner = runner(conn);
-        String owner = (databaseName == null || databaseName.isBlank()) ? currentSchema(conn) : databaseName;
+        String owner = resolveBrowsedSchemaOwner(conn, databaseName);
         try {
-            return runner.query(filterOracleMaintained(conn, sqlTypes(), "TYPE", "all_types.owner", "all_types.type_name"), List.of(owner), rs -> {
+            String sql = excludesAqQueueTableArtifacts()
+                    ? filterOracleMaintainedOnAllObjects(conn, sqlTypes(), "o")
+                    : filterOracleMaintained(conn, sqlTypes(),
+                    "TYPE", "all_types.owner", "all_types.type_name");
+            return runner.query(sql, List.of(owner), rs -> {
                 Type row = new Type(rs.getString("type_name"));
                 row.setDatabase(owner);
                 row.setOwner(rs.getString("owner"));
@@ -2097,7 +2397,7 @@ public abstract class OracleFamilyMetadataRepository implements MetadataReposito
 
     private List<MetadataObjectRef> queueReferences(Connection conn, String databaseName) throws SQLException {
         SqlRunner runner = runner(conn);
-        String owner = (databaseName == null || databaseName.isBlank()) ? currentSchema(conn) : databaseName;
+        String owner = resolveBrowsedSchemaOwner(conn, databaseName);
         try {
             return runner.query(filterOracleMaintained(conn, SQL_QUEUES, "QUEUE",
                             "all_queues.owner", "all_queues.name"), List.of(owner),
@@ -2116,9 +2416,10 @@ public abstract class OracleFamilyMetadataRepository implements MetadataReposito
     @Override
     public List<Queue> getQueues(Connection conn, String databaseName) throws SQLException {
         SqlRunner runner = runner(conn);
-        String owner = (databaseName == null || databaseName.isBlank()) ? currentSchema(conn) : databaseName;
+        String owner = resolveBrowsedSchemaOwner(conn, databaseName);
         try {
-            return runner.query(filterOracleMaintained(conn, SQL_QUEUES, "QUEUE", "all_queues.owner", "all_queues.name"), List.of(owner), rs -> {
+            return runner.query(filterOracleMaintained(conn, SQL_QUEUES, "QUEUE",
+                    "all_queues.owner", "all_queues.name"), List.of(owner), rs -> {
                 Queue row = new Queue(rs.getString("name"));
                 row.setDatabase(owner);
                 row.setOwner(rs.getString("owner"));
