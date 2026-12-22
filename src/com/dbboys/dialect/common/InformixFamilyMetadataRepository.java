@@ -25,7 +25,7 @@ import org.apache.logging.log4j.Logger;
  */
 public abstract class InformixFamilyMetadataRepository implements MetadataRepository {
     private static final Logger log = LogManager.getLogger(InformixFamilyMetadataRepository.class);
-    protected static final int DEFAULT_QUERY_TIMEOUT_SECONDS = 30;
+    protected static final int DEFAULT_QUERY_TIMEOUT_SECONDS = 300;
 
     // ------------------------------------------------------------------
     // Dialect hooks

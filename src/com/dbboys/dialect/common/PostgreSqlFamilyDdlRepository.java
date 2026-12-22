@@ -21,7 +21,7 @@ import org.apache.logging.log4j.Logger;
 public abstract class PostgreSqlFamilyDdlRepository implements DdlRepository {
     private static final Logger log = LogManager.getLogger(PostgreSqlFamilyDdlRepository.class);
 
-    protected static final int QUERY_TIMEOUT = 60;
+    protected static final int QUERY_TIMEOUT = 300;
 
     private static final String SQL_TABLE_STANDALONE_INDEXES = """
             SELECT i.relname

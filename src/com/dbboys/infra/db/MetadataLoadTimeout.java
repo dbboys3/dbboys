@@ -23,7 +23,7 @@ import org.apache.logging.log4j.Logger;
  */
 public final class MetadataLoadTimeout implements AutoCloseable {
     private static final Logger log = LogManager.getLogger(MetadataLoadTimeout.class);
-    public static final int TIMEOUT_SECONDS = 30;
+    public static final int TIMEOUT_SECONDS = 300;
 
     private static final ScheduledExecutorService WATCHDOG =
             Executors.newSingleThreadScheduledExecutor(runnable -> {

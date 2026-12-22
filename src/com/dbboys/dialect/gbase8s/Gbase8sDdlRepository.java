@@ -48,7 +48,7 @@ import org.apache.logging.log4j.Logger;
 import org.apache.poi.ss.formula.functions.T;
 
 public final class Gbase8sDdlRepository implements DdlRepository {
-    private static final int DEFAULT_QUERY_TIMEOUT_SECONDS = 30;
+    private static final int DEFAULT_QUERY_TIMEOUT_SECONDS = 300;
     private static final Logger log = LogManager.getLogger(Gbase8sDdlRepository.class);
 
     /**

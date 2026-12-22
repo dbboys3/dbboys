@@ -24,7 +24,7 @@ import org.apache.logging.log4j.Logger;
  */
 public abstract class PostgreSqlFamilyMetadataRepository implements MetadataRepository {
     private static final Logger log = LogManager.getLogger(PostgreSqlFamilyMetadataRepository.class);
-    protected static final int DEFAULT_QUERY_TIMEOUT_SECONDS = 30;
+    protected static final int DEFAULT_QUERY_TIMEOUT_SECONDS = 300;
 
     private static final String SQL_TABLE_UNIQUE_CHECK_CONSTRAINTS = """
             SELECT con.conname,

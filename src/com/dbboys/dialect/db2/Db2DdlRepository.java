@@ -23,7 +23,7 @@ import org.apache.logging.log4j.Logger;
 public final class Db2DdlRepository implements DdlRepository {
     private static final Logger log = LogManager.getLogger(Db2DdlRepository.class);
 
-    private static final int QUERY_TIMEOUT_SECONDS = 30;
+    private static final int QUERY_TIMEOUT_SECONDS = 300;
 
     private static final String SQL_VIEW_TEXT = """
             SELECT TEXT

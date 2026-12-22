@@ -33,7 +33,7 @@ import org.apache.logging.log4j.Logger;
 public abstract class OracleFamilyDdlRepository implements DdlRepository {
 
     private static final Logger log = LogManager.getLogger(OracleFamilyDdlRepository.class);
-    protected static final int QUERY_TIMEOUT = 60;
+    protected static final int QUERY_TIMEOUT = 300;
 
     // ------------------------------------------------------------------
     // Dialect hooks

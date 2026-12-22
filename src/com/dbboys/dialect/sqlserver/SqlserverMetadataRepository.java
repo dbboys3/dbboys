@@ -24,7 +24,7 @@ public final class SqlserverMetadataRepository implements MetadataRepository {
     /** SQLState thrown to request a reconnect-based cross-database switch. */
     public static final String RECONNECT_REQUIRED_STATE = "25P01";
 
-    private static final int QUERY_TIMEOUT_SECONDS = 30;
+    private static final int QUERY_TIMEOUT_SECONDS = 300;
 
     private static final String SQL_TABLE_UNIQUE_CHECK_CONSTRAINTS = """
             SELECT kc.name AS constraint_name,

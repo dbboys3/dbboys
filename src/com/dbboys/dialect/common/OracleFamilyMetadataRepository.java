@@ -45,7 +45,7 @@ import org.apache.logging.log4j.Logger;
  */
 public abstract class OracleFamilyMetadataRepository implements MetadataRepository {
     private static final Logger logger = LogManager.getLogger(OracleFamilyMetadataRepository.class);
-    private static final int DEFAULT_QUERY_TIMEOUT_SECONDS = 30;
+    private static final int DEFAULT_QUERY_TIMEOUT_SECONDS = 300;
     private static final String ZERO_SIZE = "0B";
     private static final int FLAGS = 16384;
     private static final int PROC_FLAGS = 4;

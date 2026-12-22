@@ -39,7 +39,7 @@ import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 
 public final class InformixDdlRepository implements DdlRepository {
-    private static final int DEFAULT_QUERY_TIMEOUT_SECONDS = 30;
+    private static final int DEFAULT_QUERY_TIMEOUT_SECONDS = 300;
     private static final Logger log = LogManager.getLogger(InformixDdlRepository.class);
 
     /**

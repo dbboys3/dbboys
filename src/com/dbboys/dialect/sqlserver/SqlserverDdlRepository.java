@@ -22,7 +22,7 @@ import org.apache.logging.log4j.Logger;
 public final class SqlserverDdlRepository implements DdlRepository {
     private static final Logger log = LogManager.getLogger(SqlserverDdlRepository.class);
 
-    private static final int QUERY_TIMEOUT_SECONDS = 30;
+    private static final int QUERY_TIMEOUT_SECONDS = 300;
 
     /** 内置模式：实例创建后已存在，导出时不生成 CREATE SCHEMA。 */
     private static final Set<String> DEFAULT_SCHEMAS = Set.of("dbo", "guest", "sys", "information_schema");

@@ -26,7 +26,7 @@ public final class Db2MetadataRepository implements MetadataRepository {
     /** SQLState thrown to request a reconnect-based database switch. */
     public static final String RECONNECT_REQUIRED_STATE = "25P01";
 
-    private static final int QUERY_TIMEOUT_SECONDS = 30;
+    private static final int QUERY_TIMEOUT_SECONDS = 300;
 
     private static final String SQL_SCHEMAS = """
             SELECT SCHEMANAME, OWNER, CREATE_TIME
