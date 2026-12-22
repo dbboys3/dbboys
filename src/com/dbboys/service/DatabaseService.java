@@ -521,66 +521,224 @@ public class DatabaseService extends AbstractMetaObjectService {
         });
     }
 
+    /**
+     * Loads object-folder counts in one metadata session and reports each value
+     * as soon as it is ready. Counts are emitted first; heavier folder sizes are
+     * appended later through the same folder index.
+     */
+    public void loadObjectFolderCountsProgressively(Connect connect,
+                                                    CatalogNode database,
+                                                    BiConsumer<Integer, String> onCount) throws Exception {
+        withDedicatedMetaSession(connect, database, conn -> {
+            collectObjectFolderCounts(connect, conn, database.getName(), onCount, true);
+            return null;
+        });
+    }
+
     private List<String> collectObjectFolderCounts(Connect connect,
                                                    Connection conn,
                                                    String databaseName) throws SQLException {
-        var repo = platformResolver.metadata(connect);
         List<String> result = new ArrayList<>();
-        boolean filterType = repo.hasSysProcTypeColumn(conn);
-        var platform = platformResolver.requirePlatform(connect);
-
-        if (platform.has(PlatformCapability.SUPPORTS_SYSTEM_TABLES_FOLDER)) {
-            int sysCount = repo.getSystemTablesCount(conn, databaseName);
-            String sysSize = repo.getSystemTablesSize(conn, databaseName);
-            result.add(sysSize == null ? (sysCount + "个") : (sysCount + "个/" + sysSize));
-        }
-
-        int tableCount = repo.getUserTablesCount(conn, databaseName);
-        String tableSize = repo.getUserTablesSize(conn, databaseName);
-        result.add(tableSize == null ? (tableCount + "个") : (tableCount + "个/" + tableSize));
-
-        int viewCount = repo.getViewCount(conn, databaseName);
-        result.add(viewCount + "个");
-
-        int indexCount = repo.getIndexCount(conn, databaseName);
-        String indexSize = repo.getIndexSize(conn, databaseName);
-        result.add(indexSize == null ? (indexCount + "个") : (indexCount + "个/" + indexSize));
-
-        if (platform.has(PlatformCapability.SUPPORTS_SEQUENCES_FOLDER)) {
-            result.add(repo.getSequenceCount(conn, databaseName) + "个");
-        }
-
-        if (platform.has(PlatformCapability.SUPPORTS_SYNONYMS_FOLDER)) {
-            result.add(repo.getSynonymCount(conn, databaseName) + "个");
-        }
-
-        int triggerCount = repo.getTriggerCount(conn, databaseName);
-        result.add(triggerCount + "个");
-
-        int funcCount = repo.getFunctionCount(conn, filterType, databaseName);
-        result.add(funcCount + "个");
-
-        int procCount = repo.getProcedureCount(conn, filterType, databaseName);
-        result.add(procCount + "个");
-
-        if (platform.has(PlatformCapability.SUPPORTS_PACKAGES)) {
-            int pkgCount = repo.getPackageCount(conn, databaseName);
-            result.add(pkgCount + "个");
-        }
-        if (platform.has(PlatformCapability.SUPPORTS_OBJECT_TYPES_FOLDER)) {
-            result.add(repo.getObjectTypeCount(conn, databaseName) + "个");
-        }
-        if (platform.has(PlatformCapability.SUPPORTS_OBJECT_QUEUES_FOLDER)) {
-            result.add(repo.getQueueCount(conn, databaseName) + "个");
-        }
-        if (platform.has(PlatformCapability.SUPPORTS_SCHEDULER_JOBS_FOLDER)) {
-            result.add(repo.getSchedulerJobCount(conn, databaseName) + "个");
-        }
-        if (platform.has(PlatformCapability.SUPPORTS_RECYCLE_BIN_FOLDER)) {
-            result.add(repo.getRecycleBinCount(conn) + "个");
-        }
-
+        collectObjectFolderCounts(connect, conn, databaseName, (index, description) -> {
+            while (result.size() <= index) {
+                result.add("");
+            }
+            result.set(index, description == null ? "" : description);
+        }, false);
         return result;
+    }
+
+    private void collectObjectFolderCounts(Connect connect,
+                                           Connection conn,
+                                           String databaseName,
+                                           BiConsumer<Integer, String> onUpdate,
+                                           boolean tolerateFailures) throws SQLException {
+        var repo = platformResolver.metadata(connect);
+        repo.withMetadataReadScope(conn, () -> {
+            List<String> descriptions = new ArrayList<>();
+            var platform = platformResolver.requirePlatform(connect);
+
+            int systemIndex = -1;
+            if (platform.has(PlatformCapability.SUPPORTS_SYSTEM_TABLES_FOLDER)) {
+                systemIndex = descriptions.size();
+                descriptions.add(resolveFolderCount(systemIndex, onUpdate, tolerateFailures,
+                        () -> repo.getSystemTablesCount(conn, databaseName) + "个"));
+            }
+
+            int tableIndex = descriptions.size();
+            descriptions.add(resolveFolderCount(tableIndex, onUpdate, tolerateFailures,
+                    () -> repo.getUserTablesCount(conn, databaseName) + "个"));
+
+            int viewIndex = descriptions.size();
+            descriptions.add(resolveFolderCount(viewIndex, onUpdate, tolerateFailures,
+                    () -> repo.getViewCount(conn, databaseName) + "个"));
+
+            int indexIndex = descriptions.size();
+            descriptions.add(resolveFolderCount(indexIndex, onUpdate, tolerateFailures,
+                    () -> repo.getIndexCount(conn, databaseName) + "个"));
+
+            if (platform.has(PlatformCapability.SUPPORTS_SEQUENCES_FOLDER)) {
+                int sequenceIndex = descriptions.size();
+                descriptions.add(resolveFolderCount(sequenceIndex, onUpdate, tolerateFailures,
+                        () -> repo.getSequenceCount(conn, databaseName) + "个"));
+            }
+
+            if (platform.has(PlatformCapability.SUPPORTS_SYNONYMS_FOLDER)) {
+                int synonymIndex = descriptions.size();
+                descriptions.add(resolveFolderCount(synonymIndex, onUpdate, tolerateFailures,
+                        () -> repo.getSynonymCount(conn, databaseName) + "个"));
+            }
+
+            int triggerIndex = descriptions.size();
+            descriptions.add(resolveFolderCount(triggerIndex, onUpdate, tolerateFailures,
+                    () -> repo.getTriggerCount(conn, databaseName) + "个"));
+
+            boolean filterType = repo.hasSysProcTypeColumn(conn);
+            int functionIndex = descriptions.size();
+            descriptions.add(resolveFolderCount(functionIndex, onUpdate, tolerateFailures,
+                    () -> repo.getFunctionCount(conn, filterType, databaseName) + "个"));
+
+            int procedureIndex = descriptions.size();
+            descriptions.add(resolveFolderCount(procedureIndex, onUpdate, tolerateFailures,
+                    () -> repo.getProcedureCount(conn, filterType, databaseName) + "个"));
+
+            if (platform.has(PlatformCapability.SUPPORTS_PACKAGES)) {
+                int packageIndex = descriptions.size();
+                descriptions.add(resolveFolderCount(packageIndex, onUpdate, tolerateFailures,
+                        () -> repo.getPackageCount(conn, databaseName) + "个"));
+            }
+            if (platform.has(PlatformCapability.SUPPORTS_OBJECT_TYPES_FOLDER)) {
+                int typeIndex = descriptions.size();
+                descriptions.add(resolveFolderCount(typeIndex, onUpdate, tolerateFailures,
+                        () -> repo.getObjectTypeCount(conn, databaseName) + "个"));
+            }
+            if (platform.has(PlatformCapability.SUPPORTS_OBJECT_QUEUES_FOLDER)) {
+                int queueIndex = descriptions.size();
+                descriptions.add(resolveFolderCount(queueIndex, onUpdate, tolerateFailures,
+                        () -> repo.getQueueCount(conn, databaseName) + "个"));
+            }
+            if (platform.has(PlatformCapability.SUPPORTS_SCHEDULER_JOBS_FOLDER)) {
+                int jobIndex = descriptions.size();
+                descriptions.add(resolveFolderCount(jobIndex, onUpdate, tolerateFailures,
+                        () -> repo.getSchedulerJobCount(conn, databaseName) + "个"));
+            }
+            if (platform.has(PlatformCapability.SUPPORTS_RECYCLE_BIN_FOLDER)) {
+                int recycleIndex = descriptions.size();
+                descriptions.add(resolveFolderCount(recycleIndex, onUpdate, tolerateFailures,
+                        () -> repo.getRecycleBinCount(conn) + "个"));
+            }
+
+            boolean needSystemSize = systemIndex >= 0
+                    && hasNonZeroFolderCount(descriptions, systemIndex);
+            boolean needTableSize = tableIndex >= 0
+                    && hasNonZeroFolderCount(descriptions, tableIndex);
+            if (needSystemSize || needTableSize) {
+                try {
+                    var tableSizes = repo.getTableFolderSizes(conn, databaseName);
+                    if (tableSizes != null) {
+                        if (needSystemSize) {
+                            enrichFolderSize(descriptions, systemIndex, onUpdate, tolerateFailures,
+                                    tableSizes::systemTablesSize);
+                        }
+                        if (needTableSize) {
+                            enrichFolderSize(descriptions, tableIndex, onUpdate, tolerateFailures,
+                                    tableSizes::userTablesSize);
+                        }
+                    }
+                } catch (SQLException e) {
+                    if (!tolerateFailures) {
+                        throw e;
+                    }
+                    log.warn("Failed to load table-folder sizes", e);
+                }
+            }
+            if (hasNonZeroFolderCount(descriptions, indexIndex)) {
+                enrichFolderSize(descriptions, indexIndex, onUpdate, tolerateFailures,
+                        () -> repo.getIndexSize(conn, databaseName));
+            }
+            return null;
+        });
+    }
+
+    private static boolean hasNonZeroFolderCount(List<String> descriptions, int index) {
+        if (index < 0 || index >= descriptions.size()) {
+            return false;
+        }
+        String description = descriptions.get(index);
+        if (description == null || description.isBlank()) {
+            return false;
+        }
+        int unit = description.indexOf('个');
+        if (unit < 0) {
+            return true;
+        }
+        try {
+            return Long.parseLong(description.substring(0, unit).trim()) != 0;
+        } catch (NumberFormatException ignored) {
+            return true;
+        }
+    }
+
+    private String resolveFolderCount(int index,
+                                      BiConsumer<Integer, String> onUpdate,
+                                      boolean tolerateFailures,
+                                      FolderCountSupplier supplier) throws SQLException {
+        try {
+            String description = supplier.get();
+            if (description == null) {
+                description = "";
+            }
+            notifyFolderCount(onUpdate, index, description);
+            return description;
+        } catch (SQLException e) {
+            if (!tolerateFailures) {
+                throw e;
+            }
+            log.warn("Failed to load object-folder count at index {}", index, e);
+            notifyFolderCount(onUpdate, index, "");
+            return "";
+        }
+    }
+
+    private void enrichFolderSize(List<String> descriptions,
+                                  int index,
+                                  BiConsumer<Integer, String> onUpdate,
+                                  boolean tolerateFailures,
+                                  FolderCountSupplier supplier) throws SQLException {
+        if (index < 0 || index >= descriptions.size()) {
+            return;
+        }
+        String base = descriptions.get(index);
+        if (base == null || base.isBlank()) {
+            return;
+        }
+        try {
+            String size = supplier.get();
+            if (size == null) {
+                return;
+            }
+            String description = base + "/" + size;
+            descriptions.set(index, description);
+            notifyFolderCount(onUpdate, index, description);
+        } catch (SQLException e) {
+            if (!tolerateFailures) {
+                throw e;
+            }
+            log.warn("Failed to load object-folder size at index {}", index, e);
+        }
+    }
+
+    private static void notifyFolderCount(BiConsumer<Integer, String> onUpdate,
+                                          int index,
+                                          String description) {
+        if (onUpdate != null) {
+            onUpdate.accept(index, description);
+        }
+    }
+
+    @FunctionalInterface
+    private interface FolderCountSupplier {
+        String get() throws SQLException;
     }
 
     public void updateStatistics(Connect connect, String sql, Runnable onSucceededUi) {

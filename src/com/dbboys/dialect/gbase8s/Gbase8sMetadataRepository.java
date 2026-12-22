@@ -56,6 +56,11 @@ public class Gbase8sMetadataRepository extends InformixFamilyMetadataRepository 
     }
 
     @Override
+    public <T> T withMetadataReadScope(Connection conn, MetadataReadWork<T> work) throws SQLException {
+        return Gbase8sSqlexeRepository.executeInGbaseMode(conn, work::run);
+    }
+
+    @Override
     protected String sqlTableComment() {
         return SQL_TABLE_COMMENT;
     }
@@ -109,6 +114,13 @@ public class Gbase8sMetadataRepository extends InformixFamilyMetadataRepository 
     public String getUserTablesSize(Connection conn, String databaseName) throws SQLException {
         return Gbase8sSqlexeRepository.executeInGbaseMode(
                 conn, () -> super.getUserTablesSize(conn, databaseName));
+    }
+
+    @Override
+    public TableFolderSizes getTableFolderSizes(Connection conn, String databaseName)
+            throws SQLException {
+        return Gbase8sSqlexeRepository.executeInGbaseMode(
+                conn, () -> super.getTableFolderSizes(conn, databaseName));
     }
 
     @Override
@@ -272,6 +284,12 @@ public class Gbase8sMetadataRepository extends InformixFamilyMetadataRepository 
     public String getIndexSize(Connection conn) throws SQLException {
         return Gbase8sSqlexeRepository.executeInGbaseMode(
                 conn, () -> super.getIndexSize(conn));
+    }
+
+    @Override
+    public String getIndexSize(Connection conn, String databaseName) throws SQLException {
+        return Gbase8sSqlexeRepository.executeInGbaseMode(
+                conn, () -> super.getIndexSize(conn, databaseName));
     }
 
     @Override

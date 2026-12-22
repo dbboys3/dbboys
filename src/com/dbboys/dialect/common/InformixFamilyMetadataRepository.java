@@ -170,10 +170,16 @@ public abstract class InformixFamilyMetadataRepository implements MetadataReposi
             """;
 
     private static final String SQL_USER_TABLES_SIZE = """
-            select format_units(sum(ti_nptotal*ti_pagesize),'b')
-            from systables s left join sysmaster:systabnames n on s.tabname=trim(n.tabname)
-            left join sysmaster:systabinfo i on i.ti_partnum=n.partnum
-            where tabid>(SELECT tabid FROM systables WHERE tabname = ' VERSION')  and n.dbsname=?
+            select format_units(sum(i.ti_nptotal*i.ti_pagesize),'b')
+            from systables s
+            left join (
+                select trim(tabname) tabname, partnum
+                from sysmaster:systabnames
+                where dbsname = ?
+            ) n on trim(s.tabname) = n.tabname
+            left join sysmaster:systabinfo i on i.ti_partnum = n.partnum
+            where s.tabid > (SELECT tabid FROM systables WHERE tabname = ' VERSION')
+              and s.tabtype in ('T','E')
             """;
 
     private static final String SQL_SYSTEM_TABLES_COUNT = """
@@ -181,10 +187,31 @@ public abstract class InformixFamilyMetadataRepository implements MetadataReposi
             """;
 
     private static final String SQL_SYSTEM_TABLES_SIZE = """
-            select format_units(sum(ti_nptotal*ti_pagesize),'b')
-            from systables s left join sysmaster:systabnames n on s.tabname=trim(n.tabname)
-            left join sysmaster:systabinfo i on i.ti_partnum=n.partnum
-            where tabid<=(SELECT tabid FROM systables WHERE tabname = ' VERSION') and n.dbsname=?
+            select format_units(sum(i.ti_nptotal*i.ti_pagesize),'b')
+            from systables s
+            left join (
+                select trim(tabname) tabname, partnum
+                from sysmaster:systabnames
+                where dbsname = ?
+            ) n on trim(s.tabname) = n.tabname
+            left join sysmaster:systabinfo i on i.ti_partnum = n.partnum
+            where s.tabid <= (SELECT tabid FROM systables WHERE tabname = ' VERSION')
+            """;
+
+    private static final String SQL_TABLE_FOLDER_SIZES = """
+            select format_units(sum(case when s.tabtype in ('T','E') and s.tabid > (
+                        SELECT tabid FROM systables WHERE tabname = ' VERSION'
+                    ) then i.ti_nptotal * i.ti_pagesize else 0 end),'b') user_size,
+                   format_units(sum(case when s.tabid <= (
+                        SELECT tabid FROM systables WHERE tabname = ' VERSION'
+                    ) then i.ti_nptotal * i.ti_pagesize else 0 end),'b') system_size
+            from systables s
+            left join (
+                select trim(tabname) tabname, partnum
+                from sysmaster:systabnames
+                where dbsname = ?
+            ) n on trim(s.tabname) = n.tabname
+            left join sysmaster:systabinfo i on i.ti_partnum = n.partnum
             """;
 
     private static final String SQL_SYSTEM_TABLES = """
@@ -281,6 +308,19 @@ public abstract class InformixFamilyMetadataRepository implements MetadataReposi
             from sysindexes s left join sysmaster:systabnames n on trim(s.idxname)=trim(n.tabname)
             left join sysmaster:systabinfo i on i.ti_partnum=n.partnum
             where s.tabid>(SELECT tabid FROM systables WHERE tabname = ' VERSION') and %s != ' '
+            """;
+
+    private static final String SQL_INDEX_SIZE_BY_DATABASE = """
+            select format_units(sum(i.ti_nptotal*i.ti_pagesize),'b')
+            from sysindexes s
+            left join (
+                select trim(tabname) tabname, partnum
+                from sysmaster:systabnames
+                where dbsname = ?
+            ) n on trim(s.idxname) = n.tabname
+            left join sysmaster:systabinfo i on i.ti_partnum = n.partnum
+            where s.tabid > (SELECT tabid FROM systables WHERE tabname = ' VERSION')
+              and %s != ' '
             """;
 
     private static final String SQL_INDEX = """
@@ -522,6 +562,17 @@ public abstract class InformixFamilyMetadataRepository implements MetadataReposi
     public String getUserTablesSize(Connection conn, String databaseName) throws SQLException {
         SqlRunner runner = new SqlRunner(conn, DEFAULT_QUERY_TIMEOUT_SECONDS);
         return runner.queryOne(SQL_USER_TABLES_SIZE, List.of(databaseName), rs -> rs.getString(1));
+    }
+
+    @Override
+    public TableFolderSizes getTableFolderSizes(Connection conn, String databaseName)
+            throws SQLException {
+        SqlRunner runner = new SqlRunner(conn, DEFAULT_QUERY_TIMEOUT_SECONDS);
+        TableFolderSizes sizes = runner.queryOne(SQL_TABLE_FOLDER_SIZES, List.of(databaseName),
+                rs -> new TableFolderSizes(
+                        rs.getString("user_size"),
+                        rs.getString("system_size")));
+        return sizes == null ? new TableFolderSizes(null, null) : sizes;
     }
 
     public int getSystemTablesCount(Connection conn) throws SQLException {
@@ -779,6 +830,16 @@ public abstract class InformixFamilyMetadataRepository implements MetadataReposi
     public String getIndexSize(Connection conn) throws SQLException {
         SqlRunner runner = new SqlRunner(conn, DEFAULT_QUERY_TIMEOUT_SECONDS);
         return runner.queryOne(SQL_INDEX_SIZE.formatted(idxFirstChar("s.idxname")), null, rs -> rs.getString(1));
+    }
+
+    @Override
+    public String getIndexSize(Connection conn, String databaseName) throws SQLException {
+        if (databaseName == null || databaseName.isBlank()) {
+            return getIndexSize(conn);
+        }
+        SqlRunner runner = new SqlRunner(conn, DEFAULT_QUERY_TIMEOUT_SECONDS);
+        return runner.queryOne(SQL_INDEX_SIZE_BY_DATABASE.formatted(idxFirstChar("s.idxname")),
+                List.of(databaseName), rs -> rs.getString(1));
     }
 
     public Index getIndex(Connection conn, String databaseName, String indexName) throws SQLException {

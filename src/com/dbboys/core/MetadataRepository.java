@@ -21,6 +21,20 @@ import org.apache.logging.log4j.Logger;
 public interface MetadataRepository {
     Logger log = LogManager.getLogger(MetadataRepository.class);
 
+    /**
+     * Groups metadata dictionary reads that share dialect-specific session state,
+     * such as GBase 8s SQLMODE. Default dialects need no outer scope.
+     */
+    default <T> T withMetadataReadScope(Connection conn, MetadataReadWork<T> work)
+            throws SQLException {
+        return work.run();
+    }
+
+    @FunctionalInterface
+    interface MetadataReadWork<T> {
+        T run() throws SQLException;
+    }
+
     List<User> getUsers(Connection conn) throws SQLException;
 
     default boolean supportsUsers(Connect connect) {
@@ -51,6 +65,17 @@ public interface MetadataRepository {
     }
 
     String getUserTablesSize(Connection conn, String databaseName) throws SQLException;
+
+    /**
+     * Folder-level total sizes for user tables and system tables. Dialects that
+     * can obtain both values in one dictionary scan override this method.
+     */
+    default TableFolderSizes getTableFolderSizes(Connection conn, String databaseName)
+            throws SQLException {
+        return new TableFolderSizes(
+                getUserTablesSize(conn, databaseName),
+                getSystemTablesSize(conn, databaseName));
+    }
 
     int getSystemTablesCount(Connection conn) throws SQLException;
 
@@ -759,5 +784,8 @@ public interface MetadataRepository {
     }
 
     record QualifiedName(String schema, String table) {
+    }
+
+    record TableFolderSizes(String userTablesSize, String systemTablesSize) {
     }
 }
