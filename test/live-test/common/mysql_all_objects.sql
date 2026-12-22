@@ -90,3 +90,53 @@ SELECT COUNT(*) INTO p_count FROM test_all_type;
 -- 触发器（AFTER INSERT，NEW 引用写日志）
 CREATE TRIGGER test_trg AFTER INSERT ON test_parent
 FOR EACH ROW INSERT INTO test_log(msg) VALUES (NEW.p_name);
+
+-- ============================================================
+-- 扩充对象：额外表、更多索引/视图/函数/过程/触发器与测试数据
+-- ============================================================
+
+-- 额外表（外键引用父表）
+CREATE TABLE test_extra (
+  id INT PRIMARY KEY AUTO_INCREMENT,
+  parent_id INT NULL,
+  note VARCHAR(64),
+  amount DECIMAL(10,2) DEFAULT 0,
+  FOREIGN KEY (parent_id) REFERENCES test_parent(id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT '额外表';
+
+-- 追加索引
+CREATE INDEX idx_test_all_type_varchar ON test_all_type(t_varchar);
+CREATE INDEX idx_test_extra_parent ON test_extra(parent_id);
+
+-- 追加视图
+CREATE VIEW test_view_2 AS
+SELECT id, p_name FROM test_parent WHERE id > 1;
+CREATE VIEW test_view_3 AS
+SELECT id, note, amount FROM test_extra WHERE amount >= 10;
+
+-- 追加函数
+CREATE FUNCTION test_func_2(p_a INT, p_b INT) RETURNS INT DETERMINISTIC
+RETURN p_a + p_b;
+CREATE FUNCTION test_func_3(p_text VARCHAR(64)) RETURNS INT DETERMINISTIC
+RETURN LENGTH(p_text);
+
+-- 追加存储过程
+CREATE PROCEDURE test_proc_2()
+INSERT INTO test_log(msg) VALUES ('proc_2');
+CREATE PROCEDURE test_proc_3(IN p_code VARCHAR(32), OUT p_cnt INT)
+SELECT COUNT(*) INTO p_cnt FROM test_all_type WHERE unique_code = p_code;
+
+-- 追加触发器
+CREATE TRIGGER test_trg_2 AFTER INSERT ON test_all_type
+FOR EACH ROW INSERT INTO test_log(msg) VALUES (NEW.unique_code);
+CREATE TRIGGER test_trg_3 AFTER INSERT ON test_extra
+FOR EACH ROW INSERT INTO test_log(msg) VALUES (NEW.note);
+
+-- 测试数据
+INSERT INTO test_parent(id, p_name) VALUES (1, 'parent-a'), (2, 'parent-b'), (3, 'parent-c');
+INSERT INTO test_all_type(unique_code, t_varchar, parent_id, t_decimal, t_int) VALUES
+  ('code-a', 'hello', 1, 12.5, 10),
+  ('code-b', 'world', 2, 20.0, 20),
+  ('code-c', 'gbase', 3, 30.25, 30);
+INSERT INTO test_extra(parent_id, note, amount) VALUES
+  (1, 'extra-a', 10.5), (2, 'extra-b', 20.0);

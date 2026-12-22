@@ -59,3 +59,40 @@ CREATE TRIGGER test_trg AFTER INSERT ON test_parent
 BEGIN
   INSERT INTO test_log(id, msg) VALUES (NEW.id, NEW.p_name);
 END;
+
+-- ============================================================
+-- 扩充对象：额外表、更多索引/视图/触发器与测试数据
+-- ============================================================
+
+-- 额外表（外键引用父表）
+CREATE TABLE test_extra (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  parent_id INTEGER,
+  note TEXT,
+  amount NUMERIC(10,2) DEFAULT 0,
+  FOREIGN KEY (parent_id) REFERENCES test_parent(id)
+);
+
+-- 追加索引
+CREATE INDEX idx_test_all_type_text ON test_all_type(t_text);
+CREATE INDEX idx_test_extra_parent ON test_extra(parent_id);
+
+-- 追加视图
+CREATE VIEW test_view_2 AS SELECT id, p_name FROM test_parent WHERE id > 1;
+CREATE VIEW test_view_3 AS SELECT id, note, amount FROM test_extra WHERE amount >= 10;
+
+-- 追加触发器（BEGIN...END）
+CREATE TRIGGER test_trg_2 AFTER INSERT ON test_all_type
+BEGIN
+  INSERT INTO test_log(id, msg) VALUES (NEW.id, NEW.unique_code);
+END;
+CREATE TRIGGER test_trg_3 AFTER INSERT ON test_extra
+BEGIN
+  INSERT INTO test_log(id, msg) VALUES (NEW.id, NEW.note);
+END;
+
+-- 测试数据
+INSERT INTO test_parent(id, p_name) VALUES (1, 'parent-a'), (2, 'parent-b'), (3, 'parent-c');
+INSERT INTO test_all_type(unique_code, t_text, parent_id, t_numeric) VALUES
+  ('code-a', 'hello', 1, 12.5), ('code-b', 'world', 2, 20.0), ('code-c', 'gbase', 3, 30.25);
+INSERT INTO test_extra(parent_id, note, amount) VALUES (1, 'extra-a', 10.5), (2, 'extra-b', 20.0);

@@ -116,3 +116,74 @@ END;
 
 -- 切回 GBase 模式
 SET ENVIRONMENT SQLMODE 'GBase';
+
+-- ============================================================
+-- 扩充对象：额外表、更多索引/序列/同义词/视图/SPL 例程/触发器与测试数据
+-- ============================================================
+
+-- 额外表（外键引用父表）
+CREATE TABLE test_extra (
+  id SERIAL PRIMARY KEY,
+  parent_id INTEGER,
+  note VARCHAR(64),
+  amount DECIMAL(10,2) DEFAULT 0,
+  FOREIGN KEY (parent_id) REFERENCES test_parent(id)
+);
+
+-- 追加索引
+CREATE INDEX idx_test_all_type_decimal ON test_all_type(t_decimal);
+CREATE INDEX idx_test_extra_parent ON test_extra(parent_id);
+
+-- 追加序列
+CREATE SEQUENCE test_seq_2 INCREMENT BY 2 START WITH 1000 NOCYCLE CACHE 10;
+CREATE SEQUENCE test_seq_3 INCREMENT BY 10 START WITH 5000 MAXVALUE 999999 NOCYCLE;
+
+-- 追加同义词
+CREATE SYNONYM test_syn_2 FOR test_parent;
+CREATE SYNONYM test_syn_3 FOR test_extra;
+
+-- 追加视图
+CREATE VIEW test_view_2 AS
+SELECT id, p_name FROM test_parent WHERE id > 1;
+CREATE VIEW test_view_3 AS
+SELECT id, note, amount FROM test_extra WHERE amount >= 10;
+
+-- 追加 SPL 函数
+CREATE FUNCTION test_func_2(p_a INT, p_b INT) RETURNING INT;
+  RETURN p_a + p_b;
+END FUNCTION;
+CREATE FUNCTION test_func_3(p_text VARCHAR(64)) RETURNING INT;
+  RETURN LENGTH(p_text);
+END FUNCTION;
+
+-- 追加 SPL 存储过程
+CREATE PROCEDURE test_proc_2();
+  INSERT INTO test_log(msg) VALUES ('proc_2');
+END PROCEDURE;
+CREATE PROCEDURE test_proc_3(p_code VARCHAR(32));
+  DEFINE v_cnt INT;
+  SELECT COUNT(*) INTO v_cnt FROM test_all_type WHERE unique_code = p_code;
+  INSERT INTO test_log(id, msg) VALUES (v_cnt, p_code);
+END PROCEDURE;
+
+-- 追加触发器（INSERT ON + REFERENCING NEW）
+CREATE TRIGGER test_trg_2 INSERT ON test_all_type
+REFERENCING NEW AS n
+FOR EACH ROW (
+  INSERT INTO test_log(id, msg) VALUES (n.id, n.unique_code)
+);
+CREATE TRIGGER test_trg_3 INSERT ON test_extra
+REFERENCING NEW AS n
+FOR EACH ROW (
+  INSERT INTO test_log(id, msg) VALUES (n.id, n.note)
+);
+
+-- 测试数据
+INSERT INTO test_parent(id, p_name) VALUES (1, 'parent-a');
+INSERT INTO test_parent(id, p_name) VALUES (2, 'parent-b');
+INSERT INTO test_parent(id, p_name) VALUES (3, 'parent-c');
+INSERT INTO test_all_type(unique_code, t_varchar, parent_id, t_decimal) VALUES ('code-a', 'hello', 1, 12.5);
+INSERT INTO test_all_type(unique_code, t_varchar, parent_id, t_decimal) VALUES ('code-b', 'world', 2, 20.0);
+INSERT INTO test_all_type(unique_code, t_varchar, parent_id, t_decimal) VALUES ('code-c', 'gbase', 3, 30.25);
+INSERT INTO test_extra(parent_id, note, amount) VALUES (1, 'extra-a', 10.5);
+INSERT INTO test_extra(parent_id, note, amount) VALUES (2, 'extra-b', 20.0);

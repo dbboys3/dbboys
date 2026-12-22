@@ -107,3 +107,71 @@ CREATE TYPE test_table_type AS TABLE (
   cnt INT,
   CONSTRAINT pk_test_table_type PRIMARY KEY (code)
 );
+
+-- ============================================================
+-- 扩充对象：额外表、更多索引/序列/同义词/视图/函数/过程/触发器/类型与测试数据
+-- ============================================================
+
+-- 额外表（外键引用父表）
+CREATE TABLE test_extra (
+  id INT IDENTITY(1,1) PRIMARY KEY,
+  parent_id INT NULL,
+  note VARCHAR(64),
+  amount DECIMAL(10,2) DEFAULT 0,
+  CONSTRAINT fk_test_extra_parent FOREIGN KEY (parent_id) REFERENCES test_parent(id)
+);
+
+-- 追加索引
+CREATE NONCLUSTERED INDEX idx_test_all_type_varchar ON test_all_type(t_varchar);
+CREATE NONCLUSTERED INDEX idx_test_extra_parent ON test_extra(parent_id);
+
+-- 追加序列
+CREATE SEQUENCE test_seq_2 START WITH 1000 INCREMENT BY 2 NO CYCLE CACHE 10;
+CREATE SEQUENCE test_seq_3 START WITH 5000 INCREMENT BY 10 MAXVALUE 999999 NO CYCLE;
+
+-- 追加同义词
+CREATE SYNONYM test_syn_2 FOR test_parent;
+CREATE SYNONYM test_syn_3 FOR test_extra;
+
+-- 追加视图
+CREATE VIEW test_view_2 AS SELECT id, p_name FROM test_parent WHERE id > 1;
+CREATE VIEW test_view_3 AS SELECT id, note, amount FROM test_extra WHERE amount >= 10;
+
+-- 追加内联标量函数
+CREATE FUNCTION test_func_2(@p_a INT, @p_b INT) RETURNS INT AS
+BEGIN
+  RETURN @p_a + @p_b;
+END;
+CREATE FUNCTION test_func_3(@p_text VARCHAR(64)) RETURNS INT AS
+BEGIN
+  RETURN LEN(@p_text);
+END;
+
+-- 追加存储过程
+CREATE PROCEDURE test_proc_2 AS
+BEGIN
+  INSERT INTO test_log(msg) VALUES ('proc_2');
+END;
+CREATE PROCEDURE test_proc_3 @p_code VARCHAR(32), @p_cnt INT OUTPUT AS
+BEGIN
+  SELECT @p_cnt = COUNT(*) FROM test_all_type WHERE unique_code = @p_code;
+END;
+
+-- 追加触发器（inserted 伪表写日志）
+CREATE TRIGGER test_trg_2 ON test_all_type AFTER INSERT AS
+BEGIN
+  INSERT INTO test_log(id, msg) SELECT id, unique_code FROM inserted;
+END;
+CREATE TRIGGER test_trg_3 ON test_extra AFTER INSERT AS
+BEGIN
+  INSERT INTO test_log(id, msg) SELECT id, note FROM inserted;
+END;
+
+-- 追加别名类型
+CREATE TYPE test_alias_type_2 FROM INT NOT NULL;
+
+-- 测试数据（父表 IDENTITY 自增，外键按 1/2/3 引用）
+INSERT INTO test_parent(p_name) VALUES ('parent-a'), ('parent-b'), ('parent-c');
+INSERT INTO test_all_type(unique_code, t_varchar, parent_id, t_decimal) VALUES
+  ('code-a', 'hello', 1, 12.5), ('code-b', 'world', 2, 20.0), ('code-c', 'gbase', 3, 30.25);
+INSERT INTO test_extra(parent_id, note, amount) VALUES (1, 'extra-a', 10.5), (2, 'extra-b', 20.0);
