@@ -13,27 +13,6 @@ import java.util.function.LongConsumer;
 /** Oracle DDL export; shared logic lives in {@link OracleFamilyDdlRepository}. */
 public final class OracleDdlRepository extends OracleFamilyDdlRepository {
 
-    private static final String SQL_SCHEMA_OBJECTS = """
-            SELECT object_name, object_type FROM all_objects
-            WHERE owner = ? AND object_type = ? AND secondary = 'N'
-              AND (object_type <> 'SEQUENCE' OR NVL(generated, 'N') = 'N')
-            ORDER BY object_name
-            """;
-
-    private static final String SQL_QUEUE_NAMES = """
-            SELECT name
-            FROM all_queues
-            WHERE owner = ?
-            ORDER BY name
-            """;
-
-    private static final String SQL_SCHEDULER_JOB_NAMES = """
-            SELECT job_name
-            FROM all_scheduler_jobs
-            WHERE owner = ?
-            ORDER BY job_name
-            """;
-
     private static final String SQL_TABLE_STANDALONE_INDEX_NAMES = """
             SELECT i.object_name
             FROM all_objects i
@@ -79,11 +58,6 @@ public final class OracleDdlRepository extends OracleFamilyDdlRepository {
     @Override
     protected com.dbboys.core.MetadataRepository metadataRepository() {
         return new OracleMetadataRepository();
-    }
-
-    @Override
-    protected String sqlSchemaObjects() {
-        return SQL_SCHEMA_OBJECTS;
     }
 
     @Override
@@ -242,8 +216,7 @@ public final class OracleDdlRepository extends OracleFamilyDdlRepository {
     @Override
     protected long appendQueuesDdl(Connection conn, com.dbboys.core.DdlSink ddl, String schema,
                                    long completed, LongConsumer progressCallback) throws SQLException {
-        SqlRunner runner = new SqlRunner(conn, QUERY_TIMEOUT);
-        List<String> names = runner.query(SQL_QUEUE_NAMES, List.of(schema), rs -> rs.getString("name"));
+        List<String> names = exportObjectNames(conn, schema, com.dbboys.model.MetadataObjectKind.QUEUE);
         if (names.isEmpty()) {
             return completed;
         }
@@ -273,8 +246,7 @@ public final class OracleDdlRepository extends OracleFamilyDdlRepository {
     @Override
     protected long appendSchedulerJobsDdl(Connection conn, com.dbboys.core.DdlSink ddl, String schema,
                                           long completed, LongConsumer progressCallback) throws SQLException {
-        SqlRunner runner = new SqlRunner(conn, QUERY_TIMEOUT);
-        List<String> names = runner.query(SQL_SCHEDULER_JOB_NAMES, List.of(schema), rs -> rs.getString("job_name"));
+        List<String> names = exportObjectNames(conn, schema, com.dbboys.model.MetadataObjectKind.JOB);
         if (names.isEmpty()) {
             return completed;
         }

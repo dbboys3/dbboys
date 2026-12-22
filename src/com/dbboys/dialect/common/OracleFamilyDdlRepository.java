@@ -45,9 +45,6 @@ public abstract class OracleFamilyDdlRepository implements DdlRepository {
     /** 导出统计复用的轻量元数据仓库（与元数据树对象列表同一实现）。 */
     protected abstract MetadataRepository metadataRepository();
 
-    /** Names of schema objects of one type, ordered by name. */
-    protected abstract String sqlSchemaObjects();
-
     /** Session-level {@code DBMS_METADATA} transform setup. */
     protected abstract void configureMetadataTransform(Connection conn) throws SQLException;
 
@@ -86,16 +83,6 @@ public abstract class OracleFamilyDdlRepository implements DdlRepository {
     // ------------------------------------------------------------------
     // Shared implementation
     // ------------------------------------------------------------------
-
-    private static final String SQL_CONSTRAINTS_R = """
-            SELECT constraint_name
-            FROM all_constraints
-            WHERE owner = ?
-              AND status = 'ENABLED'
-              AND constraint_type = 'R'
-              AND (generated IS NULL OR generated = 'USER NAME')
-            ORDER BY constraint_name
-            """;
 
     private static final String SQL_COMMENTS = """
             SELECT table_name, column_name, comments FROM all_col_comments
@@ -880,15 +867,56 @@ public abstract class OracleFamilyDdlRepository implements DdlRepository {
             MetadataObjectKind.JOB, MetadataObjectKind.INDEX, MetadataObjectKind.FOREIGN_KEY,
             MetadataObjectKind.TRIGGER);
 
+    /** 参与导出统计的对象类型；与导出阶段共用同一份清单，保证进度 completed 不超过 total。 */
+    protected List<MetadataObjectKind> exportObjectKinds() {
+        return EXPORT_OBJECT_KINDS;
+    }
+
     /** 复用元数据树的轻量对象引用列表统计总数：每类一条简单目录 SQL，避免独立 COUNT 多次扫描字典视图。 */
     @Override
     public long countDatabaseExportItems(Connection conn, String databaseName) throws SQLException {
         MetadataRepository metadata = metadataRepository();
         long total = 0;
-        for (MetadataObjectKind kind : EXPORT_OBJECT_KINDS) {
+        for (MetadataObjectKind kind : exportObjectKinds()) {
             total += metadata.getObjectReferences(conn, databaseName, kind).size();
         }
         return total;
+    }
+
+    /** 导出阶段对象名清单：与统计总数共用元数据列表口径，未列出的对象不导出也不计入进度。 */
+    protected List<String> exportObjectNames(Connection conn, String schema,
+                                             MetadataObjectKind kind) throws SQLException {
+        List<MetadataObjectRef> references = metadataRepository().getObjectReferences(conn, schema, kind);
+        List<String> names = new ArrayList<>(references.size());
+        for (MetadataObjectRef reference : references) {
+            if (reference != null && reference.name() != null && !reference.name().isBlank()
+                    && includeExportObject(kind, reference.name())) {
+                names.add(reference.name());
+            }
+        }
+        return names;
+    }
+
+    /** 方言级对象过滤（如 Dameng 排除 SREF_CON_TAB 系统表），默认全部保留。 */
+    protected boolean includeExportObject(MetadataObjectKind kind, String objectName) {
+        return true;
+    }
+
+    private static MetadataObjectKind kindOf(String objectType) {
+        return switch (objectType) {
+            case "TABLE" -> MetadataObjectKind.TABLE;
+            case "SEQUENCE" -> MetadataObjectKind.SEQUENCE;
+            case "SYNONYM" -> MetadataObjectKind.SYNONYM;
+            case "FUNCTION" -> MetadataObjectKind.FUNCTION;
+            case "PROCEDURE" -> MetadataObjectKind.PROCEDURE;
+            case "VIEW" -> MetadataObjectKind.VIEW;
+            case "TRIGGER" -> MetadataObjectKind.TRIGGER;
+            case "TYPE" -> MetadataObjectKind.TYPE;
+            case "PACKAGE" -> MetadataObjectKind.PACKAGE;
+            case "QUEUE" -> MetadataObjectKind.QUEUE;
+            case "JOB" -> MetadataObjectKind.JOB;
+            default -> throw new IllegalArgumentException("Unsupported export object type: " + objectType);
+        };
     }
 
     @Override
@@ -985,8 +1013,7 @@ public abstract class OracleFamilyDdlRepository implements DdlRepository {
 
     private long appendConstraintsDdl(Connection conn, DdlSink ddl, String schema,
                                     long completed, LongConsumer progressCallback) throws SQLException {
-        SqlRunner runner = new SqlRunner(conn, QUERY_TIMEOUT);
-        List<String> refRows = runner.query(SQL_CONSTRAINTS_R, List.of(schema), rs -> rs.getString(1));
+        List<String> refRows = exportObjectNames(conn, schema, MetadataObjectKind.FOREIGN_KEY);
         int n = refRows.size();
         if (n == 0) {
             return completed;
@@ -1020,9 +1047,7 @@ public abstract class OracleFamilyDdlRepository implements DdlRepository {
     private long appendObjectsDdl(Connection conn, DdlSink ddl, String schema,
                                   String objectType, String label,
                                   long completed, LongConsumer progressCallback) throws SQLException {
-        SqlRunner runner = new SqlRunner(conn, QUERY_TIMEOUT);
-        List<String> names = runner.query(sqlSchemaObjects(), List.of(schema, objectType),
-                rs -> rs.getString("object_name"));
+        List<String> names = exportObjectNames(conn, schema, kindOf(objectType));
         if (names.isEmpty()) {
             return completed;
         }
@@ -1045,9 +1070,7 @@ public abstract class OracleFamilyDdlRepository implements DdlRepository {
 
     private long appendPackagesDdl(Connection conn, DdlSink ddl, String schema,
                                    long completed, LongConsumer progressCallback) throws SQLException {
-        SqlRunner runner = new SqlRunner(conn, QUERY_TIMEOUT);
-        List<String> names = runner.query(sqlSchemaObjects(), List.of(schema, "PACKAGE"),
-                rs -> rs.getString("object_name"));
+        List<String> names = exportObjectNames(conn, schema, MetadataObjectKind.PACKAGE);
         if (names.isEmpty()) {
             return completed;
         }
@@ -1082,9 +1105,7 @@ public abstract class OracleFamilyDdlRepository implements DdlRepository {
     /** 类型段：规范 + （存在时）类型体，放在第一个 SQL 最前（表列可能引用类型）。 */
     private long appendTypesDdl(Connection conn, DdlSink ddl, String schema,
                                 long completed, LongConsumer progressCallback) throws SQLException {
-        SqlRunner runner = new SqlRunner(conn, QUERY_TIMEOUT);
-        List<String> names = runner.query(sqlSchemaObjects(), List.of(schema, "TYPE"),
-                rs -> rs.getString("object_name"));
+        List<String> names = exportObjectNames(conn, schema, MetadataObjectKind.TYPE);
         if (names.isEmpty()) {
             return completed;
         }

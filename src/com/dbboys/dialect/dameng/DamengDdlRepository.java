@@ -17,13 +17,6 @@ public final class DamengDdlRepository extends OracleFamilyDdlRepository {
 
     private static final Logger log = LogManager.getLogger(DamengDdlRepository.class);
 
-    private static final String SQL_SCHEMA_OBJECTS = """
-            SELECT object_name, object_type FROM all_objects
-            WHERE owner = ? AND object_type = ?
-              AND (object_type <> 'TABLE' OR object_name NOT LIKE 'SREF_CON_TAB%')
-            ORDER BY object_name
-            """;
-
     private static final String SQL_TABLE_STANDALONE_INDEX_NAMES = """
             SELECT i.object_name
             FROM all_objects i
@@ -72,9 +65,19 @@ public final class DamengDdlRepository extends OracleFamilyDdlRepository {
         return new DamengMetadataRepository();
     }
 
+    /** Dameng 不导出队列与调度作业，统计时同样排除，保持 completed 不超过 total。 */
     @Override
-    protected String sqlSchemaObjects() {
-        return SQL_SCHEMA_OBJECTS;
+    protected java.util.List<com.dbboys.model.MetadataObjectKind> exportObjectKinds() {
+        return super.exportObjectKinds().stream()
+                .filter(kind -> kind != com.dbboys.model.MetadataObjectKind.QUEUE
+                        && kind != com.dbboys.model.MetadataObjectKind.JOB)
+                .toList();
+    }
+
+    @Override
+    protected boolean includeExportObject(com.dbboys.model.MetadataObjectKind kind, String objectName) {
+        return kind != com.dbboys.model.MetadataObjectKind.TABLE
+                || objectName == null || !objectName.startsWith("SREF_CON_TAB");
     }
 
     /** Dameng {@code GET_DDL} object types differ from Oracle ({@code PKG_SPEC} vs {@code PACKAGE_SPEC}). */

@@ -267,7 +267,7 @@ public class DatabaseDdlStreamBaselineTest {
                             + "BEGIN NULL;\nEND;"));
                 }
             }
-            if (sql.contains("SELECT object_name, object_type FROM all_objects")
+            if (sql.contains("select object_name") && sql.contains("all_objects")
                     && params.size() >= 2 && "TYPE".equals(params.get(1))) {
                 return List.of(row("object_name", "TEST_TYPE"));
             }
@@ -321,14 +321,9 @@ public class DatabaseDdlStreamBaselineTest {
                 };
                 return ddl.isEmpty() ? List.of() : List.of(row("ddl", ddl));
             }
-            if (sql.contains("SELECT object_name, object_type FROM all_objects")) {
-                if (params.size() >= 2) {
-                    if ("TABLE".equals(params.get(1))) {
-                        return List.of(row("object_name", "ITEM"));
-                    }
-                    if ("TRIGGER".equals(params.get(1))) {
-                        return List.of(row("object_name", "TRG_ITEM"));
-                    }
+            if (sql.contains("select object_name") && sql.contains("all_objects")) {
+                if (params.size() >= 2 && "TABLE".equals(params.get(1))) {
+                    return List.of(row("object_name", "ITEM"));
                 }
                 return List.of();
             }
@@ -344,8 +339,8 @@ public class DatabaseDdlStreamBaselineTest {
                 }
                 return List.of(row("constraint_name", "FK_ITEM_PID"));
             }
-            if (sql.contains("FROM all_triggers")) {
-                return List.of(row("trigger_name", "TRG_ITEM"));
+            if (sql.contains("all_triggers") || sql.contains("user_triggers")) {
+                return List.of(row("trigger_name", "TRG_ITEM", "table_name", "ITEM"));
             }
             if (sql.contains("all_col_comments")) {
                 if (params.size() >= 2) {
