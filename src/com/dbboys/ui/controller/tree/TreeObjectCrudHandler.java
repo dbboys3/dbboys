@@ -587,6 +587,7 @@ public class TreeObjectCrudHandler {
             case "function" -> "backsql.confirm.delete_function.title";
             case "procedure" -> "backsql.confirm.delete_procedure.title";
             case "type" -> "backsql.confirm.delete_type.title";
+            case "job" -> "backsql.confirm.delete_job.title";
             case "user" -> "backsql.confirm.delete_user.title";
             default -> "backsql.error.title";
         };

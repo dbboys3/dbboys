@@ -10,6 +10,7 @@ import com.dbboys.test.Test;
 import org.json.JSONArray;
 
 import java.sql.SQLException;
+import java.util.List;
 import java.util.Properties;
 
 /**
@@ -141,6 +142,17 @@ public class OracleDialectTest {
                 "post-data script selects the same target schema");
         Assert.assertEquals("", dialect.buildExportSchemaSessionSql(null),
                 "null schema produces no session SQL");
+    }
+
+    @Test
+    public void schedulerJobDeleteUsesDbmsSchedulerForSchemaQualifiedName() {
+        List<String> statements = dialect.dropObjectStatements(
+                "job", "\"TESTUSER\".\"TEST_JOB1\"");
+        Assert.assertEquals(1, statements.size(), "one job produces one drop statement");
+        Assert.assertContains(statements.get(0), "DBMS_SCHEDULER.DROP_JOB",
+                "batch job deletion uses DBMS_SCHEDULER");
+        Assert.assertContains(statements.get(0), "\"TESTUSER\".\"TEST_JOB1\"",
+                "drop statement keeps the selected schema-qualified job name");
     }
 
     @Test

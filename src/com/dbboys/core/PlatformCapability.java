@@ -15,7 +15,7 @@ public enum PlatformCapability {
     SUPPORTS_OBJECT_TYPES_FOLDER,
     /** 对象树显示队列为文件夹（如 Oracle AQ）。 */
     SUPPORTS_OBJECT_QUEUES_FOLDER,
-    /** 模式树显示调度作业文件夹（如 Oracle USER_SCHEDULER_JOBS）。 */
+    /** 模式树显示调度作业文件夹（如 Oracle ALL_SCHEDULER_JOBS 按 OWNER 过滤）。 */
     SUPPORTS_SCHEDULER_JOBS_FOLDER,
     /** 模式树显示回收站文件夹（如 Oracle USER_RECYCLEBIN）。 */
     SUPPORTS_RECYCLE_BIN_FOLDER,

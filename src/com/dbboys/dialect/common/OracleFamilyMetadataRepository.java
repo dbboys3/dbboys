@@ -1137,11 +1137,11 @@ public abstract class OracleFamilyMetadataRepository implements MetadataReposito
             """;
 
     private static final String SQL_SCHEDULER_JOB_COUNT = """
-            select count(*) from user_scheduler_jobs
+            select count(*) from all_scheduler_jobs where owner = ?
             """;
 
     private static final String SQL_SCHEDULER_JOB_NAMES = """
-            select job_name from user_scheduler_jobs order by job_name
+            select job_name from all_scheduler_jobs where owner = ? order by job_name
             """;
 
     private static final String SQL_RECYCLE_BIN_COUNT = """
@@ -2087,8 +2087,9 @@ public abstract class OracleFamilyMetadataRepository implements MetadataReposito
     @Override
     public int getSchedulerJobCount(Connection conn, String databaseName) throws SQLException {
         SqlRunner runner = runner(conn);
+        String owner = resolveBrowsedSchemaOwner(conn, databaseName);
         try {
-            Integer value = runner.queryOne(SQL_SCHEDULER_JOB_COUNT, null, rs -> rs.getInt(1));
+            Integer value = runner.queryOne(SQL_SCHEDULER_JOB_COUNT, List.of(owner), rs -> rs.getInt(1));
             return value == null ? 0 : value;
         } catch (SQLException e) {
             logger.error("Exception caught and handled by fallback (no rethrow)", e);
@@ -2102,8 +2103,9 @@ public abstract class OracleFamilyMetadataRepository implements MetadataReposito
     @Override
     public List<String> getSchedulerJobNames(Connection conn, String databaseName) throws SQLException {
         SqlRunner runner = runner(conn);
+        String owner = resolveBrowsedSchemaOwner(conn, databaseName);
         try {
-            return runner.query(SQL_SCHEDULER_JOB_NAMES, null, rs -> blankToEmpty(rs.getString(1)));
+            return runner.query(SQL_SCHEDULER_JOB_NAMES, List.of(owner), rs -> blankToEmpty(rs.getString(1)));
         } catch (SQLException e) {
             logger.error("Exception caught and handled by fallback (no rethrow)", e);
             if (isOra942ObjectNotExists(e)) {

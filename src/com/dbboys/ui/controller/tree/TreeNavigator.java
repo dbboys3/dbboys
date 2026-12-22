@@ -448,6 +448,7 @@ public class TreeNavigator {
                 || treeData instanceof Procedure
                 || treeData instanceof DBPackage
                 || treeData instanceof Type
+                || treeData instanceof SchedulerJob
                 || treeData instanceof User)) {
             return false;
         }
