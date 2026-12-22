@@ -82,19 +82,9 @@ public final class SqlInsertWriter {
                                       DataMaskConfig maskConfig,
                                       Set<String> lobNullColumnNames) throws Exception {
         checkCancelled(cancelChecker);
+        // totalRowsHint<=0 时按总数未知导出（进度只显示已导出行数）；
+        // 不用 select count(*) 兜底：大表全表扫描会让上一表写完后长时间卡住。
         long queryTotalRows = totalRowsHint > 0 ? totalRowsHint : -1;
-        if (queryTotalRows <= 0) {
-            try (PreparedStatement cps = conn.prepareStatement("select count(*) from (" + sql + ") t")) {
-                try (ResultSet crs = cps.executeQuery()) {
-                    if (crs.next()) {
-                        queryTotalRows = crs.getLong(1);
-                    }
-                }
-            } catch (Exception e) {
-                log.debug("Count query failed, proceeding without total", e);
-            }
-        }
-        checkCancelled(cancelChecker);
         try (PreparedStatement ps = conn.prepareStatement(sql, ResultSet.TYPE_FORWARD_ONLY, ResultSet.CONCUR_READ_ONLY)) {
             try {
                 ps.setFetchSize(500);

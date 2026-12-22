@@ -11,6 +11,8 @@ import com.dbboys.model.Schema;
 import com.dbboys.model.Table;
 import com.dbboys.service.GeneratedColumnPolicy;
 import com.dbboys.service.DatabaseService;
+import org.apache.logging.log4j.LogManager;
+import org.apache.logging.log4j.Logger;
 
 import java.io.BufferedReader;
 import java.io.BufferedWriter;
@@ -36,6 +38,7 @@ import java.util.function.Function;
  * 不生成任何会话定位语句（CURRENT_SCHEMA / search_path / USE 等），导入时由执行连接自行定位。
  */
 public final class DatabaseSqlScriptExporter {
+    private static final Logger log = LogManager.getLogger(DatabaseSqlScriptExporter.class);
     private static final Set<String> NULL_LOB_COLUMNS = Set.of();
 
     @FunctionalInterface
@@ -146,13 +149,14 @@ public final class DatabaseSqlScriptExporter {
                 BiConsumer<Long, Long> rowProgress = tableProgress == null
                         ? null
                         : (done, total) -> tableProgress.onRowProgress(tableIndex, totalTables, table.getName(), done, total);
+                long tableStartNanos = System.nanoTime();
                 try {
                     DataMaskConfig maskConfig = maskConfigProvider != null
                             ? maskConfigProvider.provide(dataConnection, selectSql, effectiveCancel)
                             : DataMaskConfig.none();
                     Set<String> lobNullColumns = lobNullColumnsProvider != null
                             ? lobNullColumnsProvider.apply(table) : NULL_LOB_COLUMNS;
-                    writtenRows += SqlInsertWriter.writeFromQuery(
+                    long tableRows = SqlInsertWriter.writeFromQuery(
                             dataConnection,
                             selectSql,
                             out,
@@ -163,6 +167,9 @@ public final class DatabaseSqlScriptExporter {
                             insertColumnsSql,
                             maskConfig,
                             lobNullColumns);
+                    writtenRows += tableRows;
+                    log.info("Export table data finished: {} rows={}, elapsedMs={}",
+                            table.getName(), tableRows, (System.nanoTime() - tableStartNanos) / 1_000_000);
                 } catch (UncheckedIOException e) {
                     throw e.getCause();
                 } catch (Exception e) {

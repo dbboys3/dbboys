@@ -183,7 +183,7 @@ public class TableDdlDataExportHandlerTest {
                     -1,
                     (done, total) -> {
                         lastDone.set(done);
-                        Assert.assertTrue(total > 0, "count query provides positive total rows");
+                        Assert.assertEquals(-1L, total, "unknown total rows without full-table count query");
                     },
                     null,
                     exportTable,
