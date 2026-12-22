@@ -1435,4 +1435,52 @@ public class TypeMapperTest {
         Assert.assertContains(sql, "name NVARCHAR(100)", "列类型按 SQLSERVER 映射");
         assertWarningContains(warnings, "未知目标平台 SQLSERVER", "ANSI 兜底应有 warning");
     }
+
+    @Test
+    public void mysqlGeneratedExpressionDropsCharsetPrefixForGbase8s() {
+        ColumnsInfo defaultValue = col("default_value", "FLOAT", 0, 0, 0);
+        defaultValue.setGenerationExpression(
+                "(case `cost_name` when _utf8mb3'io_block_read_cost' then 1.0"
+                        + " when _utf8mb3'memory_block_read_cost' then 0.25 else NULL end)");
+        defaultValue.setGenerationStorage("VIRTUAL");
+
+        String sql = TypeMapper.buildCreateTableScript(
+                "MYSQL", "MYSQL", "engine_cost", List.of(defaultValue),
+                null, null, new ArrayList<>(), Map.of(), false, false, List.of(),
+                "MYSQL", "GBASE 8S", false);
+
+        Assert.assertNotContains(sql, "_utf8mb3", "GBase 8s must not receive the MySQL charset prefix");
+        Assert.assertContains(sql, "when 'io_block_read_cost' then 1.0",
+                "string literal is kept after dropping the charset prefix");
+        Assert.assertContains(sql, "when 'memory_block_read_cost' then 0.25",
+                "charset prefixes are dropped in every CASE branch");
+
+        String mysqlSql = TypeMapper.buildCreateTableScript(
+                "MYSQL", "MYSQL", "engine_cost", List.of(defaultValue),
+                null, null, new ArrayList<>(), Map.of(), false, false, List.of(),
+                "MYSQL", "MYSQL", false);
+        Assert.assertContains(mysqlSql, "_utf8mb3'io_block_read_cost'",
+                "MySQL target keeps the original charset prefix");
+    }
+
+    @Test
+    public void mysqlGeneratedExpressionDropsCharsetPrefixWithEscapedQuotes() {
+        ColumnsInfo defaultValue = col("default_value", "FLOAT", 0, 0, 0);
+        defaultValue.setGenerationExpression(
+                "(case `cost_name` when _utf8mb4\\'io_block_read_cost\\' then 1.0"
+                        + " when _utf8mb4\\'memory_block_read_cost\\' then 0.25 else NULL end)");
+        defaultValue.setGenerationStorage("VIRTUAL");
+
+        String sql = TypeMapper.buildCreateTableScript(
+                "MYSQL", "MYSQL", "engine_cost", List.of(defaultValue),
+                null, null, new ArrayList<>(), Map.of(), false, false, List.of(),
+                "MYSQL", "GBASE 8S", false);
+
+        Assert.assertNotContains(sql, "_utf8mb4", "GBase 8s must not receive the MySQL charset prefix");
+        Assert.assertNotContains(sql, "\\'", "MySQL escaped quotes are normalized to plain single quotes");
+        Assert.assertContains(sql, "when 'io_block_read_cost' then 1.0",
+                "string literal is kept after dropping the charset prefix");
+        Assert.assertContains(sql, "when 'memory_block_read_cost' then 0.25",
+                "all escaped charset prefixes are dropped");
+    }
 }

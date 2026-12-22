@@ -825,7 +825,7 @@ public final class TypeMapper {
             if (generated) {
                 String renderedExpression = rewriteGenerationExpressionForTarget(
                         generationExpression.trim(), sourceDbType, targetDbType,
-                        quoteMysqlIdentifiers, quoteOracleIdentifiers);
+                        quoteMysqlIdentifiers, quoteOracleIdentifiers, targetProductDbType);
                 line.append(" GENERATED ALWAYS AS (").append(renderedExpression).append(")");
                 String storage = column.getGenerationStorage();
                 if ("VIRTUAL".equalsIgnoreCase(storage) && postgresProduct) {
@@ -995,11 +995,18 @@ public final class TypeMapper {
             String sourceDbType,
             String targetDbType,
             boolean mysqlQuoteIdentifiers,
-            boolean oracleQuoteIdentifiers) {
+            boolean oracleQuoteIdentifiers,
+            String targetProductDbType) {
         if (expression == null || expression.isBlank()) {
             return "";
         }
         boolean mysqlTarget = is(targetDbType, "MYSQL");
+        boolean actualMysqlTarget = targetProductDbType == null || targetProductDbType.isBlank()
+                ? mysqlTarget : is(targetProductDbType, "MYSQL");
+        if (!actualMysqlTarget) {
+            // MySQL 元数据返回的表达式含 \' 转义（如 _utf8mb4\'...\'），非 MySQL 目标统一为标准单引号
+            expression = expression.replace("\\'", "'");
+        }
         boolean oracleTarget = is(targetDbType, "ORACLE");
         boolean sourceMysql = is(sourceDbType, "MYSQL");
         boolean sourceSqlserver = is(sourceDbType, "SQLSERVER");
@@ -1031,6 +1038,17 @@ public final class TypeMapper {
             boolean doubleQuotedIdentifier = ch == '"' && !sourceMysql;
             boolean identifierQuote = ch == '`' || doubleQuotedIdentifier
                     || (ch == '[' && sourceSqlserver);
+            if (!actualMysqlTarget && ch == '_') {
+                // MySQL 字符集前缀 _utf8mb3'...'/_utf8mb4'...'：非 MySQL 目标不支持，去掉前缀保留字符串
+                int end = i + 1;
+                while (end < expression.length() && Character.isLetterOrDigit(expression.charAt(end))) {
+                    end++;
+                }
+                if (end > i + 1 && end < expression.length() && expression.charAt(end) == '\'') {
+                    i = end;
+                    continue;
+                }
+            }
             if (identifierQuote) {
                 int end = scanExpressionIdentifier(expression, i, ch);
                 if (end > i + 1 && end <= expression.length()
