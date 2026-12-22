@@ -203,6 +203,10 @@ public abstract class OracleFamilyMetadataRepository implements MetadataReposito
         return injectFilter(baseSql, " and " + viewExpr + " not like 'AQ$%'");
     }
 
+    private static boolean isAqQueueViewName(String viewName) {
+        return viewName != null && viewName.trim().toUpperCase(Locale.ROOT).startsWith("AQ$");
+    }
+
     protected static final String SQL_CURRENT_SCHEMA = """
             select sys_context('USERENV', 'CURRENT_SCHEMA') from dual
             """;
@@ -928,37 +932,16 @@ public abstract class OracleFamilyMetadataRepository implements MetadataReposito
             order by i.index_name
             """;
 
-    private static final String SQL_ORACLE_INDEX_ROWS = """
-            select ai.index_name,
-                   ai.table_name,
-                   ai.index_type,
-                   ai.uniqueness,
-                   nvl(ai.status, 'VALID') as status
-            from all_indexes ai
-            where ai.owner = ?
-              and ai.generated = 'N'
-            order by ai.index_name
-            """;
-
-    private static final String SQL_ORACLE_CONSTRAINT_INDEX_NAMES = """
-            select c.index_name
-            from all_constraints c
-            where c.owner = ?
-              and c.constraint_type in ('P', 'U')
-              and c.index_name is not null
-            order by c.index_name
-            """;
-
-    private static final String SQL_ORACLE_QUEUE_TABLE_NAMES = """
-            select queue_table from all_queue_tables where owner = ? order by queue_table
-            """;
-
-    private static final String SQL_ORACLE_AQ_VIEW_NAMES = """
-            select view_name
+    private static final String SQL_ORACLE_AQ_ARTIFACTS = """
+            select queue_table as object_name, 0 as artifact_kind
+            from all_queue_tables
+            where owner = ?
+            union all
+            select view_name as object_name, 1 as artifact_kind
             from all_views
             where owner = ?
               and view_name like 'AQ$%'
-            order by view_name
+            order by object_name
             """;
 
     private static final String SQL_USER_INDEX_REFERENCES = """
@@ -1939,7 +1922,8 @@ public abstract class OracleFamilyMetadataRepository implements MetadataReposito
 
     private List<OracleIndexRow> oracleIndexRows(Connection conn, String owner) throws SQLException {
         SqlRunner runner = runner(conn);
-        List<OracleIndexRow> rows = runner.query(SQL_ORACLE_INDEX_ROWS, List.of(owner),
+        String sql = filterOracleMaintainedOnAllObjects(conn, sqlIndexes(), "o");
+        List<OracleIndexRow> rows = runner.query(sql, List.of(owner, owner),
                 rs -> new OracleIndexRow(
                         rs.getString("index_name"),
                         blankToEmpty(rs.getString("table_name")),
@@ -1949,18 +1933,10 @@ public abstract class OracleFamilyMetadataRepository implements MetadataReposito
         if (rows.isEmpty()) {
             return List.of();
         }
-        Set<String> constraintIndexes = new HashSet<>();
-        for (String name : runner.query(SQL_ORACLE_CONSTRAINT_INDEX_NAMES, List.of(owner),
-                rs -> rs.getString(1))) {
-            if (name != null && !name.isBlank()) {
-                constraintIndexes.add(name.toUpperCase(Locale.ROOT));
-            }
-        }
         Set<String> queueTables = oracleAqQueueTableNames(conn, owner);
         List<OracleIndexRow> result = new ArrayList<>(rows.size());
         for (OracleIndexRow row : rows) {
             if (row.indexName() == null || row.indexName().isBlank()
-                    || constraintIndexes.contains(row.indexName().toUpperCase(Locale.ROOT))
                     || queueTables.contains(row.tableName().toUpperCase(Locale.ROOT))) {
                 continue;
             }
@@ -1972,15 +1948,13 @@ public abstract class OracleFamilyMetadataRepository implements MetadataReposito
     private Set<String> oracleAqQueueTableNames(Connection conn, String owner) throws SQLException {
         SqlRunner runner = runner(conn);
         Set<String> queueTables = new HashSet<>();
-        for (String table : runner.query(SQL_ORACLE_QUEUE_TABLE_NAMES, List.of(owner),
-                rs -> rs.getString(1))) {
-            if (table != null && !table.isBlank()) {
-                queueTables.add(table.trim().toUpperCase(Locale.ROOT));
-            }
-        }
-        for (String viewName : runner.query(SQL_ORACLE_AQ_VIEW_NAMES, List.of(owner),
-                rs -> rs.getString(1))) {
-            String queueTable = queueTableFromAqView(viewName);
+        for (OracleAqArtifact artifact : runner.query(SQL_ORACLE_AQ_ARTIFACTS, List.of(owner, owner),
+                rs -> new OracleAqArtifact(
+                        blankToEmpty(rs.getString("object_name")),
+                        rs.getInt("artifact_kind")))) {
+            String queueTable = artifact.artifactKind() == 0
+                    ? artifact.objectName()
+                    : queueTableFromAqView(artifact.objectName());
             if (!queueTable.isBlank()) {
                 queueTables.add(queueTable.toUpperCase(Locale.ROOT));
             }
@@ -2020,6 +1994,9 @@ public abstract class OracleFamilyMetadataRepository implements MetadataReposito
 
     private record OracleIndexRow(String indexName, String tableName, String indexType,
                                   String uniqueness, String status) {
+    }
+
+    private record OracleAqArtifact(String objectName, int artifactKind) {
     }
 
     private List<MetadataObjectRef> foreignKeyReferences(Connection conn, String owner,
@@ -2243,7 +2220,7 @@ public abstract class OracleFamilyMetadataRepository implements MetadataReposito
                 ? filterOracleMaintainedOnAllObjects(conn, sqlViews(), "o")
                 : filterOracleMaintained(conn, sqlViews(), "VIEW", "v.owner", "v.view_name");
         sql = excludeAqQueueTableViews(sql, "v.view_name");
-        return runner.query(sql, List.of(owner), rs -> {
+        List<View> views = runner.query(sql, List.of(owner), rs -> {
             View view = new View(rs.getString("view_name"));
             view.setDbname(owner);
             view.setOwner(rs.getString("owner"));
@@ -2251,6 +2228,12 @@ public abstract class OracleFamilyMetadataRepository implements MetadataReposito
             view.setFlags(FLAGS);
             return view;
         });
+        if (!excludesAqQueueTableArtifacts()) {
+            return views;
+        }
+        return views.stream()
+                .filter(view -> view != null && !isAqQueueViewName(view.getName()))
+                .toList();
     }
 
     @Override
