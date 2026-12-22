@@ -196,22 +196,50 @@ public class TableDataTransferHandler {
         if (tableItems.isEmpty()) {
             return;
         }
-        Map<TreeItem<TreeData>, List<ColumnsInfo>> sqlColumnsByTable = new IdentityHashMap<>();
         if (format == ExportFormat.SQL) {
-            try {
-                if (collectSqlExportColumns(tableItems, sqlColumnsByTable)
-                        && !AlertUtil.CustomAlertConfirm(
-                                I18n.t("common.hint", "提示"),
-                                I18n.t("metadata.export.confirm.lob_loss_sql",
-                                        "当前导出的部分表包含大对象，为保证导出SQL的通用性，大对象数据列将会被置空，是否需要继续导出为SQL脚本？"))) {
-                    return;
-                }
-            } catch (Exception e) {
-                AppErrorHandler.handle(e);
-                return;
-            }
+            startSqlExportLobCheck(tableItems);
+            return;
         }
+        continueExportTableData(tableItems, format, new IdentityHashMap<>());
+    }
 
+    /** SQL 导出的 LOB 检查放到后台线程并显示进度，避免 Oracle 等列元数据查询较慢时卡住界面。 */
+    private static void startSqlExportLobCheck(List<TreeItem<TreeData>> tableItems) {
+        String checkingMessage = I18n.t("metadata.export.lob_check.checking", "正在检查是否包含大对象...");
+        Map<TreeItem<TreeData>, List<ColumnsInfo>> sqlColumnsByTable = new IdentityHashMap<>();
+        Task<Boolean> checkTask = new Task<>() {
+            @Override
+            protected Boolean call() throws Exception {
+                updateMessage(checkingMessage);
+                return collectSqlExportColumns(tableItems, sqlColumnsByTable,
+                        () -> isCancelled() || Thread.currentThread().isInterrupted(),
+                        (done, total) -> {
+                            updateMessage(checkingMessage + " (" + done + "/" + total + ")");
+                            updateProgress(done, Math.max(1, total));
+                        });
+            }
+        };
+        SqlExportLobCheckSupport.run(
+                I18n.t("metadata.export.title", "导出表数据"),
+                checkingMessage,
+                checkTask,
+                task -> {
+                    Boolean containsLob = task.getValue();
+                    if (containsLob != null && containsLob
+                            && !AlertUtil.CustomAlertConfirm(
+                                    I18n.t("common.hint", "提示"),
+                                    I18n.t("metadata.export.confirm.lob_loss_sql",
+                                            "当前导出的部分表包含大对象，为保证导出SQL的通用性，大对象数据列将会被置空，是否需要继续导出为SQL脚本？"))) {
+                        return;
+                    }
+                    continueExportTableData(tableItems, ExportFormat.SQL, sqlColumnsByTable);
+                },
+                null, null);
+    }
+
+    private static void continueExportTableData(List<TreeItem<TreeData>> tableItems,
+                                                ExportFormat format,
+                                                Map<TreeItem<TreeData>, List<ColumnsInfo>> sqlColumnsByTable) {
         if (tableItems.size() == 1) {
             TreeItem<TreeData> tableItem = tableItems.get(0);
             Table table = (Table) tableItem.getValue();
@@ -903,9 +931,16 @@ public class TableDataTransferHandler {
 
     private static boolean collectSqlExportColumns(
             List<TreeItem<TreeData>> tableItems,
-            Map<TreeItem<TreeData>, List<ColumnsInfo>> columnsByTable) throws Exception {
+            Map<TreeItem<TreeData>, List<ColumnsInfo>> columnsByTable,
+            java.util.function.BooleanSupplier cancelChecker,
+            java.util.function.BiConsumer<Integer, Integer> progressUpdater) throws Exception {
         boolean containsLob = false;
+        int total = tableItems.size();
+        int processed = 0;
         for (TreeItem<TreeData> tableItem : tableItems) {
+            if (cancelChecker.getAsBoolean()) {
+                throw new CancellationException("LOB check cancelled");
+            }
             if (tableItem == null || !(tableItem.getValue() instanceof Table table)) {
                 continue;
             }
@@ -919,6 +954,8 @@ public class TableDataTransferHandler {
             if (columns != null && columns.stream().anyMatch(TableDataTransferHandler::isLobColumnForSqlExport)) {
                 containsLob = true;
             }
+            processed++;
+            progressUpdater.accept(processed, total);
         }
         return containsLob;
     }

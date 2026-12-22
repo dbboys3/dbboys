@@ -2,7 +2,6 @@ package com.dbboys.ui.controller.tree;
 
 import com.dbboys.app.AppContext;
 import com.dbboys.app.AppErrorHandler;
-import com.dbboys.app.AppExecutor;
 import com.dbboys.app.AppState;
 import com.dbboys.core.ConnectionService;
 import com.dbboys.core.DatabasePlatform;
@@ -21,30 +20,18 @@ import com.dbboys.service.export.DatabaseSqlScriptExporter;
 import com.dbboys.service.export.ExportProgressFormat;
 import com.dbboys.ui.dialog.AlertUtil;
 import com.dbboys.ui.dialog.SqlExportManager;
-import com.dbboys.ui.icon.IconFactory;
 import com.dbboys.ui.notification.NotificationUtil;
 import com.dbboys.ui.util.BrowsePathUtil;
 import javafx.application.Platform;
 import javafx.concurrent.Task;
-import javafx.geometry.Pos;
-import javafx.scene.control.Button;
-import javafx.scene.control.ButtonBar;
-import javafx.scene.control.ButtonType;
-import javafx.scene.control.Label;
 import javafx.scene.control.TreeItem;
 import javafx.scene.control.TreeView;
-import javafx.scene.image.ImageView;
-import javafx.scene.layout.HBox;
-import javafx.scene.layout.Region;
-import javafx.scene.layout.VBox;
 import javafx.stage.FileChooser;
-import javafx.stage.WindowEvent;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 
 import java.io.BufferedWriter;
 import java.io.File;
-import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.sql.Connection;
@@ -82,7 +69,6 @@ public final class DatabaseSqlScriptExportHandler {
         final Connect exportBaseConnect;
         final DatabasePlatform platform;
         final String bootstrapSql;
-        final String dataSessionSql;
         try {
             exportBaseConnect = TreeObjectCrudHandler.buildObjectConnect(selectedItem, false);
             if (exportBaseConnect == null) {
@@ -90,13 +76,12 @@ public final class DatabaseSqlScriptExportHandler {
             }
             platform = TreeNavigator.resolvePlatform(selectedItem);
             bootstrapSql = DatabaseSqlScriptExporter.buildBootstrapSql(exportBaseConnect, database, platform);
-            dataSessionSql = DatabaseSqlScriptExporter.buildDataSessionSql(exportBaseConnect, database, platform);
         } catch (Exception e) {
             AppErrorHandler.handle(e);
             return;
         }
 
-        startLobCheck(exportBaseConnect, database, platform, bootstrapSql, dataSessionSql);
+        startLobCheck(exportBaseConnect, database, platform, bootstrapSql);
     }
 
     private record LobCheckResult(Map<String, Set<String>> lobNullByTable,
@@ -107,10 +92,8 @@ public final class DatabaseSqlScriptExportHandler {
     private static void startLobCheck(Connect exportBaseConnect,
                                       CatalogNode database,
                                       DatabasePlatform platform,
-                                      String bootstrapSql,
-                                      String dataSessionSql) {
+                                      String bootstrapSql) {
         String checkingMessage = I18n.t("metadata.export.lob_check.checking", "正在检查是否包含大对象...");
-        AtomicBoolean proceed = new AtomicBoolean(false);
         AtomicReference<Connection> checkConnection = new AtomicReference<>();
 
         Task<LobCheckResult> checkTask = new Task<>() {
@@ -170,44 +153,25 @@ public final class DatabaseSqlScriptExportHandler {
             }
         };
 
-        AlertUtil.ContentDialog dialog = createCheckingDialog(
-                I18n.t("metadata.menu.export_sql_script", "导出SQL脚本"), checkingMessage,
-                checkTask, checkConnection, proceed);
-
-        checkTask.setOnSucceeded(event -> {
-            proceed.set(true);
-            closeDialogQuietly(dialog);
-            database.setRunning(false);
-            LobCheckResult result = checkTask.getValue();
-            if (result != null) {
-                continueAfterLobCheck(exportBaseConnect, database, platform,
-                        bootstrapSql, dataSessionSql, result);
-            }
-        });
-        checkTask.setOnFailed(event -> {
-            proceed.set(true);
-            closeDialogQuietly(dialog);
-            database.setRunning(false);
-            Throwable error = checkTask.getException();
-            if (!(error instanceof CancellationException)) {
-                AppErrorHandler.handle(error != null ? error : new IOException("LOB check failed"));
-            }
-        });
-        checkTask.setOnCancelled(event -> {
-            closeDialogQuietly(dialog);
-            database.setRunning(false);
-        });
-
         database.setRunning(true);
-        dialog.getStage().show();
-        AppExecutor.runTask(checkTask);
+        SqlExportLobCheckSupport.run(
+                I18n.t("metadata.menu.export_sql_script", "导出SQL脚本"),
+                checkingMessage,
+                checkTask,
+                task -> {
+                    LobCheckResult result = task.getValue();
+                    if (result != null) {
+                        continueAfterLobCheck(exportBaseConnect, database, platform, bootstrapSql, result);
+                    }
+                },
+                () -> database.setRunning(false),
+                () -> closeQuietly(checkConnection.getAndSet(null)));
     }
 
     private static void continueAfterLobCheck(Connect exportBaseConnect,
                                               CatalogNode database,
                                               DatabasePlatform platform,
                                               String bootstrapSql,
-                                              String dataSessionSql,
                                               LobCheckResult result) {
         if (result.containsLob() && !AlertUtil.CustomAlertConfirm(
                 I18n.t("common.hint", "提示"),
@@ -230,7 +194,7 @@ public final class DatabaseSqlScriptExportHandler {
         if (bulkMaskChoice == null) {
             return;
         }
-        startExport(exportBaseConnect, database, file, bootstrapSql, dataSessionSql,
+        startExport(exportBaseConnect, database, file, bootstrapSql,
                 bulkMaskChoice, result.lobNullByTable(), result.insertColumnsByTable());
     }
 
@@ -238,7 +202,6 @@ public final class DatabaseSqlScriptExportHandler {
                                     CatalogNode database,
                                     File file,
                                     String bootstrapSql,
-                                    String dataSessionSql,
                                     boolean autoMask,
                                     Map<String, Set<String>> lobNullByTable,
                                     Map<String, List<String>> insertColumnsByTable) {
@@ -285,7 +248,6 @@ public final class DatabaseSqlScriptExportHandler {
                                 exportBaseConnect,
                                 database,
                                 bootstrapSql,
-                                dataSessionSql,
                                 dataConn,
                                 (conn, selectSql, cancelChecker) -> autoMask
                                         ? TableDataTransferHandler.buildAutoMaskConfig(conn, selectSql, cancelChecker)
@@ -367,58 +329,9 @@ public final class DatabaseSqlScriptExportHandler {
         return tableName.trim();
     }
 
-    private static AlertUtil.ContentDialog createCheckingDialog(String title,
-                                                                String initialMessage,
-                                                                Task<?> task,
-                                                                AtomicReference<Connection> connectionRef,
-                                                                AtomicBoolean proceed) {
-        Label messageLabel = new Label(initialMessage);
-        messageLabel.setWrapText(true);
-        messageLabel.getStyleClass().add("alert-message-label");
-        task.messageProperty().addListener((obs, oldVal, newVal) -> {
-            if (newVal != null && !newVal.isBlank()) {
-                messageLabel.setText(newVal);
-            }
-        });
-        ImageView loadingIcon = IconFactory.loadingImageView(0.8);
-        HBox header = new HBox(10, loadingIcon, messageLabel);
-        header.setAlignment(Pos.CENTER_LEFT);
-        VBox content = new VBox(12, header);
-        content.setAlignment(Pos.CENTER_LEFT);
-
-        ButtonType cancelType = new ButtonType(I18n.t("common.cancel", "取消"), ButtonBar.ButtonData.CANCEL_CLOSE);
-        AlertUtil.ContentDialog dialog = AlertUtil.createContentDialog(
-                title, content, 400, Region.USE_COMPUTED_SIZE, AppState.getWindow(), cancelType);
-        Runnable cancelAction = () -> {
-            task.cancel(true);
-            closeQuietly(connectionRef.getAndSet(null));
-            closeDialogQuietly(dialog);
-        };
-        Button cancelButton = dialog.getButton(cancelType);
-        if (cancelButton != null) {
-            cancelButton.setOnAction(event -> cancelAction.run());
-        }
-        if (dialog.getFrame() != null && dialog.getFrame().closeButton != null) {
-            dialog.getFrame().closeButton.setOnAction(event -> cancelAction.run());
-        }
-        dialog.getStage().addEventHandler(WindowEvent.WINDOW_HIDDEN, event -> {
-            if (!proceed.get()) {
-                task.cancel(true);
-                closeQuietly(connectionRef.getAndSet(null));
-            }
-        });
-        return dialog;
-    }
-
     private static void checkCancelled(AtomicBoolean cancelRequested, Task<?> task) {
         if (cancelRequested.get() || task.isCancelled() || Thread.currentThread().isInterrupted()) {
             throw new CancellationException("Database SQL script export cancelled");
-        }
-    }
-
-    private static void closeDialogQuietly(AlertUtil.ContentDialog dialog) {
-        if (dialog != null && dialog.getStage() != null && dialog.getStage().isShowing()) {
-            dialog.getStage().close();
         }
     }
 

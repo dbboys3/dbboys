@@ -294,25 +294,38 @@ public final class SqlInsertWriter {
         return "'" + value.replace("'", "''") + "'";
     }
 
-    /** Oracle cannot implicitly cast named-zone text into TIMESTAMP WITH TIME ZONE in portable SQL. */
+    /** Oracle DATE/TIMESTAMP literals need explicit conversion; implicit casts depend on the importer's NLS settings. */
     public static String timestampLiteral(ResultSet rs,
                                           int columnIndex,
                                           String columnType,
                                           String dbType) throws SQLException {
         String type = normalizeColumnType(columnType);
         String product = dbType == null ? "" : dbType.trim().toUpperCase(Locale.ROOT);
-        boolean oracleWithZone = "ORACLE".equals(product)
-                && type.startsWith("TIMESTAMP")
+        if (!"ORACLE".equals(product)) {
+            return null;
+        }
+        boolean withZone = type.startsWith("TIMESTAMP")
                 && (type.contains("WITH TIME ZONE") || type.contains("WITH LOCAL TIME ZONE"));
-        if (!oracleWithZone) {
+        boolean plainTimestamp = type.startsWith("TIMESTAMP") && !withZone;
+        boolean date = type.equals("DATE");
+        if (!withZone && !plainTimestamp && !date) {
             return null;
         }
         String value = rs.getString(columnIndex);
         if (value == null && rs.wasNull()) {
             return "NULL";
         }
-        return "TO_TIMESTAMP_TZ('" + value.replace("'", "''")
-                + "', 'YYYY-MM-DD HH24:MI:SS.FF TZR')";
+        String escaped = value.replace("'", "''");
+        if (withZone) {
+            return "TO_TIMESTAMP_TZ('" + escaped + "', 'YYYY-MM-DD HH24:MI:SS.FF TZR')";
+        }
+        if (date) {
+            return "TO_DATE('" + escaped + "', 'YYYY-MM-DD HH24:MI:SS')";
+        }
+        String format = escaped.contains(".")
+                ? "YYYY-MM-DD HH24:MI:SS.FF"
+                : "YYYY-MM-DD HH24:MI:SS";
+        return "TO_TIMESTAMP('" + escaped + "', '" + format + "')";
     }
 
     private static String readTextOrBinaryValue(ResultSet rs, ResultSetMetaData meta,

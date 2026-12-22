@@ -114,4 +114,37 @@ public class TemporalImportNormalizationTest {
                         rs, 1, "TIMESTAMP(6) WITH TIME ZONE", "POSTGRESQL"),
                 "other databases keep their native SQL timestamp literal");
     }
+
+    @Test
+    public void exportsOracleDateAndPlainTimestampUsingExplicitConversion() throws Exception {
+        ResultSet rs = (ResultSet) Proxy.newProxyInstance(
+                getClass().getClassLoader(), new Class<?>[]{ResultSet.class},
+                (proxy, method, args) -> switch (method.getName()) {
+                    case "getString" -> "2023-07-20 00:00:00";
+                    case "wasNull" -> false;
+                    default -> null;
+                });
+        Assert.assertEquals(
+                "TO_DATE('2023-07-20 00:00:00', 'YYYY-MM-DD HH24:MI:SS')",
+                SqlInsertWriter.timestampLiteral(rs, 1, "DATE", "ORACLE"),
+                "Oracle DATE export must not rely on NLS_DATE_FORMAT");
+        Assert.assertEquals(
+                "TO_TIMESTAMP('2023-07-20 00:00:00', 'YYYY-MM-DD HH24:MI:SS')",
+                SqlInsertWriter.timestampLiteral(rs, 1, "TIMESTAMP(6)", "ORACLE"),
+                "plain timestamp without fraction uses format without FF");
+        Assert.assertNull(SqlInsertWriter.timestampLiteral(rs, 1, "DATE", "MYSQL"),
+                "other databases keep their native SQL date literal");
+
+        ResultSet fractionalRs = (ResultSet) Proxy.newProxyInstance(
+                getClass().getClassLoader(), new Class<?>[]{ResultSet.class},
+                (proxy, method, args) -> switch (method.getName()) {
+                    case "getString" -> "2023-07-20 00:00:00.123456";
+                    case "wasNull" -> false;
+                    default -> null;
+                });
+        Assert.assertEquals(
+                "TO_TIMESTAMP('2023-07-20 00:00:00.123456', 'YYYY-MM-DD HH24:MI:SS.FF')",
+                SqlInsertWriter.timestampLiteral(fractionalRs, 1, "TIMESTAMP(6)", "ORACLE"),
+                "fractional seconds use FF format");
+    }
 }

@@ -23,7 +23,6 @@ import java.nio.file.Path;
 import java.sql.Connection;
 import java.util.ArrayList;
 import java.util.List;
-import java.util.Locale;
 import java.util.Set;
 import java.util.concurrent.CancellationException;
 import java.util.function.BiConsumer;
@@ -31,9 +30,10 @@ import java.util.function.BooleanSupplier;
 import java.util.function.Function;
 
 /**
- * 库/模式导出为单个 SQL 脚本（前置 DDL → 会话定位 SQL → INSERT 数据 → 后置 DDL）。
+ * 库/模式导出为单个 SQL 脚本（前置 DDL → INSERT 数据 → 后置 DDL）。
  * 前置/后置 DDL 直接复用 {@link DatabaseService#streamDatabaseDdlParts} 流式输出，
- * INSERT 复用 {@link SqlInsertWriter} 流式写出且目标表名不带模式限定。
+ * INSERT 复用 {@link SqlInsertWriter} 流式写出且目标表名不带模式限定；
+ * 不生成任何会话定位语句（CURRENT_SCHEMA / search_path / USE 等），导入时由执行连接自行定位。
  */
 public final class DatabaseSqlScriptExporter {
     private static final Set<String> NULL_LOB_COLUMNS = Set.of();
@@ -56,13 +56,12 @@ public final class DatabaseSqlScriptExporter {
                                    Connect exportConnect,
                                    CatalogNode database,
                                    String bootstrapSql,
-                                   String dataSessionSql,
                                    Connection dataConnection,
                                    MaskConfigProvider maskConfigProvider,
                                    TableProgressListener tableProgress,
                                    BiConsumer<Long, Long> ddlProgress,
                                    BooleanSupplier cancelChecker) throws Exception {
-        return writeScript(out, databaseService, exportConnect, database, bootstrapSql, dataSessionSql,
+        return writeScript(out, databaseService, exportConnect, database, bootstrapSql,
                 dataConnection, maskConfigProvider, tableProgress, ddlProgress, cancelChecker, null, null);
     }
 
@@ -71,14 +70,13 @@ public final class DatabaseSqlScriptExporter {
                                    Connect exportConnect,
                                    CatalogNode database,
                                    String bootstrapSql,
-                                   String dataSessionSql,
                                    Connection dataConnection,
                                    MaskConfigProvider maskConfigProvider,
                                    TableProgressListener tableProgress,
                                    BiConsumer<Long, Long> ddlProgress,
                                    BooleanSupplier cancelChecker,
                                    Function<Table, Set<String>> lobNullColumnsProvider) throws Exception {
-        return writeScript(out, databaseService, exportConnect, database, bootstrapSql, dataSessionSql,
+        return writeScript(out, databaseService, exportConnect, database, bootstrapSql,
                 dataConnection, maskConfigProvider, tableProgress, ddlProgress, cancelChecker,
                 lobNullColumnsProvider, null);
     }
@@ -88,7 +86,6 @@ public final class DatabaseSqlScriptExporter {
                                    Connect exportConnect,
                                    CatalogNode database,
                                    String bootstrapSql,
-                                   String dataSessionSql,
                                    Connection dataConnection,
                                    MaskConfigProvider maskConfigProvider,
                                    TableProgressListener tableProgress,
@@ -134,7 +131,6 @@ public final class DatabaseSqlScriptExporter {
 
             checkCancelled(effectiveCancel);
             out.write("\n");
-            appendSection(out, dataSessionSql);
 
             int totalTables = tables.size();
             long writtenRows = 0;
@@ -203,42 +199,6 @@ public final class DatabaseSqlScriptExporter {
         return sql == null ? "" : sql;
     }
 
-    public static String buildDataSessionSql(Connect connect, CatalogNode database, DatabasePlatform platform) {
-        if (connect == null || database == null) {
-            return "";
-        }
-        String dbtype = connect.getDbtype() == null
-                ? "" : connect.getDbtype().trim().toUpperCase(Locale.ROOT);
-        if (database instanceof Schema) {
-            String platformSessionSql = platform != null ? platform.buildExportSchemaSessionSql(database) : null;
-            if (platformSessionSql != null && !platformSessionSql.isBlank()) {
-                return ensureTrailingSemicolon(platformSessionSql.strip());
-            }
-            String schemaName = database.getName();
-            switch (dbtype) {
-                case "POSTGRESQL", "KINGBASE", "OPENGAUSS", "GBASE 8C" -> {
-                    String quoted = SqlIdentifierUtil.quoteIdentifier(connect, schemaName);
-                    boolean publicSchema = schemaName != null && "public".equalsIgnoreCase(schemaName.trim());
-                    return "SET search_path TO " + quoted + (publicSchema ? "" : ", public") + ";";
-                }
-                case "ORACLE", "DAMENG" -> {
-                    return "ALTER SESSION SET CURRENT_SCHEMA = "
-                            + SqlIdentifierUtil.quoteIdentifier(connect, schemaName) + ";";
-                }
-                case "DB2" -> {
-                    return "SET CURRENT SCHEMA " + SqlIdentifierUtil.quoteIdentifier(connect, schemaName) + ";";
-                }
-                default -> {
-                    return "";
-                }
-            }
-        }
-        if ("MYSQL".equals(dbtype) && database.getName() != null && !database.getName().isBlank()) {
-            return "USE " + SqlIdentifierUtil.quoteIdentifier(connect, database.getName()) + ";";
-        }
-        return "";
-    }
-
     public static String selectSql(Connect connect, CatalogNode database, Table table) {
         return selectSql(connect, database, table, null);
     }
@@ -272,10 +232,6 @@ public final class DatabaseSqlScriptExporter {
         }
         out.write(sql.strip());
         out.write("\n\n");
-    }
-
-    private static String ensureTrailingSemicolon(String sql) {
-        return sql.endsWith(";") ? sql : sql + ";";
     }
 
     private static void checkCancelled(BooleanSupplier cancelChecker) {

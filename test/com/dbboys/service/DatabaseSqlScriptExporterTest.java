@@ -7,14 +7,11 @@ import com.dbboys.core.DdlRepository;
 import com.dbboys.core.InstanceAdminRepository;
 import com.dbboys.core.MetadataRepository;
 import com.dbboys.core.SqlexeRepository;
-import com.dbboys.dialect.dameng.DamengDialect;
-import com.dbboys.dialect.db2.Db2Dialect;
 import com.dbboys.dialect.gbase8c.Gbase8cDialect;
 import com.dbboys.dialect.informix.InformixDialect;
 import com.dbboys.dialect.kingbase.KingbaseDialect;
 import com.dbboys.dialect.mysql.MysqlDialect;
 import com.dbboys.dialect.opengauss.OpenGaussDialect;
-import com.dbboys.dialect.oracle.OracleDialect;
 import com.dbboys.dialect.postgresql.PostgresqlDialect;
 import com.dbboys.dialect.sqlite.SqliteDialect;
 import com.dbboys.dialect.sqlserver.SqlserverDialect;
@@ -77,7 +74,7 @@ public class DatabaseSqlScriptExporterTest {
             StringWriter out = new StringWriter();
             try (Connection dataConn = DriverManager.getConnection("jdbc:sqlite:" + srcDb)) {
                 long rows = DatabaseSqlScriptExporter.writeScript(
-                        out, sourceService, srcConnect, database, "", "", dataConn,
+                        out, sourceService, srcConnect, database, "", dataConn,
                         null, null, null, () -> false, null,
                         table -> "items".equalsIgnoreCase(table.getName()) ? List.of("base") : null);
                 Assert.assertEquals(2L, rows, "both table rows exported");
@@ -145,9 +142,7 @@ public class DatabaseSqlScriptExporterTest {
             StringWriter scriptWriter = new StringWriter();
             try (Connection dataConn = DriverManager.getConnection("jdbc:sqlite:" + srcDb)) {
                 String bootstrap = DatabaseSqlScriptExporter.buildBootstrapSql(srcConnect, database, platform);
-                String sessionSql = DatabaseSqlScriptExporter.buildDataSessionSql(srcConnect, database, platform);
                 Assert.assertEquals("", bootstrap, "SQLite has no database bootstrap SQL");
-                Assert.assertEquals("", sessionSql, "SQLite database needs no extra session switch SQL");
 
                 writtenRows = DatabaseSqlScriptExporter.writeScript(
                         scriptWriter,
@@ -155,7 +150,6 @@ public class DatabaseSqlScriptExporterTest {
                         srcConnect,
                         database,
                         bootstrap,
-                        sessionSql,
                         dataConn,
                         (conn, selectSql, cancelChecker) -> DataMaskConfig.none(),
                         (tableIndex, totalTables, tableName, doneRows, totalRows) -> {
@@ -250,17 +244,8 @@ public class DatabaseSqlScriptExporterTest {
                 "PG source select qualifies schema explicitly even when tableOwner blank");
         Assert.assertEquals("\"item\"", DatabaseSqlScriptExporter.insertTableName(pg, item),
                 "PG INSERT target omits schema qualifier");
-        Assert.assertEquals("SET search_path TO \"app_schema\", public;",
-                DatabaseSqlScriptExporter.buildDataSessionSql(pg, schema, platform),
-                "PG non-public schema data session sets search_path");
         Assert.assertEquals("", DatabaseSqlScriptExporter.buildBootstrapSql(pg, schema, platform),
                 "PG schema node does not emit CREATE DATABASE bootstrap");
-
-        Schema publicSchema = new Schema("public");
-        publicSchema.setParentDb("bizdb");
-        Assert.assertEquals("SET search_path TO \"public\";",
-                DatabaseSqlScriptExporter.buildDataSessionSql(pg, publicSchema, platform),
-                "public schema search_path does not duplicate public");
 
         Database pgDatabase = new Database("bizdb");
         Assert.assertFalse(DatabaseSqlScriptExportHandler.showOnDatabaseNode(platform),
@@ -268,41 +253,13 @@ public class DatabaseSqlScriptExporterTest {
     }
 
     @Test
-    public void sessionSqlAndBootstrapMatchDialectConventions() {
-        Connect oracle = new Connect();
-        oracle.setDbtype("ORACLE");
-        Schema app = new Schema("APP");
-        Assert.assertEquals("ALTER SESSION SET CURRENT_SCHEMA = \"APP\";",
-                DatabaseSqlScriptExporter.buildDataSessionSql(oracle, app, new OracleDialect()),
-                "Oracle schema session SQL");
-
-        Connect dameng = new Connect();
-        dameng.setDbtype("DAMENG");
-        Assert.assertEquals("SET SCHEMA APP;",
-                DatabaseSqlScriptExporter.buildDataSessionSql(dameng, new Schema("APP"), new DamengDialect()),
-                "Dameng uses platform buildExportSchemaSessionSql normalized to semicolon");
-
-        Connect db2 = new Connect();
-        db2.setDbtype("DB2");
-        Assert.assertEquals("SET CURRENT SCHEMA \"APP\";",
-                DatabaseSqlScriptExporter.buildDataSessionSql(db2, new Schema("APP"), new Db2Dialect()),
-                "DB2 schema session SQL");
-
+    public void bootstrapMatchesDialectConventions() {
         Connect mysql = new Connect();
         mysql.setDbtype("MYSQL");
         MysqlDialect mysqlPlatform = new MysqlDialect();
-        Assert.assertEquals("USE `testdb`;",
-                DatabaseSqlScriptExporter.buildDataSessionSql(mysql, new Database("testdb"), mysqlPlatform),
-                "MySQL database session SQL uses USE");
         Assert.assertTrue(DatabaseSqlScriptExporter.buildBootstrapSql(
                         mysql, new Database("testdb"), mysqlPlatform).contains("USE `testdb`"),
                 "MySQL database bootstrap SQL contains USE");
-
-        Connect informix = new Connect();
-        informix.setDbtype("INFORMIX");
-        Assert.assertEquals("",
-                DatabaseSqlScriptExporter.buildDataSessionSql(informix, new Database("testdb"), new InformixDialect()),
-                "Informix JDBC database context comes from URL catalog without DATABASE statement");
     }
 
     @Test
@@ -390,11 +347,10 @@ public class DatabaseSqlScriptExporterTest {
             Schema schema = new Schema("app_schema");
             schema.setParentDb("bizdb");
             PostgresqlDialect pgPlatform = new PostgresqlDialect();
-            String sessionSql = DatabaseSqlScriptExporter.buildDataSessionSql(pg, schema, pgPlatform);
 
             StringWriter out = new StringWriter();
             long rows = DatabaseSqlScriptExporter.writeScript(
-                    out, service, pg, schema, "", sessionSql, dataConn,
+                    out, service, pg, schema, "", dataConn,
                     null, null, null, () -> false);
             Assert.assertEquals(5L, rows, "2 parent + 3 child rows written for PG script");
 
@@ -408,7 +364,7 @@ public class DatabaseSqlScriptExporterTest {
                     });
 
             int schemaIdx = -1, parentCreateIdx = -1, childCreateIdx = -1, fnIdx = -1;
-            int setPathIdx = -1, firstInsertIdx = -1, lastInsertIdx = -1;
+            int firstInsertIdx = -1, lastInsertIdx = -1;
             int indexIdx = -1, fkIdx = -1, triggerIdx = -1;
             int insertCount = 0;
             int fnMultiCount = 0;
@@ -421,8 +377,7 @@ public class DatabaseSqlScriptExporterTest {
                 else if (lower.startsWith("create function")) {
                     fnIdx = i;
                     if (multiFlags.get(i)) fnMultiCount++;
-                } else if (lower.startsWith("set search_path")) setPathIdx = i;
-                else if (lower.startsWith("insert into")) {
+                } else if (lower.startsWith("insert into")) {
                     if (firstInsertIdx < 0) firstInsertIdx = i;
                     lastInsertIdx = i;
                     insertCount++;
@@ -441,10 +396,15 @@ public class DatabaseSqlScriptExporterTest {
             Assert.assertTrue(schemaIdx >= 0 && schemaIdx < parentCreateIdx, "schema created before tables");
             Assert.assertTrue(parentCreateIdx >= 0 && parentCreateIdx < firstInsertIdx, "tables before INSERTs");
             Assert.assertTrue(childCreateIdx < firstInsertIdx, "child table before INSERTs");
-            Assert.assertTrue(fnIdx > parentCreateIdx && fnIdx < setPathIdx,
-                    "function pre-DDL stays before session SQL and data");
-            Assert.assertTrue(setPathIdx > fnIdx && setPathIdx < firstInsertIdx,
-                    "SET search_path executes after pre-DDL and before all INSERTs");
+            Assert.assertTrue(fnIdx > parentCreateIdx && fnIdx < firstInsertIdx,
+                    "function pre-DDL stays before data");
+            Assert.assertTrue(statements.stream().noneMatch(s -> {
+                        String l = s.toLowerCase(Locale.ROOT);
+                        return l.startsWith("set search_path") || l.startsWith("alter session")
+                                || l.startsWith("set current schema") || l.startsWith("set schema")
+                                || l.startsWith("use ");
+                    }),
+                    "no session relocation statements before INSERTs");
             Assert.assertTrue(lastInsertIdx > firstInsertIdx, "multiple INSERT statements present");
             Assert.assertTrue(indexIdx > lastInsertIdx, "index after all INSERTs");
             Assert.assertTrue(fkIdx > lastInsertIdx, "foreign key after all INSERTs");
@@ -498,7 +458,7 @@ public class DatabaseSqlScriptExporterTest {
             boolean cancelled = false;
             try (Connection dataConn = DriverManager.getConnection("jdbc:sqlite:" + dbFile)) {
                 DatabaseSqlScriptExporter.writeScript(
-                        new StringWriter(), service, connect, database, "", "",
+                        new StringWriter(), service, connect, database, "",
                         dataConn, null, null, null,
                         () -> checks.incrementAndGet() > 8);
             } catch (CancellationException expected) {
@@ -548,7 +508,6 @@ public class DatabaseSqlScriptExporterTest {
                         sourceService,
                         srcConnect,
                         database,
-                        "",
                         "",
                         dataConn,
                         (conn, selectSql, cancelChecker) -> fixedMask,

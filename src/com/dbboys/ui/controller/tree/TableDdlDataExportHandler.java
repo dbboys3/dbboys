@@ -1,8 +1,6 @@
 package com.dbboys.ui.controller.tree;
 
 import com.dbboys.app.AppContext;
-import com.dbboys.app.AppErrorHandler;
-import com.dbboys.app.AppExecutor;
 import com.dbboys.app.AppState;
 import com.dbboys.core.ConnectionService;
 import com.dbboys.core.DdlRepository;
@@ -20,23 +18,13 @@ import com.dbboys.service.export.SqlInsertWriter;
 import com.dbboys.service.ddl.TableDataDdlSplitter;
 import com.dbboys.ui.dialog.AlertUtil;
 import com.dbboys.ui.dialog.SqlExportManager;
-import com.dbboys.ui.icon.IconFactory;
 import com.dbboys.ui.notification.NotificationUtil;
 import com.dbboys.ui.util.BrowsePathUtil;
 import javafx.application.Platform;
 import javafx.concurrent.Task;
-import javafx.geometry.Pos;
-import javafx.scene.control.Button;
-import javafx.scene.control.ButtonBar;
-import javafx.scene.control.ButtonType;
-import javafx.scene.control.Label;
 import javafx.scene.control.TreeItem;
 import javafx.scene.control.TreeView;
-import javafx.scene.image.ImageView;
-import javafx.scene.layout.HBox;
-import javafx.scene.layout.VBox;
 import javafx.stage.FileChooser;
-import javafx.stage.WindowEvent;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 
@@ -123,9 +111,6 @@ public final class TableDdlDataExportHandler {
         }
 
         String checkingMessage = I18n.t("metadata.export.lob_check.checking", "正在检查是否包含大对象...");
-        Label messageLabel = new Label(checkingMessage);
-        messageLabel.setWrapText(true);
-        messageLabel.getStyleClass().add("alert-message-label");
         Task<LobCheckResult> checkTask = new Task<>() {
             @Override
             protected LobCheckResult call() throws Exception {
@@ -168,66 +153,19 @@ public final class TableDdlDataExportHandler {
                 return new LobCheckResult(List.copyOf(plans), containsLargeObjects(plans));
             }
         };
-        checkTask.messageProperty().addListener((obs, oldVal, newVal) -> {
-            if (newVal != null && !newVal.isBlank()) {
-                messageLabel.setText(newVal);
-            }
-        });
-
-        ImageView loadingIcon = IconFactory.loadingImageView(0.8);
-        HBox header = new HBox(10, loadingIcon, messageLabel);
-        header.setAlignment(Pos.CENTER_LEFT);
-        VBox content = new VBox(12, header);
-        content.setAlignment(Pos.CENTER_LEFT);
-
-        ButtonType cancelType = new ButtonType(I18n.t("common.cancel", "取消"), ButtonBar.ButtonData.CANCEL_CLOSE);
-        AlertUtil.ContentDialog dialog = AlertUtil.createContentDialog(
-                I18n.t("metadata.menu.export_table_ddl_data", "导出SQL脚本"),
-                content, 400, javafx.scene.layout.Region.USE_COMPUTED_SIZE, AppState.getWindow(), cancelType);
-
-        AtomicBoolean proceedAfterCheck = new AtomicBoolean(false);
-        Runnable cancelCheckAction = () -> {
-            checkTask.cancel(true);
-            closeDialogQuietly(dialog);
-        };
-        Button cancelButton = dialog.getButton(cancelType);
-        if (cancelButton != null) {
-            cancelButton.setOnAction(event -> cancelCheckAction.run());
-        }
-        if (dialog.getFrame() != null && dialog.getFrame().closeButton != null) {
-            dialog.getFrame().closeButton.setOnAction(event -> cancelCheckAction.run());
-        }
-        dialog.getStage().addEventHandler(WindowEvent.WINDOW_HIDDEN, event -> {
-            if (!proceedAfterCheck.get()) {
-                checkTask.cancel(true);
-                setTablesRunning(tableItems, false);
-            }
-        });
-
-        checkTask.setOnSucceeded(event -> {
-            proceedAfterCheck.set(true);
-            closeDialogQuietly(dialog);
-            setTablesRunning(tableItems, false);
-            LobCheckResult result = checkTask.getValue();
-            if (result != null && !result.plans().isEmpty()) {
-                continueAfterLobCheck(tableItems, result.plans(), result.containsLob());
-            }
-        });
-        checkTask.setOnFailed(event -> {
-            proceedAfterCheck.set(true);
-            closeDialogQuietly(dialog);
-            setTablesRunning(tableItems, false);
-            Throwable error = checkTask.getException();
-            AppErrorHandler.handle(error != null ? error : new IOException("LOB check failed"));
-        });
-        checkTask.setOnCancelled(event -> {
-            closeDialogQuietly(dialog);
-            setTablesRunning(tableItems, false);
-        });
-
         setTablesRunning(tableItems, true);
-        dialog.getStage().show();
-        AppExecutor.runTask(checkTask);
+        SqlExportLobCheckSupport.run(
+                I18n.t("metadata.menu.export_table_ddl_data", "导出SQL脚本"),
+                checkingMessage,
+                checkTask,
+                task -> {
+                    LobCheckResult result = task.getValue();
+                    if (result != null && !result.plans().isEmpty()) {
+                        continueAfterLobCheck(tableItems, result.plans(), result.containsLob());
+                    }
+                },
+                () -> setTablesRunning(tableItems, false),
+                null);
     }
 
     private record LobCheckResult(List<TableExportPlan> plans, boolean containsLob) {
@@ -259,12 +197,6 @@ public final class TableDdlDataExportHandler {
             if (item != null && item.getValue() != null) {
                 item.getValue().setRunning(running);
             }
-        }
-    }
-
-    private static void closeDialogQuietly(AlertUtil.ContentDialog dialog) {
-        if (dialog != null && dialog.getStage() != null && dialog.getStage().isShowing()) {
-            dialog.getStage().close();
         }
     }
 
