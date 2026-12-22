@@ -238,26 +238,6 @@ public class TableService extends AbstractMetaObjectService {
         });
     }
 
-    /**
-     * SQL 数据导出专用列读取：完整列元数据用于识别生成列，整组复用一条独立会话。
-     */
-    public Map<String, List<ColumnsInfo>> getColumnsForSqlExport(
-            Connect connect, CatalogNode database, List<String> tableNames) throws Exception {
-        Map<String, List<ColumnsInfo>> result = new LinkedHashMap<>();
-        if (tableNames == null || tableNames.isEmpty()) {
-            return result;
-        }
-        return withDedicatedMetaSession(connect, database, conn -> {
-            MetadataRepository repo = platformResolver.metadata(connect);
-            for (String name : tableNames) {
-                String queryName = qualifyForSchema(connect, database, name);
-                List<ColumnsInfo> columns = repo.getColumns(conn, queryName);
-                result.put(name, columns == null ? List.of() : List.copyOf(columns));
-            }
-            return result;
-        });
-    }
-
     public Table getTable(Connect connect, CatalogNode database,String objectName) throws Exception {
         return withMetaSession(connect, database, conn -> platformResolver.metadata(connect).getTable(conn, database.getName(), objectName));
     }

@@ -80,7 +80,8 @@ public interface MetadataRepository {
     ArrayList<ColumnsInfo> getColumns(Connection conn, String tableName) throws SQLException;
 
     /**
-     * 大对象检查专用批量列查询：只要求 colName/colType/colLength 准确。
+     * 大对象检查专用批量列查询：要求 colName/colType/colLength 准确；
+     * 方言支持生成列时还需带 generationExpression（导出据此排除生成列）。
      * 默认逐表委托 getColumns；方言可覆盖为一次轻量 SQL 批量返回，避免默认值/注释/主键等无关开销。
      * 返回的 Map 以传入 tableNames 的相同字符串元素为 key。
      */

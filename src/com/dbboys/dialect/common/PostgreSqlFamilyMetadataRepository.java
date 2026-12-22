@@ -8,7 +8,9 @@ import java.math.BigInteger;
 import java.sql.Connection;
 import java.sql.SQLException;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import org.apache.logging.log4j.LogManager;
@@ -709,6 +711,93 @@ public abstract class PostgreSqlFamilyMetadataRepository implements MetadataRepo
             col.setColDef(blankToEmpty(rs.getString("column_default")));
             return col;
         }));
+    }
+
+    private static final int LOB_CHECK_IN_CHUNK = 200;
+
+    private static final String SQL_COLUMNS_FOR_LOB_CHECK = """
+            SELECT c.relname AS table_name,
+                   a.attname AS column_name,
+                   pg_catalog.format_type(a.atttypid, a.atttypmod) AS data_type,
+                   a.attnum::int AS colno
+            FROM pg_catalog.pg_attribute a
+            JOIN pg_catalog.pg_class c ON c.oid = a.attrelid
+            JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
+            WHERE n.nspname = ?
+              AND c.relname IN (%s)
+              AND c.relkind IN ('r', 'v', 'm', 'f', 'p')
+              AND a.attnum > 0
+              AND NOT a.attisdropped
+            ORDER BY c.relname, a.attnum
+            """;
+
+    @Override
+    public Map<String, List<ColumnsInfo>> getColumnsForLobCheck(
+            Connection conn, String databaseName, List<String> tableNames) throws SQLException {
+        if (tableNames == null || tableNames.isEmpty()) {
+            return Map.of();
+        }
+        try {
+            String defaultSchema = currentSchema(conn);
+            Map<String, List<ColumnsInfo>> columnsByQualifiedName = new LinkedHashMap<>();
+            Map<String, List<String>> tablesBySchema = new LinkedHashMap<>();
+            Map<String, String> keyByInputName = new LinkedHashMap<>();
+            for (String tableName : tableNames) {
+                if (tableName == null || tableName.isBlank()) {
+                    continue;
+                }
+                String schema = defaultSchema;
+                String table = tableName;
+                int dot = tableName.lastIndexOf('.');
+                if (dot >= 0) {
+                    schema = tableName.substring(0, dot);
+                    table = tableName.substring(dot + 1);
+                }
+                table = MetadataRepository.unqualifiedTableName(table);
+                String key = schema + "." + table;
+                keyByInputName.put(tableName, key);
+                columnsByQualifiedName.computeIfAbsent(key, k -> new ArrayList<>());
+                tablesBySchema.computeIfAbsent(schema, k -> new ArrayList<>()).add(table);
+            }
+            SqlRunner runner = new SqlRunner(conn, DEFAULT_QUERY_TIMEOUT_SECONDS);
+            for (Map.Entry<String, List<String>> entry : tablesBySchema.entrySet()) {
+                List<String> tables = entry.getValue();
+                for (int start = 0; start < tables.size(); start += LOB_CHECK_IN_CHUNK) {
+                    List<String> chunk = tables.subList(start, Math.min(start + LOB_CHECK_IN_CHUNK, tables.size()));
+                    String placeholders = String.join(",", java.util.Collections.nCopies(chunk.size(), "?"));
+                    List<Object> params = new ArrayList<>(chunk.size() + 1);
+                    params.add(entry.getKey());
+                    params.addAll(chunk);
+                    runner.query(SQL_COLUMNS_FOR_LOB_CHECK.formatted(placeholders), params, rs -> {
+                        ColumnsInfo col = new ColumnsInfo();
+                        col.setColName(rs.getString("column_name"));
+                        String[] typeParts = splitTypePrecisionScale(rs.getString("data_type"));
+                        col.setColType(typeParts[0]);
+                        col.setTypeP(Integer.parseInt(typeParts[1]));
+                        col.setTypeS(Integer.parseInt(typeParts[2]));
+                        col.setColNo(rs.getInt("colno"));
+                        List<ColumnsInfo> list = columnsByQualifiedName.get(
+                                entry.getKey() + "." + rs.getString("table_name").trim());
+                        if (list != null) {
+                            list.add(col);
+                        }
+                        return col;
+                    });
+                }
+            }
+            Map<String, List<ColumnsInfo>> result = new LinkedHashMap<>();
+            for (String tableName : tableNames) {
+                if (tableName == null) {
+                    continue;
+                }
+                result.put(tableName,
+                        columnsByQualifiedName.getOrDefault(keyByInputName.get(tableName), List.of()));
+            }
+            return result;
+        } catch (SQLException e) {
+            log.warn("Batch LOB column query failed, fallback to per-table getColumns", e);
+            return MetadataRepository.super.getColumnsForLobCheck(conn, databaseName, tableNames);
+        }
     }
 
     /**

@@ -1429,6 +1429,87 @@ public abstract class OracleFamilyMetadataRepository implements MetadataReposito
         return new ArrayList<>(rows);
     }
 
+    private static final int LOB_CHECK_IN_CHUNK = 500;
+
+    private static final String SQL_COLUMNS_FOR_LOB_CHECK = """
+            select
+                c.data_default as default_value,
+                c.table_name,
+                c.column_name,
+                c.data_type,
+                c.virtual_column,
+                case when c.char_length > 0 then c.char_length else c.data_length end as column_length
+            from all_tab_cols c
+            where c.owner = ?
+              and c.table_name in (%s)
+              and c.hidden_column = 'NO'
+            order by c.table_name, c.column_id
+            """;
+
+    @Override
+    public Map<String, List<ColumnsInfo>> getColumnsForLobCheck(
+            Connection conn, String databaseName, List<String> tableNames) throws SQLException {
+        if (tableNames == null || tableNames.isEmpty()) {
+            return Map.of();
+        }
+        try {
+            Map<String, List<ColumnsInfo>> columnsByUpperTable = new LinkedHashMap<>();
+            Map<String, List<String>> tablesByOwner = new LinkedHashMap<>();
+            for (String tableName : tableNames) {
+                if (tableName == null || tableName.isBlank()) {
+                    continue;
+                }
+                QualifiedObjectName objectName = parseObjectName(tableName);
+                String owner = resolveOwner(conn, objectName.owner());
+                String upper = objectName.objectName().toUpperCase(Locale.ROOT);
+                columnsByUpperTable.computeIfAbsent(upper, k -> new ArrayList<>());
+                tablesByOwner.computeIfAbsent(owner, k -> new ArrayList<>()).add(upper);
+            }
+            SqlRunner runner = runner(conn);
+            for (Map.Entry<String, List<String>> entry : tablesByOwner.entrySet()) {
+                List<String> tables = entry.getValue();
+                for (int start = 0; start < tables.size(); start += LOB_CHECK_IN_CHUNK) {
+                    List<String> chunk = tables.subList(start, Math.min(start + LOB_CHECK_IN_CHUNK, tables.size()));
+                    String placeholders = String.join(",", java.util.Collections.nCopies(chunk.size(), "?"));
+                    List<Object> params = new ArrayList<>(chunk.size() + 1);
+                    params.add(entry.getKey());
+                    params.addAll(chunk);
+                    runner.query(SQL_COLUMNS_FOR_LOB_CHECK.formatted(placeholders), params, rs -> {
+                        // DATA_DEFAULT 是 LONG，须先于其它列读取（同 getColumns）
+                        String defNorm = normalizeColumnDefault(rs.getString("default_value"));
+                        ColumnsInfo columnsInfo = new ColumnsInfo();
+                        if ("YES".equalsIgnoreCase(rs.getString("virtual_column"))) {
+                            columnsInfo.setGenerationExpression(defNorm);
+                            columnsInfo.setGenerationStorage("VIRTUAL");
+                        }
+                        columnsInfo.setColName(rs.getString("column_name"));
+                        columnsInfo.setColType(rs.getString("data_type"));
+                        columnsInfo.setColLength(rs.getInt("column_length"));
+                        String table = rs.getString("table_name").trim().toUpperCase(Locale.ROOT);
+                        List<ColumnsInfo> list = columnsByUpperTable.get(table);
+                        if (list != null) {
+                            list.add(columnsInfo);
+                        }
+                        return columnsInfo;
+                    });
+                }
+            }
+            Map<String, List<ColumnsInfo>> result = new LinkedHashMap<>();
+            for (String tableName : tableNames) {
+                if (tableName == null) {
+                    continue;
+                }
+                String bare = MetadataRepository.unqualifiedTableName(tableName);
+                result.put(tableName,
+                        columnsByUpperTable.getOrDefault(bare.toUpperCase(Locale.ROOT), List.of()));
+            }
+            return result;
+        } catch (SQLException e) {
+            logger.warn("Batch LOB column query failed, fallback to per-table getColumns", e);
+            return MetadataRepository.super.getColumnsForLobCheck(conn, databaseName, tableNames);
+        }
+    }
+
     @Override
     public List<TableConstraint> getTableConstraints(Connection conn, String tableName)
             throws SQLException {

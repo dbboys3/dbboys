@@ -723,22 +723,6 @@ public class TableDdlDataExportHandlerTest {
         }
     }
 
-    @Test
-    public void qualifyTableForLobCheckOnlyPrefixesSchemaOnSchemaQualifyingDialects() {
-        Assert.assertEquals("dbo.t1",
-                DatabaseSqlScriptExportHandler.qualifyTableForLobCheck(
-                        new com.dbboys.dialect.sqlserver.SqlserverDialect(), new com.dbboys.model.Schema("dbo"), "t1"),
-                "SQL Server schema node prefixes schema name");
-        Assert.assertEquals("t1",
-                DatabaseSqlScriptExportHandler.qualifyTableForLobCheck(
-                        new com.dbboys.dialect.postgresql.PostgresqlDialect(), new com.dbboys.model.Schema("app"), "t1"),
-                "PG relies on session search_path with bare table name");
-        Assert.assertEquals("t1",
-                DatabaseSqlScriptExportHandler.qualifyTableForLobCheck(
-                        new com.dbboys.dialect.mysql.MysqlDialect(), new Database("testdb"), "t1"),
-                "MySQL database node uses bare table name on target catalog connection");
-    }
-
     private static ColumnsInfo column(String name, String type, int length) {
         ColumnsInfo column = new ColumnsInfo();
         column.setColName(name);

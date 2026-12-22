@@ -136,7 +136,7 @@ public final class TableDdlDataExportHandler {
                         tableNames.add(plans.get(index).table().getName());
                     }
                     java.util.Map<String, List<ColumnsInfo>> columnsByTable =
-                            TreeViewUtil.tableService.getColumnsForSqlExport(
+                            TreeViewUtil.tableService.getColumnsForLobCheck(
                                     first.metaConnect(), first.database(), tableNames);
                     for (Integer index : group) {
                         TableExportPlan plan = plans.get(index);
@@ -453,7 +453,7 @@ public final class TableDdlDataExportHandler {
         );
     }
 
-    private static String connectionKey(Connect connect) {
+    static String connectionKey(Connect connect) {
         if (connect == null) {
             return "";
         }

@@ -284,7 +284,7 @@ public final class MysqlMetadataRepository implements MetadataRepository {
             List<String> chunk = bareNames.subList(start, Math.min(start + chunkSize, bareNames.size()));
             String placeholders = String.join(",", Collections.nCopies(chunk.size(), "?"));
             String sql = "select table_name, column_name, data_type, column_type, character_maximum_length, "
-                    + "numeric_precision, numeric_scale from information_schema.columns "
+                    + "numeric_precision, numeric_scale, generation_expression from information_schema.columns "
                     + "where table_schema = ? and table_name in (" + placeholders + ")";
             try (PreparedStatement ps = conn.prepareStatement(sql)) {
                 ps.setString(1, db);
@@ -300,6 +300,7 @@ public final class MysqlMetadataRepository implements MetadataRepository {
                         }
                         ColumnsInfo ci = new ColumnsInfo();
                         ci.setColName(rs.getString("column_name"));
+                        ci.setGenerationExpression(blankToEmpty(rs.getString("generation_expression")));
                         String columnType = blankToEmpty(rs.getString("column_type"));
                         if (!columnType.isEmpty()) {
                             applyMysqlColumnTypeFromDefinition(ci, columnType);

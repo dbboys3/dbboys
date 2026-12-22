@@ -929,19 +929,18 @@ public class TableDataTransferHandler {
                 quotedColumns);
     }
 
+    /** 同一会话（连接 + 库/模式）的一组表，批量一次查询列元数据。 */
+    private record LobCheckSession(Connect connect, CatalogNode database, List<TreeItem<TreeData>> items) {
+    }
+
     private static boolean collectSqlExportColumns(
             List<TreeItem<TreeData>> tableItems,
             Map<TreeItem<TreeData>, List<ColumnsInfo>> columnsByTable,
             java.util.function.BooleanSupplier cancelChecker,
             java.util.function.BiConsumer<Integer, Integer> progressUpdater) throws Exception {
-        boolean containsLob = false;
-        int total = tableItems.size();
-        int processed = 0;
+        Map<String, LobCheckSession> sessions = new LinkedHashMap<>();
         for (TreeItem<TreeData> tableItem : tableItems) {
-            if (cancelChecker.getAsBoolean()) {
-                throw new CancellationException("LOB check cancelled");
-            }
-            if (tableItem == null || !(tableItem.getValue() instanceof Table table)) {
+            if (tableItem == null || !(tableItem.getValue() instanceof Table)) {
                 continue;
             }
             CatalogNode database = TreeNavigator.getCurrentDatabase(tableItem);
@@ -949,12 +948,31 @@ public class TableDataTransferHandler {
             if (database == null || connect == null) {
                 continue;
             }
-            List<ColumnsInfo> columns = TreeViewUtil.tableService.getColumns(connect, database, table.getName());
-            columnsByTable.put(tableItem, columns);
-            if (columns != null && columns.stream().anyMatch(TableDataTransferHandler::isLobColumnForSqlExport)) {
-                containsLob = true;
+            String key = TableDdlDataExportHandler.connectionKey(connect) + "\n" + database.getName();
+            sessions.computeIfAbsent(key, k -> new LobCheckSession(connect, database, new ArrayList<>()))
+                    .items().add(tableItem);
+        }
+        boolean containsLob = false;
+        int total = tableItems.size();
+        int processed = 0;
+        for (LobCheckSession session : sessions.values()) {
+            if (cancelChecker.getAsBoolean()) {
+                throw new CancellationException("LOB check cancelled");
             }
-            processed++;
+            List<String> tableNames = new ArrayList<>(session.items().size());
+            for (TreeItem<TreeData> item : session.items()) {
+                tableNames.add(((Table) item.getValue()).getName());
+            }
+            Map<String, List<ColumnsInfo>> columnsByName = TreeViewUtil.tableService
+                    .getColumnsForLobCheck(session.connect(), session.database(), tableNames);
+            for (TreeItem<TreeData> item : session.items()) {
+                List<ColumnsInfo> columns = columnsByName.get(((Table) item.getValue()).getName());
+                columnsByTable.put(item, columns);
+                if (columns != null && columns.stream().anyMatch(TableDataTransferHandler::isLobColumnForSqlExport)) {
+                    containsLob = true;
+                }
+            }
+            processed += session.items().size();
             progressUpdater.accept(processed, total);
         }
         return containsLob;

@@ -5,13 +5,10 @@ import com.dbboys.app.AppErrorHandler;
 import com.dbboys.app.AppState;
 import com.dbboys.core.ConnectionService;
 import com.dbboys.core.DatabasePlatform;
-import com.dbboys.core.MetadataRepository;
-import com.dbboys.core.PlatformCapability;
 import com.dbboys.infra.i18n.I18n;
 import com.dbboys.model.CatalogNode;
 import com.dbboys.model.ColumnsInfo;
 import com.dbboys.model.Connect;
-import com.dbboys.model.Schema;
 import com.dbboys.model.Table;
 import com.dbboys.model.TreeData;
 import com.dbboys.service.GeneratedColumnPolicy;
@@ -47,7 +44,6 @@ import java.util.concurrent.atomic.AtomicReference;
 /** 库/模式右键“导出SQL脚本”：导出一个包含 DDL 与 INSERT 数据的 UTF-8 .sql 文件（区别于 .dbb 目录包导出）。 */
 public final class DatabaseSqlScriptExportHandler {
     private static final Logger log = LogManager.getLogger(DatabaseSqlScriptExportHandler.class);
-    private static final int LOB_CHECK_BATCH_SIZE = 100;
 
     private DatabaseSqlScriptExportHandler() {
     }
@@ -94,7 +90,6 @@ public final class DatabaseSqlScriptExportHandler {
                                       DatabasePlatform platform,
                                       String bootstrapSql) {
         String checkingMessage = I18n.t("metadata.export.lob_check.checking", "正在检查是否包含大对象...");
-        AtomicReference<Connection> checkConnection = new AtomicReference<>();
 
         Task<LobCheckResult> checkTask = new Task<>() {
             @Override
@@ -116,37 +111,32 @@ public final class DatabaseSqlScriptExportHandler {
                 Map<String, List<String>> insertColumnsByTable = new TreeMap<>(String.CASE_INSENSITIVE_ORDER);
                 boolean containsLob = false;
                 if (!tableList.isEmpty()) {
-                    MetadataRepository repo = platform.metadata();
-                    try (Connection conn = AppContext.get(ConnectionService.class)
-                            .getConnectionWithSessionInit(new Connect(exportBaseConnect))) {
-                        checkConnection.set(conn);
-                        try {
-                            for (int start = 0; start < tableList.size(); start += LOB_CHECK_BATCH_SIZE) {
-                                if (isCancelled() || Thread.currentThread().isInterrupted()) {
-                                    throw new CancellationException("LOB check cancelled");
-                                }
-                                int end = Math.min(start + LOB_CHECK_BATCH_SIZE, tableList.size());
-                                for (int i = start; i < end; i++) {
-                                    String name = tableList.get(i).getName();
-                                    String queryName = qualifyTableForLobCheck(platform, database, name);
-                                    List<ColumnsInfo> columns = repo.getColumns(conn, queryName);
-                                    Set<String> lobColumns = TableDataTransferHandler.lobNullColumnNames(columns);
-                                    lobNullByTable.put(name, lobColumns);
-                                    List<String> insertColumns =
-                                            GeneratedColumnPolicy.insertColumnsIfGenerated(columns);
-                                    if (insertColumns != null) {
-                                        insertColumnsByTable.put(name, insertColumns);
-                                    }
-                                    if (!lobColumns.isEmpty()) {
-                                        containsLob = true;
-                                    }
-                                }
-                                updateProgress(end, Math.max(1, tableList.size()));
-                                updateMessage(checkingMessage + " (" + end + "/" + tableList.size() + ")");
-                            }
-                        } finally {
-                            checkConnection.compareAndSet(conn, null);
+                    if (isCancelled() || Thread.currentThread().isInterrupted()) {
+                        throw new CancellationException("LOB check cancelled");
+                    }
+                    List<String> tableNames = new ArrayList<>(tableList.size());
+                    for (Table table : tableList) {
+                        tableNames.add(table.getName());
+                    }
+                    Map<String, List<ColumnsInfo>> columnsByTable = TreeViewUtil.tableService
+                            .getColumnsForLobCheck(exportBaseConnect, database, tableNames);
+                    int processed = 0;
+                    for (Table table : tableList) {
+                        String name = table.getName();
+                        List<ColumnsInfo> columns = columnsByTable.get(name);
+                        Set<String> lobColumns = TableDataTransferHandler.lobNullColumnNames(columns);
+                        lobNullByTable.put(name, lobColumns);
+                        List<String> insertColumns =
+                                GeneratedColumnPolicy.insertColumnsIfGenerated(columns);
+                        if (insertColumns != null) {
+                            insertColumnsByTable.put(name, insertColumns);
                         }
+                        if (!lobColumns.isEmpty()) {
+                            containsLob = true;
+                        }
+                        processed++;
+                        updateProgress(processed, Math.max(1, tableList.size()));
+                        updateMessage(checkingMessage + " (" + processed + "/" + tableList.size() + ")");
                     }
                 }
                 return new LobCheckResult(lobNullByTable, insertColumnsByTable, containsLob);
@@ -165,7 +155,7 @@ public final class DatabaseSqlScriptExportHandler {
                     }
                 },
                 () -> database.setRunning(false),
-                () -> closeQuietly(checkConnection.getAndSet(null)));
+                null);
     }
 
     private static void continueAfterLobCheck(Connect exportBaseConnect,
@@ -315,18 +305,6 @@ public final class DatabaseSqlScriptExportHandler {
             }
         };
         SqlExportManager.addCustomExportTask(file.getName(), file, true, exportTask, cancelAction);
-    }
-
-    static String qualifyTableForLobCheck(DatabasePlatform platform, CatalogNode database, String tableName) {
-        if (tableName == null || tableName.isBlank() || tableName.contains(".")) {
-            return tableName;
-        }
-        if (platform != null && platform.has(PlatformCapability.DDL_QUALIFIES_TABLE_WITH_SCHEMA)
-                && database instanceof Schema
-                && database.getName() != null && !database.getName().isBlank()) {
-            return database.getName().trim() + "." + tableName.trim();
-        }
-        return tableName.trim();
     }
 
     private static void checkCancelled(AtomicBoolean cancelRequested, Task<?> task) {
