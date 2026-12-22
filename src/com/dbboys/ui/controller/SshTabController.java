@@ -159,7 +159,7 @@ public class SshTabController {
         connectButton.setOnAction(e -> doConnect());
         disconnectButton.setOnAction(e -> doDisconnect());
         connectStatus.addListener((obs, o, n) -> connectionLabel.setText(n));
-        connectStatus.set(I18n.t("ssh.tab.disconnected", "Disconnected"));
+        connectStatus.set("Disconnected");
         // Charset ComboBox
         charsetChoiceBox.getItems().addAll("UTF-8", "GB18030");
         charsetChoiceBox.setValue("UTF-8");
@@ -327,8 +327,8 @@ public class SshTabController {
                     if (onConnectionStateChanged != null) onConnectionStateChanged.accept(true);
                     connectStatus.set(sshConnect.getUsername() + "@" + sshConnect.getHost()
                             + ":" + sshConnect.getPort() + " ["
-                            + I18n.t("ssh.tab.connected", "Connected") + "]");
-                    emulator.statusGreen(I18n.t("ssh.tab.connected", "Connected") + "\r\n");
+                            + "Connected" + "]");
+                    emulator.statusGreen("Connected" + "\r\n");
                     updatePtySize();
                 });
             } catch (Exception ex) {
@@ -368,7 +368,7 @@ public class SshTabController {
         if (sshConnect != null) {
             connectStatus.set(sshConnect.getUsername() + "@" + sshConnect.getHost()
                     + ":" + sshConnect.getPort() + " ["
-                    + I18n.t("ssh.tab.disconnected", "Disconnected") + "]");
+                    + "Disconnected" + "]");
         }
     }
     private void updatePtySize() {
@@ -536,7 +536,7 @@ public class SshTabController {
         if (onConnectionStateChanged != null) onConnectionStateChanged.accept(false);
         connectStatus.set((sshConnect != null
                 ? sshConnect.getUsername() + "@" + sshConnect.getHost() + ":" + sshConnect.getPort()
-                : "") + " [" + I18n.t("ssh.tab.disconnected", "Disconnected") + "]");
+                : "") + " [" + "Disconnected" + "]");
         connectButton.setDisable(false);
         disconnectButton.setDisable(true);
         sftpButton.setDisable(true);
