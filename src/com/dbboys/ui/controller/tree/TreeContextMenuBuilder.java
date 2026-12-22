@@ -522,9 +522,11 @@ public class TreeContextMenuBuilder {
                             ? truncPlatform.truncateTableSql(connect, truncateName)
                             : "truncate table " + truncateName);
                 }
+                for (TreeItem<TreeData> item : selectedItems) {
+                    item.getValue().setRunning(true);
+                }
                 TreeViewUtil.tableService.executeObjectSqls(connect, sqlList, () -> {
                     for (TreeItem<TreeData> item : selectedItems) {
-                        item.getValue().setRunning(true);
                         TreeViewUtil.tableService.refreshTableMeta(
                                 TreeNavigator.getMetaConnect(item),
                                 TreeNavigator.getCurrentDatabase(item),
@@ -537,6 +539,10 @@ public class TreeContextMenuBuilder {
                             I18n.t("backsql.notice.batch_table_truncate_submitted", "已提交%d个表的清空任务！")
                                     .formatted(selectedItems.size())
                     );
+                }, () -> {
+                    for (TreeItem<TreeData> item : selectedItems) {
+                        item.getValue().setRunning(false);
+                    }
                 });
                 return;
             }

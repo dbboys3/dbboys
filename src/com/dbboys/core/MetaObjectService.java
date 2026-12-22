@@ -25,6 +25,7 @@ import java.sql.Statement;
 import java.text.SimpleDateFormat;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.CancellationException;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 
@@ -195,6 +196,7 @@ public interface MetaObjectService {
                     if (conn == null) {
                         throw new Exception("ERROR");
                     }
+                    backSqlTask.setConnection(conn);
                     String sql = preparation.prepare(connect, conn);
 
                     String effectiveDb = connect.getEffectiveCatalog();
@@ -212,6 +214,7 @@ public interface MetaObjectService {
 
                     String execSql = stripTrailingSemicolon(sql);
                     backSqlTask.setFailedSql(execSql);
+                    throwIfObjectSqlCancelled(backSqlTask, isCancelled());
                     try (Statement stmt = conn.createStatement()) {
                         backSqlTask.setStmt(stmt);
                         int affectRows = executeMaintenanceSql(stmt, execSql);
@@ -222,6 +225,9 @@ public interface MetaObjectService {
                     updateResult.setEndTime(sdf.format(endtime));
                     updateResult.setMark(I18n.t("backsql.history.mark.ui_task", "界面操作任务,独立事务"));
                     LocalDbRepository.saveSqlHistory(updateResult);
+                    throwIfObjectSqlCancelled(backSqlTask, isCancelled());
+                } catch (CancellationException e) {
+                    throw e;
                 } catch (SQLException e) {
                     BackgroundSqlService.handleBackgroundSqlError(backSqlTask, e);
                     throw new Exception("error");
@@ -229,6 +235,8 @@ public interface MetaObjectService {
                     BackgroundSqlService.handleBackgroundSqlError(backSqlTask, e);
                     throw new Exception("error");
                 } finally {
+                    backSqlTask.setStmt(null);
+                    backSqlTask.setConnection(null);
                     BackgroundSqlService.backSqlTaskList.remove(backSqlTask);
                     BackgroundSqlService.updateBackSqlUIOnFinish();
                 }
@@ -240,6 +248,7 @@ public interface MetaObjectService {
                 onSucceededUi.run();
             }
         });
+        backSqlTask.setCancelAction(() -> bgTask.cancel(true));
         backSqlTask.setFuture(BackgroundSqlService.backSqlExecutor.submit(bgTask));
     }
 
@@ -277,30 +286,37 @@ public interface MetaObjectService {
             protected Void call() throws Exception {
                 backSqlTask.setConnect(connect);
                 SimpleDateFormat sdf = new SimpleDateFormat("yyyy-MM-dd HH:mm:ss.SSS");
+                long batchBeginTime = System.currentTimeMillis();
+                String taskDatabase = connect.getEffectiveCatalog();
+                String firstSql = stripTrailingSemicolon(orderedSqlList.get(0));
+                backSqlTask.setBeginTime(sdf.format(batchBeginTime));
+                backSqlTask.setConnectName(connect.getName());
+                backSqlTask.setDatabaseName(taskDatabase);
+                backSqlTask.setSql(firstSql);
+                backSqlTask.setFailedSql(firstSql);
+                backSqlTask.setProgress("0/" + orderedSqlList.size());
+                BackgroundSqlService.backSqlTaskList.add(backSqlTask);
+                BackgroundSqlService.updateBackSqlUIOnStart();
                 try (Connection conn = connectionService().getConnectionWithSessionInit(connect)) {
                     if (conn == null) {
                         throw new Exception("ERROR");
                     }
-                    for (String sql : orderedSqlList) {
-                        if (backSqlTask.isCancelled() || isCancelled() || Thread.currentThread().isInterrupted()) {
-                            break;
-                        }
+                    backSqlTask.setConnection(conn);
+                    for (int sqlIndex = 0; sqlIndex < orderedSqlList.size(); sqlIndex++) {
+                        throwIfObjectSqlCancelled(backSqlTask, isCancelled());
+                        String sql = orderedSqlList.get(sqlIndex);
                         String execSql = stripTrailingSemicolon(sql);
                         backSqlTask.setFailedSql(execSql);
                         long beginTime = System.currentTimeMillis();
                         UpdateResult updateResult = new UpdateResult();
-                        String effectiveDb2 = connect.getEffectiveCatalog();
                         updateResult.setConnectId(connect.getId());
-                        updateResult.setDatabase(effectiveDb2);
+                        updateResult.setDatabase(taskDatabase);
                         updateResult.setUpdateSql(execSql);
                         updateResult.setStartTime(sdf.format(beginTime));
 
-                        backSqlTask.setBeginTime(sdf.format(beginTime));
-                        backSqlTask.setConnectName(connect.getName());
-                        backSqlTask.setDatabaseName(effectiveDb2);
                         backSqlTask.setSql(execSql);
-                        BackgroundSqlService.backSqlTaskList.add(backSqlTask);
-                        BackgroundSqlService.updateBackSqlUIOnStart();
+                        BackgroundSqlService.updateTaskProgress(backSqlTask,
+                                (sqlIndex + 1) + "/" + orderedSqlList.size());
 
                         try (Statement stmt = conn.createStatement()) {
                             backSqlTask.setStmt(stmt);
@@ -308,8 +324,6 @@ public interface MetaObjectService {
                             updateResult.setAffectedRows(affectRows);
                         } finally {
                             backSqlTask.setStmt(null);
-                            BackgroundSqlService.backSqlTaskList.remove(backSqlTask);
-                            BackgroundSqlService.updateBackSqlUIOnFinish();
                         }
 
                         long endtime = System.currentTimeMillis();
@@ -318,6 +332,9 @@ public interface MetaObjectService {
                         updateResult.setMark(I18n.t("backsql.history.mark.ui_task", "界面操作任务,独立事务"));
                         LocalDbRepository.saveSqlHistory(updateResult);
                     }
+                    throwIfObjectSqlCancelled(backSqlTask, isCancelled());
+                } catch (CancellationException e) {
+                    throw e;
                 } catch (SQLException e) {
                     BackgroundSqlService.handleBackgroundSqlError(backSqlTask, e);
                     throw new Exception("error");
@@ -325,6 +342,8 @@ public interface MetaObjectService {
                     BackgroundSqlService.handleBackgroundSqlError(backSqlTask, e);
                     throw new Exception("error");
                 } finally {
+                    backSqlTask.setStmt(null);
+                    backSqlTask.setConnection(null);
                     BackgroundSqlService.backSqlTaskList.remove(backSqlTask);
                     BackgroundSqlService.updateBackSqlUIOnFinish();
                 }
@@ -346,7 +365,14 @@ public interface MetaObjectService {
                 onNotSucceededUi.run();
             }
         });
+        backSqlTask.setCancelAction(() -> bgTask.cancel(true));
         backSqlTask.setFuture(BackgroundSqlService.backSqlExecutor.submit(bgTask));
+    }
+
+    private static void throwIfObjectSqlCancelled(BackgroundSqlTask task, boolean fxTaskCancelled) {
+        if (task.isCancelled() || fxTaskCancelled || Thread.currentThread().isInterrupted()) {
+            throw new CancellationException("object operation cancelled");
+        }
     }
 
 

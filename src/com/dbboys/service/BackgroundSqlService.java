@@ -15,6 +15,7 @@ import com.dbboys.core.ConnectionService;
 import com.dbboys.model.BackgroundSqlTask;
 
 import javafx.application.Platform;
+import javafx.collections.ObservableList;
 
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
@@ -66,16 +67,66 @@ public class BackgroundSqlService {
 
     public static void updateBackSqlUIOnStart() {
         runOnFx(() -> {
+            List<BackgroundSqlTask> snapshot = snapshotTasks();
             AppState.getStatusBackSqlStopButton().setDisable(false);
             setBackSqlCountLabelText(
-                    I18n.t("backsql.status.running_count", "有%d个后台任务正在运行").formatted(backSqlTaskList.size())
+                    I18n.t("backsql.status.running_count", "有%d个后台任务正在运行").formatted(snapshot.size())
             );
             AppState.getStatusBackSqlCountLabel().getStyleClass().remove("status-back-sql-count-muted");
             AppState.getStatusBackSqlCountLabel().getStyleClass().add("status-back-sql-count-active");
-            AppState.getSqlTaskTableView().getItems().clear();
-            AppState.getSqlTaskTableView().getItems().addAll(new ArrayList<>(backSqlTaskList));
+            syncSqlTaskTable(snapshot);
         });
     }
+
+    private static List<BackgroundSqlTask> snapshotTasks() {
+        synchronized (backSqlTaskList) {
+            return new ArrayList<>(backSqlTaskList);
+        }
+    }
+
+    /**
+     * Keeps existing TableView rows in place and only inserts/removes changed
+     * tasks. clear()+addAll() briefly emptied the list and caused the background
+     * task panel to flicker on every progress transition.
+     */
+    private static void syncSqlTaskTable(List<BackgroundSqlTask> snapshot) {
+        ObservableList<BackgroundSqlTask> items = AppState.getSqlTaskTableView().getItems();
+        for (int i = items.size() - 1; i >= 0; i--) {
+            if (!containsTask(snapshot, items.get(i))) {
+                items.remove(i);
+            }
+        }
+        for (int i = 0; i < snapshot.size(); i++) {
+            BackgroundSqlTask task = snapshot.get(i);
+            int currentIndex = indexOfTask(items, task);
+            if (currentIndex == i) {
+                continue;
+            }
+            if (currentIndex >= 0) {
+                items.remove(currentIndex);
+            }
+            items.add(i, task);
+        }
+    }
+
+    private static boolean containsTask(List<BackgroundSqlTask> tasks, BackgroundSqlTask target) {
+        for (BackgroundSqlTask task : tasks) {
+            if (task == target) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static int indexOfTask(List<BackgroundSqlTask> tasks, BackgroundSqlTask target) {
+        for (int i = 0; i < tasks.size(); i++) {
+            if (tasks.get(i) == target) {
+                return i;
+            }
+        }
+        return -1;
+    }
+
     private static void setBackSqlCountLabelText(String text) {
         if (AppState.getMainController() == null || AppState.getStatusBackSqlCountLabel() == null) {
             return;
@@ -192,7 +243,8 @@ public class BackgroundSqlService {
 
     public static void updateBackSqlUIOnFinish() {
         runOnFx(() -> {
-            if (backSqlTaskList.size() == 0) {
+            List<BackgroundSqlTask> snapshot = snapshotTasks();
+            if (snapshot.isEmpty()) {
                 AppState.getStatusBackSqlStopButton().setDisable(true);
                 bindBackSqlCountLabel(
                         "backsql.status.none_running",
@@ -202,11 +254,10 @@ public class BackgroundSqlService {
                 AppState.getStatusBackSqlCountLabel().getStyleClass().add("status-back-sql-count-muted");
             } else {
                 setBackSqlCountLabelText(
-                        I18n.t("backsql.status.running_count_short", "有%d个正在运行的后台任务").formatted(backSqlTaskList.size())
+                        I18n.t("backsql.status.running_count_short", "有%d个正在运行的后台任务").formatted(snapshot.size())
                 );
             }
-            AppState.getSqlTaskTableView().getItems().clear();
-            AppState.getSqlTaskTableView().getItems().addAll(new ArrayList<>(backSqlTaskList));
+            syncSqlTaskTable(snapshot);
         });
     }
 

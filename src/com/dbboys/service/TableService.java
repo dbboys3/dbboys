@@ -369,6 +369,11 @@ public class TableService extends AbstractMetaObjectService {
                 onFinishedUi.run();
             }
         });
+        tableMetaTask.setOnCancelled(event -> {
+            if (onFinishedUi != null) {
+                onFinishedUi.run();
+            }
+        });
         connect.executeSqlTask(tableMetaTask);
     }
 
