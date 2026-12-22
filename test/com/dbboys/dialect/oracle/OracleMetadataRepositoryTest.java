@@ -64,6 +64,8 @@ public class OracleMetadataRepositoryTest {
                 List.of("TEST_QUEUE"),
                 references.stream().map(MetadataObjectRef::name).toList(),
                 "queue references use the same ALL_QUEUES list");
+        Assert.assertEquals("TEST_QTAB", references.get(0).parent(),
+                "queue reference carries its owning queue table for export");
         Assert.assertEquals(2, queries.size(), "count and references each run one queue query");
         for (Query query : queries) {
             Assert.assertContains(query.sql().toLowerCase(Locale.ROOT), "from all_queues",
@@ -99,6 +101,34 @@ public class OracleMetadataRepositoryTest {
                     "queue table exclusion compares the owning AQ table");
             Assert.assertContains(query.sql().toLowerCase(Locale.ROOT), "aq.object_name = 'aq$' ||",
                     "legacy AQ backing tables are also excluded by their companion view");
+        }
+    }
+
+    @Test
+    public void queueTableIndexesAreExcludedFromIndexMetadataQueries() throws Exception {
+        List<Query> queries = new ArrayList<>();
+        Connection connection = connection(queries, new String[0], new String[0]);
+        OracleMetadataRepository repository = new OracleMetadataRepository();
+
+        Assert.assertEquals(0, repository.getIndexCount(connection, "TESTUSER"),
+                "queue table indexes excluded from index count");
+        Assert.assertTrue(repository.getObjectReferences(
+                        connection, "TESTUSER", MetadataObjectKind.INDEX).isEmpty(),
+                "queue table indexes excluded from tree references");
+        Assert.assertTrue(repository.getIndexes(connection, "TESTUSER").isEmpty(),
+                "queue table indexes excluded from index list");
+
+        Assert.assertEquals(3, queries.size(), "all index metadata entry points run their query");
+        for (Query query : queries) {
+            String sql = query.sql().toLowerCase(Locale.ROOT);
+            Assert.assertContains(sql, "from all_queue_tables qt",
+                    "index metadata excludes indexes on AQ queue tables");
+            Assert.assertContains(sql, "qt.owner = i.table_owner",
+                    "queue table owner is matched through the index host table");
+            Assert.assertContains(sql, "qt.queue_table = i.table_name",
+                    "index host table is matched against the AQ queue table");
+            Assert.assertContains(sql, "aq.object_name = 'aq$' || i.table_name",
+                    "legacy AQ table indexes are also excluded");
         }
     }
 

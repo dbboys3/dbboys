@@ -1,11 +1,16 @@
 package com.dbboys.dialect.oracle;
 
 import com.dbboys.core.DdlRepository;
+import com.dbboys.core.DdlSink;
 import com.dbboys.dialect.common.OracleFamilyDdlRepository;
 import com.dbboys.infra.db.SqlRunner;
+import com.dbboys.model.MetadataObjectKind;
+import com.dbboys.model.MetadataObjectRef;
 
 import java.sql.Connection;
 import java.sql.SQLException;
+import java.util.ArrayList;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.concurrent.CancellationException;
 import java.util.function.LongConsumer;
@@ -71,6 +76,11 @@ public final class OracleDdlRepository extends OracleFamilyDdlRepository {
                     "DBMS_METADATA.SET_TRANSFORM_PARAM(DBMS_METADATA.SESSION_TRANSFORM,'SQLTERMINATOR',TRUE);" +
                     "END;");
         }
+    }
+
+    @Override
+    protected boolean metadataDdlOmitsSchema() {
+        return true;
     }
 
     @Override
@@ -214,26 +224,51 @@ public final class OracleDdlRepository extends OracleFamilyDdlRepository {
     }
 
     @Override
-    protected long appendQueuesDdl(Connection conn, com.dbboys.core.DdlSink ddl, String schema,
+    public String printQueue(Connection conn, String objectName) throws SQLException {
+        String schema = currentSchema(conn);
+        String queueName = simpleObjectName(objectName);
+        configureMetadataTransform(conn);
+        String queueTable = findQueueTable(conn, schema, queueName);
+        StringBuilder ddl = new StringBuilder();
+        DdlSink sink = DdlSink.of(ddl);
+        appendQueueTableDdl(conn, sink, schema, queueTable);
+        appendQueueDdl(conn, sink, schema, queueName);
+        return ddl.toString().stripTrailing();
+    }
+
+    @Override
+    protected long appendQueuesDdl(Connection conn, DdlSink ddl, String schema,
                                    long completed, LongConsumer progressCallback) throws SQLException {
-        List<String> names = exportObjectNames(conn, schema, com.dbboys.model.MetadataObjectKind.QUEUE);
-        if (names.isEmpty()) {
+        List<MetadataObjectRef> references = metadataRepository().getObjectReferences(
+                conn, schema, MetadataObjectKind.QUEUE);
+        List<MetadataObjectRef> queues = new ArrayList<>();
+        LinkedHashSet<String> queueTables = new LinkedHashSet<>();
+        for (MetadataObjectRef reference : references) {
+            if (reference == null || reference.name() == null || reference.name().isBlank()
+                    || !includeExportObject(MetadataObjectKind.QUEUE, reference.name())) {
+                continue;
+            }
+            queues.add(reference);
+            if (reference.parent() != null && !reference.parent().isBlank()) {
+                queueTables.add(reference.parent().trim());
+            }
+        }
+        if (queues.isEmpty()) {
             return completed;
         }
         ddl.append(DdlRepository.sectionStart(DdlRepository.SECTION_QUEUE));
         ddl.append("\n");
-        for (String name : names) {
+        for (String queueTable : queueTables) {
             if (Thread.currentThread().isInterrupted()) {
                 throw new CancellationException("Export cancelled");
             }
-            String objDdl = getDdlSafe(conn, "AQ_QUEUE", name, schema);
-            if (!objDdl.isEmpty()) {
-                ddl.append(objDdl);
-                if (!objDdl.endsWith(";")) {
-                    ddl.append("\n;");
-                }
-                ddl.append("\n\n");
+            appendQueueTableDdl(conn, ddl, schema, queueTable);
+        }
+        for (MetadataObjectRef queue : queues) {
+            if (Thread.currentThread().isInterrupted()) {
+                throw new CancellationException("Export cancelled");
             }
+            appendQueueDdl(conn, ddl, schema, queue.name());
             completed++;
             if (progressCallback != null) {
                 progressCallback.accept(completed);
@@ -241,6 +276,47 @@ public final class OracleDdlRepository extends OracleFamilyDdlRepository {
         }
         ddl.append(DdlRepository.sectionEnd(DdlRepository.SECTION_QUEUE));
         return completed;
+    }
+
+    private String findQueueTable(Connection conn, String schema, String queueName) throws SQLException {
+        List<MetadataObjectRef> references = metadataRepository().getObjectReferences(
+                conn, schema, MetadataObjectKind.QUEUE);
+        for (MetadataObjectRef reference : references) {
+            if (reference != null && reference.name() != null
+                    && reference.name().equalsIgnoreCase(queueName)
+                    && reference.parent() != null && !reference.parent().isBlank()) {
+                return reference.parent().trim();
+            }
+        }
+        return "";
+    }
+
+    private void appendQueueTableDdl(Connection conn, DdlSink ddl, String schema,
+                                     String queueTable) throws SQLException {
+        if (queueTable == null || queueTable.isBlank()) {
+            return;
+        }
+        appendQueueBlock(ddl, getDdlSafe(conn, "AQ_QUEUE_TABLE", queueTable, schema));
+    }
+
+    private void appendQueueDdl(Connection conn, DdlSink ddl, String schema,
+                                String queueName) throws SQLException {
+        appendQueueBlock(ddl, getDdlSafe(conn, "AQ_QUEUE", queueName, schema));
+    }
+
+    private static void appendQueueBlock(DdlSink ddl, String objectDdl) {
+        if (objectDdl == null || objectDdl.isBlank()) {
+            return;
+        }
+        String text = objectDdl.strip();
+        ddl.append(text);
+        if (!text.startsWith("-- ERROR") && !text.endsWith(";")) {
+            ddl.append("\n;");
+        }
+        if (!text.startsWith("-- ERROR")) {
+            ddl.append("\n/");
+        }
+        ddl.append("\n\n");
     }
 
     @Override

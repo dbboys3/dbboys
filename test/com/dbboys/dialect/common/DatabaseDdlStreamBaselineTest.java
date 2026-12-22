@@ -233,6 +233,103 @@ public class DatabaseDdlStreamBaselineTest {
     }
 
     @Test
+    public void oracleExportReliesOnEmitSchemaFalseAndCreatesSharedQueueTableOnce() throws Exception {
+        FakeJdbc jdbc = new FakeJdbc("ORCL", "APP", (sql, params) -> {
+            if (sql.contains("from all_queues")) {
+                return List.of(
+                        row("name", "TEST_QUEUE1", "owner", "APP", "queue_table", "TEST_QTAB"),
+                        row("name", "TEST_QUEUE2", "owner", "APP", "queue_table", "TEST_QTAB"));
+            }
+            if (sql.contains("DBMS_METADATA.GET_DDL") && params.size() >= 3) {
+                String objectType = String.valueOf(params.get(0));
+                String objectName = String.valueOf(params.get(1));
+                if ("AQ_QUEUE_TABLE".equals(objectType)) {
+                    return List.of(row("ddl", "BEGIN DBMS_AQADM.CREATE_QUEUE_TABLE("
+                            + "QUEUE_TABLE => '\"" + objectName + "\"', "
+                            + "QUEUE_PAYLOAD_TYPE => 'RAW'); END;"));
+                }
+                if ("AQ_QUEUE".equals(objectType)) {
+                    return List.of(row("ddl", "BEGIN DBMS_AQADM.CREATE_QUEUE("
+                            + "QUEUE_NAME => '\"" + objectName + "\"', "
+                            + "QUEUE_TABLE => '\"TEST_QTAB\"'); END;"));
+                }
+            }
+            return List.of();
+        });
+        OracleFamilyDdlRepository repository = new OracleDdlRepository();
+        StringBuilder pre = new StringBuilder();
+        StringBuilder post = new StringBuilder();
+
+        repository.streamDatabaseDdlParts(jdbc.connection(), "APP",
+                DdlSink.of(pre), DdlSink.of(post), null);
+
+        String ddl = pre.toString();
+        int tableIndex = ddl.indexOf("CREATE_QUEUE_TABLE");
+        int queue1Index = ddl.indexOf("CREATE_QUEUE(", tableIndex + 1);
+        int queue2Index = ddl.indexOf("CREATE_QUEUE(", queue1Index + 1);
+        Assert.assertTrue(tableIndex >= 0, "queue table DDL is exported");
+        Assert.assertTrue(queue1Index > tableIndex, "queue table is created before its queues");
+        Assert.assertTrue(queue2Index > queue1Index, "both queues are exported");
+        Assert.assertContains(ddl, "\"TEST_QTAB\"", "queue table is unqualified");
+        Assert.assertContains(ddl, "\"TEST_QUEUE1\"", "queue is unqualified");
+        Assert.assertContains(ddl, "\"TEST_QUEUE2\"", "second queue is unqualified");
+        Assert.assertNotContains(ddl, "\"APP\".", "schema is omitted by metadata transform");
+        Assert.assertEquals(3, countOccurrences(ddl, "\n/"),
+                "queue table and both queues each end with a slash terminator");
+
+        long queueTableCalls = jdbc.calls.stream()
+                .filter(call -> call.sql().contains("DBMS_METADATA.GET_DDL"))
+                .filter(call -> "AQ_QUEUE_TABLE".equals(String.valueOf(call.params().get(0))))
+                .count();
+        long queueCalls = jdbc.calls.stream()
+                .filter(call -> call.sql().contains("DBMS_METADATA.GET_DDL"))
+                .filter(call -> "AQ_QUEUE".equals(String.valueOf(call.params().get(0))))
+                .count();
+        Assert.assertEquals(1L, queueTableCalls, "shared queue table DDL is emitted once");
+        Assert.assertEquals(2L, queueCalls, "each queue gets its own DDL");
+
+        String singleQueueDdl = repository.printQueue(jdbc.connection(), "TEST_QUEUE1");
+        int singleTableIndex = singleQueueDdl.indexOf("CREATE_QUEUE_TABLE");
+        int singleQueueIndex = singleQueueDdl.indexOf("CREATE_QUEUE(");
+        Assert.assertTrue(singleTableIndex >= 0, "single queue DDL includes its queue table creation");
+        Assert.assertTrue(singleQueueIndex > singleTableIndex,
+                "single queue DDL creates the queue table before the queue");
+        Assert.assertContains(singleQueueDdl, "\"TEST_QUEUE1\"",
+                "single queue DDL does not add the owning schema");
+        Assert.assertNotContains(singleQueueDdl, "\"APP\".",
+                "single queue DDL relies on EMIT_SCHEMA=FALSE");
+        Assert.assertEquals(2, countOccurrences(singleQueueDdl, "\n/"),
+                "single queue DDL shares slash termination with schema export");
+        Assert.assertTrue(jdbc.executedStatements.stream()
+                        .anyMatch(sql -> sql.contains("'EMIT_SCHEMA',FALSE")),
+                "metadata transform requests unqualified DDL");
+        Assert.assertFalse(jdbc.executedStatements.stream()
+                        .anyMatch(sql -> sql.contains("'EMIT_SCHEMA',TRUE")),
+                "Oracle export never re-enables schema emission");
+    }
+
+    @Test
+    public void oracleDoesNotApplyPostExportSchemaStripping() throws Exception {
+        FakeJdbc jdbc = new FakeJdbc("ORCL", "APP", (sql, params) -> {
+            if (sql.contains("DBMS_METADATA.GET_DDL")) {
+                return List.of(row("ddl", "CREATE TABLE \"APP\".\"ITEM\" (ID NUMBER)"));
+            }
+            return List.of();
+        });
+        OracleFamilyDdlRepository repository = new OracleDdlRepository();
+        Connection connection = jdbc.connection();
+
+        repository.configureMetadataTransform(connection);
+        String ddl = repository.getDdl(connection, "TABLE", "ITEM", "APP");
+
+        Assert.assertContains(ddl, "\"APP\".\"ITEM\"",
+                "Oracle uses EMIT_SCHEMA instead of stripping metadata DDL afterward");
+        Assert.assertTrue(jdbc.executedStatements.stream()
+                        .anyMatch(sql -> sql.contains("'EMIT_SCHEMA',FALSE")),
+                "metadata transform is configured to omit the schema");
+    }
+
+    @Test
     public void oracleSchemaRemovalPreservesLiteralsCommentsAndOtherOwners() {
         String ddl = "CREATE OR REPLACE PACKAGE \"APP\".\"DEMO\" AS\n"
                 + "  c CONSTANT VARCHAR2(30) := 'APP.keep';\n"
@@ -257,13 +354,13 @@ public class DatabaseDdlStreamBaselineTest {
             if (sql.contains("DBMS_METADATA.GET_DDL")) {
                 String objectType = String.valueOf(params.get(0));
                 if ("TYPE".equals(objectType)) {
-                    return List.of(row("ddl", "CREATE OR REPLACE TYPE \"APP\".\"TEST_TYPE\" AS OBJECT (\n"
+                    return List.of(row("ddl", "CREATE OR REPLACE TYPE \"TEST_TYPE\" AS OBJECT (\n"
                             + "  CODE VARCHAR2(32)\n);\n"
-                            + "CREATE OR REPLACE TYPE BODY \"APP\".\"TEST_TYPE\" IS\n"
+                            + "CREATE OR REPLACE TYPE BODY \"TEST_TYPE\" IS\n"
                             + "BEGIN NULL;\nEND;"));
                 }
                 if ("TYPE_BODY".equals(objectType)) {
-                    return List.of(row("ddl", "CREATE OR REPLACE TYPE BODY \"APP\".\"TEST_TYPE\" IS\n"
+                    return List.of(row("ddl", "CREATE OR REPLACE TYPE BODY \"TEST_TYPE\" IS\n"
                             + "BEGIN NULL;\nEND;"));
                 }
             }
@@ -303,20 +400,18 @@ public class DatabaseDdlStreamBaselineTest {
                 String objectType = String.valueOf(params.get(0));
                 String name = String.valueOf(params.get(1));
                 String ddl = switch (objectType) {
-                    case "TABLE" -> "CREATE TABLE \"" + schema + "\".\"" + name
+                    case "TABLE" -> "CREATE TABLE \"" + name
                             + "\" (\n  \"ID\" NUMBER(10,0) NOT NULL ENABLE,\n"
                             + "  \"PID\" NUMBER(10,0),\n"
                             + "  CONSTRAINT \"PK_" + name + "\" PRIMARY KEY (\"ID\") ENABLE"
                             + (singleTableShape ? ",\n  CONSTRAINT \"FK_" + name
-                            + "_PID\" FOREIGN KEY (\"PID\") REFERENCES \"" + schema
-                            + "\".\"PARENT\" (\"ID\") ENABLE" : "") + "\n)";
-                    case "INDEX" -> "CREATE INDEX \"" + schema + "\".\"" + name
-                            + "\" ON \"" + schema + "\".\"ITEM\" (\"PID\")";
-                    case "REF_CONSTRAINT" -> "ALTER TABLE \"" + schema + "\".\"ITEM\" ADD CONSTRAINT \""
-                            + name + "\" FOREIGN KEY (\"PID\") REFERENCES \"" + schema
-                            + "\".\"PARENT\" (\"ID\") ENABLE";
-                    case "TRIGGER" -> "CREATE OR REPLACE TRIGGER \"" + schema + "\".\"" + name
-                            + "\" AFTER INSERT ON \"" + schema + "\".\"ITEM\" FOR EACH ROW BEGIN NULL; END;";
+                            + "_PID\" FOREIGN KEY (\"PID\") REFERENCES \"PARENT\" (\"ID\") ENABLE" : "") + "\n)";
+                    case "INDEX" -> "CREATE INDEX \"" + name
+                            + "\" ON \"ITEM\" (\"PID\")";
+                    case "REF_CONSTRAINT" -> "ALTER TABLE \"ITEM\" ADD CONSTRAINT \""
+                            + name + "\" FOREIGN KEY (\"PID\") REFERENCES \"PARENT\" (\"ID\") ENABLE";
+                    case "TRIGGER" -> "CREATE OR REPLACE TRIGGER \"" + name
+                            + "\" AFTER INSERT ON \"ITEM\" FOR EACH ROW BEGIN NULL; END;";
                     default -> "";
                 };
                 return ddl.isEmpty() ? List.of() : List.of(row("ddl", ddl));
@@ -364,6 +459,14 @@ public class DatabaseDdlStreamBaselineTest {
         Assert.assertFalse(expectedB64.isEmpty(), label + " golden constant must be populated");
         String expected = new String(Base64.getDecoder().decode(expectedB64), StandardCharsets.UTF_8);
         Assert.assertEquals(expected, actual, label + " byte-for-byte baseline");
+    }
+
+    private static int countOccurrences(String text, String needle) {
+        int count = 0;
+        for (int index = text.indexOf(needle); index >= 0; index = text.indexOf(needle, index + needle.length())) {
+            count++;
+        }
+        return count;
     }
 
     static LinkedHashMap<String, Object> row(Object... keyValues) {

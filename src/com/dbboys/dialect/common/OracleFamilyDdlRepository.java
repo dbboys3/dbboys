@@ -48,6 +48,11 @@ public abstract class OracleFamilyDdlRepository implements DdlRepository {
     /** Session-level {@code DBMS_METADATA} transform setup. */
     protected abstract void configureMetadataTransform(Connection conn) throws SQLException;
 
+    /** True when the dialect's DBMS_METADATA transform already omits the owner from generated DDL. */
+    protected boolean metadataDdlOmitsSchema() {
+        return false;
+    }
+
     /**
      * Controls DBMS_METADATA table constraints. PK/UNIQUE/CHECK use the first flag,
      * foreign keys use the second; data-import export keeps only foreign keys deferred.
@@ -711,7 +716,8 @@ public abstract class OracleFamilyDdlRepository implements DdlRepository {
         } else if ("TRIGGER".equals(objectType)) {
             ddl = normalizeTriggerAlterAndForEachRow(ddl);
             ddl = ensureTrailingSemicolon(ddl);
-        } else if ("TYPE".equals(objectType) || "AQ_QUEUE".equals(objectType)) {
+        } else if ("TYPE".equals(objectType) || "AQ_QUEUE".equals(objectType)
+                || "AQ_QUEUE_TABLE".equals(objectType)) {
             ddl = normalizePlSqlInternalWhitespace(ddl);
             ddl = collapseMetadataKeywordSpacing(ddl);
             ddl = ensureTrailingSemicolon(ddl);
@@ -721,7 +727,7 @@ public abstract class OracleFamilyDdlRepository implements DdlRepository {
             ddl = dedupeRepeatedTypeBody(ddl);
             ddl = ensureTrailingSemicolon(ddl);
         }
-        return stripSchemaQualifier(ddl, schema);
+        return metadataDdlOmitsSchema() ? ddl : stripSchemaQualifier(ddl, schema);
     }
 
     protected String getDdlSafe(Connection conn, String objectType, String objectName, String schema) {
