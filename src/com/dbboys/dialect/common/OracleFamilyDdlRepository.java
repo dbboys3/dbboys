@@ -2,7 +2,10 @@ package com.dbboys.dialect.common;
 
 import com.dbboys.core.DdlRepository;
 import com.dbboys.core.DdlSink;
+import com.dbboys.core.MetadataRepository;
 import com.dbboys.infra.db.SqlRunner;
+import com.dbboys.model.MetadataObjectKind;
+import com.dbboys.model.MetadataObjectRef;
 
 import java.io.IOException;
 import java.io.Reader;
@@ -12,6 +15,7 @@ import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
 import java.util.Locale;
 import java.util.concurrent.CancellationException;
@@ -38,14 +42,8 @@ public abstract class OracleFamilyDdlRepository implements DdlRepository {
     /** Fallback schema name when the connection does not report one (e.g. {@code "ORACLE"} / {@code "DAMENG"}). */
     protected abstract String defaultSchemaName();
 
-    /** Export-progress count query; bind count must match {@link #exportItemBindCount()}. */
-    protected abstract String sqlExportItemCountSplit();
-
-    /** Number of schema binds in {@link #sqlExportItemCountSplit()}. */
-    protected abstract int exportItemBindCount();
-
-    /** Names of indexes not backing a constraint (PK/UK); exported in post-data phase. */
-    protected abstract String sqlStandaloneIndexNames();
+    /** 导出统计复用的轻量元数据仓库（与元数据树对象列表同一实现）。 */
+    protected abstract MetadataRepository metadataRepository();
 
     /** Names of schema objects of one type, ordered by name. */
     protected abstract String sqlSchemaObjects();
@@ -875,16 +873,22 @@ public abstract class OracleFamilyDdlRepository implements DdlRepository {
         return withTrailingSqlPlusSlash(getDdl(conn, "PROCOBJ", objectName.toUpperCase(), schema));
     }
 
+    private static final List<MetadataObjectKind> EXPORT_OBJECT_KINDS = List.of(
+            MetadataObjectKind.TYPE, MetadataObjectKind.SEQUENCE, MetadataObjectKind.TABLE,
+            MetadataObjectKind.VIEW, MetadataObjectKind.SYNONYM, MetadataObjectKind.QUEUE,
+            MetadataObjectKind.FUNCTION, MetadataObjectKind.PROCEDURE, MetadataObjectKind.PACKAGE,
+            MetadataObjectKind.JOB, MetadataObjectKind.INDEX, MetadataObjectKind.FOREIGN_KEY,
+            MetadataObjectKind.TRIGGER);
+
+    /** 复用元数据树的轻量对象引用列表统计总数：每类一条简单目录 SQL，避免独立 COUNT 多次扫描字典视图。 */
     @Override
     public long countDatabaseExportItems(Connection conn, String databaseName) throws SQLException {
-        String schema = databaseName != null ? databaseName.toUpperCase() : currentSchema(conn).toUpperCase();
-        SqlRunner runner = new SqlRunner(conn, QUERY_TIMEOUT);
-        List<Object> binds = new ArrayList<>();
-        for (int i = 0; i < exportItemBindCount(); i++) {
-            binds.add(schema);
+        MetadataRepository metadata = metadataRepository();
+        long total = 0;
+        for (MetadataObjectKind kind : EXPORT_OBJECT_KINDS) {
+            total += metadata.getObjectReferences(conn, databaseName, kind).size();
         }
-        Long count = runner.queryOne(sqlExportItemCountSplit(), binds, rs -> Long.valueOf(rs.getLong(1)));
-        return count != null ? count : 0L;
+        return total;
     }
 
     @Override
@@ -945,8 +949,7 @@ public abstract class OracleFamilyDdlRepository implements DdlRepository {
 
     private long appendStandaloneIndexesDdl(Connection conn, DdlSink ddl, String schema,
                                             long completed, LongConsumer progressCallback) throws SQLException {
-        SqlRunner runner = new SqlRunner(conn, QUERY_TIMEOUT);
-        List<String> names = runner.query(sqlStandaloneIndexNames(), List.of(schema), rs -> rs.getString(1));
+        List<String> names = standaloneIndexNames(conn, schema);
         if (names.isEmpty()) {
             return completed;
         }
@@ -964,6 +967,20 @@ public abstract class OracleFamilyDdlRepository implements DdlRepository {
         }
         ddl.append(DdlRepository.sectionEnd(DdlRepository.SECTION_INDEX));
         return completed;
+    }
+
+    /** 独立索引清单：直接复用元数据树同款轻量索引列表（已排除 PK/UK 约束索引），不再关联 all_constraints。 */
+    private List<String> standaloneIndexNames(Connection conn, String schema) throws SQLException {
+        List<MetadataObjectRef> indexes = metadataRepository()
+                .getObjectReferences(conn, schema, MetadataObjectKind.INDEX);
+        List<String> names = new ArrayList<>();
+        for (MetadataObjectRef index : indexes) {
+            if (index != null && index.name() != null && !index.name().isBlank()) {
+                names.add(index.name());
+            }
+        }
+        Collections.sort(names);
+        return names;
     }
 
     private long appendConstraintsDdl(Connection conn, DdlSink ddl, String schema,

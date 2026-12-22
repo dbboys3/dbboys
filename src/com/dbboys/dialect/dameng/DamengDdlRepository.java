@@ -17,44 +17,6 @@ public final class DamengDdlRepository extends OracleFamilyDdlRepository {
 
     private static final Logger log = LogManager.getLogger(DamengDdlRepository.class);
 
-    /**
-     * Export progress total: PK/UNIQUE/CHECK are part of table DDL; only foreign keys and triggers are post-data.
-     * all_objects 按类型条件聚合为一次扫描，避免重复扫描字典视图导致大模式超时。
-     */
-    private static final String SQL_EXPORT_ITEM_COUNT_SPLIT = """
-            SELECT
-              (SELECT COUNT(*) FROM all_objects o
-               WHERE o.owner = ?
-                 AND (o.object_type IN ('TYPE', 'SEQUENCE', 'VIEW', 'SYNONYM',
-                                        'FUNCTION', 'PROCEDURE', 'PACKAGE', 'TRIGGER')
-                      OR (o.object_type = 'TABLE' AND o.object_name NOT LIKE 'SREF_CON_TAB%')
-                      OR (o.object_type = 'INDEX' AND o.generated = 'N' AND NOT EXISTS (
-                            SELECT 1 FROM all_constraints c
-                            WHERE c.owner = o.owner
-                              AND c.index_name = o.object_name
-                              AND c.index_name IS NOT NULL))))
-            + (SELECT COUNT(*) FROM all_constraints
-               WHERE owner = ? AND status = 'ENABLED'
-                 AND constraint_type = 'R'
-                 AND (generated IS NULL OR generated = 'USER NAME'))
-            AS cnt FROM dual
-            """;
-
-    /** Indexes not backing a constraint (PK/UK); exported in post-data phase. */
-    private static final String SQL_STANDALONE_INDEX_NAMES = """
-            SELECT i.object_name
-            FROM all_objects i
-            WHERE i.owner = ?
-              AND i.object_type = 'INDEX'
-              AND i.generated = 'N'
-              AND NOT EXISTS (
-                  SELECT 1 FROM all_constraints c
-                  WHERE c.owner = i.owner
-                    AND c.index_name = i.object_name
-                    AND c.index_name IS NOT NULL)
-            ORDER BY i.object_name
-            """;
-
     private static final String SQL_SCHEMA_OBJECTS = """
             SELECT object_name, object_type FROM all_objects
             WHERE owner = ? AND object_type = ?
@@ -73,10 +35,10 @@ public final class DamengDdlRepository extends OracleFamilyDdlRepository {
                   WHERE ai.owner = i.owner
                     AND ai.index_name = i.object_name
                     AND ai.table_name = ?)
-              AND NOT EXISTS (
-                  SELECT 1 FROM all_constraints c
+              AND i.object_name NOT IN (
+                  SELECT c.index_name
+                  FROM all_constraints c
                   WHERE c.owner = i.owner
-                    AND c.index_name = i.object_name
                     AND c.index_name IS NOT NULL)
             ORDER BY i.object_name
             """;
@@ -106,18 +68,8 @@ public final class DamengDdlRepository extends OracleFamilyDdlRepository {
     }
 
     @Override
-    protected String sqlExportItemCountSplit() {
-        return SQL_EXPORT_ITEM_COUNT_SPLIT;
-    }
-
-    @Override
-    protected int exportItemBindCount() {
-        return 2;
-    }
-
-    @Override
-    protected String sqlStandaloneIndexNames() {
-        return SQL_STANDALONE_INDEX_NAMES;
+    protected com.dbboys.core.MetadataRepository metadataRepository() {
+        return new DamengMetadataRepository();
     }
 
     @Override

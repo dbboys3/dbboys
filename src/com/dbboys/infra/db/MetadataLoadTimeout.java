@@ -38,8 +38,11 @@ public final class MetadataLoadTimeout implements AutoCloseable {
     private final AtomicBoolean expired = new AtomicBoolean();
     private final long deadlineNanos =
             System.nanoTime() + TimeUnit.SECONDS.toNanos(TIMEOUT_SECONDS);
-    private final List<Statement> statements = new CopyOnWriteArrayList<>();
+    private final List<TrackedStatement> statements = new CopyOnWriteArrayList<>();
     private ScheduledFuture<?> scheduled;
+
+    private record TrackedStatement(Statement statement, String sql) {
+    }
 
     private MetadataLoadTimeout() {
     }
@@ -77,7 +80,12 @@ public final class MetadataLoadTimeout implements AutoCloseable {
                         if (result instanceof Statement statement) {
                             MetadataLoadTimeout scope = CURRENT.get();
                             if (scope != null) {
-                                scope.track(statement);
+                                String sql = switch (method.getName()) {
+                                    case "prepareStatement", "prepareCall" ->
+                                            args != null && args.length > 0 && args[0] instanceof String s ? s : null;
+                                    default -> null;
+                                };
+                                scope.track(statement, sql);
                             }
                         }
                         return result;
@@ -89,6 +97,10 @@ public final class MetadataLoadTimeout implements AutoCloseable {
 
     /** 仅对调用方拥有的连接绑定；共享连接只取消当前 Statement。 */
     void track(Statement statement) {
+        track(statement, null);
+    }
+
+    void track(Statement statement, String sql) {
         if (statement == null) {
             return;
         }
@@ -98,7 +110,7 @@ public final class MetadataLoadTimeout implements AutoCloseable {
             log.warn("Non-fatal exception caught and ignored (fallback behavior unchanged)", ignored);
             // 部分驱动不支持 query timeout，由看门狗调用 cancel 兜底。
         }
-        statements.add(statement);
+        statements.add(new TrackedStatement(statement, sql));
         if (expired.get()) {
             cancel(statement);
         }
@@ -115,8 +127,10 @@ public final class MetadataLoadTimeout implements AutoCloseable {
             return;
         }
         owner.interrupt();
-        for (Statement statement : statements) {
-            cancel(statement);
+        for (TrackedStatement tracked : statements) {
+            log.error("Metadata load exceeded {}s, cancelling statement. SQL: {}",
+                    TIMEOUT_SECONDS, SqlRunner.abbreviate(tracked.sql()));
+            cancel(tracked.statement());
         }
     }
 

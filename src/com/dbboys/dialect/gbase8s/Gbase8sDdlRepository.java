@@ -29,6 +29,7 @@ import com.dbboys.model.ExtTableInfo;
 import com.dbboys.model.ForeignKeyInfo;
 import com.dbboys.model.FragmentInfo;
 import com.dbboys.model.Index;
+import com.dbboys.model.MetadataObjectKind;
 import com.dbboys.model.PrimaryKeyInfo;
 import com.dbboys.model.Procedure;
 import com.dbboys.model.Sequence;
@@ -2898,6 +2899,12 @@ public final class Gbase8sDdlRepository implements DdlRepository {
                 () -> countDatabaseExportItemsInternal(connection, databasename));
     }
 
+    private static final List<MetadataObjectKind> EXPORT_OBJECT_KINDS = List.of(
+            MetadataObjectKind.FUNCTION, MetadataObjectKind.PROCEDURE, MetadataObjectKind.TABLE,
+            MetadataObjectKind.SYNONYM, MetadataObjectKind.SEQUENCE, MetadataObjectKind.VIEW,
+            MetadataObjectKind.INDEX, MetadataObjectKind.FOREIGN_KEY, MetadataObjectKind.TRIGGER,
+            MetadataObjectKind.PACKAGE);
+
     private long countDatabaseExportItemsInternal(Connection connection, String databasename) throws SQLException {
         String preDatabase = getActiveDbname(connection);
         boolean switchedDatabase = !databasename.equals(preDatabase);
@@ -2906,44 +2913,13 @@ public final class Gbase8sDdlRepository implements DdlRepository {
             if (switchedDatabase) {
                 setActiveDbname(connection, databasename);
             }
+            // 复用元数据树的轻量对象引用列表统计总数，替代原来十余个独立 COUNT 查询
             Gbase8sMetadataRepository metadataRepository = new Gbase8sMetadataRepository();
-            boolean filterType = metadataRepository.hasSysProcTypeColumn(connection);
-            SqlRunner runner = new SqlRunner(connection, DEFAULT_QUERY_TIMEOUT_SECONDS);
-            long functionCount = metadataRepository.getFunctionCount(connection, filterType);
-            long procedureCount = metadataRepository.getProcedureCount(connection, filterType);
-            long tableCount = metadataRepository.getUserTablesCount(connection);
-            long synonymCount = metadataRepository.getSynonymCount(connection);
-            long sequenceCount = metadataRepository.getSequenceCount(connection);
-            long viewCount = metadataRepository.getViewCount(connection);
-            long indexCount = metadataRepository.getIndexCount(connection);
-            long foreignKeyCount = countForeignKeyExportItems(runner);
-            long triggerCount = metadataRepository.getTriggerCount(connection);
-            long packageCount = metadataRepository.getPackageCount(connection);
-            long total = functionCount
-                    + procedureCount
-                    + tableCount
-                    + synonymCount
-                    + sequenceCount
-                    + viewCount
-                    + indexCount
-                    + foreignKeyCount
-                    + triggerCount
-                    + packageCount;
-            log.info(
-                    "Database export object counts for {}: function={}, procedure={}, table={}, synonym={}, sequence={}, view={}, index={}, foreignKey={}, trigger={}, package={}, total={}",
-                    databasename,
-                    functionCount,
-                    procedureCount,
-                    tableCount,
-                    synonymCount,
-                    sequenceCount,
-                    viewCount,
-                    indexCount,
-                    foreignKeyCount,
-                    triggerCount,
-                    packageCount,
-                    total
-            );
+            long total = 0;
+            for (MetadataObjectKind kind : EXPORT_OBJECT_KINDS) {
+                total += metadataRepository.getObjectReferences(connection, databasename, kind).size();
+            }
+            log.info("Database export object count for {}: {}", databasename, total);
             return total;
         } catch (SQLException e) {
             pending = e;
@@ -4424,26 +4400,6 @@ public final class Gbase8sDdlRepository implements DdlRepository {
     private static long queryCount(SqlRunner runner, String sql) throws SQLException {
         Long value = runner.queryOne(sql, List.of(), rs -> rs.getLong(1));
         return value == null ? 0 : value;
-    }
-
-    private static long countForeignKeyExportItems(SqlRunner runner) throws SQLException {
-        return queryCount(runner, """
-                select count(*)
-                from (
-                    SELECT fk_c.constrid
-                    FROM sysconstraints fk_c, systables fk_t, sysindices fk_i,sysreferences fk_r,
-                         sysconstraints pk_c, systables pk_t, sysindices pk_i,sysobjstate obj
-                    WHERE fk_c.tabid = fk_t.tabid
-                    AND fk_c.constrname = obj.name
-                    AND obj.objtype = 'C'
-                    AND fk_c.constrtype = 'R'
-                    AND fk_c.idxname = fk_i.idxname
-                    AND fk_c.constrid = fk_r.constrid
-                    AND fk_r.PRIMARY = pk_c.constrid
-                    AND pk_c.tabid = pk_t.tabid
-                    AND pk_c.idxname = pk_i.idxname
-                ) t;
-                """);
     }
 
     private static long advanceDatabaseExportProgress(LongConsumer progressCallback, long[] completed) {

@@ -335,6 +335,9 @@ public class DatabaseDdlStreamBaselineTest {
             if (sql.contains("SELECT i.object_name")) {
                 return List.of(row("object_name", "IX_ITEM_PID"));
             }
+            if (sql.contains("all_indexes")) {
+                return List.of(row("index_name", "IX_ITEM_PID", "table_name", "ITEM"));
+            }
             if (sql.contains("constraint_type = 'R'")) {
                 if (params.size() >= 2) {
                     return List.of(row("constraint_name", "FK_ITEM_PID"));
