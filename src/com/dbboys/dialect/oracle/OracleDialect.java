@@ -942,6 +942,10 @@ public final class OracleDialect implements DatabasePlatform, ConnectionSupport,
 
     @Override
     public String dropObjectSql(String objectType, String objectName) {
+        if ("job".equalsIgnoreCase(objectType)) {
+            return "BEGIN DBMS_SCHEDULER.DROP_JOB(JOB_NAME => '"
+                    + objectName.replace("'", "''") + "'); END;";
+        }
         if ("user".equalsIgnoreCase(objectType)) {
             return "drop user " + SqlIdentifierUtil.quoteOraclePath(objectName) + " cascade";
         }

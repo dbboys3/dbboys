@@ -1848,6 +1848,7 @@ public class TreeContextMenuBuilder {
                 else if(selectedItem.getValue() instanceof SchedulerJob) {
                     treeview_menu.getItems().add(copyItem);
                     treeview_menu.getItems().add(ddlMenu);
+                    treeview_menu.getItems().add(deleteItem);
                 }
                 else if(selectedItem.getValue() instanceof RecycleBinObject) {
                     treeview_menu.getItems().add(copyItem);

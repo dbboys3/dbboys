@@ -354,6 +354,8 @@ public class TreeObjectCrudHandler {
             deleteDatabaseObject(TreeViewUtil.packageService, selectedItem, "package", false);
         }else if(treeData instanceof Type){
             deleteDatabaseObject(TreeViewUtil.objectTypeService, selectedItem, "type", false);
+        }else if(treeData instanceof SchedulerJob){
+            deleteDatabaseObject(TreeViewUtil.schedulerJobService, selectedItem, "job", false);
         }else if(treeData instanceof User){
             deleteDatabaseObject(TreeViewUtil.databaseService, selectedItem, "user", false);
         }
@@ -567,6 +569,7 @@ public class TreeObjectCrudHandler {
             case "procedure" -> I18n.t("backsql.object.procedure", "存储过程");
             case "package" -> I18n.t("backsql.object.package", "包");
             case "type" -> I18n.t("backsql.object.type", "类型");
+            case "job" -> I18n.t("backsql.object.scheduler_job", "调度作业");
             case "user" -> I18n.t("backsql.object.user", "用户");
             default -> I18n.t("backsql.object.default", "对象");
         };
