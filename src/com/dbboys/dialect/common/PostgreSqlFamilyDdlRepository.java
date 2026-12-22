@@ -531,7 +531,8 @@ public abstract class PostgreSqlFamilyDdlRepository implements DdlRepository {
 
     private String buildForeignKeyDdl(String schema, String tableName, String constraintName, String definition) {
         return "ALTER TABLE " + qualifyName(schema, tableName)
-                + " ADD CONSTRAINT " + quoteIdentifier(constraintName) + " " + definition + ";";
+                + " ADD CONSTRAINT " + quoteIdentifier(constraintName) + " "
+                + com.dbboys.service.ddl.DdlTextSupport.stripSchemaQualifier(definition, schema) + ";";
     }
 
     @Override
@@ -551,7 +552,8 @@ public abstract class PostgreSqlFamilyDdlRepository implements DdlRepository {
         if (viewDef == null || viewDef.isBlank()) {
             return "-- View " + qualifyName(schema, view) + " not found";
         }
-        return "CREATE OR REPLACE VIEW " + qualifyName(schema, view) + " AS\n" + viewDef + ";";
+        return "CREATE OR REPLACE VIEW " + qualifyName(schema, view) + " AS\n"
+                + com.dbboys.service.ddl.DdlTextSupport.stripSchemaQualifier(viewDef, schema) + ";";
     }
 
     @Override
@@ -572,7 +574,7 @@ public abstract class PostgreSqlFamilyDdlRepository implements DdlRepository {
         if (indexDef == null || indexDef.isBlank()) {
             return "-- Index " + qualifyName(schema, index) + " not found";
         }
-        return indexDef + ";";
+        return com.dbboys.service.ddl.DdlTextSupport.stripSchemaQualifier(indexDef, schema) + ";";
     }
 
     @Override
@@ -614,7 +616,8 @@ public abstract class PostgreSqlFamilyDdlRepository implements DdlRepository {
         if (funcDef == null || funcDef.isBlank()) {
             return "-- Function " + qualifyName(schema, func) + " not found";
         }
-        return terminateRoutineDdl(normalizeFunctionDefinition(funcDef));
+        return terminateRoutineDdl(com.dbboys.service.ddl.DdlTextSupport.stripSchemaQualifier(
+                normalizeFunctionDefinition(funcDef), schema));
     }
 
     @Override
@@ -722,7 +725,8 @@ public abstract class PostgreSqlFamilyDdlRepository implements DdlRepository {
                 """, List.of(schema, type),
                 rs -> "CONSTRAINT " + quoteIdentifier(rs.getString("conname")) + " " + rs.getString("def"));
         for (String constraint : constraints) {
-            ddl.append("\n    ").append(constraint);
+            ddl.append("\n    ").append(com.dbboys.service.ddl.DdlTextSupport
+                    .stripSchemaQualifier(constraint, schema));
         }
         ddl.append(";");
         return ddl.toString();
@@ -777,6 +781,7 @@ public abstract class PostgreSqlFamilyDdlRepository implements DdlRepository {
         if (def == null || def.isBlank()) {
             return "-- Trigger " + qualifyName(schema, trigger) + " not found";
         }
+        def = com.dbboys.service.ddl.DdlTextSupport.stripSchemaQualifier(def, schema);
         return def.endsWith(";") ? def : def + ";";
     }
 
@@ -818,11 +823,9 @@ public abstract class PostgreSqlFamilyDdlRepository implements DdlRepository {
         return dot >= 0 ? objectName.substring(dot + 1) : objectName;
     }
 
+    /** 导出 DDL 的对象名不带模式限定：导入由目标会话 search_path 定位，跨模式引用在生成处另行保留。 */
     protected String qualifyName(String schema, String object) {
-        if (schema == null || schema.isBlank()) {
-            return quoteIdentifier(object);
-        }
-        return quoteIdentifier(schema) + "." + quoteIdentifier(object);
+        return quoteIdentifier(object);
     }
 
     /** Unquoted schema.object for the print* methods, which parse names back apart. */

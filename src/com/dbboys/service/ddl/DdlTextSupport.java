@@ -107,6 +107,127 @@ public final class DdlTextSupport {
         return dot > 0 ? value.substring(0, dot) : null;
     }
 
+    /** 去除 DDL 中的模式限定前缀，保留字符串字面量与注释（与 Oracle 家族导出同一实现）。 */
+    public static String stripSchemaQualifier(String ddl, String schema) {
+        if (ddl == null || ddl.isBlank() || schema == null || schema.isBlank()) {
+            return ddl;
+        }
+        String expected = schema.trim();
+        StringBuilder out = new StringBuilder(ddl.length());
+        int i = 0;
+        while (i < ddl.length()) {
+            char ch = ddl.charAt(i);
+            if (ch == '\'') {
+                int end = quotedLiteralEnd(ddl, i, '\'');
+                out.append(ddl, i, end);
+                i = end;
+                continue;
+            }
+            if (ch == '-' && i + 1 < ddl.length() && ddl.charAt(i + 1) == '-') {
+                int end = i + 2;
+                while (end < ddl.length() && ddl.charAt(end) != '\n' && ddl.charAt(end) != '\r') {
+                    end++;
+                }
+                out.append(ddl, i, end);
+                i = end;
+                continue;
+            }
+            if (ch == '/' && i + 1 < ddl.length() && ddl.charAt(i + 1) == '*') {
+                int close = ddl.indexOf("*/", i + 2);
+                int end = close < 0 ? ddl.length() : close + 2;
+                out.append(ddl, i, end);
+                i = end;
+                continue;
+            }
+            int qualifierEnd = schemaQualifierEnd(ddl, i, expected);
+            if (qualifierEnd > i) {
+                i = qualifierEnd;
+                continue;
+            }
+            out.append(ch);
+            i++;
+        }
+        return out.toString();
+    }
+
+    private static int quotedLiteralEnd(String text, int start, char quote) {
+        int i = start + 1;
+        while (i < text.length()) {
+            if (text.charAt(i) == quote) {
+                if (i + 1 < text.length() && text.charAt(i + 1) == quote) {
+                    i += 2;
+                    continue;
+                }
+                return i + 1;
+            }
+            i++;
+        }
+        return text.length();
+    }
+
+    private static int schemaQualifierEnd(String text, int start, String schema) {
+        if (start > 0) {
+            char previous = text.charAt(start - 1);
+            if (previous == '.' || Character.isLetterOrDigit(previous)
+                    || previous == '_' || previous == '$' || previous == '#' || previous == '"') {
+                return start;
+            }
+        }
+        int cursor = start;
+        if (text.charAt(cursor) == '[') {
+            int close = text.indexOf(']', cursor + 1);
+            if (close > cursor + 1 && text.substring(cursor + 1, close).equalsIgnoreCase(schema)) {
+                int after = close + 1;
+                while (after < text.length() && Character.isWhitespace(text.charAt(after))) {
+                    after++;
+                }
+                if (after < text.length() && text.charAt(after) == '.') {
+                    cursor = after + 1;
+                    while (cursor < text.length()
+                            && (text.charAt(cursor) == ' ' || text.charAt(cursor) == '\t')) {
+                        cursor++;
+                    }
+                    return cursor;
+                }
+            }
+            return start;
+        }
+        boolean quoted = text.charAt(cursor) == '"';
+        if (quoted) {
+            int end = quotedLiteralEnd(text, cursor, '"');
+            if (end >= text.length() || text.charAt(end - 1) != '"') {
+                return start;
+            }
+            String identifier = text.substring(cursor + 1, end - 1).replace("\"\"", "\"");
+            if (!identifier.equals(schema)) {
+                return start;
+            }
+            cursor = end;
+        } else {
+            if (!text.regionMatches(true, cursor, schema, 0, schema.length())) {
+                return start;
+            }
+            cursor += schema.length();
+            if (cursor < text.length()) {
+                char next = text.charAt(cursor);
+                if (Character.isLetterOrDigit(next) || next == '_' || next == '$' || next == '#') {
+                    return start;
+                }
+            }
+        }
+        while (cursor < text.length() && Character.isWhitespace(text.charAt(cursor))) {
+            cursor++;
+        }
+        if (cursor >= text.length() || text.charAt(cursor) != '.') {
+            return start;
+        }
+        cursor++;
+        while (cursor < text.length() && (text.charAt(cursor) == ' ' || text.charAt(cursor) == '\t')) {
+            cursor++;
+        }
+        return cursor;
+    }
+
     /** 限定名的最后一段（去模式/库前缀）；无点时原样返回，null 返回空串。 */
     public static String lastSegment(String name) {
         if (name == null) {

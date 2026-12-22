@@ -190,7 +190,7 @@ public class TableDdlPartsRepositoryTest {
 
         DdlRepository.TableDdlParts parts = repo.printTableDdlParts(conn, "ITEM");
 
-        Assert.assertContains(parts.preDataSql(), "CREATE TABLE [dbo].[ITEM]", "pre has CREATE TABLE");
+        Assert.assertContains(parts.preDataSql(), "CREATE TABLE [ITEM]", "pre has CREATE TABLE");
         Assert.assertNotContains(parts.preDataSql(), "IX_ITEM_NAME", "index moved out of pre DDL");
         Assert.assertNotContains(parts.preDataSql(), "FOREIGN KEY", "foreign key moved out of pre DDL");
         Assert.assertNotContains(parts.preDataSql(), "TRG_", "triggers absent from pre DDL");
@@ -202,7 +202,7 @@ public class TableDdlPartsRepositoryTest {
         int trg2Pos = post.indexOf("TRG_2");
         Assert.assertTrue(indexPos >= 0 && fkPos > indexPos && trg1Pos > fkPos && trg2Pos > trg1Pos,
                 "post order is index -> foreign key -> triggers in order: " + post);
-        Assert.assertContains(post, "FOREIGN KEY ([id]) REFERENCES [dbo].[PARENT] ([id])",
+        Assert.assertContains(post, "FOREIGN KEY ([id]) REFERENCES [PARENT] ([id])",
                 "SQL Server single-table FK DDL generated");
         Assert.assertTrue(post.trim().endsWith("END;"), "trigger terminator semicolon appended");
         Assert.assertNotContains(post, "-- ### START", "post has no database section markers");
@@ -265,7 +265,7 @@ public class TableDdlPartsRepositoryTest {
 
         DdlRepository.TableDdlParts parts = repo.printTableDdlParts(conn, "ITEM");
 
-        Assert.assertContains(parts.preDataSql(), "CREATE TABLE \"DB2USR\".\"ITEM\"", "pre has CREATE TABLE");
+        Assert.assertContains(parts.preDataSql(), "CREATE TABLE \"ITEM\"", "pre has CREATE TABLE");
         Assert.assertNotContains(parts.preDataSql(), "FOREIGN KEY (", "foreign key moved out of pre DDL");
         Assert.assertNotContains(parts.preDataSql(), "IDX_ITEM", "index moved out of pre DDL");
         Assert.assertNotContains(parts.preDataSql(), "TRG_A", "trigger absent from pre DDL");

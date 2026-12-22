@@ -58,7 +58,7 @@ public class SingleTableDdlPartsConvergenceTest {
         Assert.assertContains(parts.postDataSql(), "CREATE NONCLUSTERED INDEX [IX_ITEM_NAME]",
                 "SQL Server index deferred to post");
         Assert.assertContains(parts.postDataSql(),
-                "ALTER TABLE [dbo].[ITEM] ADD CONSTRAINT [FK_ITEM_PID] FOREIGN KEY ([PID]) REFERENCES [dbo].[PARENT] ([ID])",
+                "ALTER TABLE [ITEM] ADD CONSTRAINT [FK_ITEM_PID] FOREIGN KEY ([PID]) REFERENCES [PARENT] ([ID])",
                 "SQL Server foreign key generated with database stream builder");
         List<String> postPieces = postPieces(parts);
         Assert.assertEquals(3, postPieces.size(), "SQL Server post has index, FK and trigger blocks");

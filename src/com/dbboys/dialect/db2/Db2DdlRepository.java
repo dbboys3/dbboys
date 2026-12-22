@@ -373,12 +373,15 @@ public final class Db2DdlRepository implements DdlRepository {
                 continue;
             }
             String refSchema = fk.refSchema == null || fk.refSchema.isBlank() ? schema : fk.refSchema;
+            // 跨模式父表必须保留模式限定；同模式引用与导出整体口径一致，不带模式名
+            String refTableName = schema.equalsIgnoreCase(refSchema)
+                    ? quote(fk.refTable) : refSchema + "." + quote(fk.refTable);
             ddl.append("\n\nALTER TABLE ").append(qualified(schema, table))
                     .append(" ADD CONSTRAINT ").append(quote(entry.getKey()))
                     .append(" FOREIGN KEY (")
                     .append(String.join(", ", fk.columns.values().stream()
                             .map(Db2DdlRepository::quote).toList()))
-                    .append(") REFERENCES ").append(qualified(refSchema, fk.refTable))
+                    .append(") REFERENCES ").append(refTableName)
                     .append(" (")
                     .append(String.join(", ", fk.refColumns.values().stream()
                             .map(Db2DdlRepository::quote).toList()))
@@ -415,7 +418,8 @@ public final class Db2DdlRepository implements DdlRepository {
     public String printView(Connection conn, String objectName) throws Exception {
         String[] parts = splitQualified(objectName, currentSchema(conn));
         String text = runner(conn).queryOne(SQL_VIEW_TEXT, List.of(parts[0], parts[1]), rs -> rs.getString(1));
-        return text == null ? "-- view " + objectName : text.strip();
+        return text == null ? "-- view " + objectName
+                : com.dbboys.service.ddl.DdlTextSupport.stripSchemaQualifier(text.strip(), parts[0]);
     }
 
     @Override
@@ -467,7 +471,11 @@ public final class Db2DdlRepository implements DdlRepository {
     public String printSynonym(Connection conn, String objectName) throws Exception {
         String[] parts = splitQualified(objectName, currentSchema(conn));
         return runner(conn).queryOne(SQL_SYNONYM_BASE, List.of(parts[0], parts[1]), rs -> {
-            String base = qualified(rs.getString("BASETABSCHEMA").trim(), rs.getString("BASETABNAME").trim());
+            String baseSchema = rs.getString("BASETABSCHEMA").trim();
+            String baseTable = rs.getString("BASETABNAME").trim();
+            // 跨模式基表保留模式限定；同模式与导出整体口径一致，不带模式名
+            String base = parts[0].equalsIgnoreCase(baseSchema)
+                    ? quote(baseTable) : baseSchema + "." + quote(baseTable);
             return "CREATE SYNONYM " + qualified(parts[0], parts[1]) + " FOR " + base + ";";
         });
     }
@@ -485,14 +493,16 @@ public final class Db2DdlRepository implements DdlRepository {
     private String printRoutine(Connection conn, String objectName, String routineType, String label) throws Exception {
         String[] parts = splitQualified(objectName, currentSchema(conn));
         String text = runner(conn).queryOne(SQL_ROUTINE_TEXT, List.of(parts[0], parts[1], routineType), rs -> rs.getString(1));
-        return text == null ? "-- " + label + " " + objectName : text.strip();
+        return text == null ? "-- " + label + " " + objectName
+                : com.dbboys.service.ddl.DdlTextSupport.stripSchemaQualifier(text.strip(), parts[0]);
     }
 
     @Override
     public String printTrigger(Connection conn, String objectName) throws Exception {
         String[] parts = splitQualified(objectName, currentSchema(conn));
         String text = runner(conn).queryOne(SQL_TRIGGER_TEXT, List.of(parts[0], parts[1]), rs -> rs.getString(1));
-        return text == null ? "-- trigger " + objectName : text.strip();
+        return text == null ? "-- trigger " + objectName
+                : com.dbboys.service.ddl.DdlTextSupport.stripSchemaQualifier(text.strip(), parts[0]);
     }
 
     @Override
@@ -654,11 +664,9 @@ public final class Db2DdlRepository implements DdlRepository {
         };
     }
 
+    /** 导出 DDL 的对象名不带模式限定；跨模式引用在生成处另行保留。 */
     static String qualified(String schema, String name) {
-        if (schema == null || schema.isBlank()) {
-            return quote(name);
-        }
-        return quote(schema) + "." + quote(name);
+        return quote(name);
     }
 
     static String quote(String identifier) {

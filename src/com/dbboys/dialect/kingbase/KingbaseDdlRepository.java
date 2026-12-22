@@ -84,7 +84,7 @@ public final class KingbaseDdlRepository extends PostgreSqlFamilyDdlRepository {
             if (combined.isBlank()) {
                 return "-- Package " + schema + "." + name + " not found";
             }
-            return combined;
+            return com.dbboys.service.ddl.DdlTextSupport.stripSchemaQualifier(combined, schema);
         } catch (Exception e) {
             log.error("Exception caught and handled by fallback (no rethrow)", e);
             return "-- Error: " + e.getMessage();
@@ -102,7 +102,7 @@ public final class KingbaseDdlRepository extends PostgreSqlFamilyDdlRepository {
             ddl = getMetadataDdl(conn, "TYPE", name, schema);
         }
         if (ddl != null && !ddl.isBlank()) {
-            return ddl;
+            return com.dbboys.service.ddl.DdlTextSupport.stripSchemaQualifier(ddl, schema);
         }
         String fallback = super.printType(conn, schema + "." + name);
         return fallback;

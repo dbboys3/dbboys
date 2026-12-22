@@ -439,29 +439,9 @@ public final class SqlserverDdlRepository implements DdlRepository {
         return text == null ? "-- " + label + " " + objectName : qualifyModuleName(text.strip(), parts[0], parts[1]);
     }
 
-    /**
-     * sys.sql_modules 保存的是创建时的原文，对象名可能未带模式限定
-     * （CREATE VIEW v AS ...）。导出统一补成 [schema].[name]，已带正确限定的原文不动。
-     */
+    /** sys.sql_modules 原文中的当前模式限定统一剥离（含 [schema]. 形式），导入由目标会话默认模式解析。 */
     private static String qualifyModuleName(String ddlText, String schema, String name) {
-        if (ddlText == null || schema == null || schema.isBlank() || name == null || name.isBlank()) {
-            return ddlText;
-        }
-        java.util.regex.Matcher m = java.util.regex.Pattern
-                .compile("(?im)^(\\s*CREATE\\s+(?:OR\\s+ALTER\\s+)?\\w+\\s+)(\\S+)")
-                .matcher(ddlText);
-        if (!m.find()) {
-            return ddlText;
-        }
-        String token = m.group(2);
-        int paren = token.indexOf('(');
-        String namePart = paren >= 0 ? token.substring(0, paren) : token;
-        String suffix = paren >= 0 ? token.substring(paren) : "";
-        String unquoted = namePart.replace("[", "").replace("]", "").replace("\"", "");
-        if (unquoted.equalsIgnoreCase(schema + "." + name)) {
-            return ddlText;
-        }
-        return ddlText.substring(0, m.start(2)) + qualified(schema, name) + suffix + ddlText.substring(m.end(2));
+        return com.dbboys.service.ddl.DdlTextSupport.stripSchemaQualifier(ddlText, schema);
     }
 
     @Override
@@ -813,11 +793,9 @@ public final class SqlserverDdlRepository implements DdlRepository {
     // Helpers
     // ==================================================================
 
+    /** 导出 DDL 的对象名不带模式限定；跨模式引用在生成处另行保留。 */
     static String qualified(String schema, String name) {
-        if (schema == null || schema.isBlank()) {
-            return quote(name);
-        }
-        return quote(schema) + "." + quote(name);
+        return quote(name);
     }
 
     static String quote(String identifier) {
