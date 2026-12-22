@@ -946,10 +946,66 @@ public final class OracleDialect implements DatabasePlatform, ConnectionSupport,
             return "BEGIN DBMS_SCHEDULER.DROP_JOB(JOB_NAME => '"
                     + objectName.replace("'", "''") + "'); END;";
         }
+        if ("queue".equalsIgnoreCase(objectType)) {
+            return dropQueueSql(null, objectName);
+        }
         if ("user".equalsIgnoreCase(objectType)) {
             return "drop user " + SqlIdentifierUtil.quoteOraclePath(objectName) + " cascade";
         }
         return "drop " + objectType + " " + SqlIdentifierUtil.quoteOraclePath(objectName);
+    }
+
+    @Override
+    public List<String> dropObjectStatements(Connect connect, String objectType, String objectName) {
+        if ("queue".equalsIgnoreCase(objectType)) {
+            return List.of(dropQueueSql(connect, objectName));
+        }
+        return DatabasePlatform.super.dropObjectStatements(connect, objectType, objectName);
+    }
+
+    /**
+     * Drop a queue and its owning queue table. The table name is resolved inside the block so batch deletes can
+     * safely include several queues from the same table: the first block drops it and later blocks become no-ops.
+     */
+    private static String dropQueueSql(Connect connect, String objectName) {
+        String value = objectName == null ? "" : objectName.trim();
+        int dot = value.indexOf('.');
+        String owner = dot > 0 ? unquoteOracleIdentifier(value.substring(0, dot)) : null;
+        String queue = unquoteOracleIdentifier(dot > 0 ? value.substring(dot + 1) : value);
+        if (owner == null && connect != null) {
+            String sessionCatalog = connect.getSessionCatalog();
+            if (sessionCatalog != null && !sessionCatalog.isBlank()) {
+                owner = unquoteOracleIdentifier(sessionCatalog);
+            }
+        }
+        String ownerExpr = owner == null ? "USER" : sqlStringLiteral(owner);
+        String queueLiteral = sqlStringLiteral(queue);
+        String queueNameExpr = owner == null
+                ? "USER || '.' || " + queueLiteral
+                : sqlStringLiteral(owner + "." + queue);
+        return "DECLARE V_QUEUE_TABLE VARCHAR2(128); "
+                + "V_QUEUE_NAME VARCHAR2(400) := " + queueNameExpr + "; "
+                + "BEGIN "
+                + "SELECT queue_table INTO V_QUEUE_TABLE FROM all_queues "
+                + "WHERE owner = " + ownerExpr + " AND name = " + queueLiteral + "; "
+                + "BEGIN DBMS_AQADM.STOP_QUEUE(QUEUE_NAME => V_QUEUE_NAME); "
+                + "EXCEPTION WHEN OTHERS THEN NULL; END; "
+                + "DBMS_AQADM.DROP_QUEUE(QUEUE_NAME => V_QUEUE_NAME); "
+                + "DBMS_AQADM.DROP_QUEUE_TABLE(QUEUE_TABLE => " + ownerExpr
+                + " || '.' || V_QUEUE_TABLE, FORCE => TRUE); "
+                + "EXCEPTION WHEN NO_DATA_FOUND THEN NULL; END;";
+    }
+
+    private static String sqlStringLiteral(String value) {
+        return "'" + (value == null ? "" : value.replace("'", "''")) + "'";
+    }
+
+    private static String unquoteOracleIdentifier(String value) {
+        String trimmed = value == null ? "" : value.trim();
+        if (trimmed.length() >= 2 && trimmed.startsWith("\"") && trimmed.endsWith("\"")) {
+            return trimmed.substring(1, trimmed.length() - 1).replace("\"\"", "\"");
+        }
+        return trimmed;
     }
 
     @Override

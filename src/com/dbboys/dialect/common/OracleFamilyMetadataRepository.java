@@ -174,6 +174,26 @@ public abstract class OracleFamilyMetadataRepository implements MetadataReposito
         return baseSql.substring(0, orderByIndex) + filter + "\n" + baseSql.substring(orderByIndex);
     }
 
+    /** Oracle AQ queue tables are exposed as ALL_TABLES rows but belong to the queue folder. */
+    private boolean excludesAqQueueTablesFromTableMetadata() {
+        return "ORACLE".equalsIgnoreCase(dialectName());
+    }
+
+    private String excludeAqQueueTables(String baseSql, String ownerExpr, String tableExpr) {
+        if (!excludesAqQueueTablesFromTableMetadata()) {
+            return baseSql;
+        }
+        return injectFilter(baseSql, " and not exists (select 1 from all_queue_tables qt"
+                + " where qt.owner = " + ownerExpr
+                + " and qt.queue_table = " + tableExpr + ")"
+                // Legacy/manual AQ cleanup can leave the backing table without an ALL_QUEUE_TABLES row;
+                // Oracle still leaves the AQ$<table> companion view behind.
+                + " and not exists (select 1 from all_objects aq"
+                + " where aq.owner = " + ownerExpr
+                + " and aq.object_type = 'VIEW'"
+                + " and aq.object_name = 'AQ$' || " + tableExpr + ")");
+    }
+
     protected static final String SQL_CURRENT_SCHEMA = """
             select sys_context('USERENV', 'CURRENT_SCHEMA') from dual
             """;
@@ -208,23 +228,23 @@ public abstract class OracleFamilyMetadataRepository implements MetadataReposito
 
     /** Logged-in user's segments only; used as last resort when not browsing own schema. */
     private static final String SQL_USER_TABLES_SIZE = """
-            select nvl(sum(bytes), 0)
-            from user_segments
-            where segment_type like 'TABLE%%' or segment_type = 'NESTED TABLE'
+            select nvl(sum(s.bytes), 0)
+            from user_segments s
+            where s.segment_type like 'TABLE%%' or s.segment_type = 'NESTED TABLE'
             """;
 
     private static final String SQL_DBA_TABLE_SEGMENTS_SUM_BY_OWNER = """
-            select nvl(sum(bytes), 0)
-            from dba_segments
-            where owner = ?
-              and (segment_type like 'TABLE%%' or segment_type = 'NESTED TABLE')
+            select nvl(sum(s.bytes), 0)
+            from dba_segments s
+            where s.owner = ?
+              and (s.segment_type like 'TABLE%%' or s.segment_type = 'NESTED TABLE')
             """;
 
     private static final String SQL_ALL_TABLE_SEGMENTS_SUM_BY_OWNER = """
-            select nvl(sum(bytes), 0)
-            from all_segments
-            where owner = ?
-              and (segment_type like 'TABLE%%' or segment_type = 'NESTED TABLE')
+            select nvl(sum(s.bytes), 0)
+            from all_segments s
+            where s.owner = ?
+              and (s.segment_type like 'TABLE%%' or s.segment_type = 'NESTED TABLE')
             """;
 
     /**
@@ -1133,6 +1153,7 @@ public abstract class OracleFamilyMetadataRepository implements MetadataReposito
             select name, owner, queue_table
             from all_queues
             where owner = ?
+              and name not like 'AQ$\\_%' escape '\\'
             order by name
             """;
 
@@ -1307,13 +1328,18 @@ public abstract class OracleFamilyMetadataRepository implements MetadataReposito
         SqlRunner runner = runner(conn);
         String owner = resolveBrowsedSchemaOwner(conn, databaseName);
         try {
-            return runner.query(filterOracleMaintained(conn, sqlUserTables(), "TABLE", "t.owner", "t.table_name"), List.of(owner), rs -> mapTable(rs, owner, false));
+            String sql = filterOracleMaintained(conn, sqlUserTables(), "TABLE", "t.owner", "t.table_name");
+            sql = excludeAqQueueTables(sql, "t.owner", "t.table_name");
+            return runner.query(sql, List.of(owner), rs -> mapTable(rs, owner, false));
         } catch (SQLException e) {
             logger.error("Exception caught and handled by fallback (no rethrow)", e);
             if (!isOra942ObjectNotExists(e)) {
                 throw e;
             }
-            return runner.query(filterOracleMaintained(conn, SQL_USER_TABLES_MINIMAL_FALLBACK, "TABLE", "t.owner", "t.table_name"), List.of(owner), rs -> mapTable(rs, owner, false));
+            String fallback = filterOracleMaintained(conn, SQL_USER_TABLES_MINIMAL_FALLBACK,
+                    "TABLE", "t.owner", "t.table_name");
+            fallback = excludeAqQueueTables(fallback, "t.owner", "t.table_name");
+            return runner.query(fallback, List.of(owner), rs -> mapTable(rs, owner, false));
         }
     }
 
@@ -1329,6 +1355,7 @@ public abstract class OracleFamilyMetadataRepository implements MetadataReposito
                 ? injectFilter(detailedBaseSql,
                 " and o.oracle_maintained = 'N'")
                 : detailedBaseSql;
+        detailedSql = excludeAqQueueTables(detailedSql, "t.owner", "t.table_name");
         List<Object> detailedParams = "ORACLE".equalsIgnoreCase(dialectName())
                 ? List.of(owner)
                 : List.of(owner, owner);
@@ -1345,6 +1372,7 @@ public abstract class OracleFamilyMetadataRepository implements MetadataReposito
                 ? injectFilter(SQL_USER_TABLES_DETAILED_BLOCK_SIZE,
                 " and o.oracle_maintained = 'N'")
                 : SQL_USER_TABLES_DETAILED_BLOCK_SIZE;
+        estimateSql = excludeAqQueueTables(estimateSql, "t.owner", "t.table_name");
         try {
             return runner.query(estimateSql, List.of(owner),
                     rs -> mapTable(rs, owner, true));
@@ -1356,6 +1384,7 @@ public abstract class OracleFamilyMetadataRepository implements MetadataReposito
         }
         String fallback = filterOracleMaintained(conn, SQL_USER_TABLES_MINIMAL_FALLBACK,
                 "TABLE", "t.owner", "t.table_name");
+        fallback = excludeAqQueueTables(fallback, "t.owner", "t.table_name");
         return runner.query(fallback, List.of(owner), rs -> mapTable(rs, owner, true));
     }
 
@@ -1671,8 +1700,11 @@ public abstract class OracleFamilyMetadataRepository implements MetadataReposito
                     filterOracleMaintained, currentUserSchema);
             case TYPE -> objectReferences(conn, owner, "TYPE",
                     filterOracleMaintained, currentUserSchema);
-            case QUEUE -> objectReferences(conn, owner, "QUEUE",
-                    filterOracleMaintained, currentUserSchema);
+            case QUEUE -> getQueues(conn, databaseName).stream()
+                    .map(Queue::getName)
+                    .filter(name -> name != null && !name.isBlank())
+                    .map(MetadataObjectRef::new)
+                    .toList();
             case INDEX -> indexReferences(conn, owner,
                     filterOracleMaintained, currentUserSchema);
             case FOREIGN_KEY -> foreignKeyReferences(conn, owner,
@@ -1702,6 +1734,11 @@ public abstract class OracleFamilyMetadataRepository implements MetadataReposito
                     ? SQL_OBJECT_REFERENCES_BY_OWNER
                     : SQL_OBJECT_REFERENCES_BASIC;
             parameters = List.of(owner, objectType);
+        }
+        if ("TABLE".equals(objectType)) {
+            sql = currentUserSchema
+                    ? excludeAqQueueTables(sql, "USER", "user_objects.object_name")
+                    : excludeAqQueueTables(sql, "all_objects.owner", "all_objects.object_name");
         }
         return runner(conn).query(sql, parameters,
                 rs -> new MetadataObjectRef(rs.getString(1)));
@@ -1813,6 +1850,11 @@ public abstract class OracleFamilyMetadataRepository implements MetadataReposito
                     ? SQL_OBJECT_COUNT_BY_OWNER
                     : SQL_OBJECT_COUNT_BASIC;
             parameters = List.of(owner, objectType);
+        }
+        if ("TABLE".equals(objectType)) {
+            sql = currentUserSchema
+                    ? excludeAqQueueTables(sql, "USER", "user_objects.object_name")
+                    : excludeAqQueueTables(sql, "all_objects.owner", "all_objects.object_name");
         }
         if (additionalPredicate != null && !additionalPredicate.isBlank()) {
             sql = sql + additionalPredicate + "\n";
@@ -2052,16 +2094,7 @@ public abstract class OracleFamilyMetadataRepository implements MetadataReposito
 
     @Override
     public int getQueueCount(Connection conn, String databaseName) throws SQLException {
-        String owner = (databaseName == null || databaseName.isBlank()) ? currentSchema(conn) : databaseName;
-        try {
-            return countObjectReferences(conn, owner, "QUEUE", null);
-        } catch (SQLException e) {
-            logger.error("Exception caught and handled by fallback (no rethrow)", e);
-            if (isOra942ObjectNotExists(e)) {
-                return 0;
-            }
-            throw e;
-        }
+        return getQueues(conn, databaseName).size();
     }
 
     @Override
@@ -2270,24 +2303,30 @@ public abstract class OracleFamilyMetadataRepository implements MetadataReposito
         if (owner == null || owner.isBlank()) {
             return null;
         }
+        String userTableSizeSql = excludeAqQueueTables(
+                SQL_USER_TABLES_SIZE, "USER", "s.segment_name");
+        String dbaTableSizeSql = excludeAqQueueTables(
+                SQL_DBA_TABLE_SEGMENTS_SUM_BY_OWNER, "s.owner", "s.segment_name");
+        String allTableSizeSql = excludeAqQueueTables(
+                SQL_ALL_TABLE_SEGMENTS_SUM_BY_OWNER, "s.owner", "s.segment_name");
         if (isCurrentUserSchema(conn, owner)) {
             try {
-                return queryFormattedSize(conn, SQL_USER_TABLES_SIZE, null);
+                return queryFormattedSize(conn, userTableSizeSql, null);
             } catch (SQLException ignored) {
                 logger.warn("Non-fatal exception caught and ignored (fallback behavior unchanged)", ignored);
                 // Fall back to the cross-schema views below.
             }
         }
         try {
-            return queryFormattedSize(conn, SQL_DBA_TABLE_SEGMENTS_SUM_BY_OWNER, List.of(owner));
+            return queryFormattedSize(conn, dbaTableSizeSql, List.of(owner));
         } catch (SQLException e) {
             logger.error("Exception caught and handled by fallback (no rethrow)", e);
             try {
-                return queryFormattedSize(conn, SQL_ALL_TABLE_SEGMENTS_SUM_BY_OWNER, List.of(owner));
+                return queryFormattedSize(conn, allTableSizeSql, List.of(owner));
             } catch (SQLException e2) {
                 logger.error("Exception caught and handled by fallback (no rethrow)", e2);
                 if (owner.equalsIgnoreCase(sessionUser(conn))) {
-                    return queryFormattedSize(conn, SQL_USER_TABLES_SIZE, null);
+                    return queryFormattedSize(conn, userTableSizeSql, null);
                 }
                 return null;
             }

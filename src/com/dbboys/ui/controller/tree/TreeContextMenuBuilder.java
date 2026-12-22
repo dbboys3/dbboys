@@ -1071,8 +1071,7 @@ public class TreeContextMenuBuilder {
                 String objectDisplayName = TreeObjectCrudHandler.getDeleteObjectDisplayName(objectType);
                 boolean confirmBatch = AlertUtil.CustomAlertConfirm(
                         I18n.t(TreeObjectCrudHandler.getDeleteConfirmTitleKey(objectType), "删除对象"),
-                        I18n.t("metadata.alert.delete_object.batch_content", "确定要删除选中的%d个%s吗？")
-                                .formatted(selectedItems.size(), objectDisplayName)
+                        TreeObjectCrudHandler.getDeleteBatchConfirmContent(objectType, selectedItems.size())
                 );
                 if (!confirmBatch) {
                     return;
@@ -1843,6 +1842,7 @@ public class TreeContextMenuBuilder {
                 }
                 else if(selectedItem.getValue() instanceof Queue) {
                     treeview_menu.getItems().add(copyItem);
+                    treeview_menu.getItems().add(deleteItem);
                     treeview_menu.getItems().add(ddlMenu);
                 }
                 else if(selectedItem.getValue() instanceof SchedulerJob) {

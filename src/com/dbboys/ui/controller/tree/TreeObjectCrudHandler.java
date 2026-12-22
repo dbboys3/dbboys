@@ -356,6 +356,8 @@ public class TreeObjectCrudHandler {
             deleteDatabaseObject(TreeViewUtil.objectTypeService, selectedItem, "type", false);
         }else if(treeData instanceof SchedulerJob){
             deleteDatabaseObject(TreeViewUtil.schedulerJobService, selectedItem, "job", false);
+        }else if(treeData instanceof Queue){
+            deleteDatabaseObject(TreeViewUtil.queueService, selectedItem, "queue", false);
         }else if(treeData instanceof User){
             deleteDatabaseObject(TreeViewUtil.databaseService, selectedItem, "user", false);
         }
@@ -570,6 +572,7 @@ public class TreeObjectCrudHandler {
             case "package" -> I18n.t("backsql.object.package", "包");
             case "type" -> I18n.t("backsql.object.type", "类型");
             case "job" -> I18n.t("backsql.object.scheduler_job", "调度作业");
+            case "queue" -> I18n.t("backsql.object.queue", "队列");
             case "user" -> I18n.t("backsql.object.user", "用户");
             default -> I18n.t("backsql.object.default", "对象");
         };
@@ -588,6 +591,7 @@ public class TreeObjectCrudHandler {
             case "procedure" -> "backsql.confirm.delete_procedure.title";
             case "type" -> "backsql.confirm.delete_type.title";
             case "job" -> "backsql.confirm.delete_job.title";
+            case "queue" -> "backsql.confirm.delete_queue.title";
             case "user" -> "backsql.confirm.delete_user.title";
             default -> "backsql.error.title";
         };
@@ -605,8 +609,25 @@ public class TreeObjectCrudHandler {
             case "function" -> "backsql.confirm.delete_function.content";
             case "procedure" -> "backsql.confirm.delete_procedure.content";
             case "type" -> "backsql.confirm.delete_type.content";
+            case "queue" -> "backsql.confirm.delete_queue.content";
             case "user" -> "backsql.confirm.delete_user.content";
             default -> null;
         };
+    }
+
+    public static String getDeleteBatchConfirmContentKey(String objectType) {
+        return "queue".equalsIgnoreCase(objectType)
+                ? "backsql.confirm.delete_queue.batch_content"
+                : "metadata.alert.delete_object.batch_content";
+    }
+
+    public static String getDeleteBatchConfirmContent(String objectType, int count) {
+        if ("queue".equalsIgnoreCase(objectType)) {
+            return I18n.t("backsql.confirm.delete_queue.batch_content",
+                    "确定要删除选中的%d个队列吗？该操作会同时删除它们所属的队列表以及其中的所有队列和消息。")
+                    .formatted(count);
+        }
+        return I18n.t("metadata.alert.delete_object.batch_content", "确定要删除选中的%d个%s吗？")
+                .formatted(count, getDeleteObjectDisplayName(objectType));
     }
 }

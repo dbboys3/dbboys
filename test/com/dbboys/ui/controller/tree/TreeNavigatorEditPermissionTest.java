@@ -2,6 +2,7 @@ package com.dbboys.ui.controller.tree;
 
 import com.dbboys.model.Connect;
 import com.dbboys.model.Database;
+import com.dbboys.model.Queue;
 import com.dbboys.model.SchedulerJob;
 import com.dbboys.model.Table;
 import com.dbboys.model.TreeData;
@@ -92,6 +93,40 @@ public class TreeNavigatorEditPermissionTest {
 
         conn.setReadonly(true);
         Assert.assertFalse(TreeNavigator.canDeleteItem(job1), "read-only connection still blocks job delete");
+    }
+
+    @Test
+    public void queuesSupportSingleAndBatchDeleteWhenWritable() {
+        Connect conn = new Connect();
+        conn.setDbtype("ORACLE");
+        conn.setReadonly(false);
+
+        TreeItem<TreeData> root = new TreeItem<>(conn);
+        TreeItem<TreeData> schema = new TreeItem<>(new Database("TESTUSER"));
+        TreeItem<TreeData> folder = new TreeItem<>();
+        TreeItem<TreeData> queue1 = new TreeItem<>(new Queue("TEST_QUEUE1"));
+        TreeItem<TreeData> queue2 = new TreeItem<>(new Queue("TEST_QUEUE2"));
+        root.getChildren().add(schema);
+        schema.getChildren().add(folder);
+        folder.getChildren().addAll(queue1, queue2);
+
+        Assert.assertTrue(TreeNavigator.canDeleteItem(queue1), "writable queue delete enabled");
+        Assert.assertTrue(TreeNavigator.isMultiDeleteOnlySelection(List.of(queue1, queue2)),
+                "multiple queues enter the batch-delete path");
+        Assert.assertEquals("queue", TreeNavigator.getDeleteObjectType(queue1.getValue()),
+                "queues use the Oracle queue drop statement");
+        Assert.assertEquals("backsql.confirm.delete_queue.title",
+                TreeObjectCrudHandler.getDeleteConfirmTitleKey("queue"),
+                "queue delete confirmation uses the queue title");
+        Assert.assertEquals("backsql.confirm.delete_queue.content",
+                TreeObjectCrudHandler.getDeleteConfirmContentKey("queue"),
+                "single delete warns that the queue table is removed");
+        Assert.assertEquals("backsql.confirm.delete_queue.batch_content",
+                TreeObjectCrudHandler.getDeleteBatchConfirmContentKey("queue"),
+                "batch delete warns that related queue tables are removed");
+
+        conn.setReadonly(true);
+        Assert.assertFalse(TreeNavigator.canDeleteItem(queue1), "read-only connection still blocks queue delete");
     }
 
     private static TreeItem<TreeData> tableUnderDatabase(Connect conn, String dbName) {

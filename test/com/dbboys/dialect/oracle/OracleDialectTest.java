@@ -156,6 +156,25 @@ public class OracleDialectTest {
     }
 
     @Test
+    public void queueDeleteUsesAqAdmWithBrowsedSchemaQualification() {
+        Connect connect = connect("h", "1521", "ORCL", "system");
+        connect.setSessionCatalog("TESTUSER");
+        List<String> statements = dialect.dropObjectStatements(connect, "queue", "TEST_QUEUE");
+
+        Assert.assertEquals(1, statements.size(), "one queue produces one cleanup block");
+        String sql = statements.get(0);
+        Assert.assertContains(sql, "DBMS_AQADM.STOP_QUEUE", "queue is stopped before deletion");
+        Assert.assertContains(sql, "DBMS_AQADM.DROP_QUEUE(QUEUE_NAME", "queue is removed through DBMS_AQADM");
+        Assert.assertContains(sql, "DBMS_AQADM.DROP_QUEUE_TABLE",
+                "queue deletion also drops the owning queue table");
+        Assert.assertContains(sql, "SELECT queue_table INTO V_QUEUE_TABLE FROM all_queues",
+                "queue table name is resolved before deletion");
+        Assert.assertContains(sql, "FORCE => TRUE", "queue table is dropped with its remaining queues");
+        Assert.assertContains(sql, "TESTUSER.TEST_QUEUE",
+                "queue name is qualified with the browsed schema");
+    }
+
+    @Test
     public void changeDatabaseFailureClassification() {
         Assert.assertEquals(ChangeDatabaseFailureKind.DISCONNECTED,
                 dialect.classifyChangeDatabaseFailure(new SQLException("not connected", null, 1012)),

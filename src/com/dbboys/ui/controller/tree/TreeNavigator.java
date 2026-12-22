@@ -449,6 +449,7 @@ public class TreeNavigator {
                 || treeData instanceof DBPackage
                 || treeData instanceof Type
                 || treeData instanceof SchedulerJob
+                || treeData instanceof Queue
                 || treeData instanceof User)) {
             return false;
         }
@@ -544,6 +545,7 @@ public class TreeNavigator {
                     || value instanceof DBPackage
                     || value instanceof Type
                     || value instanceof SchedulerJob
+                    || value instanceof Queue
                     || value instanceof User)) {
                 return false;
             }
@@ -613,6 +615,9 @@ public class TreeNavigator {
         if (treeData instanceof SchedulerJob) {
             return TreeViewUtil.schedulerJobService;
         }
+        if (treeData instanceof Queue) {
+            return TreeViewUtil.queueService;
+        }
         if (treeData instanceof User) {
             return TreeViewUtil.databaseService;
         }
@@ -649,6 +654,9 @@ public class TreeNavigator {
         }
         if (treeData instanceof SchedulerJob) {
             return "job";
+        }
+        if (treeData instanceof Queue) {
+            return "queue";
         }
         if (treeData instanceof User) {
             return "user";
