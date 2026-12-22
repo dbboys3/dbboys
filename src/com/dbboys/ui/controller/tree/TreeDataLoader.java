@@ -78,8 +78,9 @@ public class TreeDataLoader {
                     () -> {
                         try{
                               // 获取已经按当前数据库类型初始化过会话的连接
-                              connect.setConnWithKeepAlive(TreeViewUtil.connectionService.getConnectionWithSessionInit(connect));
-                              TreeViewUtil.connectionService.refreshRuntimeConnectInfo(connect);
+                              java.sql.Connection metaConnection = TreeViewUtil.connectionService
+                                      .getConnectionWithSessionInit(connect);
+                              connect.setConnWithKeepAlive(metaConnection);
 
 
                             //TreeItem<TreeData> scanItem=createTreeItem(checkTreeData);
@@ -116,6 +117,19 @@ public class TreeDataLoader {
                                 // treeItem.getChildren().add(scanItem);
                                 //treeItem.getChildren().add(monItem);
                                 //addExpandedPropertyListen(treeItem);
+                            });
+                            AppExecutor.runAsync(() -> {
+                                Connect runtimeProbe = new Connect(connect);
+                                try {
+                                    TreeViewUtil.connectionService.refreshRuntimeConnectInfo(runtimeProbe);
+                                    Platform.runLater(() -> {
+                                        connect.setInfo(runtimeProbe.getInfo());
+                                        connect.setDbversion(runtimeProbe.getDbversion());
+                                        connect.setDrivermd5(runtimeProbe.getDrivermd5());
+                                    });
+                                } catch (Exception infoError) {
+                                    log.warn("Refresh runtime connect info failed after tree expansion", infoError);
+                                }
                             });
                         } catch (SQLException e) {
                             Platform.runLater(() -> {

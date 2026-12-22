@@ -767,7 +767,6 @@ public final class OracleDialect implements DatabasePlatform, ConnectionSupport,
 
         appendOptionalOracleSection(info, "Instance Information", connection, SQL_INSTANCE_INFO);
         appendOptionalOracleSection(info, "Database Information", connection, SQL_DATABASE_INFO);
-        appendOracleInspectionSnapshot(info, connection);
         appendOraclePrivilegeSection(info, detectOracleAdminPrivileges(connection, connect));
 
         connect.setInfo(info.toString());
@@ -1220,11 +1219,6 @@ public final class OracleDialect implements DatabasePlatform, ConnectionSupport,
     @Override
     public SqlParser parser() {
         return new OracleSqlParser();
-    }
-
-    /** 建连时写入巡检用动态指标；打开巡检页时 {@link #buildCheckTable} 会再次实时查询覆盖。 */
-    private void appendOracleInspectionSnapshot(StringBuilder info, Connection connection) {
-        collectOracleInspectionMetrics(connection).forEach((key, value) -> appendInfoLine(info, key, value));
     }
 
     /**
