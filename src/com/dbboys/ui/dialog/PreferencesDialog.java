@@ -1,0 +1,341 @@
+package com.dbboys.ui.dialog;
+
+import com.dbboys.infra.ai.AiAuthClient;
+import com.dbboys.infra.config.ConfigManager;
+import com.dbboys.infra.config.UpgradeUtil;
+import com.dbboys.infra.i18n.I18n;
+import com.dbboys.service.export.DataMaskRule;
+import com.dbboys.service.export.ExportPreferences;
+import com.dbboys.service.export.MaskColumnCategory;
+import com.dbboys.ui.component.CustomPasswordField;
+import com.dbboys.ui.controller.AiController;
+import javafx.collections.FXCollections;
+import javafx.geometry.Insets;
+import javafx.scene.control.Button;
+import javafx.scene.control.ButtonBar;
+import javafx.scene.control.ButtonType;
+import javafx.scene.control.CheckBox;
+import javafx.scene.control.ComboBox;
+import javafx.scene.control.Label;
+import javafx.scene.control.TextField;
+import javafx.scene.control.TextFormatter;
+import javafx.scene.control.Tooltip;
+import javafx.scene.layout.ColumnConstraints;
+import javafx.scene.layout.GridPane;
+import javafx.scene.layout.Priority;
+import javafx.scene.layout.Region;
+import javafx.scene.layout.VBox;
+import javafx.stage.Stage;
+
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+
+public final class PreferencesDialog {
+    private record RuleChoice(String key, String label) {
+        @Override
+        public String toString() {
+            return label;
+        }
+    }
+
+    private static final class DialogState {
+        private final AlertUtil.ContentDialog dialog;
+        private boolean restartNeeded;
+
+        private DialogState(AlertUtil.ContentDialog dialog) {
+            this.dialog = dialog;
+        }
+    }
+
+    private PreferencesDialog() {
+    }
+
+    public static void showAndWait() {
+        DialogState state = buildDialog();
+        state.dialog.showAndWait();
+        if (state.restartNeeded) {
+            showRestartConfirm();
+        }
+    }
+
+    private static DialogState buildDialog() {
+        Map<String, String> defaults = ConfigManager.getDefaults();
+
+        String initialAiModel = normalizeAiModel(ConfigManager.getProperty("AI_MODEL", defaults.get("AI_MODEL")));
+        ComboBox<String> aiModelBox = new ComboBox<>();
+        List<String> modelItems = new ArrayList<>(AiController.getAvailableModels());
+        if (!modelItems.contains(initialAiModel)) {
+            modelItems.add(0, initialAiModel);
+        }
+        aiModelBox.setItems(FXCollections.observableArrayList(modelItems));
+        aiModelBox.getSelectionModel().select(initialAiModel);
+        aiModelBox.setMaxWidth(Double.MAX_VALUE);
+
+        CustomPasswordField aiApiKeyField = new CustomPasswordField();
+        aiApiKeyField.setText(AiAuthClient.getApiToken(initialAiModel));
+        aiApiKeyField.setMaxWidth(Double.MAX_VALUE);
+        aiModelBox.valueProperty().addListener((obs, oldModel, newModel) -> {
+            if (newModel != null && !newModel.isBlank()) {
+                aiApiKeyField.setText(AiAuthClient.getApiToken(newModel));
+            }
+        });
+
+        TextField keepAliveField = new TextField(normalizeKeepAliveSeconds(
+                ConfigManager.getProperty("CONNECT_KEEPALIVE_SECONDS", "180")));
+        keepAliveField.setTextFormatter(new TextFormatter<>(change ->
+                change.getControlNewText().matches("\\d*") ? change : null));
+        keepAliveField.setMaxWidth(Double.MAX_VALUE);
+        keepAliveField.setTooltip(new Tooltip(I18n.t("preferences.keepalive_tooltip", "单位：秒；0 表示关闭长连接超时检测")));
+
+        CheckBox exportSqlCheckLobBox = new CheckBox();
+        exportSqlCheckLobBox.textProperty().bind(I18n.bind("preferences.export_sql_check_lob", "导出 SQL 脚本时检查大对象"));
+        exportSqlCheckLobBox.setSelected(Boolean.parseBoolean(ConfigManager.getProperty(
+                ExportPreferences.KEY_EXPORT_SQL_CHECK_LOB, "true")));
+
+        CheckBox exportDataPromptMaskBox = new CheckBox();
+        exportDataPromptMaskBox.textProperty().bind(I18n.bind("preferences.export_data_prompt_mask", "导出数据时提示脱敏"));
+        exportDataPromptMaskBox.setSelected(ExportPreferences.isExportDataPromptMask());
+
+        ComboBox<RuleChoice> stringRuleBox = ruleBox(MaskColumnCategory.STRING, true);
+        stringRuleBox.getSelectionModel().select(ruleChoice(stringRuleBox.getItems(), ExportPreferences.configuredStringRuleValue()));
+
+        ComboBox<RuleChoice> numericRuleBox = ruleBox(MaskColumnCategory.NUMERIC, false);
+        numericRuleBox.getSelectionModel().select(ruleChoice(numericRuleBox.getItems(), ExportPreferences.configuredNumericRule().name()));
+
+        ComboBox<RuleChoice> dateRuleBox = ruleBox(MaskColumnCategory.TEMPORAL, false);
+        dateRuleBox.getSelectionModel().select(ruleChoice(dateRuleBox.getItems(), ExportPreferences.configuredTemporalRule().name()));
+
+        ComboBox<RuleChoice> lobRuleBox = ruleBox(MaskColumnCategory.LOB, false);
+        lobRuleBox.getSelectionModel().select(ruleChoice(lobRuleBox.getItems(), ExportPreferences.configuredLobRule().name()));
+
+        Label aiModelLabel = new Label();
+        aiModelLabel.textProperty().bind(I18n.bind("preferences.ai_model", "默认 AI 模型："));
+        Label aiApiKeyLabel = new Label();
+        aiApiKeyLabel.textProperty().bind(I18n.bind("preferences.api_key", "模型 API KEY："));
+        Label keepAliveLabel = new Label();
+        keepAliveLabel.textProperty().bind(I18n.bind("preferences.keepalive_seconds", "长连接超时检测（秒）："));
+        Label stringLabel = new Label();
+        stringLabel.textProperty().bind(I18n.bind("preferences.mask_default.string", "字符列默认规则："));
+        Label numericLabel = new Label();
+        numericLabel.textProperty().bind(I18n.bind("preferences.mask_default.numeric", "数字列默认规则："));
+        Label dateLabel = new Label();
+        dateLabel.textProperty().bind(I18n.bind("preferences.mask_default.date", "日期列默认规则："));
+        Label lobLabel = new Label();
+        lobLabel.textProperty().bind(I18n.bind("preferences.mask_default.lob", "大对象列默认规则："));
+
+        GridPane grid = new GridPane();
+        grid.setHgap(10);
+        grid.setVgap(10);
+        ColumnConstraints labelCol = new ColumnConstraints();
+        labelCol.setMinWidth(Region.USE_PREF_SIZE);
+        ColumnConstraints fieldCol = new ColumnConstraints();
+        fieldCol.setHgrow(Priority.ALWAYS);
+        fieldCol.setFillWidth(true);
+        grid.getColumnConstraints().addAll(labelCol, fieldCol);
+        grid.add(aiModelLabel, 0, 0);
+        grid.add(aiModelBox, 1, 0);
+        grid.add(aiApiKeyLabel, 0, 1);
+        grid.add(aiApiKeyField, 1, 1);
+        grid.add(keepAliveLabel, 0, 2);
+        grid.add(keepAliveField, 1, 2);
+        grid.add(stringLabel, 0, 3);
+        grid.add(stringRuleBox, 1, 3);
+        grid.add(numericLabel, 0, 4);
+        grid.add(numericRuleBox, 1, 4);
+        grid.add(dateLabel, 0, 5);
+        grid.add(dateRuleBox, 1, 5);
+        grid.add(lobLabel, 0, 6);
+        grid.add(lobRuleBox, 1, 6);
+
+        Label maskHintLabel = new Label();
+        maskHintLabel.textProperty().bind(I18n.bind("preferences.mask_default.hint",
+                "勾选“导出数据时提示脱敏”时：手动脱敏按以下默认规则预选，批量“自动脱敏”按以下默认规则执行（字符选“自动识别脱敏”时按数据特征识别）。不勾选时：不弹出脱敏提示，直接不脱敏按原始数据导出。"));
+        maskHintLabel.setWrapText(true);
+        maskHintLabel.setMaxWidth(Double.MAX_VALUE);
+        maskHintLabel.setStyle("-fx-font-size: 12px;");
+
+        Label restartHintLabel = new Label();
+        restartHintLabel.textProperty().bind(I18n.bind("preferences.restart.hint",
+                "默认 AI 模型、长连接超时检测修改后需重启软件生效。"));
+        restartHintLabel.setWrapText(true);
+        restartHintLabel.setMaxWidth(Double.MAX_VALUE);
+        restartHintLabel.setStyle("-fx-font-size: 12px; -fx-opacity: 0.85;");
+
+        VBox formContent = new VBox(12, grid, exportSqlCheckLobBox, exportDataPromptMaskBox, maskHintLabel, restartHintLabel);
+        formContent.setPadding(new Insets(4, 2, 4, 2));
+        formContent.setFillWidth(true);
+
+        ButtonType resetType = new ButtonType(I18n.t("preferences.reset", "重置"), ButtonBar.ButtonData.LEFT);
+        ButtonType okType = new ButtonType(I18n.t("common.confirm", "确认"), ButtonBar.ButtonData.OK_DONE);
+        ButtonType cancelType = new ButtonType(I18n.t("common.cancel", "取消"), ButtonBar.ButtonData.CANCEL_CLOSE);
+        AlertUtil.ContentDialog dialog = AlertUtil.createContentDialog(
+                I18n.t("preferences.title", "首选项"),
+                formContent,
+                640,
+                Region.USE_COMPUTED_SIZE,
+                resetType,
+                okType,
+                cancelType);
+        DialogState state = new DialogState(dialog);
+        Stage stage = dialog.getStage();
+
+        Button resetButton = dialog.getButton(resetType);
+        resetButton.setDefaultButton(false);
+        resetButton.setCancelButton(false);
+        resetButton.setTooltip(new Tooltip(I18n.t("preferences.reset.tooltip", "恢复默认值（点击确认后保存）")));
+        resetButton.setOnAction(event -> {
+            aiModelBox.getSelectionModel().select(normalizeAiModel(defaults.get("AI_MODEL")));
+            keepAliveField.setText(normalizeKeepAliveSeconds(defaults.get("CONNECT_KEEPALIVE_SECONDS")));
+            exportSqlCheckLobBox.setSelected(Boolean.parseBoolean(defaults.get(ExportPreferences.KEY_EXPORT_SQL_CHECK_LOB)));
+            exportDataPromptMaskBox.setSelected(Boolean.parseBoolean(defaults.get(ExportPreferences.KEY_EXPORT_DATA_PROMPT_MASK)));
+            stringRuleBox.getSelectionModel().select(ruleChoice(stringRuleBox.getItems(), defaults.get(ExportPreferences.KEY_MASK_DEFAULT_STRING)));
+            numericRuleBox.getSelectionModel().select(ruleChoice(numericRuleBox.getItems(), defaults.get(ExportPreferences.KEY_MASK_DEFAULT_NUMERIC)));
+            dateRuleBox.getSelectionModel().select(ruleChoice(dateRuleBox.getItems(), defaults.get(ExportPreferences.KEY_MASK_DEFAULT_DATE)));
+            lobRuleBox.getSelectionModel().select(ruleChoice(lobRuleBox.getItems(), defaults.get(ExportPreferences.KEY_MASK_DEFAULT_LOB)));
+        });
+
+        Button okButton = dialog.getButton(okType);
+        okButton.getStyleClass().add("accent");
+        okButton.setOnAction(event -> {
+            String newAiModel = aiModelBox.getValue() == null ? "" : aiModelBox.getValue().trim();
+            if (newAiModel.isEmpty()) {
+                showNotice(stage,
+                        I18n.t("preferences.title", "首选项"),
+                        I18n.t("preferences.error.ai_model_empty", "默认 AI 模型不能为空"));
+                aiModelBox.requestFocus();
+                return;
+            }
+            String keepAliveText = keepAliveField.getText() == null ? "" : keepAliveField.getText().trim();
+            long keepAliveSeconds;
+            try {
+                keepAliveSeconds = Long.parseLong(keepAliveText);
+                if (keepAliveSeconds < 0 || keepAliveSeconds > Integer.MAX_VALUE) {
+                    throw new NumberFormatException("out of range");
+                }
+            } catch (NumberFormatException e) {
+                showNotice(stage,
+                        I18n.t("preferences.title", "首选项"),
+                        I18n.t("preferences.error.keepalive_invalid", "长连接超时检测必须是不小于 0 的整数（秒）"));
+                keepAliveField.requestFocus();
+                return;
+            }
+
+            try {
+                String apiKey = aiApiKeyField.getText() == null ? "" : aiApiKeyField.getText().trim();
+                AiAuthClient.setApiToken(newAiModel, apiKey);
+            } catch (Exception e) {
+                String errorMessage = e.getMessage();
+                if (errorMessage == null || errorMessage.isBlank()) {
+                    errorMessage = I18n.t("common.error", "错误");
+                }
+                showNotice(stage, I18n.t("common.error", "错误"), errorMessage);
+                aiApiKeyField.requestFocus();
+                return;
+            }
+
+            String newKeepAlive = Long.toString(keepAliveSeconds);
+            String oldKeepAlive = normalizeKeepAliveSeconds(ConfigManager.getProperty("CONNECT_KEEPALIVE_SECONDS", "180"));
+            boolean restartNeeded = !newAiModel.equals(initialAiModel) || !newKeepAlive.equals(oldKeepAlive);
+
+            Map<String, String> updates = new LinkedHashMap<>();
+            updates.put("AI_MODEL", newAiModel);
+            updates.put("CONNECT_KEEPALIVE_SECONDS", newKeepAlive);
+            updates.put(ExportPreferences.KEY_EXPORT_SQL_CHECK_LOB,
+                    Boolean.toString(exportSqlCheckLobBox.isSelected()));
+            updates.put(ExportPreferences.KEY_EXPORT_DATA_PROMPT_MASK,
+                    Boolean.toString(exportDataPromptMaskBox.isSelected()));
+            updates.put(ExportPreferences.KEY_MASK_DEFAULT_STRING, selectedKey(stringRuleBox));
+            updates.put(ExportPreferences.KEY_MASK_DEFAULT_NUMERIC, selectedKey(numericRuleBox));
+            updates.put(ExportPreferences.KEY_MASK_DEFAULT_DATE, selectedKey(dateRuleBox));
+            updates.put(ExportPreferences.KEY_MASK_DEFAULT_LOB, selectedKey(lobRuleBox));
+            ConfigManager.setProperties(updates);
+            state.restartNeeded = restartNeeded;
+            stage.close();
+        });
+
+        Button cancelButton = dialog.getButton(cancelType);
+        cancelButton.setOnAction(event -> stage.close());
+        dialog.getFrame().scene.setOnKeyPressed(null);
+        return state;
+    }
+
+    private static void showRestartConfirm() {
+        ButtonType nowType = new ButtonType(I18n.t("preferences.restart.now", "立即重启"), ButtonBar.ButtonData.OK_DONE);
+        ButtonType laterType = new ButtonType(I18n.t("preferences.restart.later", "稍后重启"), ButtonBar.ButtonData.CANCEL_CLOSE);
+        Label message = new Label(I18n.t("preferences.restart.content",
+                "参数已保存到 config.properties。默认 AI 模型或长连接超时检测已修改，重启软件后生效。是否立即重启软件？"));
+        message.getStyleClass().add("alert-message-label");
+        AlertUtil.ContentDialog dialog = AlertUtil.createContentDialog(
+                I18n.t("preferences.restart.title", "需要重启"),
+                message,
+                440,
+                Region.USE_COMPUTED_SIZE,
+                nowType,
+                laterType);
+        dialog.getButton(nowType).getStyleClass().add("accent");
+        if (dialog.showAndWait() == nowType) {
+            UpgradeUtil.restartExecutable();
+        }
+    }
+
+    private static void showNotice(Stage ownerStage, String title, String noticeText) {
+        Label message = new Label(noticeText);
+        message.getStyleClass().add("alert-message-label");
+        ButtonType okType = new ButtonType(I18n.t("common.confirm", "确认"), ButtonBar.ButtonData.OK_DONE);
+        AlertUtil.ContentDialog dialog = AlertUtil.createContentDialog(
+                title,
+                message,
+                400,
+                Region.USE_COMPUTED_SIZE,
+                ownerStage,
+                okType);
+        dialog.getButton(okType).getStyleClass().add("accent");
+        dialog.showAndWait();
+    }
+
+    private static ComboBox<RuleChoice> ruleBox(MaskColumnCategory category, boolean includeAuto) {
+        List<RuleChoice> items = new ArrayList<>();
+        if (includeAuto) {
+            items.add(new RuleChoice(ExportPreferences.STRING_AUTO_RULE,
+                    I18n.t("preferences.mask_rule.auto", "自动识别脱敏")));
+        }
+        for (DataMaskRule rule : ExportPreferences.allowedRules(category)) {
+            items.add(new RuleChoice(rule.name(), rule.label()));
+        }
+        ComboBox<RuleChoice> box = new ComboBox<>(FXCollections.observableArrayList(items));
+        box.setMaxWidth(Double.MAX_VALUE);
+        return box;
+    }
+
+    private static RuleChoice ruleChoice(List<RuleChoice> items, String key) {
+        for (RuleChoice item : items) {
+            if (item.key.equalsIgnoreCase(key)) {
+                return item;
+            }
+        }
+        return items.isEmpty() ? null : items.get(0);
+    }
+
+    private static String selectedKey(ComboBox<RuleChoice> box) {
+        RuleChoice selected = box.getSelectionModel().getSelectedItem();
+        return selected == null ? DataMaskRule.NONE.name() : selected.key();
+    }
+
+    private static String normalizeAiModel(String model) {
+        String fallback = ConfigManager.getDefaults().get("AI_MODEL");
+        return model == null || model.isBlank() ? fallback : model.trim();
+    }
+
+    private static String normalizeKeepAliveSeconds(String raw) {
+        try {
+            long v = Long.parseLong(raw == null ? "" : raw.trim());
+            if (v >= 0 && v <= Integer.MAX_VALUE) {
+                return Long.toString(v);
+            }
+        } catch (NumberFormatException ignored) {
+        }
+        return ConfigManager.getDefaults().get("CONNECT_KEEPALIVE_SECONDS");
+    }
+}

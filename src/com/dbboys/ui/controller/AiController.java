@@ -63,6 +63,10 @@ public class AiController {
             "qwen3.6-plus"
     );
 
+    public static List<String> getAvailableModels() {
+        return AI_AVAILABLE_MODELS;
+    }
+
     // FXML-injected fields (passed from MainController)
     private final VBox aiTabVBox;
     private final ScrollPane aiChatScrollPane;

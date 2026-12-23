@@ -109,6 +109,9 @@ public final class AlertUtil {
                             owner);
             width = popupSize.width();
             height = popupSize.height();
+        } else {
+            width = CustomWindowFrameUtil.fitToScreen(
+                    width, Double.MAX_VALUE, 200, DIALOG_MIN_HEIGHT, owner).width();
         }
         Stage stage = new Stage();
         stage.setTitle(title == null ? "" : title);
@@ -249,7 +252,7 @@ public final class AlertUtil {
 
     private static void resizeStageToContent(Stage stage, CustomWindowFrameUtil.Frame frame, VBox body) {
         Platform.runLater(() -> {
-            double rootWidth = Math.max(DIALOG_WIDTH, stage.getWidth());
+            double rootWidth = Math.max(120, stage.getWidth());
             double innerWidth = Math.max(120, rootWidth - 2);
             double bodyWidth = Math.max(120, innerWidth);
 
@@ -261,11 +264,16 @@ public final class AlertUtil {
 
             double bodyHeight = Math.ceil(body.prefHeight(bodyWidth));
             double titleHeight = Math.ceil(frame.titleBar.prefHeight(bodyWidth));
-            double adjustedHeight = Math.max(DIALOG_MIN_HEIGHT, titleHeight + bodyHeight + 2);
+            double desiredHeight = Math.max(DIALOG_MIN_HEIGHT, titleHeight + bodyHeight + 2);
+            double adjustedHeight = CustomWindowFrameUtil.fitToScreen(
+                    rootWidth, desiredHeight, 200, DIALOG_MIN_HEIGHT, stage.getOwner()).height();
 
+            boolean resizable = stage.isResizable();
+            stage.setResizable(true);
             frame.root.setMinHeight(adjustedHeight);
             frame.root.setPrefHeight(adjustedHeight);
             stage.setHeight(adjustedHeight);
+            stage.setResizable(resizable);
             centerStageToOwner(stage);
         });
     }

@@ -23,7 +23,13 @@ public class ConfigManager {
         Map.entry("SSH_TERMINAL_FONT_SIZE", "13"),
         Map.entry("SSH_TERMINAL_RAWLOG", "false"),
         Map.entry("UI_LANG", "zh-CN"),
-        Map.entry("UI_THEME", "dark")
+        Map.entry("UI_THEME", "dark"),
+        Map.entry("EXPORT_SQL_CHECK_LOB", "true"),
+        Map.entry("EXPORT_DATA_PROMPT_MASK", "true"),
+        Map.entry("EXPORT_MASK_DEFAULT_STRING", "AUTO"),
+        Map.entry("EXPORT_MASK_DEFAULT_NUMERIC", "NONE"),
+        Map.entry("EXPORT_MASK_DEFAULT_DATE", "NONE"),
+        Map.entry("EXPORT_MASK_DEFAULT_LOB", "NONE")
     );
 
     public static Map<String, String> getDefaults() {
@@ -58,6 +64,18 @@ public class ConfigManager {
     // 淇敼灞炴€у€?
     public static void setProperty(String key, String value) {
         properties.setProperty(key, value);
+        saveProperties();
+    }
+
+    public static void setProperties(Map<String, String> updates) {
+        if (updates == null || updates.isEmpty()) {
+            return;
+        }
+        for (Map.Entry<String, String> entry : updates.entrySet()) {
+            if (entry.getKey() != null && entry.getValue() != null) {
+                properties.setProperty(entry.getKey(), entry.getValue());
+            }
+        }
         saveProperties();
     }
 

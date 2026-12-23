@@ -99,7 +99,14 @@ public final class AiAuthClient {
      * 获取当前保存的 API Token
      */
     public static String getApiToken() {
-        return readApiToken(getModel());
+        return getApiToken(getModel());
+    }
+
+    /**
+     * 获取指定模型对应的 API Token
+     */
+    public static String getApiToken(String model) {
+        return readApiToken(model);
     }
 
     /**
@@ -115,7 +122,13 @@ public final class AiAuthClient {
      * 保存 API Token（例如用户手动粘贴）
      */
     public static void setApiToken(String token) {
-        String model = getModel();
+        setApiToken(getModel(), token);
+    }
+
+    /**
+     * 保存指定模型对应的 API Token（例如用户手动粘贴）
+     */
+    public static void setApiToken(String model, String token) {
         String safeToken = token == null ? "" : token.trim();
         try {
             if (safeToken.isEmpty()) {

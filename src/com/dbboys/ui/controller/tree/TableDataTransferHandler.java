@@ -5,6 +5,7 @@ import com.dbboys.service.export.DataMaskRule;
 import com.dbboys.service.export.DataMaskRuleDetector;
 import com.dbboys.service.export.DataMaskSpec;
 import com.dbboys.service.export.DataMasker;
+import com.dbboys.service.export.ExportPreferences;
 import com.dbboys.service.export.ExportProgressFormat;
 import com.dbboys.service.export.LobTypeSupport;
 import com.dbboys.service.export.MaskColumnInfo;
@@ -197,7 +198,11 @@ public class TableDataTransferHandler {
             return;
         }
         if (format == ExportFormat.SQL) {
-            startSqlExportLobCheck(tableItems);
+            if (ExportPreferences.isExportSqlCheckLob()) {
+                startSqlExportLobCheck(tableItems);
+            } else {
+                continueExportTableData(tableItems, ExportFormat.SQL, new IdentityHashMap<>());
+            }
             return;
         }
         continueExportTableData(tableItems, format, new IdentityHashMap<>());
@@ -698,6 +703,9 @@ public class TableDataTransferHandler {
      * @return TRUE=按数据特征自动脱敏，FALSE=不脱敏，null=取消导出
      */
     static Boolean promptBulkAutoMaskChoice() {
+        if (!ExportPreferences.isExportDataPromptMask()) {
+            return Boolean.FALSE;
+        }
         String message = I18n.t("export.mask.bulk_prompt.message",
                 "是否对导出数据进行脱敏？选择“自动脱敏”将按数据特征自动识别各列适用规则并脱敏导出；选择“不脱敏”按原始数据导出。");
         javafx.scene.control.Label label = new javafx.scene.control.Label(message);
@@ -721,10 +729,16 @@ public class TableDataTransferHandler {
         return null;
     }
 
-    /** 在后台导出 worker 线程内执行：对即将导出的查询采样最多 200 行，按数据特征自动识别各非大对象列规则。 */
+    /** 在后台导出 worker 线程内执行：按首选项默认脱敏规则配置生成各列规则，字符规则为自动识别时采样最多 200 行识别。 */
     static DataMaskConfig buildAutoMaskConfig(Connection conn,
                                               String sql,
                                               java.util.function.BooleanSupplier cancelChecker) throws Exception {
+        String stringRuleValue = ExportPreferences.configuredStringRuleValue();
+        boolean stringAuto = ExportPreferences.STRING_AUTO_RULE.equals(stringRuleValue);
+        DataMaskRule numericRule = ExportPreferences.configuredNumericRule();
+        DataMaskRule temporalRule = ExportPreferences.configuredTemporalRule();
+        DataMaskRule lobRule = ExportPreferences.configuredLobRule();
+
         Map<String, List<String>> samples = new TreeMap<>(String.CASE_INSENSITIVE_ORDER);
         Map<String, MaskColumnCategory> categories = new TreeMap<>(String.CASE_INSENSITIVE_ORDER);
         try (PreparedStatement ps = conn.prepareStatement(sql)) {
@@ -737,25 +751,24 @@ public class TableDataTransferHandler {
             try (ResultSet rs = ps.executeQuery()) {
                 ResultSetMetaData meta = rs.getMetaData();
                 int columnCount = meta.getColumnCount();
-                boolean[] skip = new boolean[columnCount + 1];
+                boolean[] sampleColumn = new boolean[columnCount + 1];
                 for (int i = 1; i <= columnCount; i++) {
+                    String label = meta.getColumnLabel(i);
+                    if (label == null || label.isBlank()) continue;
                     MaskColumnCategory category = DataMasker.columnCategory(meta, i);
-                    skip[i] = DataMasker.isLargeObjectColumn(meta, i)
-                            || category == MaskColumnCategory.NUMERIC
-                            || category == MaskColumnCategory.TEMPORAL;
-                    if (!skip[i]) {
-                        String label = meta.getColumnLabel(i);
-                        if (label != null && !label.isBlank()) {
-                            categories.put(label, category);
-                        }
+                    if (DataMasker.isLargeObjectColumn(meta, i)) {
+                        category = MaskColumnCategory.LOB;
                     }
+                    categories.put(label, category);
+                    sampleColumn[i] = (category == MaskColumnCategory.STRING && stringAuto)
+                            || category == MaskColumnCategory.OTHER;
                 }
                 while (rs.next()) {
                     if (cancelChecker != null && cancelChecker.getAsBoolean()) {
                         throw new CancellationException("auto mask sampling cancelled");
                     }
                     for (int i = 1; i <= columnCount; i++) {
-                        if (skip[i]) continue;
+                        if (!sampleColumn[i]) continue;
                         String label = meta.getColumnLabel(i);
                         if (label == null || label.isBlank()) continue;
                         List<String> colSamples = samples.computeIfAbsent(label, k -> new ArrayList<>());
@@ -768,18 +781,19 @@ public class TableDataTransferHandler {
                 }
             }
         }
-        Map<String, DataMaskSpec> specs = new LinkedHashMap<>();
+        Map<String, DataMaskRule> rulesByColumn = new LinkedHashMap<>();
         for (Map.Entry<String, MaskColumnCategory> entry : categories.entrySet()) {
-            DataMaskRule detected = DataMaskRuleDetector.detect(samples.get(entry.getKey()));
-            DataMaskRule selected = DataMasker.autoRuleForColumn(entry.getValue(), detected);
-            if (selected != DataMaskRule.NONE) {
-                specs.put(entry.getKey(), new DataMaskSpec(selected, DataMasker.defaultParameter(selected)));
-            }
+            DataMaskRule selected = ExportPreferences.selectAutoMaskRule(
+                    entry.getValue(), stringRuleValue, numericRule, temporalRule, lobRule, samples.get(entry.getKey()));
+            rulesByColumn.put(entry.getKey(), selected);
         }
-        return specs.isEmpty() ? DataMaskConfig.none() : new DataMaskConfig(specs);
+        return ExportPreferences.toMaskConfig(rulesByColumn);
     }
 
     static DataMaskConfig promptDataMaskSettings(List<TreeItem<TreeData>> tableItems) {
+        if (!ExportPreferences.isExportDataPromptMask()) {
+            return DataMaskConfig.none();
+        }
         List<MaskColumnInfo> columns;
         Map<String, List<String>> samples;
         try {

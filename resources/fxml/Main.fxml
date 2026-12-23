@@ -151,6 +151,8 @@
                             </CustomMenu>
                             <CustomShortcutMenuItem fx:id="menuSettingsReset" mnemonicParsing="false"  id="settingMenu" onAction="#initDB">
                             </CustomShortcutMenuItem>
+                            <CustomShortcutMenuItem fx:id="menuSettingsPreferences" mnemonicParsing="false" onAction="#openPreferences">
+                            </CustomShortcutMenuItem>
                         </items>
                     </Menu>
                     <Menu fx:id="menuHelp" mnemonicParsing="false" >
@@ -310,6 +312,14 @@
                             </VBox>
                         </CustomTreeviewTab>
                     </TabPane>
+                    <Button fx:id="leftPreferencesButton" focusTraversable="false"
+                            styleClass="preferences-nav-button"
+                            StackPane.alignment="BOTTOM_LEFT"
+                            onAction="#openPreferences">
+                        <tooltip>
+                            <Tooltip/>
+                        </tooltip>
+                    </Button>
                 </StackPane>
             </VBox>
             <StackPane fx:id="sqlTabStackPane">

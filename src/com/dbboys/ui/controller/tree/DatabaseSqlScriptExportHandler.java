@@ -14,6 +14,7 @@ import com.dbboys.model.TreeData;
 import com.dbboys.service.GeneratedColumnPolicy;
 import com.dbboys.service.export.DataMaskConfig;
 import com.dbboys.service.export.DatabaseSqlScriptExporter;
+import com.dbboys.service.export.ExportPreferences;
 import com.dbboys.service.export.ExportProgressFormat;
 import com.dbboys.ui.dialog.AlertUtil;
 import com.dbboys.ui.dialog.SqlExportManager;
@@ -77,7 +78,12 @@ public final class DatabaseSqlScriptExportHandler {
             return;
         }
 
-        startLobCheck(exportBaseConnect, database, platform, bootstrapSql);
+        if (ExportPreferences.isExportSqlCheckLob()) {
+            startLobCheck(exportBaseConnect, database, platform, bootstrapSql);
+        } else {
+            continueAfterLobCheck(exportBaseConnect, database, platform, bootstrapSql,
+                    new LobCheckResult(Map.of(), Map.of(), false));
+        }
     }
 
     private record LobCheckResult(Map<String, Set<String>> lobNullByTable,
@@ -163,7 +169,7 @@ public final class DatabaseSqlScriptExportHandler {
                                               DatabasePlatform platform,
                                               String bootstrapSql,
                                               LobCheckResult result) {
-        if (result.containsLob() && !AlertUtil.CustomAlertConfirm(
+        if (result.containsLob() && ExportPreferences.isExportSqlCheckLob() && !AlertUtil.CustomAlertConfirm(
                 I18n.t("common.hint", "提示"),
                 I18n.t("metadata.export.confirm.lob_loss_sql",
                         "当前导出的部分表包含大对象，为保证导出SQL的通用性，大对象数据列将会被置空，是否需要继续导出为SQL脚本？"))) {

@@ -6,6 +6,7 @@ import com.dbboys.service.export.DataMaskConfig;
 import com.dbboys.service.export.DataMaskRule;
 import com.dbboys.service.export.DataMaskRuleDetector;
 import com.dbboys.service.export.DataMaskSpec;
+import com.dbboys.service.export.ExportPreferences;
 import com.dbboys.service.export.MaskColumnInfo;
 import com.dbboys.service.export.MaskColumnCategory;
 import com.dbboys.service.export.DataMasker;
@@ -49,7 +50,7 @@ public class DataMaskSettingsDialog {
         final TextField paramField = new TextField();
         final StringProperty preview = new SimpleStringProperty("");
 
-        MaskRow(MaskColumnInfo column) {
+        MaskRow(MaskColumnInfo column, DataMaskRule initialRule) {
             this.columnName = column.name();
             this.dataType = column.dataType();
             this.lob = column.lob();
@@ -58,8 +59,9 @@ public class DataMaskSettingsDialog {
             ruleBox.setPrefWidth(175);
             paramField.setPrefWidth(195);
             paramField.setMaxWidth(Double.MAX_VALUE);
-            ruleBox.getSelectionModel().select(DataMaskRule.NONE);
-            applyRuleParameter(DataMaskRule.NONE);
+            DataMaskRule selected = initialRule != null ? initialRule : DataMaskRule.NONE;
+            ruleBox.getSelectionModel().select(selected);
+            applyRuleParameter(selected);
         }
 
         void applyRuleParameter(DataMaskRule rule) {
@@ -97,18 +99,19 @@ public class DataMaskSettingsDialog {
             if (column == null || column.name().isBlank()) continue;
             merged.merge(column.name(), column, MaskColumnInfo::mergeWith);
         }
-        List<MaskRow> rows = new ArrayList<>();
-        for (MaskColumnInfo column : merged.values()) {
-            rows.add(new MaskRow(column));
-        }
         Map<String, List<String>> samplesByColumn = new TreeMap<>(String.CASE_INSENSITIVE_ORDER);
         if (sampleValuesByColumn != null) {
             samplesByColumn.putAll(sampleValuesByColumn);
         }
+        List<MaskRow> rows = new ArrayList<>();
+        for (MaskColumnInfo column : merged.values()) {
+            rows.add(new MaskRow(column,
+                    ExportPreferences.initialDialogRule(column.category(), samplesByColumn.get(column.name()))));
+        }
 
         Label hintLabel = new Label();
         hintLabel.textProperty().bind(I18n.bind("export.mask.hint",
-                "提示：所有列默认不脱敏；字符掩码仅适用于字符串列，随机数适用于数字列，随机日期适用于日期时间列，置空将非 NULL 值写为 NULL；大对象列可选不脱敏或置空；点“按数据特征自动识别”可按采样数据自动选规则；数据库 NULL 保持为空。"));
+                "提示：各列初始规则按“首选项”的默认脱敏规则预选（字符规则为“自动识别脱敏”时按采样数据识别）；字符掩码仅适用于字符串列，随机数适用于数字列，随机日期适用于日期时间列，置空将非 NULL 值写为 NULL；大对象列可选不脱敏或置空；点“按数据特征自动识别”可按采样数据自动选规则；数据库 NULL 保持为空。"));
         hintLabel.setWrapText(true);
         hintLabel.setMaxWidth(Double.MAX_VALUE);
         hintLabel.setStyle("-fx-font-size: 12px;");

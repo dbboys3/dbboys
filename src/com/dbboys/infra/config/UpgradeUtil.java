@@ -213,7 +213,7 @@ public class UpgradeUtil {
         System.exit(0);
     }
 
-    private static void restartExecutable() {
+    public static void restartExecutable() {
         try {
             String currentDir = new File(System.getProperty("user.dir")).getAbsolutePath();
             boolean isWindows = System.getProperty("os.name", "").toLowerCase().contains("win");

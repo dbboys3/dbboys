@@ -2,6 +2,7 @@ package com.dbboys.ui.controller;
 import com.dbboys.ui.dialog.SqlExportManager;
 import com.dbboys.service.export.DataMaskConfig;
 import com.dbboys.service.export.DataMasker;
+import com.dbboys.service.export.ExportPreferences;
 import com.dbboys.service.export.ExportColumnFilter;
 import com.dbboys.service.export.MaskColumnInfo;
 import com.dbboys.service.export.MaskColumnCategory;
@@ -539,6 +540,7 @@ public class ResultSetTabController {
             final Set<Integer> lobColumnIndicesForSql = "sql".equalsIgnoreCase(format)
                     ? collectLobColumnIndices() : Set.of();
             if (!lobColumnIndicesForSql.isEmpty()
+                    && ExportPreferences.isExportSqlCheckLob()
                     && !AlertUtil.CustomAlertConfirm(
                             I18n.t("common.hint", "提示"),
                             I18n.t("resultset.export.confirm.lob_loss_sql",
@@ -650,6 +652,9 @@ public class ResultSetTabController {
 
     private DataMaskConfig promptDataMaskSettings() {
         List<String> names = colNames();
+        if (!ExportPreferences.isExportDataPromptMask()) {
+            return DataMaskConfig.none();
+        }
         List<MaskColumnInfo> columns = new ArrayList<>();
         Map<String, List<String>> samples = new TreeMap<>(String.CASE_INSENSITIVE_ORDER);
         for (int i = 0; i < names.size(); i++) {

@@ -21,6 +21,7 @@ import com.dbboys.infra.config.UpgradeUtil;
 import com.dbboys.infra.config.ConfigManager;
 import com.dbboys.ui.notification.NotificationUtil;
 import com.dbboys.ui.dialog.PopupWindowUtil;
+import com.dbboys.ui.dialog.PreferencesDialog;
 import com.dbboys.ui.dialog.AlertUtil;
 import com.dbboys.ui.icon.DatabaseConnectionIcons;
 import com.dbboys.remote.wizard.RemoteEnvCheckWizard;
@@ -214,6 +215,8 @@ public class MainController {
     @FXML
     private CustomShortcutMenuItem menuSettingsReset;
     @FXML
+    private CustomShortcutMenuItem menuSettingsPreferences;
+    @FXML
     private Menu menuHelp;
     @FXML
     private CustomShortcutMenuItem menuHelpAbout;
@@ -231,6 +234,7 @@ public class MainController {
     public CustomUserTextField markdownSearchTextField;
     @FXML
     public Button create_connect;
+    public Button leftPreferencesButton;
     @FXML
     public Button create_ssh;
     @FXML
@@ -392,6 +396,17 @@ public class MainController {
         menuSettingsLanguage.setGraphic(IconFactory.group(IconPaths.MAIN_MENU_LANGUAGE, 0.68));
         menuSettingsTheme.setGraphic(IconFactory.group(IconPaths.MAIN_MENU_THEME, 0.68));
         menuSettingsReset.setGraphic(IconFactory.group(IconPaths.MAIN_MENU_RESET, 0.6));
+        menuSettingsPreferences.setGraphic(IconFactory.group(IconPaths.METADATA_ONCONFIG_ITEM, 0.496));
+        if (leftPreferencesButton != null) {
+            SVGPath prefIcon = new SVGPath();
+            prefIcon.setContent(IconPaths.METADATA_ONCONFIG_ITEM);
+            prefIcon.setScaleX(0.52);
+            prefIcon.setScaleY(0.52);
+            prefIcon.getStyleClass().add("preferences-nav-icon");
+            leftPreferencesButton.setGraphic(new Group(prefIcon));
+            leftPreferencesButton.setContentDisplay(javafx.scene.control.ContentDisplay.GRAPHIC_ONLY);
+            leftPreferencesButton.setText("");
+        }
         menuHelpAbout.setGraphic(IconFactory.group(IconPaths.MAIN_MENU_HELP, 0.6));
         menuHelpCompatibilityList.setGraphic(IconFactory.group(IconPaths.MAIN_STATUS_LIST, 0.45));
         menuHelpCommunity.setGraphic(IconFactory.group(IconPaths.MAIN_MENU_COMMUNITY, 0.5));
@@ -871,6 +886,8 @@ public class MainController {
         bindText(menuSettingsThemeDark, "main.menu.settings.theme.dark");
         bindText(menuSettingsThemeLight, "main.menu.settings.theme.light");
         bindText(menuSettingsReset, "main.menu.settings.reset");
+        bindText(menuSettingsPreferences, "main.menu.settings.preferences");
+        bindTooltip(leftPreferencesButton, "preferences.title");
 
         bindText(menuHelp, "main.menu.help");
         bindText(menuHelpAbout, "main.menu.help.about");
@@ -2732,6 +2749,10 @@ public class MainController {
     //初始化数据库，响应恢复出厂设置
     public void initDB() {
         UpgradeUtil.initDB();
+    }
+
+    public void openPreferences() {
+        PreferencesDialog.showAndWait();
     }
     public void community()  {
         CustomGenericStyledArea.openUrl("https://www.dbboys.com/comm/");

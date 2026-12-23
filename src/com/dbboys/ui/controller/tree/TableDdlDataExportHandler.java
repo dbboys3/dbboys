@@ -13,6 +13,7 @@ import com.dbboys.model.Table;
 import com.dbboys.model.TreeData;
 import com.dbboys.service.GeneratedColumnPolicy;
 import com.dbboys.service.export.DataMaskConfig;
+import com.dbboys.service.export.ExportPreferences;
 import com.dbboys.service.export.ExportProgressFormat;
 import com.dbboys.service.export.SqlInsertWriter;
 import com.dbboys.service.ddl.TableDataDdlSplitter;
@@ -110,6 +111,20 @@ public final class TableDdlDataExportHandler {
             return;
         }
 
+        if (!ExportPreferences.isExportSqlCheckLob()) {
+            List<TableExportPlan> basePlans = new ArrayList<>(tableItems.size());
+            for (TreeItem<TreeData> tableItem : tableItems) {
+                TableExportPlan plan = buildExportPlanBase(tableItem);
+                if (plan != null) {
+                    basePlans.add(plan);
+                }
+            }
+            if (!basePlans.isEmpty()) {
+                continueAfterLobCheck(tableItems, basePlans, false);
+            }
+            return;
+        }
+
         String checkingMessage = I18n.t("metadata.export.lob_check.checking", "正在检查是否包含大对象...");
         Task<LobCheckResult> checkTask = new Task<>() {
             @Override
@@ -203,7 +218,7 @@ public final class TableDdlDataExportHandler {
     private static void continueAfterLobCheck(List<TreeItem<TreeData>> tableItems,
                                               List<TableExportPlan> plans,
                                               boolean containsLob) {
-        if (containsLob && !AlertUtil.CustomAlertConfirm(
+        if (containsLob && ExportPreferences.isExportSqlCheckLob() && !AlertUtil.CustomAlertConfirm(
                 I18n.t("common.hint", "提示"),
                 I18n.t("metadata.export.confirm.lob_loss_sql",
                         "当前导出的部分表包含大对象，为保证导出SQL的通用性，大对象数据列将会被置空，是否需要继续导出为SQL脚本？"))) {
