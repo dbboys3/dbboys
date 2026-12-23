@@ -3,7 +3,10 @@ import com.dbboys.ui.dialog.AlertUtil;
 import com.dbboys.ui.notification.NotificationUtil;
 
 import com.dbboys.app.AppExecutor;
+import com.dbboys.infra.db.LocalDbConnection;
 import com.dbboys.infra.db.LocalDbRepository;
+import com.dbboys.infra.ai.AiAuthClient;
+import com.dbboys.infra.util.SecretCipher;
 import com.dbboys.app.Main;
 import com.dbboys.infra.i18n.I18n;
 import com.dbboys.ui.dialog.SqlExportManager;
@@ -61,7 +64,7 @@ public class UpgradeUtil {
             Task<Void> task = new Task<>() {
                 @Override
                 protected Void call() throws Exception {
-                    initDefaultConfig();
+                    resetToFactorySettings();
                     return null;
                 }
             };
@@ -267,7 +270,21 @@ public class UpgradeUtil {
 
     public static void initDefaultConfig() {
         LocalDbRepository.initDB();
-        // 引用 ConfigManager 中的出厂默认常量
-        ConfigManager.getDefaults().forEach(ConfigManager::setProperty);
+        ConfigManager.resetToDefaults();
+    }
+
+    public static void resetToFactorySettings() {
+        try {
+            LocalDbConnection.closeAndDeleteDatabaseFile();
+        } catch (IOException e) {
+            log.error("Delete local SQLite database file failed", e);
+        }
+        ConfigManager.resetToDefaults();
+        AiAuthClient.deleteAllApiTokens();
+        try {
+            SecretCipher.deleteKeyFile();
+        } catch (IOException e) {
+            log.error("Delete local secret key file failed", e);
+        }
     }
 }

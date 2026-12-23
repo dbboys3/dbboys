@@ -79,6 +79,16 @@ public class ConfigManager {
         saveProperties();
     }
 
+    public static void resetToDefaults() {
+        Properties fresh = new Properties();
+        for (Map.Entry<String, String> entry : DEFAULTS.entrySet()) {
+            fresh.setProperty(entry.getKey(), entry.getValue());
+        }
+        properties.clear();
+        properties.putAll(fresh);
+        saveProperties();
+    }
+
     // 淇濆瓨淇敼鍒版枃浠?
     private static void saveProperties() {
         try (OutputStream output = new FileOutputStream(filePath)) {

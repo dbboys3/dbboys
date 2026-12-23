@@ -47,6 +47,13 @@ public final class SecretCipher {
         return Files.exists(KEY_FILE);
     }
 
+    public static void deleteKeyFile() throws IOException {
+        synchronized (SecretCipher.class) {
+            key = null;
+            Files.deleteIfExists(KEY_FILE);
+        }
+    }
+
     /** 加密明文；null 和空串原样返回。 */
     public static String encryptIfPlain(String value) {
         if (value == null || value.isEmpty()) {

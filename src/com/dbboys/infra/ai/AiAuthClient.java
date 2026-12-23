@@ -235,4 +235,27 @@ public final class AiAuthClient {
         Files.deleteIfExists(resolveProviderApiTokenPath(model));
     }
 
+    public static void deleteAllApiTokens() {
+        Path dir = UserDataPaths.tokensDir();
+        if (!Files.isDirectory(dir)) {
+            return;
+        }
+        try (java.nio.file.DirectoryStream<Path> stream = Files.newDirectoryStream(dir)) {
+            for (Path path : stream) {
+                try {
+                    Files.deleteIfExists(path);
+                } catch (IOException e) {
+                    log.warn("Delete AI API token failed: {}", path, e);
+                }
+            }
+        } catch (IOException e) {
+            log.warn("Clean AI API token directory failed: {}", dir, e);
+        }
+        try {
+            Files.deleteIfExists(dir);
+        } catch (IOException e) {
+            log.warn("Delete empty AI API token directory failed: {}", dir, e);
+        }
+    }
+
 }

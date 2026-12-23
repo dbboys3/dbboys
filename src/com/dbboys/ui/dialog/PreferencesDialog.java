@@ -140,18 +140,20 @@ public final class PreferencesDialog {
         grid.add(aiApiKeyField, 1, 1);
         grid.add(keepAliveLabel, 0, 2);
         grid.add(keepAliveField, 1, 2);
-        grid.add(stringLabel, 0, 3);
-        grid.add(stringRuleBox, 1, 3);
-        grid.add(numericLabel, 0, 4);
-        grid.add(numericRuleBox, 1, 4);
-        grid.add(dateLabel, 0, 5);
-        grid.add(dateRuleBox, 1, 5);
-        grid.add(lobLabel, 0, 6);
-        grid.add(lobRuleBox, 1, 6);
+        grid.add(exportSqlCheckLobBox, 0, 3, 2, 1);
+        grid.add(exportDataPromptMaskBox, 0, 4, 2, 1);
+        grid.add(stringLabel, 0, 5);
+        grid.add(stringRuleBox, 1, 5);
+        grid.add(numericLabel, 0, 6);
+        grid.add(numericRuleBox, 1, 6);
+        grid.add(dateLabel, 0, 7);
+        grid.add(dateRuleBox, 1, 7);
+        grid.add(lobLabel, 0, 8);
+        grid.add(lobRuleBox, 1, 8);
 
         Label maskHintLabel = new Label();
         maskHintLabel.textProperty().bind(I18n.bind("preferences.mask_default.hint",
-                "勾选“导出数据时提示脱敏”时：手动脱敏按以下默认规则预选，批量“自动脱敏”按以下默认规则执行（字符选“自动识别脱敏”时按数据特征识别）。不勾选时：不弹出脱敏提示，直接不脱敏按原始数据导出。"));
+                "勾选导出数据时提示脱敏，按默认配置的规则脱敏数据，不勾选，直接导出数据不脱敏。"));
         maskHintLabel.setWrapText(true);
         maskHintLabel.setMaxWidth(Double.MAX_VALUE);
         maskHintLabel.setStyle("-fx-font-size: 12px;");
@@ -163,7 +165,7 @@ public final class PreferencesDialog {
         restartHintLabel.setMaxWidth(Double.MAX_VALUE);
         restartHintLabel.setStyle("-fx-font-size: 12px; -fx-opacity: 0.85;");
 
-        VBox formContent = new VBox(12, grid, exportSqlCheckLobBox, exportDataPromptMaskBox, maskHintLabel, restartHintLabel);
+        VBox formContent = new VBox(12, grid, maskHintLabel, restartHintLabel);
         formContent.setPadding(new Insets(4, 2, 4, 2));
         formContent.setFillWidth(true);
 
