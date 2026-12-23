@@ -197,74 +197,11 @@ public final class DataMasker {
     }
 
     public static MaskColumnCategory columnCategory(ResultSetMetaData meta, int columnIndex) {
-        if (meta == null) {
-            return MaskColumnCategory.OTHER;
-        }
-        if (isLargeObjectColumn(meta, columnIndex)) {
-            return MaskColumnCategory.LOB;
-        }
-        try {
-            int jdbcType = meta.getColumnType(columnIndex);
-            if (jdbcType == java.sql.Types.CHAR
-                    || jdbcType == java.sql.Types.VARCHAR
-                    || jdbcType == java.sql.Types.LONGVARCHAR
-                    || jdbcType == java.sql.Types.NCHAR
-                    || jdbcType == java.sql.Types.NVARCHAR
-                    || jdbcType == java.sql.Types.LONGNVARCHAR) {
-                return MaskColumnCategory.STRING;
-            }
-            switch (jdbcType) {
-                case java.sql.Types.TINYINT, java.sql.Types.SMALLINT, java.sql.Types.INTEGER,
-                     java.sql.Types.BIGINT, java.sql.Types.FLOAT, java.sql.Types.REAL,
-                     java.sql.Types.DOUBLE, java.sql.Types.NUMERIC, java.sql.Types.DECIMAL,
-                     java.sql.Types.BIT -> {
-                    return MaskColumnCategory.NUMERIC;
-                }
-                case java.sql.Types.DATE, java.sql.Types.TIME, java.sql.Types.TIMESTAMP,
-                     java.sql.Types.TIME_WITH_TIMEZONE, java.sql.Types.TIMESTAMP_WITH_TIMEZONE -> {
-                    return MaskColumnCategory.TEMPORAL;
-                }
-                case java.sql.Types.OTHER, java.sql.Types.NULL -> {
-                    // 交给类型名继续判断。
-                }
-                default -> {
-                    return MaskColumnCategory.OTHER;
-                }
-            }
-        } catch (Exception ignored) {
-            log.warn("Non-fatal exception caught and ignored (fallback behavior unchanged)", ignored);
-        }
-        try {
-            return columnCategory(meta.getColumnTypeName(columnIndex));
-        } catch (Exception ignored) {
-            log.warn("Non-fatal exception caught and ignored (fallback behavior unchanged)", ignored);
-            return MaskColumnCategory.OTHER;
-        }
+        return MaskColumnClassifier.fromMetaData(meta, columnIndex);
     }
 
     public static MaskColumnCategory columnCategory(String typeName) {
-        if (typeName == null || typeName.isBlank()) {
-            return MaskColumnCategory.OTHER;
-        }
-        if (isLobTypeName(typeName)) {
-            return MaskColumnCategory.LOB;
-        }
-        if (isStringTypeName(typeName)) {
-            return MaskColumnCategory.STRING;
-        }
-        String normalized = typeName.trim().toLowerCase(Locale.ROOT).replaceAll("\\s+", " ");
-        int parenthesis = normalized.indexOf('(');
-        String base = parenthesis >= 0 ? normalized.substring(0, parenthesis).trim() : normalized;
-        if (isNumericTypeName(base)) {
-            return MaskColumnCategory.NUMERIC;
-        }
-        if (base.equals("date") || base.equals("time") || base.equals("timestamp")
-                || base.startsWith("time ") || base.startsWith("timestamp ")
-                || base.equals("datetime") || base.startsWith("datetime ")
-                || base.equals("interval") || base.startsWith("interval ")) {
-            return MaskColumnCategory.TEMPORAL;
-        }
-        return MaskColumnCategory.OTHER;
+        return MaskColumnClassifier.fromTypeName(typeName);
     }
 
     public static boolean isStringTypeName(String typeName) {
@@ -283,7 +220,7 @@ public final class DataMasker {
         };
     }
 
-    private static boolean isNumericTypeName(String base) {
+    static boolean isNumericTypeName(String base) {
         return switch (base) {
             case "number", "numeric", "decimal", "dec", "tinyint", "smallint", "mediumint",
                  "int", "integer", "bigint", "int2", "int4", "int8", "float", "double",
@@ -365,6 +302,114 @@ public final class DataMasker {
             default -> "abcdef123456";
         };
     }
+
+    /** 按列精度/小数位收窄随机数默认范围，避免超出 DECIMAL(p,s) 精度。 */
+    public static String numberRangeForPrecisionScale(int precision, int scale) {
+        if (precision <= 0 || scale < 0 || precision > 38) return null;
+        int safeScale = Math.min(scale, precision);
+        int integerDigits = precision - safeScale;
+        if (integerDigits <= 0) return null;
+        if (integerDigits > 15) return null;
+        BigDecimal upperExclusive = BigDecimal.TEN.pow(integerDigits);
+        BigDecimal max = upperExclusive.subtract(BigDecimal.ONE)
+                .setScale(safeScale, RoundingMode.DOWN);
+        BigDecimal min = safeScale == 0 ? BigDecimal.ONE.setScale(0) : BigDecimal.ZERO.setScale(safeScale);
+        if (min.compareTo(max) > 0) return null;
+        String candidate = min.toPlainString() + "," + max.toPlainString();
+        return validateParameter(DataMaskRule.RANDOM_NUMBER, candidate) == null ? candidate : null;
+    }
+
+    public static PreparedMask compile(DataMaskSpec spec) {
+        return new PreparedMask(spec);
+    }
+
+    /** 预编译脱敏规则参数：批量行处理时不重复解析参数串。 */
+    public static final class PreparedMask {
+        private final DataMaskRule rule;
+        private final boolean active;
+        private final int keepFirst;
+        private final int keepLast;
+        private final BigDecimal minNum;
+        private final BigDecimal maxNum;
+        private final int numScale;
+        private final long startDay;
+        private final long daySpan;
+        private final String seedSalt;
+
+        private PreparedMask(DataMaskSpec spec) {
+            this.rule = spec == null ? DataMaskRule.NONE : spec.rule();
+            this.active = spec != null && spec.isActive();
+            int[] keep = parseKeepPair(spec == null ? null : spec.parameter());
+            this.keepFirst = keep[0];
+            this.keepLast = keep[1];
+            BigDecimal[] range = parseNumberRange(spec == null ? null : spec.parameter());
+            if (range == null) range = parseNumberRange(DEFAULT_NUMBER_RANGE);
+            this.minNum = range[0];
+            this.maxNum = range[1];
+            this.numScale = Math.max(minNum.scale(), maxNum.scale());
+            LocalDate[] dr = parseDateRange(spec == null ? null : spec.parameter());
+            if (dr == null) dr = new LocalDate[]{RANDOM_DATE_START, LocalDate.now()};
+            this.startDay = dr[0].toEpochDay();
+            long endDay = dr[1].toEpochDay();
+            this.daySpan = endDay >= startDay ? (endDay - startDay + 1) : 1L;
+            this.seedSalt = this.rule.name() + "|" + (spec == null ? "" : spec.parameter()) + "|dbboys-mask-v1";
+        }
+
+        public DataMaskRule rule() { return rule; }
+        public boolean isActive() { return active; }
+
+        public Object apply(String value) {
+            if (value == null) return null;
+            if (!active || rule == DataMaskRule.NONE) return value;
+            if (rule == DataMaskRule.NULL) return null;
+            String clean = value.stripTrailing();
+            return switch (rule) {
+                case NONE -> value;
+                case PARTIAL -> maskKeepWindow(clean, keepFirst, keepLast);
+                case NAME -> maskMiddleChar(clean);
+                case PHONE -> maskKeepWindow(clean, 3, 4);
+                case ID_CARD -> maskKeepWindow(clean, 6, 4);
+                case EMAIL -> maskEmailLocal(clean);
+                case ADDRESS -> maskAddressDetail(clean);
+                case CARD -> maskKeepWindow(clean, 6, 4);
+                case RANDOM_NUMBER -> applyNumber(clean);
+                case RANDOM_DATE -> applyDate(clean);
+                case NULL -> null;
+            };
+        }
+
+        private Object applyNumber(String input) {
+            if (minNum.compareTo(maxNum) == 0) return minNum.setScale(numScale, RoundingMode.UNNECESSARY);
+            double fraction = (deterministicHash64(seedSalt + "\n" + input) >>> 11) * 0x1.0p-53;            BigDecimal span = maxNum.subtract(minNum);
+            BigDecimal value = minNum.add(span.multiply(BigDecimal.valueOf(fraction))).setScale(numScale, RoundingMode.DOWN);
+            if (value.compareTo(minNum) < 0) return minNum.setScale(numScale, RoundingMode.DOWN);
+            if (value.compareTo(maxNum) > 0) return maxNum.setScale(numScale, RoundingMode.DOWN);
+            return value;
+        }
+
+        private String applyDate(String input) {
+            long offset;
+            if (daySpan <= 1) {
+                offset = 0;
+            } else {
+                offset = Math.floorMod(deterministicHash64(seedSalt + "\n" + input), daySpan);
+            }
+            return LocalDate.ofEpochDay(startDay + offset).format(DATE_FORMATTER);
+        }
+    }
+
+    private static long deterministicHash64(String s) {
+        long h = 0xcbf29ce484222325L;
+        for (int i = 0; i < s.length(); i++) {
+            h ^= s.charAt(i);
+            h *= 0x100000001b3L;
+        }
+        h ^= h >>> 33; h *= 0xff51afd7ed558ccdL;
+        h ^= h >>> 33; h *= 0xc4ceb9fe1a85ec53L;
+        h ^= h >>> 33;
+        return h;
+    }
+
 
     private static BigDecimal randomNumber(String parameter) {
         BigDecimal[] range = parseNumberRange(parameter);

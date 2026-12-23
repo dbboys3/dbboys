@@ -5,6 +5,8 @@ import com.dbboys.infra.config.ConfigManager;
 import com.dbboys.infra.config.UpgradeUtil;
 import com.dbboys.infra.i18n.I18n;
 import com.dbboys.service.export.DataMaskRule;
+import com.dbboys.service.export.DataMaskSpec;
+import com.dbboys.service.export.DataMasker;
 import com.dbboys.service.export.ExportPreferences;
 import com.dbboys.service.export.MaskColumnCategory;
 import com.dbboys.ui.component.CustomPasswordField;
@@ -125,6 +127,11 @@ public final class PreferencesDialog {
         Label lobLabel = new Label();
         lobLabel.textProperty().bind(I18n.bind("preferences.mask_default.lob", "大对象列默认规则："));
 
+        Label stringPreview = previewLabel(stringRuleBox);
+        Label numericPreview = previewLabel(numericRuleBox);
+        Label datePreview = previewLabel(dateRuleBox);
+        Label lobPreview = previewLabel(lobRuleBox);
+
         GridPane grid = new GridPane();
         grid.setHgap(10);
         grid.setVgap(10);
@@ -133,7 +140,10 @@ public final class PreferencesDialog {
         ColumnConstraints fieldCol = new ColumnConstraints();
         fieldCol.setHgrow(Priority.ALWAYS);
         fieldCol.setFillWidth(true);
-        grid.getColumnConstraints().addAll(labelCol, fieldCol);
+        ColumnConstraints previewCol = new ColumnConstraints();
+        previewCol.setMinWidth(120);
+        previewCol.setPrefWidth(145);
+        grid.getColumnConstraints().addAll(labelCol, fieldCol, previewCol);
         grid.add(aiModelLabel, 0, 0);
         grid.add(aiModelBox, 1, 0);
         grid.add(aiApiKeyLabel, 0, 1);
@@ -144,16 +154,20 @@ public final class PreferencesDialog {
         grid.add(exportDataPromptMaskBox, 0, 4, 2, 1);
         grid.add(stringLabel, 0, 5);
         grid.add(stringRuleBox, 1, 5);
+        grid.add(stringPreview, 2, 5);
         grid.add(numericLabel, 0, 6);
         grid.add(numericRuleBox, 1, 6);
+        grid.add(numericPreview, 2, 6);
         grid.add(dateLabel, 0, 7);
         grid.add(dateRuleBox, 1, 7);
+        grid.add(datePreview, 2, 7);
         grid.add(lobLabel, 0, 8);
         grid.add(lobRuleBox, 1, 8);
+        grid.add(lobPreview, 2, 8);
 
         Label maskHintLabel = new Label();
         maskHintLabel.textProperty().bind(I18n.bind("preferences.mask_default.hint",
-                "勾选导出数据时提示脱敏，按默认配置的规则脱敏数据，不勾选，直接导出数据不脱敏。"));
+                "勾选导出数据时提示脱敏，按默认配置的规则脱敏数据，不勾选，直接导出数据不脱敏。如果置空但列有非空约束，该列不脱敏。"));
         maskHintLabel.setWrapText(true);
         maskHintLabel.setMaxWidth(Double.MAX_VALUE);
         maskHintLabel.setStyle("-fx-font-size: 12px;");
@@ -175,7 +189,7 @@ public final class PreferencesDialog {
         AlertUtil.ContentDialog dialog = AlertUtil.createContentDialog(
                 I18n.t("preferences.title", "首选项"),
                 formContent,
-                640,
+                700,
                 Region.USE_COMPUTED_SIZE,
                 resetType,
                 okType,
@@ -295,6 +309,35 @@ public final class PreferencesDialog {
                 okType);
         dialog.getButton(okType).getStyleClass().add("accent");
         dialog.showAndWait();
+    }
+
+    private static Label previewLabel(ComboBox<RuleChoice> box) {
+        Label label = new Label();
+        label.setWrapText(true);
+        label.setStyle("-fx-font-size: 11px; -fx-opacity: 0.8;");
+        label.setTooltip(new Tooltip(I18n.t("preferences.mask_preview.tooltip", "当前规则脱敏示例")));
+        Runnable update = () -> label.setText(previewText(box.getSelectionModel().getSelectedItem()));
+        box.getSelectionModel().selectedItemProperty().addListener((obs, o, n) -> update.run());
+        update.run();
+        return label;
+    }
+
+    private static String previewText(RuleChoice choice) {
+        if (choice == null) return "";
+        if (ExportPreferences.STRING_AUTO_RULE.equals(choice.key())) {
+            return I18n.t("preferences.mask_preview.auto", "按列数据特征识别");
+        }
+        try {
+            DataMaskRule rule = DataMaskRule.valueOf(choice.key());
+            if (rule == DataMaskRule.NONE) {
+                return I18n.t("export.mask.rule.none", "不脱敏");
+            }
+            String masked = DataMasker.applyMask(DataMasker.sampleInputForRule(rule),
+                    new DataMaskSpec(rule, DataMasker.defaultParameter(rule)));
+            return masked == null ? "NULL" : masked;
+        } catch (Exception ignored) {
+            return "";
+        }
     }
 
     private static ComboBox<RuleChoice> ruleBox(MaskColumnCategory category, boolean includeAuto) {

@@ -753,9 +753,10 @@ public class TableDataTransferHandler {
             return DataMaskConfig.none();
         }
         List<MaskColumnInfo> columns;
+        java.util.Set<String> pkNames = new java.util.HashSet<>();
         Map<String, List<String>> samples;
         try {
-            columns = loadExportMaskColumns(tableItems);
+            columns = loadExportMaskColumns(tableItems, pkNames);
             samples = loadExportSampleValues(tableItems);
         } catch (Exception e) {
             log.error("Exception caught and handled by fallback (no rethrow)", e);
@@ -769,7 +770,7 @@ public class TableDataTransferHandler {
                     I18n.t("export.mask.no_columns", "未获取到可配置的导出列信息"));
             return null;
         }
-        return DataMaskSettingsDialog.showDialog(columns, samples);
+        return DataMaskSettingsDialog.showDialog(columns, samples, pkNames);
     }
 
     private static Map<String, List<String>> loadExportSampleValues(List<TreeItem<TreeData>> tableItems) {
@@ -838,7 +839,8 @@ public class TableDataTransferHandler {
         return samples;
     }
 
-    private static List<MaskColumnInfo> loadExportMaskColumns(List<TreeItem<TreeData>> tableItems) throws Exception {
+    private static List<MaskColumnInfo> loadExportMaskColumns(List<TreeItem<TreeData>> tableItems,
+                                                              java.util.Set<String> pkNamesOut) throws Exception {
         Map<String, MaskColumnInfo> columnsByName = new LinkedHashMap<>();
         for (TreeItem<TreeData> item : tableItems) {
             if (item == null || !(item.getValue() instanceof Table table)) {
@@ -858,7 +860,8 @@ public class TableDataTransferHandler {
                     continue;
                 }
                 boolean lob = isLobTypeForSqlExport(column.getColType());
-                MaskColumnCategory category = DataMasker.columnCategory(column.getColType());
+                MaskColumnCategory category = com.dbboys.service.export.MaskColumnClassifier.fromTypeName(column.getColType());
+                if (pkNamesOut != null && column.isIsPK()) pkNamesOut.add(column.getColName());
                 MaskColumnInfo info = new MaskColumnInfo(
                         column.getColName(), lob, category, RandomDataGenerator.formatColumnType(column));
                 columnsByName.merge(column.getColName(), info, MaskColumnInfo::mergeWith);

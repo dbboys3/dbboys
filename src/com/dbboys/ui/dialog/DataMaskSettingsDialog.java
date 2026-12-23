@@ -72,11 +72,11 @@ public class DataMaskSettingsDialog {
     }
 
     private static List<DataMaskRule> rulesForColumn(MaskColumnInfo column) {
-        List<DataMaskRule> rules = new ArrayList<>();
-        for (DataMaskRule rule : DataMaskRule.values()) {
-            if (DataMasker.isRuleApplicable(rule, column == null
-                    ? MaskColumnCategory.OTHER : column.category())) {
-                rules.add(rule);
+        MaskColumnCategory category = column == null ? MaskColumnCategory.OTHER : column.category();
+        List<DataMaskRule> rules = new ArrayList<>(ExportPreferences.allowedRules(category));
+        if (rules.size() <= 1 && category == MaskColumnCategory.OTHER) {
+            for (DataMaskRule rule : DataMaskRule.values()) {
+                if (DataMasker.isRuleApplicable(rule, category) && !rules.contains(rule)) rules.add(rule);
             }
         }
         return rules;
@@ -94,6 +94,12 @@ public class DataMaskSettingsDialog {
      */
     public static DataMaskConfig showDialog(List<MaskColumnInfo> rawColumns,
                                             Map<String, List<String>> sampleValuesByColumn) {
+        return showDialog(rawColumns, sampleValuesByColumn, java.util.Set.of());
+    }
+
+    public static DataMaskConfig showDialog(List<MaskColumnInfo> rawColumns,
+                                            Map<String, List<String>> sampleValuesByColumn,
+                                            java.util.Set<String> pkColumnNames) {
         Map<String, MaskColumnInfo> merged = new LinkedHashMap<>();
         for (MaskColumnInfo column : rawColumns == null ? List.<MaskColumnInfo>of() : rawColumns) {
             if (column == null || column.name().isBlank()) continue;
@@ -106,7 +112,7 @@ public class DataMaskSettingsDialog {
         List<MaskRow> rows = new ArrayList<>();
         for (MaskColumnInfo column : merged.values()) {
             rows.add(new MaskRow(column,
-                    ExportPreferences.initialDialogRule(column.category(), samplesByColumn.get(column.name()))));
+                    ExportPreferences.initialDialogRule(column.category(), samplesByColumn.get(column.name()), column.name())));
         }
 
         Label hintLabel = new Label();
@@ -155,7 +161,7 @@ public class DataMaskSettingsDialog {
                         || row.category == MaskColumnCategory.LOB) {
                     continue;
                 }
-                DataMaskRule detected = DataMaskRuleDetector.detect(samplesByColumn.get(row.columnName));
+                DataMaskRule detected = DataMaskRuleDetector.detect(row.columnName, samplesByColumn.get(row.columnName));
                 DataMaskRule selected = DataMasker.autoRuleForColumn(row.category, detected);
                 row.ruleBox.getSelectionModel().select(selected);
             }
@@ -198,6 +204,7 @@ public class DataMaskSettingsDialog {
         okButton.addEventFilter(ActionEvent.ACTION, e -> {
             e.consume();
             Map<String, DataMaskSpec> specs = new LinkedHashMap<>();
+            List<String> riskyPkColumns = new ArrayList<>();
             for (MaskRow row : rows) {
                 DataMaskRule rule = row.ruleBox.getSelectionModel().getSelectedItem();
                 if (rule == null || rule == DataMaskRule.NONE
@@ -217,6 +224,18 @@ public class DataMaskSettingsDialog {
                     return;
                 }
                 specs.put(row.columnName, new DataMaskSpec(rule, row.paramField.getText()));
+                if (pkColumnNames != null && pkColumnNames.contains(row.columnName)
+                        && (rule == DataMaskRule.NAME || rule == DataMaskRule.PARTIAL
+                        || rule == DataMaskRule.ADDRESS || rule == DataMaskRule.CARD)) {
+                    riskyPkColumns.add(row.columnName);
+                }
+            }
+            if (!riskyPkColumns.isEmpty() && !AlertUtil.CustomAlertConfirm(
+                    I18n.t("common.hint", "提示"),
+                    I18n.t("export.mask.pk_collision_warning",
+                            "主键列 %s 使用了易产生重复值的掩码规则，可能导致主键冲突，是否继续？").formatted(String.join(", ", riskyPkColumns)),
+                    dialog.getStage())) {
+                return;
             }
             resultHolder[0] = specs.isEmpty() ? DataMaskConfig.none() : new DataMaskConfig(specs);
             dialog.getStage().close();

@@ -6,6 +6,7 @@ import java.time.format.ResolverStyle;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.regex.Pattern;
@@ -25,7 +26,37 @@ public final class DataMaskRuleDetector {
 
     private static final String SINGLE_SURNAMES =
             "王李张刘陈杨黄赵吴周徐孙马朱胡郭何高林罗梁谢宋唐许邓韩冯曹曾彭萧蔡潘田董袁于余叶蒋杜苏魏程吕丁任卢沈钟姜崔谭陆范汪廖金石夏韦付方白邹孟熊秦邱江尹薛闫段雷侯龙史陶黎贺顾毛郝龚邵万严覃武戴莫孔向常汤赖康庞文施聂辛翁欧易洪芦季俞章鲁葛伍苗鲍华路樊柯骆管甘祝包傅涂阮古温单";
+    private static final Pattern ENGLISH_NAME_WORD = Pattern.compile("^[A-Za-z]{2,20}$");
+    private static final Pattern US_PHONE_PATTERN = Pattern.compile("^\\d{3}-\\d{3}-\\d{4}$");
+    private static final Set<String> ENGLISH_FIRST_NAMES = Set.copyOf(new java.util.HashSet<>(java.util.Arrays.asList(
+            "james", "john", "robert", "michael", "william", "david", "richard", "charles", "joseph", "thomas",
+            "christopher", "daniel", "matthew", "anthony", "mark", "donald", "steven", "paul", "andrew", "joshua",
+            "kenneth", "kevin", "brian", "george", "timothy", "ronald", "edward", "jason", "jeffrey", "ryan",
+            "jacob", "gary", "nicholas", "eric", "jonathan", "stephen", "larry", "justin", "scott", "brandon",
+            "benjamin", "samuel", "gregory", "alexander", "frank", "patrick", "raymond", "jack", "dennis", "jerry",
+            "tyler", "henry", "jose", "adam", "nathan", "zachary", "walter", "ethan", "peter", "kyle",
+            "noah", "alan", "jeremy", "keith", "roger", "terry", "harold", "lawrence", "sean", "austin",
+            "victor", "martin", "leo", "oliver", "lucas", "liam", "owen", "gabriel", "isaac", "elijah",
+            "aaron", "hunter", "connor", "mason", "logan", "aiden", "luke", "jackson", "landon", "eli",
+            "brody", "xavier", "emmett", "chase", "gavin", "harrison", "ian", "jasper", "nolan", "oscar",
+            "parker", "quinn", "reid", "silas", "tristan", "vincent", "wyatt", "xander", "zane",
+            "mary", "patricia", "jennifer", "linda", "elizabeth", "barbara", "susan", "jessica", "sarah", "karen",
+            "nancy", "lisa", "betty", "margaret", "sandra", "ashley", "kimberly", "emily", "donna", "michelle",
+            "dorothy", "carol", "amanda", "melissa", "deborah", "stephanie", "rebecca", "sharon", "laura", "cynthia",
+            "kathleen", "amy", "angela", "shirley", "anna", "brenda", "pamela", "emma", "nicole", "helen",
+            "samantha", "katherine", "christine", "rachel", "carolyn", "janet", "maria", "heather", "diane", "ruth",
+            "julie", "olivia", "joyce", "virginia", "victoria", "kelly", "lauren", "christina", "joan", "evelyn",
+            "judith", "andrea", "hannah", "megan", "cheryl", "jacqueline", "martha", "madison", "teresa", "gloria",
+            "sara", "janice", "abigail", "sophia", "frances", "alice", "judy", "isabella", "julia", "grace",
+            "amber", "denise", "danielle", "marilyn", "brittany", "natalie", "diana", "ava", "jane", "lori",
+            "alexis", "kelsey", "sierra", "morgan", "summer", "brooke", "paige", "alyssa", "kayla", "miranda",
+            "vanessa", "chloe", "zoe", "lily", "sophie", "claire", "lucy", "ruby", "ellie", "maya",
+            "iris", "eva", "ivy", "nora", "elena", "carla", "nina", "tina", "lara", "lena",
+            "rita", "vera", "zara", "fiona", "bella", "dana", "erica", "holly", "jade", "kate",
+            "leah", "mia", "olive", "pearl", "rose", "stella", "violet", "wendy", "ellen", "heidi",
+            "joy", "linda", "monica", "paula", "queen", "renee", "sally", "tessa", "ursula", "valerie")));
     private static final Set<String> COMPOUND_SURNAMES = Set.of(
+
             "欧阳", "司马", "上官", "诸葛", "夏侯", "司徒", "司空", "皇甫",
             "令狐", "慕容", "宇文", "端木", "独孤", "南宫", "东方", "百里");
 
@@ -41,7 +72,35 @@ public final class DataMaskRuleDetector {
     private DataMaskRuleDetector() {
     }
 
+    /** 结合列名语义的自动识别：默认阈值优先，识别不出时对列名强提示类型放宽到 0.4。 */
+    public static DataMaskRule detect(String columnName, List<String> values) {
+        DataMaskRule byValues = detect(values);
+        if (byValues != DataMaskRule.NONE || columnName == null || columnName.isBlank()) return byValues;
+        List<String> samples = new ArrayList<>();
+        if (values != null) {
+            for (String v : values) if (v != null && !v.isBlank()) samples.add(v.strip());
+        }
+        if (samples.isEmpty()) return DataMaskRule.NONE;
+        DataMaskRule hint = hintRuleForColumn(columnName);
+        if (hint == null) return DataMaskRule.NONE;
+        int matches = 0;
+        for (String sample : samples) if (matchesRule(hint, sample)) matches++;
+        return (double) matches / samples.size() >= 0.4 ? hint : DataMaskRule.NONE;
+    }
+
+    private static DataMaskRule hintRuleForColumn(String columnName) {
+        String n = columnName.toLowerCase(Locale.ROOT).replace("_", "").replace("-", "");
+        if (n.contains("idcard") || n.contains("identitycard") || n.contains("certno")) return DataMaskRule.ID_CARD;
+        if (n.contains("phone") || n.contains("mobile") || n.endsWith("tel")) return DataMaskRule.PHONE;
+        if (n.contains("email") || n.contains("mail")) return DataMaskRule.EMAIL;
+        if (n.contains("bankcard") || n.contains("cardno") || n.contains("acctno")) return DataMaskRule.CARD;
+        if (n.contains("address") || n.contains("addr")) return DataMaskRule.ADDRESS;
+        if (n.equals("name") || n.endsWith("username") == false && n.endsWith("name")) return DataMaskRule.NAME;
+        return null;
+    }
+
     public static DataMaskRule detect(List<String> values) {
+
         List<String> samples = new ArrayList<>();
         if (values != null) {
             for (String v : values) {
@@ -88,11 +147,12 @@ public final class DataMaskRuleDetector {
     private static boolean matchesRule(DataMaskRule rule, String value) {
         return switch (rule) {
             case ID_CARD -> isIdCard(value);
-            case PHONE -> PHONE_PATTERN.matcher(value).matches();
+            case PHONE -> PHONE_PATTERN.matcher(value.replace(" ", "").replace("-", "")).matches()
+                    || isInternationalPhone(value);
             case EMAIL -> EMAIL_PATTERN.matcher(value).matches();
             case ADDRESS -> isAddress(value);
             case CARD -> isBankCard(value);
-            case NAME -> isChineseName(value);
+            case NAME -> isChineseName(value) || isEnglishName(value);
             default -> false;
         };
     }
@@ -147,10 +207,41 @@ public final class DataMaskRuleDetector {
         if (hasRegion && hasDetail) {
             return true;
         }
-        return containsAny(s, "路", "街", "巷") && s.contains("号");
+        return (containsAny(s, "路", "街", "巷") && s.contains("号")) || isEnglishAddress(s);
+    }
+
+    private static boolean isEnglishName(String s) {
+        String[] words = s.trim().split(" +", -1);
+        if (words.length < 2 || words.length > 3) return false;
+        if (!ENGLISH_FIRST_NAMES.contains(words[0].toLowerCase(Locale.ROOT))) return false;
+        for (String w : words) if (!ENGLISH_NAME_WORD.matcher(w).matches()) return false;
+        return true;
+    }
+
+    private static boolean isInternationalPhone(String s) {
+        if (US_PHONE_PATTERN.matcher(s).matches()) return true;
+        if (!s.startsWith("+")) return false;
+        for (int i = 1; i < s.length(); i++) {
+            char c = s.charAt(i);
+            if (!Character.isDigit(c) && c != ' ' && c != '-' && c != '(' && c != ')') return false;
+        }
+        long digits = s.chars().filter(Character::isDigit).count();
+        return digits >= 8 && digits <= 15;
+    }
+
+    private static boolean isEnglishAddress(String s) {
+        if (s.length() < 8) return false;
+        boolean hasDigit = s.chars().anyMatch(Character::isDigit);
+        if (!hasDigit) return false;
+        String low = s.toLowerCase(Locale.ROOT);
+        return low.contains("street") || low.contains(" st ") || low.contains("road")
+                || low.contains(" ave") || low.contains("avenue") || low.contains("drive")
+                || low.contains("blvd") || low.contains("boulevard") || low.contains("lane")
+                || low.contains("apartment") || low.contains("suite");
     }
 
     private static boolean isChineseName(String s) {
+
         int n = s.codePointCount(0, s.length());
         if (n < 2 || n > 4) {
             return false;

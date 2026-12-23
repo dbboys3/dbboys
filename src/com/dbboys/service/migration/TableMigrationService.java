@@ -41,6 +41,7 @@ import java.sql.Connection;
 import java.sql.ParameterMetaData;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
+import java.sql.ResultSetMetaData;
 import java.sql.SQLException;
 import java.sql.Statement;
 import java.sql.Timestamp;
@@ -2591,6 +2592,17 @@ public class TableMigrationService {
         }
         long countMillis = elapsedMillis(countStartedNanos);
         TablePipe pipe = new TablePipe(table, index, selectSql, insertSql, types, totalRows);
+        if (isPipeMaskSelected(ctx, pipe)) {
+            List<String> pkNames = new ArrayList<>();
+            for (ColumnsInfo c : columns) if (c != null && c.isIsPK() && c.getColName() != null) pkNames.add(c.getColName());
+            if (!pkNames.isEmpty()) {
+                String warn = "MASK PK warning table=" + table.displayName()
+                        + " primary-key columns masked: " + String.join(", ", pkNames)
+                        + "; NAME/PARTIAL rules may cause unique-key conflicts (prefer consistent random numbers)";
+                logFile(warn);
+                if (ctx.listener != null) ctx.listener.onLog(warn);
+            }
+        }
         emitDataProgress(ctx, table, totalRows, 0);
         logFile("DATA PREP done: table=" + table.displayName()
                 + ", columns=" + columnCount
@@ -2612,7 +2624,7 @@ public class TableMigrationService {
                                AtomicReference<Exception> workerFatal) throws Exception {
         int batchSize = ctx.request.commitBatchSize();
         long readStartedNanos = System.nanoTime();
-        DataMaskConfig maskConfig = buildPipeMaskConfig(ctx, ws, pipe);
+        boolean maskEnabled = isPipeMaskSelected(ctx, pipe);
         long rowsRead = 0;
         int batchCount = 0;
         long enqueueWaitNanos = 0;
@@ -2626,24 +2638,43 @@ public class TableMigrationService {
             ctx.sessions.track(selectStmt);
             ctx.backSqlTask.setStmt(selectStmt);
             try (ResultSet rs = selectStmt.executeQuery()) {
-                DataMaskSpec[] maskSpecs = maskSpecsAt(rs.getMetaData(), pipe.types.length, maskConfig);
-                List<Object[]> rows = new ArrayList<>(batchSize);
-                while (rs.next()) {
-                    checkCancelled(ctx.backSqlTask);
-                    if (pipe.failure != null) {
-                        return; // 写线程已报错（如目标表不存在）：剩余行不再拉取，直接走失败收尾
-                    }
-                    Object[] row = new Object[pipe.types.length];
-                    for (int i = 0; i < row.length; i++) {
-                        row[i] = readValue(rs, i + 1, pipe.types[i]);
-                    }
-                    if (maskSpecs != null) {
-                        for (int i = 0; i < row.length; i++) {
-                            if (i < maskSpecs.length && maskSpecs[i] != null) {
-                                row[i] = applyMaskToValue(row[i], pipe.types[i], maskSpecs[i]);
-                            }
+                DataMasker.PreparedMask[] preparedMasks = null;
+                List<Object[]> initialBuffer = new ArrayList<>();
+                if (maskEnabled) {
+                    ResultSetMetaData meta = rs.getMetaData();
+                    if (com.dbboys.service.export.DefaultMaskConfigBuilder.needsSampling(meta)) {
+                        int maxRows = com.dbboys.service.export.DefaultMaskConfigBuilder.MAX_SAMPLE_ROWS;
+                        while (initialBuffer.size() < maxRows) {
+                            checkCancelled(ctx.backSqlTask);
+                            if (pipe.failure != null) return;
+                            if (!rs.next()) break;
+                            initialBuffer.add(readRowValues(rs, pipe.types));
                         }
                     }
+                    DataMaskConfig maskConfig = com.dbboys.service.export.DefaultMaskConfigBuilder.fromSamples(
+                            meta, com.dbboys.service.export.DefaultMaskConfigBuilder
+                                    .collectSamplesFromRows(meta, initialBuffer));
+                    preparedMasks = compileMaskSpecs(meta, pipe.types.length, maskConfig);
+                    String maskLog = "MASK table=" + pipe.table.displayName()
+                            + ", activeRules=" + (maskConfig == null ? 0 : maskConfig.asMap().size())
+                            + ", rules=" + com.dbboys.service.export.DefaultMaskConfigBuilder
+                                    .activeRulesSummary(maskConfig);
+                    logFile(maskLog);
+                    if (ctx.listener != null) ctx.listener.onLog(maskLog);
+                }
+                List<Object[]> rows = new ArrayList<>(batchSize);
+                int bufferIndex = 0;
+                while (true) {
+                    Object[] row;
+                    if (bufferIndex < initialBuffer.size()) {
+                        row = initialBuffer.get(bufferIndex++);
+                    } else {
+                        checkCancelled(ctx.backSqlTask);
+                        if (pipe.failure != null) return;
+                        if (!rs.next()) break;
+                        row = readRowValues(rs, pipe.types);
+                    }
+                    if (preparedMasks != null) applyPreparedMasks(row, pipe.types, preparedMasks);
                     rows.add(row);
                     rowsRead++;
                     if (rows.size() >= batchSize) {
@@ -2670,7 +2701,7 @@ public class TableMigrationService {
             throw new SqlFailedException(pipe.selectSql, e, FailureSide.SOURCE);
         } finally {
             long readMillis = elapsedMillis(readStartedNanos);
-            long enqueueWaitMillis = enqueueWaitNanos / 1_000_000L;
+            long enqueueWaitMillis = enqueueWaitNanos;
             long rowsPerSecond = readMillis <= 0 ? rowsRead : rowsRead * 1000L / readMillis;
             logFile("DATA READ done: table=" + pipe.table.displayName()
                     + ", rows=" + rowsRead
@@ -2681,18 +2712,10 @@ public class TableMigrationService {
         }
     }
 
-    private static DataMaskConfig buildPipeMaskConfig(MigrationContext ctx, WorkerSession ws, TablePipe pipe)
-            throws Exception {
-        if (!ctx.request.migrateData() || ctx.request.maskTables().isEmpty()
-                || !isMaskTableSelected(ctx.request.maskTables(), pipe.table)) {
-            return null;
-        }
-        DataMaskConfig config = DefaultMaskConfigBuilder.build(
-                ws.sourceConn, pipe.selectSql, () -> Thread.currentThread().isInterrupted());
-        logFile("MASK table=" + pipe.table.displayName()
-                + ", activeRules=" + (config == null ? 0 : config.asMap().size())
-                + ", maskTables=" + ctx.request.maskTables());
-        return config != null && config.hasActiveRules() ? config : null;
+    private static boolean isPipeMaskSelected(MigrationContext ctx, TablePipe pipe) {
+        return ctx.request.migrateData() && pipe.table != null
+                && !ctx.request.maskTables().isEmpty()
+                && isMaskTableSelected(ctx.request.maskTables(), pipe.table);
     }
 
     private static boolean isMaskTableSelected(java.util.Set<String> maskTables, MigrationObjectRef table) {
@@ -2719,41 +2742,65 @@ public class TableMigrationService {
         return s.replace("`", "").replace(Character.toString((char) 34), "").replace("[", "").replace("]", "").trim();
     }
 
-    private static DataMaskSpec[] maskSpecsAt(java.sql.ResultSetMetaData meta, int expectedColumns,
-                                              DataMaskConfig config) throws java.sql.SQLException {
-        if (config == null || !config.hasActiveRules() || meta == null) return null;
-        int count = Math.min(expectedColumns, meta.getColumnCount());
-        DataMaskSpec[] specs = new DataMaskSpec[count];
-        boolean any = false;
-        for (int i = 0; i < count; i++) {
-            specs[i] = DataMasker.activeSpecAt(config, meta, i + 1);
-            if (specs[i] != null) any = true;
-        }
-        return any ? specs : null;
+    private static Object[] readRowValues(ResultSet rs, TypeMapper.GenericType[] types) throws SQLException {
+        Object[] row = new Object[types.length];
+        for (int i = 0; i < row.length; i++) row[i] = readValue(rs, i + 1, types[i]);
+        return row;
     }
 
-    private static Object applyMaskToValue(Object raw, TypeMapper.GenericType type, DataMaskSpec spec) {
-        if (spec == null || !spec.isActive() || spec.rule() == DataMaskRule.NULL || raw == null) {
-            return null;
+    private static DataMasker.PreparedMask[] compileMaskSpecs(ResultSetMetaData meta, int expectedColumns,
+                                                               DataMaskConfig config) throws SQLException {
+        if (config == null || !config.hasActiveRules() || meta == null) return null;
+        int count = Math.min(expectedColumns, meta.getColumnCount());
+        DataMasker.PreparedMask[] compiled = new DataMasker.PreparedMask[count];
+        boolean any = false;
+        for (int i = 0; i < count; i++) {
+            DataMaskSpec spec = DataMasker.activeSpecAt(config, meta, i + 1);
+            if (spec != null) {
+                compiled[i] = DataMasker.compile(spec);
+                any = true;
+            }
         }
-        String masked = DataMasker.applyMask(String.valueOf(raw), spec);
+        return any ? compiled : null;
+    }
+
+    private static void applyPreparedMasks(Object[] row, TypeMapper.GenericType[] types,
+                                           DataMasker.PreparedMask[] masks) {
+        for (int i = 0; i < row.length && i < masks.length; i++) {
+            DataMasker.PreparedMask pm = masks[i];
+            if (pm == null) continue;
+            row[i] = applyPreparedToValue(row[i], types[i], pm);
+        }
+    }
+
+    private static Object applyPreparedToValue(Object raw, TypeMapper.GenericType type,
+                                               DataMasker.PreparedMask pm) {
+        if (pm.rule() == DataMaskRule.NULL) return null;
+        if (raw == null) return null;
+        Object masked = pm.apply(String.valueOf(raw));
         if (masked == null) return null;
         switch (type == null ? TypeMapper.GenericType.OTHER : type) {
             case TINYINT, SMALLINT, INTEGER, BIGINT, DECIMAL -> {
-                try { return new java.math.BigDecimal(masked); } catch (NumberFormatException e) { return masked; }
+                if (masked instanceof java.math.BigDecimal bd) return bd;
+                try { return new java.math.BigDecimal(masked.toString()); }
+                catch (NumberFormatException e) { return masked.toString(); }
             }
             case FLOAT, DOUBLE -> {
-                try { return Double.parseDouble(masked); } catch (NumberFormatException e) { return masked; }
+                if (masked instanceof Double || masked instanceof Float) return masked;
+                try { return Double.parseDouble(masked.toString()); }
+                catch (NumberFormatException e) { return masked.toString(); }
             }
             case DATE -> {
-                try { return java.sql.Date.valueOf(masked.length() >= 10 ? masked.substring(0, 10) : masked); }
-                catch (IllegalArgumentException e) { return masked; }
+                String s = masked.toString();
+                try { return java.sql.Date.valueOf(s.length() >= 10 ? s.substring(0, 10) : s); }
+                catch (IllegalArgumentException e) { return s; }
             }
             case TIME, DATETIME, TIMESTAMP -> {
-                try { return java.sql.Timestamp.valueOf(masked.length() <= 10 ? masked + " 00:00:00" : masked); }
-                catch (IllegalArgumentException e) { return masked; }
+                String s = masked.toString();
+                try { return java.sql.Timestamp.valueOf(s.length() <= 10 ? s + " 00:00:00" : s); }
+                catch (IllegalArgumentException e) { return s; }
             }
-            default -> { return masked; }
+            default -> { return masked.toString(); }
         }
     }
 
