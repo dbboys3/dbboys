@@ -1,9 +1,16 @@
 package com.dbboys.service.export;
 
-public record DataMaskSpec(DataMaskRule rule, String parameter) {
+import java.util.List;
+
+public record DataMaskSpec(DataMaskRule rule, String parameter, List<StringReplacer.Rule> replacements) {
     public DataMaskSpec {
         rule = rule == null ? DataMaskRule.NONE : rule;
         parameter = parameter == null ? "" : parameter;
+        replacements = replacements == null ? List.of() : List.copyOf(replacements);
+    }
+
+    public DataMaskSpec(DataMaskRule rule, String parameter) {
+        this(rule, parameter, List.of());
     }
 
     public static DataMaskSpec none() {
@@ -11,6 +18,6 @@ public record DataMaskSpec(DataMaskRule rule, String parameter) {
     }
 
     public boolean isActive() {
-        return rule != DataMaskRule.NONE;
+        return rule != DataMaskRule.NONE || !replacements.isEmpty();
     }
 }

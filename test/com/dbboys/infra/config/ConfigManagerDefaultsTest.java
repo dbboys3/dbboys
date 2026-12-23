@@ -30,6 +30,7 @@ public class ConfigManagerDefaultsTest {
         Assert.assertEquals("NONE", defaults.get("EXPORT_MASK_DEFAULT_NUMERIC"), "default numeric mask rule");
         Assert.assertEquals("NONE", defaults.get("EXPORT_MASK_DEFAULT_DATE"), "default date mask rule");
         Assert.assertEquals("NONE", defaults.get("EXPORT_MASK_DEFAULT_LOB"), "default lob mask rule");
+        Assert.assertEquals("[]", defaults.get("EXPORT_MASK_STRING_REPLACEMENTS"), "default empty replacements json");
         Assert.assertTrue(!defaults.containsKey("AI_API_BASE_URL"), "legacy non-read AI_API_BASE_URL not part of defaults");
     }
 }

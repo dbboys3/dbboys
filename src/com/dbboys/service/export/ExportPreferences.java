@@ -11,6 +11,7 @@ public final class ExportPreferences {
     public static final String KEY_EXPORT_SQL_CHECK_LOB = "EXPORT_SQL_CHECK_LOB";
     public static final String KEY_EXPORT_DATA_PROMPT_MASK = "EXPORT_DATA_PROMPT_MASK";
     public static final String KEY_MASK_DEFAULT_STRING = "EXPORT_MASK_DEFAULT_STRING";
+    public static final String KEY_MASK_STRING_REPLACEMENTS = "EXPORT_MASK_STRING_REPLACEMENTS";
     public static final String KEY_MASK_DEFAULT_NUMERIC = "EXPORT_MASK_DEFAULT_NUMERIC";
     public static final String KEY_MASK_DEFAULT_DATE = "EXPORT_MASK_DEFAULT_DATE";
     public static final String KEY_MASK_DEFAULT_LOB = "EXPORT_MASK_DEFAULT_LOB";

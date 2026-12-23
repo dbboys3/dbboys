@@ -35,9 +35,10 @@ public final class DataMasker {
         if (spec == null || !spec.isActive()) {
             return value;
         }
-        String clean = value.stripTrailing();
+        String replaced = applyStringReplacements(value, spec.rule(), spec.replacements());
+        String clean = replaced.stripTrailing();
         return switch (spec.rule()) {
-            case NONE -> value;
+            case NONE -> replaced;
             case PARTIAL -> {
                 int[] keep = parseKeepPair(spec.parameter());
                 yield maskKeepWindow(clean, keep[0], keep[1]);
@@ -335,6 +336,7 @@ public final class DataMasker {
         private final long startDay;
         private final long daySpan;
         private final String seedSalt;
+        private final java.util.List<StringReplacer.Rule> replaceRules;
 
         private PreparedMask(DataMaskSpec spec) {
             this.rule = spec == null ? DataMaskRule.NONE : spec.rule();
@@ -353,6 +355,7 @@ public final class DataMasker {
             long endDay = dr[1].toEpochDay();
             this.daySpan = endDay >= startDay ? (endDay - startDay + 1) : 1L;
             this.seedSalt = this.rule.name() + "|" + (spec == null ? "" : spec.parameter()) + "|dbboys-mask-v1";
+            this.replaceRules = spec == null ? java.util.List.of() : spec.replacements();
         }
 
         public DataMaskRule rule() { return rule; }
@@ -360,11 +363,12 @@ public final class DataMasker {
 
         public Object apply(String value) {
             if (value == null) return null;
-            if (!active || rule == DataMaskRule.NONE) return value;
+            if (!active) return value;
             if (rule == DataMaskRule.NULL) return null;
-            String clean = value.stripTrailing();
+            String replaced = applyStringReplacements(value, rule, replaceRules);
+            String clean = replaced.stripTrailing();
             return switch (rule) {
-                case NONE -> value;
+                case NONE -> replaced;
                 case PARTIAL -> maskKeepWindow(clean, keepFirst, keepLast);
                 case NAME -> maskMiddleChar(clean);
                 case PHONE -> maskKeepWindow(clean, 3, 4);
@@ -398,7 +402,19 @@ public final class DataMasker {
         }
     }
 
+    private static String applyStringReplacements(String value, DataMaskRule rule, java.util.List<StringReplacer.Rule> rules) {
+        if (rules == null || rules.isEmpty() || !shouldApplyStringReplace(rule)) return value;
+        return StringReplacer.apply(value, rules);
+    }
+
+    private static boolean shouldApplyStringReplace(DataMaskRule rule) {
+        return rule != null
+                && rule != DataMaskRule.RANDOM_NUMBER && rule != DataMaskRule.RANDOM_DATE
+                && rule != DataMaskRule.NULL;
+    }
+
     private static long deterministicHash64(String s) {
+
         long h = 0xcbf29ce484222325L;
         for (int i = 0; i < s.length(); i++) {
             h ^= s.charAt(i);

@@ -147,10 +147,18 @@ public final class DefaultMaskConfigBuilder {
     public static DataMaskConfig fromSamples(ResultSetMetaData meta,
                                              Map<String, List<String>> samplesByColumn,
                                              RuleSet rules) {
+        return fromSamples(meta, samplesByColumn, rules, StringReplacer.cachedRules());
+    }
+
+    public static DataMaskConfig fromSamples(ResultSetMetaData meta,
+                                             Map<String, List<String>> samplesByColumn,
+                                             RuleSet rules,
+                                             java.util.List<StringReplacer.Rule> replacements) {
         if (meta == null || rules == null) {
             return DataMaskConfig.none();
         }
         Map<String, DataMaskSpec> specs = new LinkedHashMap<>();
+        java.util.List<StringReplacer.Rule> replaceRules = replacements == null ? java.util.List.of() : replacements;
         int count = columnCount(meta);
         for (int i = 1; i <= count; i++) {
             String label = columnLabel(meta, i);
@@ -163,12 +171,15 @@ public final class DefaultMaskConfigBuilder {
             DataMaskRule selected = ExportPreferences.selectAutoMaskRule(
                     category, rules.stringRuleValue(), rules.numericRule(), rules.temporalRule(), rules.lobRule(),
                     colSamples, label);
-            if (selected == null || selected == DataMaskRule.NONE) continue;
+            java.util.List<StringReplacer.Rule> rowReplacements =
+                    category == MaskColumnCategory.STRING ? replaceRules : java.util.List.of();
+            if ((selected == null || selected == DataMaskRule.NONE) && rowReplacements.isEmpty()) continue;
 
-            // 非空约束列配了置空规则：该列不脱敏（跳过），避免目标插入非空约束冲突
+            // 非空约束列配了置空规则：该列不做置空掩码（若配置了字符串替换仍先执行替换）
             if (selected == DataMaskRule.NULL && isNotNullable(meta, i)) {
-                log.warn("Column {} is NOT NULL; NULL mask rule skipped, export without masking this column", label);
-                continue;
+                log.warn("Column {} is NOT NULL; NULL mask rule skipped, no mask rule applied", label);
+                selected = DataMaskRule.NONE;
+                if (rowReplacements.isEmpty()) continue;
             }
 
             String parameter = selected == DataMaskRule.RANDOM_NUMBER
@@ -177,7 +188,8 @@ public final class DefaultMaskConfigBuilder {
                 log.warn("Invalid default mask parameter for rule {}, column {} skipped", selected, label);
                 continue;
             }
-            specs.put(label, new DataMaskSpec(selected, parameter));
+            String finalParam = selected == DataMaskRule.NONE ? "" : parameter;
+            specs.put(label, new DataMaskSpec(selected, finalParam, rowReplacements));
         }
         return specs.isEmpty() ? DataMaskConfig.none() : new DataMaskConfig(specs);
     }
@@ -193,6 +205,7 @@ public final class DefaultMaskConfigBuilder {
             if (!first) sb.append(", ");
             first = false;
             sb.append(entry.getKey()).append('=').append(entry.getValue().rule().name());
+            if (!entry.getValue().replacements().isEmpty()) sb.append("(+R)");
         }
         return sb.append('}').toString();
     }

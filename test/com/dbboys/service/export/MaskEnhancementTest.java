@@ -126,29 +126,41 @@ public class MaskEnhancementTest {
 
     @Test
     public void fromSamplesGuardsNotNullColumnsAndFitsNumericRange() {
-        // col1 = NOT NULL VARCHAR (label col1), tested via single-column proxies per case
         ResultSetMetaData notNullVarchar = metaWith(Types.VARCHAR, "VARCHAR", 10, 0, false);
         DataMaskConfig nullOnNotNull = DefaultMaskConfigBuilder.fromSamples(notNullVarchar, Map.of(),
-                new DefaultMaskConfigBuilder.RuleSet("NULL", DataMaskRule.NONE, DataMaskRule.NONE, DataMaskRule.NONE));
+                new DefaultMaskConfigBuilder.RuleSet("NULL", DataMaskRule.NONE, DataMaskRule.NONE, DataMaskRule.NONE), List.of());
         Assert.assertTrue(!nullOnNotNull.hasActiveRules(),
-                "NULL rule on NOT NULL string column leaves column unmasked");
+                "NULL rule on NOT NULL string column with empty replacements leaves column unmasked");
 
         ResultSetMetaData nullableVarchar = metaWith(Types.VARCHAR, "VARCHAR", 10, 0, true);
         DataMaskConfig nullOnNullable = DefaultMaskConfigBuilder.fromSamples(nullableVarchar, Map.of(),
-                new DefaultMaskConfigBuilder.RuleSet("NULL", DataMaskRule.NONE, DataMaskRule.NONE, DataMaskRule.NONE));
+                new DefaultMaskConfigBuilder.RuleSet("NULL", DataMaskRule.NONE, DataMaskRule.NONE, DataMaskRule.NONE), List.of());
         Assert.assertEquals(DataMaskRule.NULL, nullOnNullable.asMap().get("col1").rule(),
                 "NULL rule on nullable string column stays NULL");
 
         ResultSetMetaData notNullNumeric = metaWith(Types.INTEGER, "INTEGER", 10, 0, false);
         DataMaskConfig nullOnNotNullNum = DefaultMaskConfigBuilder.fromSamples(notNullNumeric, Map.of(),
-                new DefaultMaskConfigBuilder.RuleSet("NONE", DataMaskRule.NULL, DataMaskRule.NONE, DataMaskRule.NONE));
-        Assert.assertTrue(!nullOnNotNullNum.hasActiveRules(), "NULL rule on NOT NULL numeric column falls back to NONE");
+                new DefaultMaskConfigBuilder.RuleSet("NONE", DataMaskRule.NULL, DataMaskRule.NONE, DataMaskRule.NONE), List.of());
+        Assert.assertTrue(!nullOnNotNullNum.hasActiveRules(), "NULL rule on NOT NULL numeric column skips NULL mask");
 
         ResultSetMetaData num5 = metaWith(Types.DECIMAL, "DECIMAL", 5, 0, true);
         DataMaskConfig fittedNum = DefaultMaskConfigBuilder.fromSamples(num5, Map.of(),
-                new DefaultMaskConfigBuilder.RuleSet("NONE", DataMaskRule.RANDOM_NUMBER, DataMaskRule.NONE, DataMaskRule.NONE));
+                new DefaultMaskConfigBuilder.RuleSet("NONE", DataMaskRule.RANDOM_NUMBER, DataMaskRule.NONE, DataMaskRule.NONE), List.of());
         Assert.assertEquals("1,99999", fittedNum.asMap().get("col1").parameter(),
                 "RANDOM_NUMBER default parameter fitted to DECIMAL(5,0)");
+    }
+
+    @Test
+    public void fromSamplesWithExplicitReplacementsWorksWhenAutoRuleMisses() {
+        ResultSetMetaData stringMeta = metaWith(Types.VARCHAR, "VARCHAR", 20, 0, true);
+        List<StringReplacer.Rule> replaceRules = List.of(new StringReplacer.Rule("刘一梁", "已保密姓名"));
+        DataMaskConfig config = DefaultMaskConfigBuilder.fromSamples(stringMeta, Map.of(),
+                new DefaultMaskConfigBuilder.RuleSet("AUTO", DataMaskRule.NONE, DataMaskRule.NONE, DataMaskRule.NONE),
+                replaceRules);
+        DataMaskSpec spec = config.findSpec("col1", "col1");
+        Assert.assertNotNull(spec, "string column keeps replacement-only spec even when AUTO finds nothing");
+        Assert.assertEquals("已保密姓名", DataMasker.applyMask("刘一梁", spec),
+                "fromSamples attaches replacements to string specs and DataMasker applies them on NONE rule");
     }
 
     @Test
@@ -168,7 +180,76 @@ public class MaskEnhancementTest {
     }
 
     @Test
+    public void stringReplacerJsonRoundTripAndSequentialApply() {
+        List<StringReplacer.Rule> rules = List.of(
+                new StringReplacer.Rule("abc", "123"),
+                new StringReplacer.Rule("123", "XYZ"),
+                new StringReplacer.Rule("", "ignored"));
+        String json = StringReplacer.toJson(rules);
+        Assert.assertTrue(json.startsWith("[") && json.contains("\"from\""), "json array of objects format");
+        List<StringReplacer.Rule> parsed = StringReplacer.fromJson(json);
+        Assert.assertEquals(2, parsed.size(), "blank from rules skipped on json load");
+        Assert.assertEquals("XYZ-OK", StringReplacer.apply("abc-OK", parsed),
+                "sequential literal replacement runs in list order (abc->123->XYZ)");
+        Assert.assertEquals("", StringReplacer.apply("123", List.of(new StringReplacer.Rule("123", ""))),
+                "empty replacement target deletes matched text");
+        Assert.assertEquals("raw", StringReplacer.apply("raw", List.of()), "empty rules keep input unchanged");
+        Assert.assertTrue(StringReplacer.fromJson("not-json").isEmpty(), "bad json tolerated as empty list");
+    }
+
+    @Test
+    public void replacementsApplyBeforeCharMaskOnlyInSpecDrivenMask() {
+        List<StringReplacer.Rule> rules = List.of(new StringReplacer.Rule("138", "000"));
+        DataMaskSpec spec = new DataMaskSpec(DataMaskRule.PARTIAL, "3,4", rules);
+        Assert.assertEquals("000****5678", DataMasker.applyMask("13812345678", spec),
+                "replaces string first, then applies PARTIAL mask on replaced value");
+        DataMaskSpec legacyTwoArg = new DataMaskSpec(DataMaskRule.PARTIAL, "3,4");
+        Assert.assertEquals("138****5678", DataMasker.applyMask("13812345678", legacyTwoArg),
+                "2-arg DataMaskSpec carries empty replacements so legacy callers unaffected");
+        Assert.assertNull(DataMasker.maskValue("13812345678",
+                new DataMaskSpec(DataMaskRule.NULL, "", rules)),
+                "NULL rule stays NULL rather than replaced text");
+    }
+
+    @Test
+    public void fromSamplesUsesDefaultPartialParameter() {
+        ResultSetMetaData varcharMeta = metaWith(Types.VARCHAR, "VARCHAR", 10, 0, true);
+        DataMaskConfig config = DefaultMaskConfigBuilder.fromSamples(varcharMeta, Map.of(),
+                new DefaultMaskConfigBuilder.RuleSet("PARTIAL", DataMaskRule.NONE, DataMaskRule.NONE, DataMaskRule.NONE), List.of());
+        Assert.assertEquals(DataMasker.defaultParameter(DataMaskRule.PARTIAL), config.asMap().get("col1").parameter(),
+                "PARTIAL parameter uses rule default parameter");
+    }
+
+    @Test
+    public void replacementRunsOnStringEvenWhenMaskRuleIsNone() {
+        List<StringReplacer.Rule> rules = List.of(new StringReplacer.Rule("刘一梁", "已保密姓名"));
+        DataMaskSpec onlyReplace = new DataMaskSpec(DataMaskRule.NONE, "", rules);
+        Assert.assertTrue(onlyReplace.isActive(), "replacement-only NONE spec counts as active config entry");
+        DataMaskConfig cfg = new DataMaskConfig(Map.of("name_col", onlyReplace));
+        Assert.assertTrue(cfg.hasActiveRules(), "config retains replacement-only spec");
+        Assert.assertEquals("叫已保密姓名吧", DataMasker.applyMask("叫刘一梁吧", cfg.findSpec("name_col", null)),
+                "string replacement applies even when subsequent mask rule is NONE");
+        Object prepOut = DataMasker.compile(onlyReplace).apply("刘一梁来了");
+        Assert.assertEquals("已保密姓名来了", prepOut, "migration PreparedMask also replaces on NONE rule");
+        DataMaskSpec plainNone = new DataMaskSpec(DataMaskRule.NONE, "");
+        Assert.assertTrue(!plainNone.isActive(), "plain 2-arg NONE spec stays inactive as before");
+        Assert.assertEquals("原文", DataMasker.applyMask("原文", plainNone), "plain NONE leaves text unchanged");
+    }
+
+    @Test
+    public void replacementsDoNotAffectRandomOrNullRules() {
+        List<StringReplacer.Rule> rules = List.of(new StringReplacer.Rule("42", "99"));
+        Assert.assertEquals(new BigDecimal("5"), DataMasker.maskValue("42",
+                new DataMaskSpec(DataMaskRule.RANDOM_NUMBER, "5,5", rules)),
+                "RANDOM_NUMBER ignores string replacements");
+        Assert.assertNull(DataMasker.maskValue("42",
+                new DataMaskSpec(DataMaskRule.NULL, "", rules)), "NULL rule ignores replacements");
+    }
+
+    @Test
     public void activeRulesSummaryContainsOnlyNamesAndRuleTypes() {
+
+
         DataMaskConfig config = new DataMaskConfig(Map.of("secret_col",
                 new DataMaskSpec(DataMaskRule.PHONE, "")));
         String summary = DefaultMaskConfigBuilder.activeRulesSummary(config);

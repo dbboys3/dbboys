@@ -4,11 +4,12 @@ import com.dbboys.app.AppState;
 import com.dbboys.infra.i18n.I18n;
 import com.dbboys.service.export.DataMaskConfig;
 import com.dbboys.service.export.DataMaskRule;
-import com.dbboys.service.export.DataMaskRuleDetector;
 import com.dbboys.service.export.DataMaskSpec;
 import com.dbboys.service.export.ExportPreferences;
 import com.dbboys.service.export.MaskColumnInfo;
 import com.dbboys.service.export.MaskColumnCategory;
+import com.dbboys.service.export.StringReplacer;
+import com.dbboys.service.export.ExportPreferences;
 import com.dbboys.service.export.DataMasker;
 import com.dbboys.ui.component.CustomTableView;
 import javafx.beans.property.SimpleObjectProperty;
@@ -49,8 +50,11 @@ public class DataMaskSettingsDialog {
         final ComboBox<DataMaskRule> ruleBox;
         final TextField paramField = new TextField();
         final StringProperty preview = new SimpleStringProperty("");
+        final List<StringReplacer.Rule> replaceRules;
+        final DataMaskRule defaultRule;
 
-        MaskRow(MaskColumnInfo column, DataMaskRule initialRule) {
+        MaskRow(MaskColumnInfo column, DataMaskRule initialRule, List<StringReplacer.Rule> replaceRules) {
+            this.replaceRules = replaceRules;
             this.columnName = column.name();
             this.dataType = column.dataType();
             this.lob = column.lob();
@@ -60,6 +64,7 @@ public class DataMaskSettingsDialog {
             paramField.setPrefWidth(195);
             paramField.setMaxWidth(Double.MAX_VALUE);
             DataMaskRule selected = initialRule != null ? initialRule : DataMaskRule.NONE;
+            this.defaultRule = selected;
             ruleBox.getSelectionModel().select(selected);
             applyRuleParameter(selected);
         }
@@ -109,66 +114,61 @@ public class DataMaskSettingsDialog {
         if (sampleValuesByColumn != null) {
             samplesByColumn.putAll(sampleValuesByColumn);
         }
+        List<StringReplacer.Rule> customRules = new ArrayList<>(StringReplacer.cachedRules());
+        List<StringReplacer.Rule> initialCustomRules = new ArrayList<>(customRules);
         List<MaskRow> rows = new ArrayList<>();
         for (MaskColumnInfo column : merged.values()) {
             rows.add(new MaskRow(column,
-                    ExportPreferences.initialDialogRule(column.category(), samplesByColumn.get(column.name()), column.name())));
+                    ExportPreferences.initialDialogRule(column.category(), samplesByColumn.get(column.name()), column.name()), customRules));
         }
 
         Label hintLabel = new Label();
         hintLabel.textProperty().bind(I18n.bind("export.mask.hint",
-                "提示：各列初始规则按“首选项”的默认脱敏规则预选（字符规则为“自动识别脱敏”时按采样数据识别）；字符掩码仅适用于字符串列，随机数适用于数字列，随机日期适用于日期时间列，置空将非 NULL 值写为 NULL；大对象列可选不脱敏或置空；点“按数据特征自动识别”可按采样数据自动选规则；数据库 NULL 保持为空。"));
+                "默认为根据数据特征自动匹配脱敏规则，如自定义字符串替换有配置（默认和首选项配置一致），字符串在替换后脱敏。"));
         hintLabel.setWrapText(true);
         hintLabel.setMaxWidth(Double.MAX_VALUE);
         hintLabel.setStyle("-fx-font-size: 12px;");
 
-        Label batchLabel = new Label(I18n.t("export.mask.batch.label", "统一规则"));
-        ComboBox<DataMaskRule> batchRuleBox = new ComboBox<>(FXCollections.observableArrayList(DataMaskRule.values()));
-        batchRuleBox.getSelectionModel().select(DataMaskRule.NONE);
-        batchRuleBox.setPrefWidth(180);
-
-        Button applyAllButton = new Button(I18n.t("export.mask.apply_all", "应用到全部列"));
-        applyAllButton.textProperty().bind(I18n.bind("export.mask.apply_all", "应用到全部列"));
-        applyAllButton.setOnAction(e -> {
-            DataMaskRule selected = batchRuleBox.getSelectionModel().getSelectedItem();
-            if (selected == null) return;
-            for (MaskRow row : rows) {
-                if (DataMasker.isRuleApplicable(selected, row.category)) {
-                    row.ruleBox.getSelectionModel().select(selected);
-                }
+        Button customReplaceButton = new Button();
+        customReplaceButton.setGraphic(com.dbboys.ui.icon.IconFactory.group(
+                com.dbboys.ui.icon.IconPaths.RESULTSET_EDITABLE, 0.63));
+        customReplaceButton.setContentDisplay(javafx.scene.control.ContentDisplay.GRAPHIC_ONLY);
+        customReplaceButton.getStyleClass().add("small");
+        customReplaceButton.setTooltip(new javafx.scene.control.Tooltip(
+                I18n.t("preferences.custom_replace.tooltip", "自定义字符串替换")));
+        Label replaceCountLabel = new Label();
+        replaceCountLabel.setStyle("-fx-font-size: 11px; -fx-opacity: 0.85;");
+        Runnable updateReplaceCount = () -> replaceCountLabel.setText(customRules.isEmpty()
+                ? I18n.t("preferences.custom_replace.empty", "未配置替换")
+                : I18n.t("preferences.custom_replace.count", "已配置 %d 条").formatted(customRules.size()));
+        updateReplaceCount.run();
+        customReplaceButton.setOnAction(e -> {
+            List<StringReplacer.Rule> picked = StringReplaceDialog.showAndWait(
+                    AppState.getWindow(), List.copyOf(customRules));
+            if (picked != null) {
+                customRules.clear();
+                customRules.addAll(picked);
+                updateReplaceCount.run();
+                for (MaskRow row : rows) updatePreview(row);
             }
         });
 
         Button resetNoneButton = new Button();
-        resetNoneButton.textProperty().bind(I18n.bind("export.mask.reset_none", "全部设为不脱敏"));
+        resetNoneButton.textProperty().bind(I18n.bind("export.mask.reset_none", "重置"));
+        resetNoneButton.getStyleClass().add("small");
         resetNoneButton.setOnAction(e -> {
             for (MaskRow row : rows) {
-                row.ruleBox.getSelectionModel().select(DataMaskRule.NONE);
+                row.ruleBox.getSelectionModel().select(row.defaultRule);
+                row.applyRuleParameter(row.defaultRule);
             }
+            customRules.clear();
+            customRules.addAll(initialCustomRules);
+            updateReplaceCount.run();
+            for (MaskRow row : rows) updatePreview(row);
         });
 
-        Button autoDetectButton = new Button();
-        autoDetectButton.textProperty().bind(I18n.bind("export.mask.auto_detect", "按数据特征自动识别"));
-        javafx.scene.control.Tooltip autoTooltip = new javafx.scene.control.Tooltip(
-                I18n.t("export.mask.auto_detect_tooltip",
-                        "根据各列采样数据特征自动选择脱敏规则，未识别出的列保持不脱敏，数字、日期时间和大对象列不处理"));
-        autoTooltip.setWrapText(true);
-        autoDetectButton.setTooltip(autoTooltip);
-        autoDetectButton.setOnAction(e -> {
-            for (MaskRow row : rows) {
-                if (row.category == MaskColumnCategory.NUMERIC
-                        || row.category == MaskColumnCategory.TEMPORAL
-                        || row.category == MaskColumnCategory.LOB) {
-                    continue;
-                }
-                DataMaskRule detected = DataMaskRuleDetector.detect(row.columnName, samplesByColumn.get(row.columnName));
-                DataMaskRule selected = DataMasker.autoRuleForColumn(row.category, detected);
-                row.ruleBox.getSelectionModel().select(selected);
-            }
-        });
-
-        HBox topBar = new HBox(8, batchLabel, batchRuleBox, applyAllButton, autoDetectButton, resetNoneButton);
-        topBar.setAlignment(Pos.CENTER_LEFT);
+        HBox bottomBar = new HBox(8, customReplaceButton, replaceCountLabel, resetNoneButton);
+        bottomBar.setAlignment(Pos.CENTER_LEFT);
 
         CustomTableView<MaskRow> tableView = new CustomTableView<>();
         tableView.setContextMenu(null);
@@ -182,7 +182,7 @@ public class DataMaskSettingsDialog {
         tableView.setItems(FXCollections.observableArrayList(rows));
         VBox.setVgrow(tableView, Priority.ALWAYS);
 
-        VBox content = new VBox(8, topBar, hintLabel, tableView);
+        VBox content = new VBox(8, hintLabel, tableView, bottomBar);
         content.setPadding(new Insets(4));
         content.setFillWidth(true);
         hintLabel.prefWidthProperty().bind(content.widthProperty().subtract(8));
@@ -207,12 +207,11 @@ public class DataMaskSettingsDialog {
             List<String> riskyPkColumns = new ArrayList<>();
             for (MaskRow row : rows) {
                 DataMaskRule rule = row.ruleBox.getSelectionModel().getSelectedItem();
-                if (rule == null || rule == DataMaskRule.NONE
-                        || !DataMasker.isRuleApplicable(rule, row.category)) {
+                if (rule == null || !DataMasker.isRuleApplicable(rule, row.category)) {
                     continue;
                 }
                 String paramError = DataMasker.validateParameter(rule, row.paramField.getText());
-                if (paramError != null) {
+                if (rule != DataMaskRule.NONE && paramError != null) {
                     int index = rows.indexOf(row);
                     tableView.getSelectionModel().clearAndSelect(index);
                     tableView.scrollTo(index);
@@ -223,7 +222,10 @@ public class DataMaskSettingsDialog {
                             dialog.getStage());
                     return;
                 }
-                specs.put(row.columnName, new DataMaskSpec(rule, row.paramField.getText()));
+                List<StringReplacer.Rule> rowReplacements =
+                        row.category == MaskColumnCategory.STRING ? customRules : List.of();
+                if (rule == DataMaskRule.NONE && rowReplacements.isEmpty()) continue;
+                specs.put(row.columnName, new DataMaskSpec(rule, row.paramField.getText(), rowReplacements));
                 if (pkColumnNames != null && pkColumnNames.contains(row.columnName)
                         && (rule == DataMaskRule.NAME || rule == DataMaskRule.PARTIAL
                         || rule == DataMaskRule.ADDRESS || rule == DataMaskRule.CARD)) {
@@ -314,7 +316,8 @@ public class DataMaskSettingsDialog {
             return;
         }
         String sample = DataMasker.sampleInputForRule(rule);
-        String masked = DataMasker.applyMask(sample, new DataMaskSpec(rule, row.paramField.getText()));
+        String masked = DataMasker.applyMask(sample, new DataMaskSpec(rule, row.paramField.getText(),
+                row.category == MaskColumnCategory.STRING ? row.replaceRules : List.of()));
         row.preview.set(masked == null ? "NULL" : masked);
     }
 

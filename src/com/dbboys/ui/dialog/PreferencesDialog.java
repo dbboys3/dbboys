@@ -9,10 +9,14 @@ import com.dbboys.service.export.DataMaskSpec;
 import com.dbboys.service.export.DataMasker;
 import com.dbboys.service.export.ExportPreferences;
 import com.dbboys.service.export.MaskColumnCategory;
+import com.dbboys.service.export.StringReplacer;
 import com.dbboys.ui.component.CustomPasswordField;
+import com.dbboys.ui.icon.IconFactory;
+import com.dbboys.ui.icon.IconPaths;
 import com.dbboys.ui.controller.AiController;
 import javafx.collections.FXCollections;
 import javafx.geometry.Insets;
+import javafx.geometry.Pos;
 import javafx.scene.control.Button;
 import javafx.scene.control.ButtonBar;
 import javafx.scene.control.ButtonType;
@@ -24,6 +28,7 @@ import javafx.scene.control.TextFormatter;
 import javafx.scene.control.Tooltip;
 import javafx.scene.layout.ColumnConstraints;
 import javafx.scene.layout.GridPane;
+import javafx.scene.layout.HBox;
 import javafx.scene.layout.Priority;
 import javafx.scene.layout.Region;
 import javafx.scene.layout.VBox;
@@ -112,12 +117,32 @@ public final class PreferencesDialog {
         ComboBox<RuleChoice> lobRuleBox = ruleBox(MaskColumnCategory.LOB, false);
         lobRuleBox.getSelectionModel().select(ruleChoice(lobRuleBox.getItems(), ExportPreferences.configuredLobRule().name()));
 
+        List<StringReplacer.Rule> customRules = new ArrayList<>(StringReplacer.fromJson(
+                ConfigManager.getProperty(ExportPreferences.KEY_MASK_STRING_REPLACEMENTS, "[]")));
+        Button customReplaceButton = new Button();
+        customReplaceButton.setGraphic(IconFactory.group(IconPaths.RESULTSET_EDITABLE, 0.63));
+        customReplaceButton.setContentDisplay(javafx.scene.control.ContentDisplay.GRAPHIC_ONLY);
+        customReplaceButton.getStyleClass().add("small");
+        customReplaceButton.setTooltip(new Tooltip(I18n.t("preferences.custom_replace.tooltip", "自定义字符串替换")));
+
+        Label customStatusLabel = new Label();
+        customStatusLabel.setStyle("-fx-font-size: 11px; -fx-opacity: 0.8;");
+        Runnable updateCustomStatus = () -> customStatusLabel.setText(customRules.isEmpty()
+                ? I18n.t("preferences.custom_replace.empty", "未配置替换")
+                : I18n.t("preferences.custom_replace.count", "已配置 %d 条").formatted(customRules.size()));
+        updateCustomStatus.run();
+
+        HBox customReplaceBox = new HBox(6, customReplaceButton, customStatusLabel);
+        customReplaceBox.setAlignment(Pos.CENTER_LEFT);
+
         Label aiModelLabel = new Label();
         aiModelLabel.textProperty().bind(I18n.bind("preferences.ai_model", "默认 AI 模型："));
         Label aiApiKeyLabel = new Label();
         aiApiKeyLabel.textProperty().bind(I18n.bind("preferences.api_key", "模型 API KEY："));
         Label keepAliveLabel = new Label();
         keepAliveLabel.textProperty().bind(I18n.bind("preferences.keepalive_seconds", "长连接超时检测（秒）："));
+        Label customReplaceLabel = new Label();
+        customReplaceLabel.textProperty().bind(I18n.bind("preferences.custom_replace.label", "自定义字符串替换："));
         Label stringLabel = new Label();
         stringLabel.textProperty().bind(I18n.bind("preferences.mask_default.string", "字符列默认规则："));
         Label numericLabel = new Label();
@@ -141,8 +166,8 @@ public final class PreferencesDialog {
         fieldCol.setHgrow(Priority.ALWAYS);
         fieldCol.setFillWidth(true);
         ColumnConstraints previewCol = new ColumnConstraints();
-        previewCol.setMinWidth(120);
-        previewCol.setPrefWidth(145);
+        previewCol.setMinWidth(115);
+        previewCol.setPrefWidth(130);
         grid.getColumnConstraints().addAll(labelCol, fieldCol, previewCol);
         grid.add(aiModelLabel, 0, 0);
         grid.add(aiModelBox, 1, 0);
@@ -152,18 +177,20 @@ public final class PreferencesDialog {
         grid.add(keepAliveField, 1, 2);
         grid.add(exportSqlCheckLobBox, 0, 3, 2, 1);
         grid.add(exportDataPromptMaskBox, 0, 4, 2, 1);
-        grid.add(stringLabel, 0, 5);
-        grid.add(stringRuleBox, 1, 5);
-        grid.add(stringPreview, 2, 5);
-        grid.add(numericLabel, 0, 6);
-        grid.add(numericRuleBox, 1, 6);
-        grid.add(numericPreview, 2, 6);
-        grid.add(dateLabel, 0, 7);
-        grid.add(dateRuleBox, 1, 7);
-        grid.add(datePreview, 2, 7);
-        grid.add(lobLabel, 0, 8);
-        grid.add(lobRuleBox, 1, 8);
-        grid.add(lobPreview, 2, 8);
+        grid.add(customReplaceLabel, 0, 5);
+        grid.add(customReplaceBox, 1, 5);
+        grid.add(stringLabel, 0, 6);
+        grid.add(stringRuleBox, 1, 6);
+        grid.add(stringPreview, 2, 6);
+        grid.add(numericLabel, 0, 7);
+        grid.add(numericRuleBox, 1, 7);
+        grid.add(numericPreview, 2, 7);
+        grid.add(dateLabel, 0, 8);
+        grid.add(dateRuleBox, 1, 8);
+        grid.add(datePreview, 2, 8);
+        grid.add(lobLabel, 0, 9);
+        grid.add(lobRuleBox, 1, 9);
+        grid.add(lobPreview, 2, 9);
 
         Label maskHintLabel = new Label();
         maskHintLabel.textProperty().bind(I18n.bind("preferences.mask_default.hint",
@@ -189,13 +216,22 @@ public final class PreferencesDialog {
         AlertUtil.ContentDialog dialog = AlertUtil.createContentDialog(
                 I18n.t("preferences.title", "首选项"),
                 formContent,
-                700,
+                720,
                 Region.USE_COMPUTED_SIZE,
                 resetType,
                 okType,
                 cancelType);
         DialogState state = new DialogState(dialog);
         Stage stage = dialog.getStage();
+
+        customReplaceButton.setOnAction(event -> {
+            List<StringReplacer.Rule> picked = StringReplaceDialog.showAndWait(stage, List.copyOf(customRules));
+            if (picked != null) {
+                customRules.clear();
+                customRules.addAll(picked);
+                updateCustomStatus.run();
+            }
+        });
 
         Button resetButton = dialog.getButton(resetType);
         resetButton.setDefaultButton(false);
@@ -210,6 +246,9 @@ public final class PreferencesDialog {
             numericRuleBox.getSelectionModel().select(ruleChoice(numericRuleBox.getItems(), defaults.get(ExportPreferences.KEY_MASK_DEFAULT_NUMERIC)));
             dateRuleBox.getSelectionModel().select(ruleChoice(dateRuleBox.getItems(), defaults.get(ExportPreferences.KEY_MASK_DEFAULT_DATE)));
             lobRuleBox.getSelectionModel().select(ruleChoice(lobRuleBox.getItems(), defaults.get(ExportPreferences.KEY_MASK_DEFAULT_LOB)));
+            customRules.clear();
+            customRules.addAll(StringReplacer.fromJson(defaults.get(ExportPreferences.KEY_MASK_STRING_REPLACEMENTS)));
+            updateCustomStatus.run();
         });
 
         Button okButton = dialog.getButton(okType);
@@ -266,6 +305,7 @@ public final class PreferencesDialog {
             updates.put(ExportPreferences.KEY_MASK_DEFAULT_NUMERIC, selectedKey(numericRuleBox));
             updates.put(ExportPreferences.KEY_MASK_DEFAULT_DATE, selectedKey(dateRuleBox));
             updates.put(ExportPreferences.KEY_MASK_DEFAULT_LOB, selectedKey(lobRuleBox));
+            updates.put(ExportPreferences.KEY_MASK_STRING_REPLACEMENTS, StringReplacer.toJson(customRules));
             ConfigManager.setProperties(updates);
             state.restartNeeded = restartNeeded;
             stage.close();
