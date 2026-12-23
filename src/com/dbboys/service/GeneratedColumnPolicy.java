@@ -16,6 +16,13 @@ public final class GeneratedColumnPolicy {
         if (column == null) {
             return false;
         }
+        if (column.isGeneratedColumn()) {
+            return true;
+        }
+        String storage = column.getGenerationStorage();
+        if (storage != null && !storage.isBlank()) {
+            return true;
+        }
         String expression = column.getGenerationExpression();
         return expression != null && !expression.isBlank();
     }

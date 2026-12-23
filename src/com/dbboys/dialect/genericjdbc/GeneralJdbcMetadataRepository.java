@@ -306,6 +306,8 @@ public final class GeneralJdbcMetadataRepository implements MetadataRepository {
                 column.setColComm(trimToEmpty(rs.getString("REMARKS")));
                 String autoIncrement = trimToEmpty(safeGetString(rs, "IS_AUTOINCREMENT"));
                 column.setIsAutoincrement("YES".equalsIgnoreCase(autoIncrement));
+                String isGenerated = trimToEmpty(safeGetString(rs, "IS_GENERATEDCOLUMN"));
+                column.setGeneratedColumn("YES".equalsIgnoreCase(isGenerated));
                 columns.add(column);
             }
         }

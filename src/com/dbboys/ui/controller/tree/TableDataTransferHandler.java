@@ -198,17 +198,7 @@ public class TableDataTransferHandler {
             return;
         }
         if (format == ExportFormat.SQL) {
-            if (ExportPreferences.isExportSqlCheckLob()) {
-                startSqlExportLobCheck(tableItems);
-            } else {
-                if (!AlertUtil.CustomAlertConfirm(
-                        I18n.t("common.hint", "提示"),
-                        I18n.t("export.confirm.lob_null_compat",
-                                "为保证SQL语句的兼容性，如果导出表格里含有大对象数据，将会置空，是否继续？"))) {
-                    return;
-                }
-                continueExportTableData(tableItems, ExportFormat.SQL, new IdentityHashMap<>());
-            }
+            startSqlExportLobCheck(tableItems);
             return;
         }
         continueExportTableData(tableItems, format, new IdentityHashMap<>());
@@ -216,7 +206,9 @@ public class TableDataTransferHandler {
 
     /** SQL 导出的 LOB 检查放到后台线程并显示进度，避免 Oracle 等列元数据查询较慢时卡住界面。 */
     private static void startSqlExportLobCheck(List<TreeItem<TreeData>> tableItems) {
-        String checkingMessage = I18n.t("metadata.export.lob_check.checking", "正在检查是否包含大对象...");
+        String checkingMessage = ExportPreferences.isExportSqlCheckLob()
+                ? I18n.t("metadata.export.lob_check.checking", "正在检查是否包含大对象...")
+                : I18n.t("metadata.export.columns_loading", "正在读取导出列信息...");
         Map<TreeItem<TreeData>, List<ColumnsInfo>> sqlColumnsByTable = new IdentityHashMap<>();
         Task<Boolean> checkTask = new Task<>() {
             @Override
@@ -236,11 +228,18 @@ public class TableDataTransferHandler {
                 checkTask,
                 task -> {
                     Boolean containsLob = task.getValue();
-                    if (containsLob != null && containsLob
-                            && !AlertUtil.CustomAlertConfirm(
-                                    I18n.t("common.hint", "提示"),
-                                    I18n.t("metadata.export.confirm.lob_loss_sql",
-                                            "当前导出的部分表包含大对象，为保证导出SQL的通用性，大对象数据列将会被置空，是否需要继续导出为SQL脚本？"))) {
+                    if (ExportPreferences.isExportSqlCheckLob()) {
+                        if (containsLob != null && containsLob
+                                && !AlertUtil.CustomAlertConfirm(
+                                        I18n.t("common.hint", "提示"),
+                                        I18n.t("metadata.export.confirm.lob_loss_sql",
+                                                "当前导出的部分表包含大对象，为保证导出SQL的通用性，大对象数据列将会被置空，是否需要继续导出为SQL脚本？"))) {
+                            return;
+                        }
+                    } else if (!AlertUtil.CustomAlertConfirm(
+                            I18n.t("common.hint", "提示"),
+                            I18n.t("export.confirm.lob_null_compat",
+                                    "为保证SQL语句的兼容性，如果导出表格里含有大对象数据，将会置空，是否继续？"))) {
                         return;
                     }
                     continueExportTableData(tableItems, ExportFormat.SQL, sqlColumnsByTable);

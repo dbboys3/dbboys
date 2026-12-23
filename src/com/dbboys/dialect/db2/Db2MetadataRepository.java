@@ -90,7 +90,7 @@ public final class Db2MetadataRepository implements MetadataRepository {
 
     private static final String SQL_COLUMNS = """
             SELECT COLNAME, TYPENAME, LENGTH, SCALE, NULLS, DEFAULT, REMARKS,
-                   IDENTITY, COLNO
+                   IDENTITY, GENERATED, COLNO
             FROM SYSCAT.COLUMNS
             WHERE TABSCHEMA = ?
               AND TABNAME = ?
@@ -460,6 +460,11 @@ public final class Db2MetadataRepository implements MetadataRepository {
             column.setColDef(rs.getString("DEFAULT"));
             column.setColComm(blank(rs.getString("REMARKS")));
             column.setIsAutoincrement("Y".equalsIgnoreCase(rs.getString("IDENTITY")));
+            String generated = rs.getString("GENERATED");
+            if (generated != null && "A".equalsIgnoreCase(generated.trim())
+                    && !"Y".equalsIgnoreCase(rs.getString("IDENTITY"))) {
+                column.setGeneratedColumn(true);
+            }
             column.setIsPK(pkColumns.contains(name));
             return column;
         });

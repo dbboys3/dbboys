@@ -23,6 +23,7 @@ public class ColumnsInfo {
     private BooleanProperty isAutoincrement;
     private BooleanProperty onUpdateCurrentTimestamp;
     private StringProperty generationExpression;
+    private BooleanProperty generatedColumn;
     private StringProperty generationStorage;
     private StringProperty colCollate;
 
@@ -43,6 +44,7 @@ public class ColumnsInfo {
         this.isAutoincrement = new SimpleBooleanProperty();
         this.onUpdateCurrentTimestamp = new SimpleBooleanProperty();
         this.generationExpression = new SimpleStringProperty("");
+        this.generatedColumn = new SimpleBooleanProperty(false);
         this.generationStorage = new SimpleStringProperty("");
         this.colCollate = new SimpleStringProperty();
     }
@@ -268,6 +270,18 @@ public class ColumnsInfo {
 
     public void setGenerationExpression(String generationExpression) {
         this.generationExpression.set(generationExpression == null ? "" : generationExpression);
+    }
+
+    public boolean isGeneratedColumn() {
+        return generatedColumn.get();
+    }
+
+    public BooleanProperty generatedColumnProperty() {
+        return generatedColumn;
+    }
+
+    public void setGeneratedColumn(boolean generatedColumn) {
+        this.generatedColumn.set(generatedColumn);
     }
 
     public String getGenerationStorage() {

@@ -631,6 +631,7 @@ public final class SqlserverMetadataRepository implements MetadataRepository {
             column.setColDef(rs.getString("column_default"));
             String computedExpression = rs.getString("computed_expression");
             if (computedExpression != null && !computedExpression.isBlank()) {
+                column.setGeneratedColumn(true);
                 column.setGenerationExpression(computedExpression);
                 column.setGenerationStorage(rs.getBoolean("computed_persisted")
                         ? "STORED" : "");

@@ -284,8 +284,8 @@ public final class MysqlMetadataRepository implements MetadataRepository {
             List<String> chunk = bareNames.subList(start, Math.min(start + chunkSize, bareNames.size()));
             String placeholders = String.join(",", Collections.nCopies(chunk.size(), "?"));
             String sql = "select table_name, column_name, data_type, column_type, character_maximum_length, "
-                    + "numeric_precision, numeric_scale, generation_expression from information_schema.columns "
-                    + "where table_schema = ? and table_name in (" + placeholders + ")";
+                    + "numeric_precision, numeric_scale, extra, generation_expression, ordinal_position from information_schema.columns "
+                    + "where table_schema = ? and table_name in (" + placeholders + ") order by table_name, ordinal_position";
             try (PreparedStatement ps = conn.prepareStatement(sql)) {
                 ps.setString(1, db);
                 for (int i = 0; i < chunk.size(); i++) {
@@ -301,6 +301,16 @@ public final class MysqlMetadataRepository implements MetadataRepository {
                         ColumnsInfo ci = new ColumnsInfo();
                         ci.setColName(rs.getString("column_name"));
                         ci.setGenerationExpression(blankToEmpty(rs.getString("generation_expression")));
+                        ci.setColNo(rs.getInt("ordinal_position"));
+                        String extra = blankToEmpty(rs.getString("extra")).toUpperCase(Locale.ROOT);
+                        if (extra.contains("STORED GENERATED")) {
+                            ci.setGenerationStorage("STORED");
+                        } else if (extra.contains("VIRTUAL GENERATED")) {
+                            ci.setGenerationStorage("VIRTUAL");
+                        }
+                        if (extra.contains("GENERATED") || !blankToEmpty(ci.getGenerationExpression()).isBlank()) {
+                            ci.setGeneratedColumn(true);
+                        }
                         String columnType = blankToEmpty(rs.getString("column_type"));
                         if (!columnType.isEmpty()) {
                             applyMysqlColumnTypeFromDefinition(ci, columnType);
@@ -370,6 +380,8 @@ public final class MysqlMetadataRepository implements MetadataRepository {
                     } else if (extra.contains("VIRTUAL GENERATED")) {
                         column.setGenerationStorage("VIRTUAL");
                     }
+                    column.setGeneratedColumn(extra.contains("GENERATED")
+                            || (column.getGenerationExpression() != null && !column.getGenerationExpression().isBlank()));
                     boolean autoIncrement = blankToEmpty(rs.getString("extra")).toLowerCase(Locale.ROOT).contains("auto_increment")
                             || blankToEmpty(rs.getString("column_type")).toLowerCase(Locale.ROOT).contains("auto_increment")
                             || isAutoIncrementColumn(conn, qn.database(), qn.object(), name);

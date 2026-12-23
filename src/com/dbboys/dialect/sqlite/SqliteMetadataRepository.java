@@ -192,15 +192,35 @@ public final class SqliteMetadataRepository implements MetadataRepository {
 
     @Override     public ArrayList<ColumnsInfo> getColumns(Connection conn, String tableName) throws SQLException {
         ArrayList<ColumnsInfo> columns = new ArrayList<>();
-        try (Statement stmt = conn.createStatement();
-             ResultSet rs = stmt.executeQuery("PRAGMA table_info(" + tableName + ")")) {
-            while (rs.next()) {
-                ColumnsInfo col = new ColumnsInfo();
-                col.setColName(rs.getString("name"));
-                parseAndSetType(col, rs.getString("type"));
-                col.setIsNullable(rs.getInt("notnull") == 0);
-                col.setColDef(rs.getString("dflt_value"));
-                columns.add(col);
+        try (Statement stmt = conn.createStatement()) {
+            try (ResultSet rs = stmt.executeQuery("PRAGMA table_xinfo(" + tableName + ")")) {
+                while (rs.next()) {
+                    int hidden = rs.getInt("hidden");
+                    if (hidden == 1) {
+                        continue;
+                    }
+                    ColumnsInfo col = new ColumnsInfo();
+                    col.setColName(rs.getString("name"));
+                    parseAndSetType(col, rs.getString("type"));
+                    col.setIsNullable(rs.getInt("notnull") == 0);
+                    col.setColDef(rs.getString("dflt_value"));
+                    if (hidden == 2 || hidden == 3) {
+                        col.setGeneratedColumn(true);
+                    }
+                    columns.add(col);
+                }
+            } catch (SQLException e) {
+                columns.clear();
+                try (ResultSet rs = stmt.executeQuery("PRAGMA table_info(" + tableName + ")")) {
+                    while (rs.next()) {
+                        ColumnsInfo col = new ColumnsInfo();
+                        col.setColName(rs.getString("name"));
+                        parseAndSetType(col, rs.getString("type"));
+                        col.setIsNullable(rs.getInt("notnull") == 0);
+                        col.setColDef(rs.getString("dflt_value"));
+                        columns.add(col);
+                    }
+                }
             }
         }
         return columns;

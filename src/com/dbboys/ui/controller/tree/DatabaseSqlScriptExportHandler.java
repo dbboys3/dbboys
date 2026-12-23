@@ -78,12 +78,7 @@ public final class DatabaseSqlScriptExportHandler {
             return;
         }
 
-        if (ExportPreferences.isExportSqlCheckLob()) {
-            startLobCheck(exportBaseConnect, database, platform, bootstrapSql);
-        } else {
-            continueAfterLobCheck(exportBaseConnect, database, platform, bootstrapSql,
-                    new LobCheckResult(Map.of(), Map.of(), false));
-        }
+        startLobCheck(exportBaseConnect, database, platform, bootstrapSql);
     }
 
     private record LobCheckResult(Map<String, Set<String>> lobNullByTable,
@@ -95,7 +90,9 @@ public final class DatabaseSqlScriptExportHandler {
                                       CatalogNode database,
                                       DatabasePlatform platform,
                                       String bootstrapSql) {
-        String checkingMessage = I18n.t("metadata.export.lob_check.checking", "正在检查是否包含大对象...");
+        String checkingMessage = ExportPreferences.isExportSqlCheckLob()
+                ? I18n.t("metadata.export.lob_check.checking", "正在检查是否包含大对象...")
+                : I18n.t("metadata.export.columns_loading", "正在读取导出列信息...");
 
         Task<LobCheckResult> checkTask = new Task<>() {
             @Override

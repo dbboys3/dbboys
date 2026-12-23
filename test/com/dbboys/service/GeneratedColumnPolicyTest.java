@@ -32,6 +32,22 @@ public class GeneratedColumnPolicyTest {
     }
 
     @Test
+    public void generatedFlagAndStorageAlsoMarkGeneratedColumns() {
+        ColumnsInfo pgFlag = column("pg_gen");
+        pgFlag.setGeneratedColumn(true);
+        ColumnsInfo mysqlStorage = column("mysql_gen");
+        mysqlStorage.setGenerationStorage("STORED");
+        ColumnsInfo plain = column("plain");
+
+        Assert.assertTrue(GeneratedColumnPolicy.isGeneratedColumn(pgFlag), "boolean flag marks generated");
+        Assert.assertTrue(GeneratedColumnPolicy.isGeneratedColumn(mysqlStorage), "storage marker marks generated");
+        Assert.assertFalse(GeneratedColumnPolicy.isGeneratedColumn(plain), "plain column not generated");
+        Assert.assertEquals(List.of("plain"),
+                GeneratedColumnPolicy.insertColumnsIfGenerated(List.of(pgFlag, plain, mysqlStorage)),
+                "explicit columns omit flagged generated columns");
+    }
+
+    @Test
     public void quoteColumnListUsesConnectionIdentifierRules() {
         Connect mysql = new Connect();
         mysql.setDbtype("MYSQL");

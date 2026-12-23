@@ -223,7 +223,8 @@ public abstract class PostgreSqlFamilyMetadataRepository implements MetadataRepo
                 a.attnotnull AS not_null,
                 COALESCE(pg_catalog.pg_get_expr(d.adbin, d.adrelid), '') AS column_default,
                 a.attnum::int AS colno,
-                COALESCE(pg_catalog.col_description(a.attrelid, a.attnum), '') AS col_comment
+                COALESCE(pg_catalog.col_description(a.attrelid, a.attnum), '') AS col_comment,
+                %s
             FROM pg_catalog.pg_attribute a
             JOIN pg_catalog.pg_class c ON c.oid = a.attrelid
             JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
@@ -698,7 +699,7 @@ public abstract class PostgreSqlFamilyMetadataRepository implements MetadataRepo
             lookupTable = tableName.substring(dot + 1);
         }
         SqlRunner runner = new SqlRunner(conn, DEFAULT_QUERY_TIMEOUT_SECONDS);
-        return new ArrayList<>(runner.query(SQL_COLUMNS, List.of(lookupSchema, lookupTable), rs -> {
+        return new ArrayList<>(runner.query(SQL_COLUMNS.formatted(generationColumnsFragment(conn)), List.of(lookupSchema, lookupTable), rs -> {
             ColumnsInfo col = new ColumnsInfo();
             col.setColName(rs.getString("column_name"));
             String[] typeParts = splitTypePrecisionScale(rs.getString("data_type"));
@@ -709,17 +710,48 @@ public abstract class PostgreSqlFamilyMetadataRepository implements MetadataRepo
             col.setIsNullable(!rs.getBoolean("not_null"));
             col.setColComm(blankToEmpty(rs.getString("col_comment")));
             col.setColDef(blankToEmpty(rs.getString("column_default")));
+            applyGenerationInfo(col, rs);
             return col;
         }));
     }
 
     private static final int LOB_CHECK_IN_CHUNK = 200;
 
+    private static String generationColumnsFragment(Connection conn) {
+        boolean pg12Plus = true;
+        try {
+            pg12Plus = conn.getMetaData().getDatabaseMajorVersion() >= 12;
+        } catch (Exception ignored) {
+        }
+        if (pg12Plus) {
+            return "a.attgenerated AS gen_flag, "
+                    + "CASE WHEN a.attgenerated <> '' THEN pg_catalog.pg_get_expr(d.adbin, d.adrelid) ELSE NULL END AS gen_expr";
+        }
+        return "NULL AS gen_flag, NULL AS gen_expr";
+    }
+
+    private static void applyGenerationInfo(ColumnsInfo col, java.sql.ResultSet rs) throws SQLException {
+        String genExpr = rs.getString("gen_expr");
+        String genFlag = rs.getString("gen_flag");
+        if (genExpr != null && !genExpr.isBlank()) {
+            col.setGenerationExpression(genExpr);
+            col.setGeneratedColumn(true);
+            if ("s".equalsIgnoreCase(genFlag)) {
+                col.setGenerationStorage("STORED");
+            } else if ("v".equalsIgnoreCase(genFlag)) {
+                col.setGenerationStorage("VIRTUAL");
+            }
+        } else if (genFlag != null && !genFlag.isBlank()) {
+            col.setGeneratedColumn(true);
+        }
+    }
+
     private static final String SQL_COLUMNS_FOR_LOB_CHECK = """
             SELECT c.relname AS table_name,
                    a.attname AS column_name,
                    pg_catalog.format_type(a.atttypid, a.atttypmod) AS data_type,
-                   a.attnum::int AS colno
+                   a.attnum::int AS colno,
+                   %s
             FROM pg_catalog.pg_attribute a
             JOIN pg_catalog.pg_class c ON c.oid = a.attrelid
             JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
@@ -768,7 +800,7 @@ public abstract class PostgreSqlFamilyMetadataRepository implements MetadataRepo
                     List<Object> params = new ArrayList<>(chunk.size() + 1);
                     params.add(entry.getKey());
                     params.addAll(chunk);
-                    runner.query(SQL_COLUMNS_FOR_LOB_CHECK.formatted(placeholders), params, rs -> {
+                    runner.query(SQL_COLUMNS_FOR_LOB_CHECK.formatted(generationColumnsFragment(conn), placeholders), params, rs -> {
                         ColumnsInfo col = new ColumnsInfo();
                         col.setColName(rs.getString("column_name"));
                         String[] typeParts = splitTypePrecisionScale(rs.getString("data_type"));
@@ -776,6 +808,7 @@ public abstract class PostgreSqlFamilyMetadataRepository implements MetadataRepo
                         col.setTypeP(Integer.parseInt(typeParts[1]));
                         col.setTypeS(Integer.parseInt(typeParts[2]));
                         col.setColNo(rs.getInt("colno"));
+                        applyGenerationInfo(col, rs);
                         List<ColumnsInfo> list = columnsByQualifiedName.get(
                                 entry.getKey() + "." + rs.getString("table_name").trim());
                         if (list != null) {

@@ -111,21 +111,9 @@ public final class TableDdlDataExportHandler {
             return;
         }
 
-        if (!ExportPreferences.isExportSqlCheckLob()) {
-            List<TableExportPlan> basePlans = new ArrayList<>(tableItems.size());
-            for (TreeItem<TreeData> tableItem : tableItems) {
-                TableExportPlan plan = buildExportPlanBase(tableItem);
-                if (plan != null) {
-                    basePlans.add(plan);
-                }
-            }
-            if (!basePlans.isEmpty()) {
-                continueAfterLobCheck(tableItems, basePlans, false);
-            }
-            return;
-        }
-
-        String checkingMessage = I18n.t("metadata.export.lob_check.checking", "正在检查是否包含大对象...");
+        String checkingMessage = ExportPreferences.isExportSqlCheckLob()
+                ? I18n.t("metadata.export.lob_check.checking", "正在检查是否包含大对象...")
+                : I18n.t("metadata.export.columns_loading", "正在读取导出列信息...");
         Task<LobCheckResult> checkTask = new Task<>() {
             @Override
             protected LobCheckResult call() throws Exception {
