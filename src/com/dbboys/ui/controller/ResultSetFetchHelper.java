@@ -7,7 +7,6 @@ import com.dbboys.infra.util.SqlErrorUtil;
 import com.dbboys.service.export.BinaryValueSupport;
 import com.dbboys.service.export.LobTypeSupport;
 import javafx.application.Platform;
-import javafx.collections.FXCollections;
 import javafx.collections.ObservableList;
 import javafx.concurrent.Task;
 
@@ -151,6 +150,18 @@ public class ResultSetFetchHelper {
         this.ctrl = ctrl;
     }
 
+    /** JDBC 游标每次网络取数行数。 */
+    public static final int FETCH_SIZE = 1000;
+    /** 后台取数每攒满多少行往表格增量上屏一批（每批一次列表变更）。 */
+    public static final int UI_BATCH_ROWS = 1000;
+
+    @FunctionalInterface
+    public interface FetchBatchListener {
+        void onBatch(List<ObservableList<String>> rows,
+                     Map<ObservableList<String>, Map<Integer, byte[]>> binaryCells,
+                     int totalFetchedSoFar);
+    }
+
     public static FetchResult fetchRows(ResultSet resultSet,
                                         int perpage,
                                         Task<?> sqlTask,
@@ -158,59 +169,118 @@ public class ResultSetFetchHelper {
                                         java.util.function.IntConsumer progressCallback) throws SQLException {
         List<ObservableList<String>> rows = new ArrayList<>();
         Map<ObservableList<String>, Map<Integer, byte[]>> binaryCells = new IdentityHashMap<>();
-        ResultSetMetaData meta = resultSet.getMetaData();
-        LobKind[] lobKinds = new LobKind[columnCount + 1];
-        boolean[] scalarBinary = new boolean[columnCount + 1];
-        String[] columnTypes = new String[columnCount + 1];
-        String dbType = BinaryValueSupport.detectDbType(resultSet);
-        for (int z = 1; z <= columnCount; z++) {
-            String typeName = meta.getColumnTypeName(z);
-            columnTypes[z] = typeName;
-            lobKinds[z] = lobKindOf(typeName);
-            scalarBinary[z] = lobKinds[z] == LobKind.NONE
-                    && BinaryValueSupport.isScalarBinaryType(typeName);
-        }
+        RowTypePlan plan = RowTypePlan.create(resultSet.getMetaData(), resultSet, columnCount);
         int fetched = 0;
         while (fetched < perpage && resultSet.next()) {
             if (sqlTask != null && sqlTask.isCancelled()) {
                 break;
             }
-            ObservableList<String> row = FXCollections.observableArrayList();
-            row.add(null);
-            for (int z = 1; z <= columnCount; z++) {
-                if (lobKinds[z] == LobKind.CHAR) {
-                    // 字符型大对象：行内只存流式预览，完整内容点击弹框时按主键/ROWID 回查
-                    row.add(characterLobPreview(
-                            LobValueReader.readCharPreview(
-                                    resultSet, z,
-                                    LobValueReader.CHAR_PREVIEW_CHARS)));
-                } else if (lobKinds[z] == LobKind.BINARY) {
-                    // 字节型大对象：行内只存预览字节（UTF-8 解码显示），留存字节供弹框显示字节编码；
-                    // 完整内容点击弹框时按主键/ROWID 回查
-                    byte[] raw = LobValueReader.readCappedBytes(resultSet, z, LobValueReader.BINARY_PREVIEW_BYTES);
-                    if (raw == null) {
-                        row.add(null);
-                    } else {
-                        boolean truncated = raw.length > LobValueReader.BINARY_PREVIEW_BYTES;
-                        byte[] bytes = LobValueReader.capBytes(raw, LobValueReader.BINARY_PREVIEW_BYTES);
-                        row.add(binaryLobPreview(bytes, truncated));
-                        binaryCells.computeIfAbsent(row, k -> new HashMap<>()).put(z, bytes);
-                    }
-                } else if (scalarBinary[z]) {
-                    byte[] bytes = BinaryValueSupport.readBinaryBytes(
-                            resultSet, z, columnTypes[z], dbType);
-                    row.add(bytes == null ? null : BinaryValueSupport.toHex(bytes));
-                } else {
-                    row.add(resultSet.getString(z));
-                }
-            }
-            rows.add(row);
+            rows.add(plan.readRow(resultSet, binaryCells));
             fetched++;
             if (progressCallback != null && fetched % 200 == 0) {
                 progressCallback.accept(fetched);
             }
         }
         return new FetchResult(rows, binaryCells);
+    }
+
+    /** 流式分批读取：每攒满 {@link #UI_BATCH_ROWS} 行回调一次，不把所有行攒在一个总列表里。 */
+    public static int fetchRowsBatched(ResultSet resultSet,
+                                       int perpage,
+                                       Task<?> sqlTask,
+                                       int columnCount,
+                                       FetchBatchListener batchListener) throws SQLException {
+        RowTypePlan plan = RowTypePlan.create(resultSet.getMetaData(), resultSet, columnCount);
+        List<ObservableList<String>> chunk = new ArrayList<>(UI_BATCH_ROWS);
+        Map<ObservableList<String>, Map<Integer, byte[]>> chunkBinary = new IdentityHashMap<>();
+        int fetched = 0;
+        while (fetched < perpage && resultSet.next()) {
+            if (sqlTask != null && sqlTask.isCancelled()) {
+                break;
+            }
+            ObservableList<String> row = plan.readRow(resultSet, chunkBinary);
+            chunk.add(row);
+            fetched++;
+            if (chunk.size() >= UI_BATCH_ROWS) {
+                batchListener.onBatch(new ArrayList<>(chunk), copyIdentityMap(chunkBinary), fetched);
+                chunk.clear();
+                chunkBinary.clear();
+            }
+        }
+        if (!chunk.isEmpty()) {
+            batchListener.onBatch(chunk, copyIdentityMap(chunkBinary), fetched);
+        }
+        return fetched;
+    }
+
+    private static Map<ObservableList<String>, Map<Integer, byte[]>> copyIdentityMap(
+            Map<ObservableList<String>, Map<Integer, byte[]>> source) {
+        Map<ObservableList<String>, Map<Integer, byte[]>> copy = new IdentityHashMap<>();
+        copy.putAll(source);
+        return copy;
+    }
+
+    private static final class RowTypePlan {
+        final int columnCount;
+        final String dbType;
+        final LobKind[] lobKinds;
+        final boolean[] scalarBinary;
+        final String[] columnTypes;
+
+        private RowTypePlan(int columnCount, String dbType, LobKind[] lobKinds,
+                            boolean[] scalarBinary, String[] columnTypes) {
+            this.columnCount = columnCount;
+            this.dbType = dbType;
+            this.lobKinds = lobKinds;
+            this.scalarBinary = scalarBinary;
+            this.columnTypes = columnTypes;
+        }
+
+        static RowTypePlan create(ResultSetMetaData meta, ResultSet resultSet, int columnCount)
+                throws SQLException {
+            LobKind[] lobKinds = new LobKind[columnCount + 1];
+            boolean[] scalarBinary = new boolean[columnCount + 1];
+            String[] columnTypes = new String[columnCount + 1];
+            String dbType = BinaryValueSupport.detectDbType(resultSet);
+            for (int z = 1; z <= columnCount; z++) {
+                String typeName = meta.getColumnTypeName(z);
+                columnTypes[z] = typeName;
+                lobKinds[z] = lobKindOf(typeName);
+                scalarBinary[z] = lobKinds[z] == LobKind.NONE
+                        && BinaryValueSupport.isScalarBinaryType(typeName);
+            }
+            return new RowTypePlan(columnCount, dbType, lobKinds, scalarBinary, columnTypes);
+        }
+
+        ObservableList<String> readRow(ResultSet resultSet,
+                                       Map<ObservableList<String>, Map<Integer, byte[]>> binaryCells)
+                throws SQLException {
+            ResultSetRow row = new ResultSetRow(columnCount + 1);
+            row.setValueDirect(0, null);
+            for (int z = 1; z <= columnCount; z++) {
+                if (lobKinds[z] == LobKind.CHAR) {
+                    row.setValueDirect(z, characterLobPreview(
+                            LobValueReader.readCharPreview(
+                                    resultSet, z, LobValueReader.CHAR_PREVIEW_CHARS)));
+                } else if (lobKinds[z] == LobKind.BINARY) {
+                    byte[] raw = LobValueReader.readCappedBytes(resultSet, z, LobValueReader.BINARY_PREVIEW_BYTES);
+                    if (raw == null) {
+                        row.setValueDirect(z, null);
+                    } else {
+                        boolean truncated = raw.length > LobValueReader.BINARY_PREVIEW_BYTES;
+                        byte[] bytes = LobValueReader.capBytes(raw, LobValueReader.BINARY_PREVIEW_BYTES);
+                        row.setValueDirect(z, binaryLobPreview(bytes, truncated));
+                        binaryCells.computeIfAbsent(row, k -> new HashMap<>()).put(z, bytes);
+                    }
+                } else if (scalarBinary[z]) {
+                    byte[] bytes = BinaryValueSupport.readBinaryBytes(resultSet, z, columnTypes[z], dbType);
+                    row.setValueDirect(z, bytes == null ? null : BinaryValueSupport.toHex(bytes));
+                } else {
+                    row.setValueDirect(z, resultSet.getString(z));
+                }
+            }
+            return row;
+        }
     }
 
     public String formatFetchedRows(int fetched) {
@@ -234,23 +304,10 @@ public class ResultSetFetchHelper {
         Platform.runLater(() -> ctrl.sqlExecuteProcessLabel.setText(message));
     }
 
-    public void applyFetchedRows(String sqlExe) {
-        Platform.runLater(() -> {
-            ctrl.lastSqlTextField.setText(sqlExe);
-            ctrl.lastSqlTextField.getTooltip().setText(sqlExe);
-            ctrl.resultSetTableView.getColumns().addAll(ctrl.colList);
-            ctrl.resultSetTableView.getItems().addAll(ctrl.sqlResultSetList);
-            ctrl.syncEmptyResultPlaceholder();
-            ctrl.resultSetTableView.refresh();
-            ctrl.resultSetFetchedRowsLabel.setText(ctrl.sqlFetchedRows.toString());
-            ctrl.sqlUsedTimeLabel.setText(String.format("%.3f", ctrl.sqlFetchedTime / 1000.0));
-            ctrl.sqlResultSetList.clear();
-        });
-    }
-
     public Task<Void> createFetchTask(boolean fetchAll) {
         ctrl.sqlExecuteProcessStackPane.setVisible(true);
         ctrl.sqlFetchedRows = 0;
+        long generation = ctrl.bumpFetchGeneration();
         ctrl.sqlTask = new Task<>() {
             @Override
             protected Void call() throws Exception {
@@ -265,30 +322,36 @@ public class ResultSetFetchHelper {
                     String sqlExe = ctrl.lastSqlTextField.getTooltip().getText();
                     stmt = ctrl.sqlConnect.getConn().prepareStatement(sqlExe);
                     ctrl.bindParams(stmt);
-                    stmt.setFetchSize(200);
+                    stmt.setFetchSize(FETCH_SIZE);
                     rs = stmt.executeQuery();
                     int columnCount = rs.getMetaData().getColumnCount();
+                    long offsetAtStart = ctrl.sqlFetchedOffset;
                     long skipped = 0;
-                    while (skipped < ctrl.sqlFetchedOffset && rs.next()) {
+                    while (skipped < offsetAtStart && rs.next()) {
                         skipped++;
                     }
                     ctrl.sqlResultSetList.clear();
                     setFetchStatus(" " + I18n.t("sql.result.fetching"));
                     ctrl.sqlFetchStartTime = System.currentTimeMillis();
                     int perPage = fetchAll ? Integer.MAX_VALUE : getPerPageLimit();
-                    FetchResult fetchResult = fetchRows(
-                            rs,
-                            perPage,
-                            ctrl.sqlTask,
-                            columnCount,
-                            fetched -> setFetchStatus(formatFetchedRows(fetched))
-                    );
-                    List<ObservableList<String>> fetchedRows = fetchResult.rows();
-                    ctrl.binaryLobCells.putAll(fetchResult.binaryCells());
-                    ctrl.sqlResultSetList.addAll(fetchedRows);
-                    ctrl.sqlFetchedRows += fetchedRows.size();
-                    ctrl.sqlFetchedOffset += fetchedRows.size();
-                    if (fetchedRows.size() < perPage) {
+                    int fetched = fetchRowsBatched(
+                            rs, perPage, this, columnCount,
+                            (batch, batchBinary, totalSoFar) -> {
+                                Platform.runLater(() -> {
+                                    if (ctrl.isFetchGenerationCurrent(generation)) {
+                                        ctrl.appendStreamedRowsOnUi(batch, batchBinary);
+                                    }
+                                });
+                                Platform.runLater(() -> {
+                                    if (ctrl.isFetchGenerationCurrent(generation)
+                                            && ctrl.sqlExecuteProcessLabel != null) {
+                                        ctrl.sqlExecuteProcessLabel.setText(formatFetchedRows(totalSoFar));
+                                    }
+                                });
+                            });
+                    ctrl.sqlFetchedRows = fetched;
+                    ctrl.sqlFetchedOffset = offsetAtStart + fetched;
+                    if (fetched < perPage) {
                         ctrl.sqlResultSetExhausted = true;
                     }
                 } catch (SQLException e) {

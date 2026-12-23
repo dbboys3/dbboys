@@ -367,6 +367,38 @@ public class CustomTableView<S> extends TableView<S> {
         ObservableList<TablePosition> selectedCells = table.getSelectionModel().getSelectedCells();
         if (selectedCells.isEmpty()) return;
 
+        if (selectedCells.size() > 5000) {
+            // 大选区不构造/排序 TablePosition 列表，直接按选中行与列流式拼 TSV
+            StringBuilder sb = new StringBuilder();
+            ObservableList<Integer> rows = table.getSelectionModel().getSelectedIndices();
+            int colCount = table.getVisibleLeafColumns().size();
+            boolean firstRow = true;
+            for (Integer rObj : rows) {
+                int r = rObj;
+                StringBuilder line = new StringBuilder();
+                boolean any = false;
+                for (int c = 0; c < colCount; c++) {
+                    TableColumn<?, ?> colObj = table.getVisibleLeafColumns().get(c);
+                    boolean selected = table.getSelectionModel().isSelected(r, (TableColumn) colObj)
+                            || !table.getSelectionModel().isCellSelectionEnabled();
+                    if (!selected) continue;
+                    if (any) line.append('\t');
+                    Object cell = ((TableColumn) table.getColumns().get(c)).getCellData(r);
+                    if (cell != null) line.append(cell);
+                    any = true;
+                }
+                if (any) {
+                    if (!firstRow) sb.append('\n');
+                    sb.append(line);
+                    firstRow = false;
+                }
+            }
+            ClipboardContent content = new ClipboardContent();
+            content.putString(sb.toString());
+            Clipboard.getSystemClipboard().setContent(content);
+            return;
+        }
+
         List<TablePosition> posList = new ArrayList<>(selectedCells);
         posList.sort(
                 Comparator.comparingInt((TablePosition pos) -> pos.getRow())

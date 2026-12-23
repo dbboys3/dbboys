@@ -30,7 +30,6 @@ import javafx.beans.property.BooleanProperty;
 import javafx.beans.property.SimpleBooleanProperty;
 import javafx.beans.property.SimpleStringProperty;
 import javafx.beans.value.ChangeListener;
-import javafx.collections.FXCollections;
 import javafx.collections.ObservableList;
 import javafx.concurrent.Task;
 import javafx.fxml.FXML;
@@ -93,19 +92,6 @@ public class ResultSetTabController {
     private SimpleStringProperty editSqlTransactionText;
     private ChoiceBox<?> editCommitMode;
 
-    /** New rows not yet persisted with「保存」. */
-    public final Set<ObservableList<String>> pendingInsertRows =
-            Collections.newSetFromMap(new IdentityHashMap<>());
-    /** Existing rows with cell edits not yet saved. */
-    public final Set<ObservableList<String>> pendingUpdateRows =
-            Collections.newSetFromMap(new IdentityHashMap<>());
-    /** Rows marked for DELETE on「保存」. */
-    public final Set<ObservableList<String>> pendingDeleteRows =
-            Collections.newSetFromMap(new IdentityHashMap<>());
-    /** Snapshot before first edit (per row), for cancel / batch UPDATE. */
-    public final Map<ObservableList<String>, ObservableList<String>> originalRowSnapshots = new IdentityHashMap<>();
-    /** Existing rows: which data column indices (1-based) have unsaved edits; used for per-cell green highlight. */
-    public final Map<ObservableList<String>, Set<Integer>> pendingUpdatedCells = new IdentityHashMap<>();
     @FXML
     public Label resultSetLabelLeftBracket;
     @FXML
@@ -181,8 +167,6 @@ public class ResultSetTabController {
     public List<Object> sqlParamList = new ArrayList<>();
     /** 字节型大对象单元格的原始字节：行对象 → 列号（1 基）→ 字节，点击单元格弹框显示字节编码用。 */
     public final Map<ObservableList<String>, Map<Integer, byte[]>> binaryLobCells = new IdentityHashMap<>();
-    /** 待保存的二进制编辑：行对象 → 列号（1 基）→ 文件字节，保存提交时按 setBytes 绑定。 */
-    public final Map<ObservableList<String>, Map<Integer, byte[]>> pendingBinaryLobEdits = new IdentityHashMap<>();
     public ResultSetMetaData sqlMetaData;
     public Runnable eventEnd = () -> Platform.runLater(this::finishFetch);
     //最后一次执行的sql
@@ -364,14 +348,15 @@ public class ResultSetTabController {
         placeholderVisibilityListener = (obs, oldVal, running) ->
                 resultSetTableView.setPlaceholder(running ? runningPlaceholder : tableviewEmptyLabel);
         sqlExecuteProcessStackPane.visibleProperty().addListener(placeholderVisibilityListener);
+        resultSetTableView.setSelectionModel(new ResultSetSelectionModel<>(resultSetTableView));
         resultSetTableView.getSelectionModel().setSelectionMode(SelectionMode.MULTIPLE);
         resultSetTableView.getSelectionModel().setCellSelectionEnabled(true);
         resultSetTableView.prefWidthProperty().bind(resultSetVBox.widthProperty());
         resultSetTableView.prefHeightProperty().bind(resultSetVBox.heightProperty());
         resultSetTableView.setColumnResizePolicy(TableView.UNCONSTRAINED_RESIZE_POLICY);
         resultSetTableView.setSortPolicy(tv -> {
+            resultSetTableView.getSelectionModel().clearSelection();
             TableView.DEFAULT_SORT_POLICY.call((TableView<?>) tv);
-            Platform.runLater(() -> resultSetTableView.getSelectionModel().clearSelection());
             return true;
         });
         // 必须在 updateItem 里同步行样式：虚拟化复用 TableRow 时仅依赖 itemProperty 可能残留插入/删除着色
@@ -390,9 +375,9 @@ public class ResultSetTabController {
                 if (isPlaceholder || empty || item == null) {
                     return;
                 }
-                if (pendingDeleteRows.contains(item)) {
+                if (item instanceof ResultSetRow rr && rr.isPendingDelete()) {
                     getStyleClass().add("resultset-pending-delete-row");
-                } else if (pendingInsertRows.contains(item)) {
+                } else if (item instanceof ResultSetRow rr && rr.isPendingInsert()) {
                     getStyleClass().add("resultset-pending-dml-row");
                 }
             }
@@ -435,8 +420,11 @@ public class ResultSetTabController {
             boolean hasRows = !resultSetTableView.getItems().isEmpty();
             if (!hasRows && hasDataColumns) {
                 if (emptyResultPlaceholderRow == null) {
-                    emptyResultPlaceholderRow = FXCollections.observableArrayList(
-                            Collections.nCopies(resultSetTableView.getColumns().size(), ""));
+                    ResultSetRow ph = new ResultSetRow(resultSetTableView.getColumns().size());
+                    for (int i = 0; i < ph.size(); i++) {
+                        ph.setValueDirect(i, "");
+                    }
+                    emptyResultPlaceholderRow = ph;
                 }
                 resultSetTableView.getItems().add(emptyResultPlaceholderRow);
                 placeholderInserted = true;
@@ -745,10 +733,11 @@ public class ResultSetTabController {
             insertIndex = items.size();
             template = (ObservableList<String>) items.get(items.size() - 1);
         }
-        ObservableList<String> newRow = template == null ? newEmptyResultRow(n) : copyResultRow(template);
+        ResultSetRow newRow = template == null
+                ? newEmptyResultRow(n) : ResultSetRow.copyOf(template);
+        newRow.markInsert();
         items.add(insertIndex, newRow);
         syncEmptyResultPlaceholder();
-        pendingInsertRows.add(newRow);
         resultSetTableView.getSelectionModel().clearSelection();
         resultSetTableView.getSelectionModel().select(insertIndex);
         resultSetTableView.refresh();
@@ -772,16 +761,10 @@ public class ResultSetTabController {
         if (isSameLocalCellValue(oldValue, normalized)) {
             return;
         }
-        if (pendingDeleteRows.contains(row)) {
-            pendingDeleteRows.remove(row);
-        }
-        if (!pendingInsertRows.contains(row) && !originalRowSnapshots.containsKey(row)) {
-            originalRowSnapshots.put(row, copyResultRow(row));
-        }
-        row.set(columnIndex, normalized);
-        if (!pendingInsertRows.contains(row)) {
-            pendingUpdateRows.add(row);
-            pendingUpdatedCells.computeIfAbsent(row, k -> new HashSet<>()).add(columnIndex);
+        if (row instanceof ResultSetRow rr) {
+            rr.applyTextEdit(columnIndex, normalized);
+        } else {
+            row.set(columnIndex, normalized);
         }
         resultSetTableView.refresh();
     }
@@ -794,29 +777,24 @@ public class ResultSetTabController {
         if (!resultSetEditAllowed.get() || row == null || bytes == null) {
             return;
         }
-        if (!pendingInsertRows.contains(row) && !originalRowSnapshots.containsKey(row)) {
-            originalRowSnapshots.put(row, copyResultRow(row));
-        }
-        pendingBinaryLobEdits.computeIfAbsent(row, k -> new HashMap<>()).put(columnIndex, bytes);
-        row.set(columnIndex, I18n.t("resultset.binary.pending_edit", "[二进制 %d 字节, 待保存]")
-                .formatted(bytes.length));
-        if (!pendingInsertRows.contains(row)) {
-            pendingUpdateRows.add(row);
-            pendingUpdatedCells.computeIfAbsent(row, k -> new HashSet<>()).add(columnIndex);
+        String marker = I18n.t("resultset.binary.pending_edit", "[二进制 %d 字节, 待保存]")
+                .formatted(bytes.length);
+        if (row instanceof ResultSetRow rr) {
+            rr.applyBinaryEdit(columnIndex, bytes, marker);
+        } else {
+            row.set(columnIndex, marker);
         }
         resultSetTableView.refresh();
     }
 
     /** 该行该列是否有待保存的二进制编辑。 */
     public boolean hasPendingBinaryEdit(ObservableList<String> row, int columnIndex) {
-        Map<Integer, byte[]> edits = pendingBinaryLobEdits.get(row);
-        return edits != null && edits.containsKey(columnIndex);
+        return row instanceof ResultSetRow rr && rr.hasPendingBinaryEdit(columnIndex);
     }
 
     /** 取待保存的二进制编辑内容（无则 null）。 */
     public byte[] pendingBinaryEdit(ObservableList<String> row, int columnIndex) {
-        Map<Integer, byte[]> edits = pendingBinaryLobEdits.get(row);
-        return edits == null ? null : edits.get(columnIndex);
+        return row instanceof ResultSetRow rr ? rr.binaryEdit(columnIndex) : null;
     }
 
     /**
@@ -834,6 +812,11 @@ public class ResultSetTabController {
         Clipboard clipboard = Clipboard.getSystemClipboard();
         if (selectedCells == null || selectedCells.isEmpty() || !clipboard.hasString()) {
             NotificationUtil.showMainNotification(I18n.t("resultset.edit.paste_nothing", "没有可粘贴的单元格。"));
+            return;
+        }
+        if (selectedCells.size() > 20000) {
+            NotificationUtil.showMainNotification(I18n.t("resultset.edit.paste_too_large_selection",
+                    "当前选中区域过大，请缩小粘贴目标区域后再粘贴。"));
             return;
         }
         stopResultSetCellEdit();
@@ -927,14 +910,15 @@ public class ResultSetTabController {
 
     /** Smallest selected row index, or -1 if nothing selected. */
     private int minSelectedRowIndex() {
-        ObservableList<? extends TablePosition> cells = resultSetTableView.getSelectionModel().getSelectedCells();
+        ObservableList<Integer> indices = resultSetTableView.getSelectionModel().getSelectedIndices();
         int itemCount = resultSetTableView.getItems() == null ? 0 : resultSetTableView.getItems().size();
-        if (cells == null || cells.isEmpty()) {
+        if (indices == null || indices.isEmpty()) {
             return -1;
         }
         int min = Integer.MAX_VALUE;
-        for (TablePosition<?, ?> p : cells) {
-            int r = p.getRow();
+        for (Integer rObj : indices) {
+            if (rObj == null) continue;
+            int r = rObj;
             if (r >= 0 && r < itemCount && r < min) {
                 min = r;
             }
@@ -942,17 +926,10 @@ public class ResultSetTabController {
         return min == Integer.MAX_VALUE ? -1 : min;
     }
 
-    private static ObservableList<String> copyResultRow(ObservableList<String> source) {
-        ObservableList<String> copy = FXCollections.observableArrayList();
-        copy.addAll(source);
-        return copy;
-    }
-
-    private static ObservableList<String> newEmptyResultRow(int dataColumnCount) {
-        ObservableList<String> row = FXCollections.observableArrayList();
-        row.add(null);
-        for (int i = 0; i < dataColumnCount; i++) {
-            row.add("");
+    private static ResultSetRow newEmptyResultRow(int dataColumnCount) {
+        ResultSetRow row = new ResultSetRow(dataColumnCount + 1);
+        for (int i = 1; i <= dataColumnCount; i++) {
+            row.setValueDirect(i, "");
         }
         return row;
     }
@@ -961,40 +938,38 @@ public class ResultSetTabController {
         if (!resultSetEditAllowed.get()) {
             return;
         }
-        @SuppressWarnings("unchecked")
-        ObservableList<TablePosition<ObservableList<String>, ?>> cells =
-                (ObservableList<TablePosition<ObservableList<String>, ?>>)
-                        (ObservableList<?>) resultSetTableView.getSelectionModel().getSelectedCells();
-        if (cells.isEmpty()) {
+        ObservableList<Integer> selectedIndices = resultSetTableView.getSelectionModel().getSelectedIndices();
+        if (selectedIndices == null || selectedIndices.isEmpty()) {
             NotificationUtil.showMainNotification(I18n.t("resultset.edit.select_rows", "请先选中要删除的行。"));
             return;
         }
-        TreeSet<Integer> rowNums = new TreeSet<>(Collections.reverseOrder());
-        for (TablePosition<ObservableList<String>, ?> p : cells) {
-            rowNums.add(p.getRow());
-        }
-        List<ObservableList<String>> snapshot = new ArrayList<>();
+        TreeSet<Integer> rowNums = new TreeSet<>(selectedIndices);
+        List<ObservableList<String>> snapshot = new ArrayList<>(rowNums.size());
         for (int r : rowNums) {
             if (r >= 0 && r < resultSetTableView.getItems().size()) {
                 ObservableList<String> row = (ObservableList<String>) resultSetTableView.getItems().get(r);
-                snapshot.add(row);
+                if (row != emptyResultPlaceholderRow) {
+                    snapshot.add(row);
+                }
             }
         }
         if (snapshot.isEmpty()) {
             return;
         }
-        int firstDeletedIndex = rowNums.isEmpty() ? -1 : rowNums.last();
-        boolean physicallyRemoved = false;
+        int firstDeletedIndex = rowNums.last();
+        List<ObservableList<String>> insertRowsToRemove = new ArrayList<>();
         for (ObservableList<String> row : snapshot) {
-            if (pendingInsertRows.contains(row)) {
-                physicallyRemoved |= removeResultSetRowByIdentity(row);
-                pendingInsertRows.remove(row);
+            if (!(row instanceof ResultSetRow rr)) {
                 continue;
             }
-            pendingUpdatedCells.remove(row);
-            pendingDeleteRows.add(row);
+            if (rr.isPendingInsert()) {
+                insertRowsToRemove.add(row);
+            } else {
+                rr.markPendingDelete();
+            }
         }
-        if (physicallyRemoved) {
+        if (!insertRowsToRemove.isEmpty()) {
+            removeDeletedRowsInBatch(insertRowsToRemove);
             selectPreviousRowAfterDelete(firstDeletedIndex);
         }
         syncEmptyResultPlaceholder();
@@ -1012,26 +987,19 @@ public class ResultSetTabController {
     }
 
     private boolean hasPendingDml() {
-        return !pendingInsertRows.isEmpty() || !pendingUpdateRows.isEmpty() || !pendingDeleteRows.isEmpty();
-    }
-
-    private void clearAllPendingDmlState() {
-        pendingInsertRows.clear();
-        pendingUpdateRows.clear();
-        pendingDeleteRows.clear();
-        originalRowSnapshots.clear();
-        pendingUpdatedCells.clear();
-        pendingBinaryLobEdits.clear();
-        resultSetTableView.refresh();
+        for (Object itemObj : resultSetTableView.getItems()) {
+            if (itemObj instanceof ResultSetRow rr && rr.hasPendingDml()) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /** Whether this data cell should show the pending-update (success green, same as INSERT cells) highlight. */
     public boolean isPendingUpdatedDataCell(ObservableList<String> row, int columnIndex) {
-        if (row == null || pendingDeleteRows.contains(row) || pendingInsertRows.contains(row)) {
-            return false;
-        }
-        Set<Integer> cols = pendingUpdatedCells.get(row);
-        return cols != null && cols.contains(columnIndex);
+        return row instanceof ResultSetRow rr
+                && !rr.isPendingDelete() && !rr.isPendingInsert()
+                && rr.hasPendingUpdatedColumn(columnIndex);
     }
 
     private void saveAllPendingDml() {
@@ -1043,39 +1011,32 @@ public class ResultSetTabController {
             NotificationUtil.showMainNotification(I18n.t("resultset.edit.nothing_to_save", "没有待保存的更改。"));
             return;
         }
-        savingPendingDml.set(true);
-        resultSetTableView.setDisable(true);
-        sqlExecuteProcessStackPane.setVisible(true);
-        sqlExecuteProcessLabel.setText(I18n.t("resultset.notice.batch_saving", "结果集变更正在保存，请稍等..."));
 
-        Set<ObservableList<String>> deleteIdentity = Collections.newSetFromMap(new IdentityHashMap<>());
-        deleteIdentity.addAll(pendingDeleteRows);
-        List<ObservableList<String>> deletedRowsToRemove = new ArrayList<>(pendingDeleteRows);
+        List<ObservableList<String>> deletedRowsToRemove = new ArrayList<>();
         List<ResultSetBatchSqlBuilder.RowData> deleteData = new ArrayList<>();
-        for (ObservableList<String> row : deletedRowsToRemove) {
-            deleteData.add(new ResultSetBatchSqlBuilder.RowData(row, null, copyBinaryEditsForSave(row)));
-        }
         List<ResultSetBatchSqlBuilder.RowData> updateData = new ArrayList<>();
-        for (ObservableList<String> row : new ArrayList<>(pendingUpdateRows)) {
-            if (deleteIdentity.contains(row)) {
-                continue;
-            }
-            ObservableList<String> snap = originalRowSnapshots.get(row);
-            if (snap == null) {
-                continue;
-            }
-            updateData.add(new ResultSetBatchSqlBuilder.RowData(row, snap, copyBinaryEditsForSave(row)));
-        }
         List<ResultSetBatchSqlBuilder.RowData> insertData = new ArrayList<>();
-        for (ObservableList<String> row : new ArrayList<>(pendingInsertRows)) {
-            if (deleteIdentity.contains(row)) {
+        for (Object itemObj : resultSetTableView.getItems()) {
+            if (!(itemObj instanceof ResultSetRow row) || !row.hasPendingDml()) {
                 continue;
             }
-            insertData.add(new ResultSetBatchSqlBuilder.RowData(row, null, copyBinaryEditsForSave(row)));
+            if (row.isPendingDelete()) {
+                deletedRowsToRemove.add(row);
+                deleteData.add(new ResultSetBatchSqlBuilder.RowData(row, null, row.binaryEditsMap()));
+            } else if (row.isPendingInsert()) {
+                insertData.add(new ResultSetBatchSqlBuilder.RowData(row, null, row.binaryEditsMap()));
+            } else if (row.isPendingUpdate() && row.snapshotAsList() != null) {
+                updateData.add(new ResultSetBatchSqlBuilder.RowData(row, row.snapshotAsList(), row.binaryEditsMap()));
+            }
         }
         String table = resultFromTable;
         List<String> colsSnapshot = resultTableCols != null ? new ArrayList<>(resultTableCols) : new ArrayList<>();
         List<Integer> pkSnapshot = resultTablePriNum != null ? new ArrayList<>(resultTablePriNum) : new ArrayList<>();
+
+        savingPendingDml.set(true);
+        resultSetTableView.setDisable(true);
+        sqlExecuteProcessStackPane.setVisible(true);
+        sqlExecuteProcessLabel.setText(I18n.t("resultset.notice.batch_saving", "结果集变更正在保存，请稍等..."));
 
         AppExecutor.runAsync(() -> {
             try {
@@ -1083,9 +1044,15 @@ public class ResultSetTabController {
                         table, colsSnapshot, pkSnapshot, deleteData, updateData, insertData);
                 Platform.runLater(() -> {
                     finishBatchSaveProgress();
+                    for (Object itemObj : resultSetTableView.getItems()) {
+                        if (itemObj instanceof ResultSetRow rr) {
+                            rr.clearStateAfterSave();
+                        }
+                    }
+                    resultSetTableView.getSelectionModel().clearSelection();
                     removeDeletedRowsInBatch(deletedRowsToRemove);
-                    clearAllPendingDmlState();
                     syncEmptyResultPlaceholder();
+                    resultSetTableView.refresh();
                     if (changeResultSink != null && !savedResults.isEmpty()) {
                         changeResultSink.accept(savedResults);
                     }
@@ -1118,31 +1085,21 @@ public class ResultSetTabController {
         }
     }
 
-    private Map<Integer, byte[]> copyBinaryEditsForSave(ObservableList<String> row) {
-        Map<Integer, byte[]> edits = pendingBinaryLobEdits.get(row);
-        return edits == null || edits.isEmpty() ? Map.of() : new HashMap<>(edits);
-    }
-
     private void cancelAllPendingDml() {
         stopResultSetCellEdit();
-        List<Map.Entry<ObservableList<String>, ObservableList<String>>> snapEntries =
-                new ArrayList<>(originalRowSnapshots.entrySet());
-        for (Map.Entry<ObservableList<String>, ObservableList<String>> e : snapEntries) {
-            ObservableList<String> row = e.getKey();
-            ObservableList<String> snap = e.getValue();
-            if (!containsResultSetRowByIdentity(row) || snap == null) {
-                continue;
-            }
-            for (int i = 0; i < row.size() && i < snap.size(); i++) {
-                row.set(i, snap.get(i));
+        List<ObservableList<String>> insertCopy = new ArrayList<>();
+        for (Object itemObj : resultSetTableView.getItems()) {
+            if (itemObj instanceof ResultSetRow rr && rr.hasPendingDml()) {
+                if (rr.isPendingInsert()) {
+                    insertCopy.add(rr);
+                } else {
+                    rr.revertOnCancel();
+                }
             }
         }
-        List<ObservableList<String>> insertCopy = new ArrayList<>(pendingInsertRows);
-        for (ObservableList<String> row : insertCopy) {
-            removeResultSetRowByIdentity(row);
-        }
-        clearAllPendingDmlState();
+        removeDeletedRowsInBatch(insertCopy);
         syncEmptyResultPlaceholder();
+        resultSetTableView.refresh();
     }
 
     private void removeDeletedRowsInBatch(List<ObservableList<String>> rowsToRemove) {
@@ -1164,48 +1121,52 @@ public class ResultSetTabController {
         items.setAll(remaining);
     }
 
-    private boolean removeResultSetRowByIdentity(ObservableList<String> targetRow) {
-        if (targetRow == null) {
-            return false;
-        }
-        ObservableList<ObservableList<String>> items = resultSetTableView.getItems();
-        for (int i = 0; i < items.size(); i++) {
-            if (items.get(i) == targetRow) {
-                items.remove(i);
-                return true;
-            }
-        }
-        return false;
+    private final java.util.concurrent.atomic.AtomicLong fetchGeneration =
+            new java.util.concurrent.atomic.AtomicLong();
+
+    long bumpFetchGeneration() {
+        return fetchGeneration.incrementAndGet();
     }
 
-    private boolean containsResultSetRowByIdentity(ObservableList<String> targetRow) {
-        if (targetRow == null) {
-            return false;
+    boolean isFetchGenerationCurrent(long generation) {
+        return fetchGeneration.get() == generation;
+    }
+
+    /** FX 线程调用：把一批已读出的行一次性追加进表格（每批一次列表变更）。 */
+    void appendStreamedRowsOnUi(List<ObservableList<String>> batch,
+                                Map<ObservableList<String>, Map<Integer, byte[]>> batchBinary) {
+        if (batch == null || batch.isEmpty()) {
+            return;
         }
+        if (batchBinary != null && !batchBinary.isEmpty()) {
+            binaryLobCells.putAll(batchBinary);
+        }
+        resultSetTableView.getItems().addAll(batch);
+        syncEmptyResultPlaceholder();
+        resultSetFetchedRowsLabel.setText(String.valueOf(dataRowCountOnUi()));
+    }
+
+    private int dataRowCountOnUi() {
         ObservableList<ObservableList<String>> items = resultSetTableView.getItems();
-        for (ObservableList<String> row : items) {
-            if (row == targetRow) {
-                return true;
-            }
-        }
-        return false;
+        int size = items == null ? 0 : items.size();
+        return size - (placeholderInserted && size > 0 ? 1 : 0);
     }
 
     private void finishFetch() {
         sqlExecuteProcessStackPane.setVisible(false);
         sqlFetchEndTime = System.currentTimeMillis();
         sqlFetchedTime += sqlFetchEndTime - sqlFetchStartTime;
-        resultSetTableView.getItems().addAll(sqlResultSetList);
-        syncEmptyResultPlaceholder();
-        if (sqlFetchedRows > 0) {
-            int current = Integer.parseInt(resultSetFetchedRowsLabel.getText());
-            resultSetFetchedRowsLabel.setText(String.valueOf(current + sqlFetchedRows));
-            sqlUsedTimeLabel.setText(String.valueOf(sqlFetchedTime / 1000.0));
+        if (!sqlResultSetList.isEmpty()) {
+            resultSetTableView.getItems().addAll(sqlResultSetList);
+            sqlResultSetList.clear();
         }
-        sqlResultSetList.clear();
+        syncEmptyResultPlaceholder();
+        resultSetFetchedRowsLabel.setText(String.valueOf(dataRowCountOnUi()));
+        sqlUsedTimeLabel.setText(String.valueOf(sqlFetchedTime / 1000.0));
     }
 
     public void init() {
+        bumpFetchGeneration();
         callHasResultSet = false;
         closeResultSet();
         sqlResultSetExhausted = false;
@@ -1213,16 +1174,11 @@ public class ResultSetTabController {
         sqlFetchedTime = 0;
         sqlFetchedRows = 0;
         binaryLobCells.clear();
-        pendingBinaryLobEdits.clear();
         Platform.runLater(() -> {
             setEditCommitContext(null, null);
             resultSetEditAllowed.set(false);
-            pendingInsertRows.clear();
-            pendingUpdateRows.clear();
-            pendingDeleteRows.clear();
-            originalRowSnapshots.clear();
-            pendingUpdatedCells.clear();
             resultSetTableView.setEditable(false);
+            resultSetTableView.getSelectionModel().clearSelection();
             resultSetTableView.getColumns().setAll(resultSetTableView.getColumns().get(0));
             resultSetTableView.getItems().clear();
             syncEmptyResultPlaceholder();
@@ -1297,7 +1253,8 @@ public class ResultSetTabController {
         long sqlStartTime = System.currentTimeMillis();
         bindParams(sqlStatement);
 
-        sqlStatement.setFetchSize(200);
+        long generation = fetchGeneration.get();
+        sqlStatement.setFetchSize(ResultSetFetchHelper.FETCH_SIZE);
         try {
             sqlResultSet = sqlStatement.executeQuery();
         } catch (SQLException e) {
@@ -1317,29 +1274,46 @@ public class ResultSetTabController {
         if (showFetching) {
             fetchHelper.setFetchStatus(" " + I18n.t("sql.result.fetching"));
         }
+        Platform.runLater(() -> {
+            if (!isFetchGenerationCurrent(generation)) {
+                return;
+            }
+            lastSqlTextField.setText(sqlExe);
+            lastSqlTextField.getTooltip().setText(sqlExe);
+            resultSetTableView.getColumns().addAll(colList);
+            syncEmptyResultPlaceholder();
+        });
 
-        ResultSetFetchHelper.FetchResult selectFetchResult = ResultSetFetchHelper.fetchRows(
-                sqlResultSet,
-                perpage,
-                sqlTask, columnCount,
-                showFetching ? fetched -> fetchHelper.setFetchStatus(fetchHelper.formatFetchedRows(fetched)) : null
-        );
-        List<ObservableList<String>> fetchedRows = selectFetchResult.rows();
-        binaryLobCells.putAll(selectFetchResult.binaryCells());
-        sqlResultSetList.addAll(fetchedRows);
-        sqlFetchedRows += fetchedRows.size();
-        sqlFetchedOffset = fetchedRows.size();
+        int fetched = ResultSetFetchHelper.fetchRowsBatched(
+                sqlResultSet, perpage, sqlTask, columnCount,
+                (batch, batchBinary, totalSoFar) -> {
+                    Platform.runLater(() -> {
+                        if (isFetchGenerationCurrent(generation)) {
+                            appendStreamedRowsOnUi(batch, batchBinary);
+                        }
+                    });
+                    if (showFetching) {
+                        Platform.runLater(() -> {
+                            if (isFetchGenerationCurrent(generation) && sqlExecuteProcessLabel != null) {
+                                sqlExecuteProcessLabel.setText(fetchHelper.formatFetchedRows(totalSoFar));
+                            }
+                        });
+                    }
+                });
+        sqlFetchedRows += fetched;
+        sqlFetchedOffset = fetched;
         //与DBeaver对齐：每页取完立即关闭游标释放表锁，翻页时重新执行查询
-        sqlResultSetExhausted = fetchedRows.size() < perpage;
+        sqlResultSetExhausted = fetched < perpage;
         closeExhaustedResultSet();
-
-        fetchHelper.applyFetchedRows(sqlExe);
 
         sqlEndTime = System.currentTimeMillis();
         sqlFetchedTime += sqlEndTime - sqlStartTime;
-        //sqlStatement.close();
-
-
+        Platform.runLater(() -> {
+            if (isFetchGenerationCurrent(generation)) {
+                resultSetFetchedRowsLabel.setText(String.valueOf(dataRowCountOnUi()));
+                sqlUsedTimeLabel.setText(String.valueOf(sqlFetchedTime / 1000.0));
+            }
+        });
         return sqlFetchedTime;
 
 
@@ -1360,6 +1334,7 @@ public class ResultSetTabController {
         sqlStartTime = System.currentTimeMillis();
         bindParams(sqlCstmt);
 
+        long generation = fetchGeneration.get();
         try {
             callHasResultSet = sqlCstmt.execute();
         } catch (SQLException e) {
@@ -1384,26 +1359,47 @@ public class ResultSetTabController {
             if (showFetching) {
                 fetchHelper.setFetchStatus(" " + I18n.t("sql.result.fetching"));
             }
+            Platform.runLater(() -> {
+                if (!isFetchGenerationCurrent(generation)) {
+                    return;
+                }
+                lastSqlTextField.setText(sqlExe);
+                lastSqlTextField.getTooltip().setText(sqlExe);
+                resultSetTableView.getColumns().addAll(colList);
+                syncEmptyResultPlaceholder();
+            });
 
-            ResultSetFetchHelper.FetchResult callFetchResult = ResultSetFetchHelper.fetchRows(
-                    sqlResultSet,
-                    perpage,
-                    sqlTask,
-                    columnCount,
-                    showFetching ? fetched -> fetchHelper.setFetchStatus(fetchHelper.formatFetchedRows(fetched)) : null
-            );
-            List<ObservableList<String>> fetchedRows = callFetchResult.rows();
-            binaryLobCells.putAll(callFetchResult.binaryCells());
-            sqlResultSetList.addAll(fetchedRows);
-            sqlFetchedRows += fetchedRows.size();
+            int fetched = ResultSetFetchHelper.fetchRowsBatched(
+                    sqlResultSet, perpage, sqlTask, columnCount,
+                    (batch, batchBinary, totalSoFar) -> {
+                        Platform.runLater(() -> {
+                            if (isFetchGenerationCurrent(generation)) {
+                                appendStreamedRowsOnUi(batch, batchBinary);
+                            }
+                        });
+                        if (showFetching) {
+                            Platform.runLater(() -> {
+                                if (isFetchGenerationCurrent(generation) && sqlExecuteProcessLabel != null) {
+                                    sqlExecuteProcessLabel.setText(fetchHelper.formatFetchedRows(totalSoFar));
+                                }
+                            });
+                        }
+                    });
+            sqlFetchedRows += fetched;
+            sqlFetchedOffset = fetched;
             //与DBeaver对齐：取完立即关闭游标释放表锁
             sqlResultSetExhausted = true;
             closeExhaustedResultSet();
-            Platform.runLater(() -> resultSetButtonHBox.getChildren().remove(resultSetCountButton));
-            fetchHelper.applyFetchedRows(sqlExe);
 
             sqlEndTime = System.currentTimeMillis();
             sqlFetchedTime += sqlEndTime - sqlStartTime;
+            Platform.runLater(() -> {
+                if (isFetchGenerationCurrent(generation)) {
+                    resultSetButtonHBox.getChildren().remove(resultSetCountButton);
+                    resultSetFetchedRowsLabel.setText(String.valueOf(dataRowCountOnUi()));
+                    sqlUsedTimeLabel.setText(String.valueOf(sqlFetchedTime / 1000.0));
+                }
+            });
         }
         return sqlFetchedTime;
     }
@@ -1525,6 +1521,7 @@ public class ResultSetTabController {
             tooltipBoundControls.clear();
 
             resultSetTableView.getColumns().clear();
+            resultSetTableView.getSelectionModel().clearSelection();
             resultSetTableView.getItems().clear();
             resultSetTableView.setPlaceholder(null);
             sqlResultSetList.clear();
@@ -1533,11 +1530,6 @@ public class ResultSetTabController {
             resultTablePriNum.clear();
             resultTableCols.clear();
             sqlParamList.clear();
-            pendingInsertRows.clear();
-            pendingUpdateRows.clear();
-            pendingDeleteRows.clear();
-            originalRowSnapshots.clear();
-            pendingUpdatedCells.clear();
         };
         if (Platform.isFxApplicationThread()) {
             cleanup.run();
@@ -1675,14 +1667,12 @@ public class ResultSetTabController {
 
     /** 获取选中行（去重，按行号升序），多行时逐行生成 SQL。 */
     private List<ObservableList<String>> selectedRows() {
-        ObservableList<? extends TablePosition> cells = resultSetTableView.getSelectionModel().getSelectedCells();
-        if (cells.isEmpty()) return new ArrayList<>();
-        Set<Integer> rowSet = new TreeSet<>();
-        for (TablePosition<?, ?> pos : cells) rowSet.add(pos.getRow());
+        ObservableList<Integer> indices = resultSetTableView.getSelectionModel().getSelectedIndices();
+        if (indices == null || indices.isEmpty()) return new ArrayList<>();
         ObservableList<ObservableList<String>> items = resultSetTableView.getItems();
-        List<ObservableList<String>> rows = new ArrayList<>();
-        for (int r : rowSet) {
-            if (r >= 0 && r < items.size()) rows.add(items.get(r));
+        List<ObservableList<String>> rows = new ArrayList<>(indices.size());
+        for (Integer rObj : indices) {
+            if (rObj != null && rObj >= 0 && rObj < items.size()) rows.add(items.get(rObj));
         }
         return rows;
     }

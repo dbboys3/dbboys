@@ -739,8 +739,9 @@ public class ResultSetColumnBuilder {
             column.setGraphic(headerBox);
             column.getGraphic().addEventHandler(MouseEvent.MOUSE_CLICKED, event -> {
                 ctrl.resultSetTableView.getSelectionModel().clearSelection();
-                for (int rowIndex = 0; rowIndex < ctrl.resultRowCount(); rowIndex++) {
-                    ctrl.resultSetTableView.getSelectionModel().select(rowIndex, column);
+                if (ctrl.resultRowCount() > 0) {
+                    ctrl.resultSetTableView.getSelectionModel().selectRange(
+                            0, column, ctrl.resultRowCount() - 1, column);
                 }
                 event.consume();
             });
