@@ -678,25 +678,20 @@ public class ResultSetEditHelper {
         long begin = System.currentTimeMillis();
         int affected = 0;
         try (PreparedStatement ps = conn.prepareStatement(plan.sql)) {
-            if (plan.batch) {
-                int pendingInBatch = 0;
-                for (List<ResultSetBatchSqlBuilder.Param> params : plan.batches) {
-                    bindPlanParams(ps, params);
-                    ps.addBatch();
-                    pendingInBatch++;
-                    if (pendingInBatch >= BATCH_EXECUTE_CHUNK_SIZE) {
-                        affected += ResultSetBatchSqlBuilder.sumBatchCounts(ps.executeBatch());
-                        ps.clearBatch();
-                        pendingInBatch = 0;
-                    }
-                }
-                if (pendingInBatch > 0) {
+            int pendingInBatch = 0;
+            for (List<ResultSetBatchSqlBuilder.Param> params : plan.batches) {
+                bindPlanParams(ps, params);
+                ps.addBatch();
+                pendingInBatch++;
+                if (pendingInBatch >= BATCH_EXECUTE_CHUNK_SIZE) {
                     affected += ResultSetBatchSqlBuilder.sumBatchCounts(ps.executeBatch());
                     ps.clearBatch();
+                    pendingInBatch = 0;
                 }
-            } else {
-                bindPlanParams(ps, plan.batches.get(0));
-                affected = ps.executeUpdate();
+            }
+            if (pendingInBatch > 0) {
+                affected += ResultSetBatchSqlBuilder.sumBatchCounts(ps.executeBatch());
+                ps.clearBatch();
             }
         }
         long finish = System.currentTimeMillis();

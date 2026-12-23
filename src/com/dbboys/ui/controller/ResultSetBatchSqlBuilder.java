@@ -14,12 +14,10 @@ import java.util.Objects;
 import java.util.function.Function;
 
 /**
- * Builds batched DML plans for result-set editing: DELETE rows are merged into OR-chained
- * statements, UPDATE / INSERT rows are grouped by identical SQL template for addBatch.
+ * Builds batched DML plans for result-set editing: DELETE / UPDATE / INSERT rows
+ * are grouped by identical SQL template for addBatch (executed in 500-row flushes).
  */
 final class ResultSetBatchSqlBuilder {
-    static final int MAX_DELETE_PARAMS = 1000;
-    static final int MAX_DELETE_ROWS_PER_STMT = 200;
 
     private ResultSetBatchSqlBuilder() {
     }
@@ -93,41 +91,15 @@ final class ResultSetBatchSqlBuilder {
         }
 
         if (deletes != null && !deletes.isEmpty()) {
-            int pkCount = pkIndices.size();
-            int maxRowsByParams = Math.max(1, MAX_DELETE_PARAMS / pkCount);
-            int chunkSize = Math.min(MAX_DELETE_ROWS_PER_STMT, maxRowsByParams);
-            if (pkCount == 1) {
-                String pkCol = columnName(tableCols, pkIndices.get(0), normalizer);
-                for (int from = 0; from < deletes.size(); from += chunkSize) {
-                    int to = Math.min(deletes.size(), from + chunkSize);
-                    StringBuilder sql = new StringBuilder("delete from ").append(table)
-                            .append(" where ").append(pkCol).append(" in (");
-                    List<Param> params = new ArrayList<>();
-                    for (int i = from; i < to; i++) {
-                        if (i > from) {
-                            sql.append(", ");
-                        }
-                        sql.append('?');
-                        params.addAll(pkParams(deletes.get(i).row, pkIndices));
-                    }
-                    sql.append(')');
-                    plans.add(new StatementPlan("DELETE", sql.toString(), List.of(params), false, to - from));
+            String sql = "delete from " + table + " where " + pkCondition(tableCols, pkIndices, normalizer);
+            List<List<Param>> batches = new ArrayList<>();
+            for (RowData d : deletes) {
+                if (d != null) {
+                    batches.add(pkParams(d.row, pkIndices));
                 }
-            } else {
-                String pkCond = pkCondition(tableCols, pkIndices, normalizer);
-                for (int from = 0; from < deletes.size(); from += chunkSize) {
-                    int to = Math.min(deletes.size(), from + chunkSize);
-                    StringBuilder sql = new StringBuilder("delete from ").append(table).append(" where ");
-                    List<Param> params = new ArrayList<>();
-                    for (int i = from; i < to; i++) {
-                        if (i > from) {
-                            sql.append(" or ");
-                        }
-                        sql.append('(').append(pkCond).append(')');
-                        params.addAll(pkParams(deletes.get(i).row, pkIndices));
-                    }
-                    plans.add(new StatementPlan("DELETE", sql.toString(), List.of(params), false, to - from));
-                }
+            }
+            if (!batches.isEmpty()) {
+                plans.add(new StatementPlan("DELETE", sql, batches, true, batches.size()));
             }
         }
 

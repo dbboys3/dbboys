@@ -20,53 +20,49 @@ public class ResultSetBatchSqlBuilderTest {
     }
 
     @Test
-    public void deleteMergesRowsIntoOneInStatement() throws Exception {
+    public void deleteBatchesRowsOnOneTemplate() throws Exception {
         List<ResultSetBatchSqlBuilder.RowData> deletes = List.of(
                 row(List.of("r1", "1", "a")),
                 row(List.of("r2", "2", "b")),
                 row(List.of("r3", "3", "c")));
         List<ResultSetBatchSqlBuilder.StatementPlan> plans = ResultSetBatchSqlBuilder.buildPlans(
                 "t_user", List.of("id", "name"), List.of(0), deletes, List.of(), List.of(), c -> c);
-        Assert.assertEquals(1, plans.size(), "all small deletes merged into one plan");
+        Assert.assertEquals(1, plans.size(), "all deletes share one plan");
         ResultSetBatchSqlBuilder.StatementPlan p = plans.get(0);
         Assert.assertEquals("DELETE", p.kind, "kind DELETE");
-        Assert.assertEquals("delete from t_user where id in (?, ?, ?)", p.sql, "merged delete uses IN");
-        Assert.assertFalse(p.batch, "delete uses executeUpdate");
+        Assert.assertEquals("delete from t_user where id=?", p.sql, "delete uses simple pk=? template");
+        Assert.assertTrue(p.batch, "delete uses addBatch");
         Assert.assertEquals(3, p.sourceRowCount, "source rows = 3");
-        Assert.assertEquals(1, p.batches.size(), "single param list");
+        Assert.assertEquals(3, p.batches.size(), "one param list per row for addBatch");
         Assert.assertEquals("1", p.batches.get(0).get(0).value, "pk1 bound");
-        Assert.assertEquals("2", p.batches.get(0).get(1).value, "pk2 bound");
-        Assert.assertEquals("3", p.batches.get(0).get(2).value, "pk3 bound");
+        Assert.assertEquals("2", p.batches.get(1).get(0).value, "pk2 bound");
+        Assert.assertEquals("3", p.batches.get(2).get(0).value, "pk3 bound");
     }
 
     @Test
-    public void deleteChunksByRowAndParameterLimit() throws Exception {
+    public void deleteLargeAndCompositePkStayOneBatchPlan() throws Exception {
         List<ResultSetBatchSqlBuilder.RowData> many = new ArrayList<>();
-        for (int i = 0; i < 450; i++) {
+        for (int i = 0; i < 10000; i++) {
             many.add(row(List.of("r" + i, String.valueOf(i))));
         }
         List<ResultSetBatchSqlBuilder.StatementPlan> plans = ResultSetBatchSqlBuilder.buildPlans(
                 "t", List.of("id"), List.of(0), many, List.of(), List.of(), c -> c);
-        Assert.assertEquals(3, plans.size(), "450 rows split into 200 + 200 + 50 IN statements");
-        Assert.assertEquals(200, plans.get(0).sourceRowCount, "first chunk 200 rows");
-        Assert.assertEquals(200, plans.get(1).sourceRowCount, "second chunk 200 rows");
-        Assert.assertEquals(50, plans.get(2).sourceRowCount, "third chunk 50 rows");
-        Assert.assertTrue(plans.get(0).sql.startsWith("delete from t where id in ("),
-                "chunked delete uses IN");
-        Assert.assertFalse(plans.get(0).sql.contains(" or "), "IN delete does not concatenate OR");
-        Assert.assertEquals(200, plans.get(0).batches.get(0).size(), "first IN has 200 params");
+        Assert.assertEquals(1, plans.size(), "10000 single-pk deletes share one template plan");
+        Assert.assertEquals("delete from t where id=?", plans.get(0).sql, "single pk delete sql");
+        Assert.assertEquals(10000, plans.get(0).batches.size(), "all 10000 rows in batch list");
 
-        List<ResultSetBatchSqlBuilder.RowData> widePkRows = new ArrayList<>();
+        List<ResultSetBatchSqlBuilder.RowData> composite = new ArrayList<>();
         for (int i = 0; i < 130; i++) {
-            widePkRows.add(row(List.of("r" + i, "1", "2", "3", "4", "5", "6", "7", "8")));
+            composite.add(row(List.of("r" + i, "a" + i, "b" + i)));
         }
-        List<Integer> eightPks = List.of(0, 1, 2, 3, 4, 5, 6, 7);
-        List<String> nineCols = List.of("c1", "c2", "c3", "c4", "c5", "c6", "c7", "c8", "c9");
-        List<ResultSetBatchSqlBuilder.StatementPlan> widePlans = ResultSetBatchSqlBuilder.buildPlans(
-                "t", nineCols, eightPks, widePkRows, List.of(), List.of(), c -> c);
-        Assert.assertEquals(2, widePlans.size(), "wide pk chunks capped by 1000 params");
-        Assert.assertEquals(1000, widePlans.get(0).batches.get(0).size(), "first chunk exactly 1000 params");
-        Assert.assertEquals(40, widePlans.get(1).batches.get(0).size(), "remaining 5 rows x 8 params");
+        List<ResultSetBatchSqlBuilder.StatementPlan> cpPlans = ResultSetBatchSqlBuilder.buildPlans(
+                "t2", List.of("k1", "k2", "v"), List.of(0, 1), composite, List.of(), List.of(), c -> c);
+        Assert.assertEquals(1, cpPlans.size(), "composite pk also one batch plan");
+        Assert.assertEquals("delete from t2 where k1=? and k2=?", cpPlans.get(0).sql, "composite pk delete sql");
+        Assert.assertEquals(130, cpPlans.get(0).batches.size(), "130 batch entries");
+        Assert.assertEquals(2, cpPlans.get(0).batches.get(0).size(), "two pk params per entry");
+        Assert.assertEquals("a0", cpPlans.get(0).batches.get(0).get(0).value, "first pk bound");
+        Assert.assertEquals("b0", cpPlans.get(0).batches.get(0).get(1).value, "second pk bound");
     }
 
     @Test
