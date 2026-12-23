@@ -12,7 +12,6 @@ import com.dbboys.service.export.MaskColumnInfo;
 import com.dbboys.service.export.MaskColumnCategory;
 import com.dbboys.service.GeneratedColumnPolicy;
 import com.dbboys.service.datagen.RandomDataGenerator;
-import com.dbboys.ui.dialog.DataMaskSettingsDialog;
 import java.util.LinkedHashMap;
 
 import com.dbboys.app.AppContext;
@@ -24,6 +23,7 @@ import com.dbboys.model.*;
 import com.dbboys.service.migration.MigrationConnections;
 import com.dbboys.ui.treemodel.*;
 import com.dbboys.ui.dialog.AlertUtil;
+import com.dbboys.ui.dialog.DataMaskSettingsDialog;
 import com.dbboys.ui.notification.NotificationUtil;
 import com.dbboys.ui.util.ReadOnlyGuard;
 import javafx.application.Platform;
@@ -201,6 +201,12 @@ public class TableDataTransferHandler {
             if (ExportPreferences.isExportSqlCheckLob()) {
                 startSqlExportLobCheck(tableItems);
             } else {
+                if (!AlertUtil.CustomAlertConfirm(
+                        I18n.t("common.hint", "提示"),
+                        I18n.t("export.confirm.lob_null_compat",
+                                "为保证SQL语句的兼容性，如果导出表格里含有大对象数据，将会置空，是否继续？"))) {
+                    return;
+                }
                 continueExportTableData(tableItems, ExportFormat.SQL, new IdentityHashMap<>());
             }
             return;
@@ -698,23 +704,23 @@ public class TableDataTransferHandler {
     }
 
     /**
-     * 多表/库/模式导出前询问是否脱敏。
+     * 导出数据前询问是否脱敏。
      *
-     * @return TRUE=按数据特征自动脱敏，FALSE=不脱敏，null=取消导出
+     * @return TRUE=按首选项默认规则脱敏，FALSE=不脱敏，null=取消导出
      */
     static Boolean promptBulkAutoMaskChoice() {
         if (!ExportPreferences.isExportDataPromptMask()) {
             return Boolean.FALSE;
         }
         String message = I18n.t("export.mask.bulk_prompt.message",
-                "是否对导出数据进行脱敏？选择“自动脱敏”将按数据特征自动识别各列适用规则并脱敏导出；选择“不脱敏”按原始数据导出。");
+                "您的首选项设置里默认数据导出询问是否脱敏，当前导出数据是否需要脱敏？如需脱敏，将默认按照您首选项里的设置规则脱敏。");
         javafx.scene.control.Label label = new javafx.scene.control.Label(message);
         label.setWrapText(true);
         label.getStyleClass().add("alert-message-label");
         javafx.scene.control.ButtonType rawButton = new javafx.scene.control.ButtonType(
                 I18n.t("export.mask.bulk_prompt.none", "不脱敏"), javafx.scene.control.ButtonBar.ButtonData.OK_DONE);
         javafx.scene.control.ButtonType maskButton = new javafx.scene.control.ButtonType(
-                I18n.t("export.mask.bulk_prompt.auto", "自动脱敏"), javafx.scene.control.ButtonBar.ButtonData.OTHER);
+                I18n.t("export.mask.bulk_prompt.auto", "脱敏"), javafx.scene.control.ButtonBar.ButtonData.OTHER);
         javafx.scene.control.ButtonType cancelButton = new javafx.scene.control.ButtonType(
                 I18n.t("common.cancel", "取消"), javafx.scene.control.ButtonBar.ButtonData.CANCEL_CLOSE);
         javafx.scene.control.ButtonType result = AlertUtil.createContentDialog(
@@ -792,6 +798,13 @@ public class TableDataTransferHandler {
 
     static DataMaskConfig promptDataMaskSettings(List<TreeItem<TreeData>> tableItems) {
         if (!ExportPreferences.isExportDataPromptMask()) {
+            return DataMaskConfig.none();
+        }
+        Boolean choice = promptBulkAutoMaskChoice();
+        if (choice == null) {
+            return null;
+        }
+        if (!choice) {
             return DataMaskConfig.none();
         }
         List<MaskColumnInfo> columns;

@@ -104,16 +104,37 @@ public final class ExportPreferences {
     }
 
     public static DataMaskRule initialDialogRule(MaskColumnCategory category, List<String> samples) {
-        MaskColumnCategory effective = category == null ? MaskColumnCategory.OTHER : category;
-        return switch (effective) {
-            case STRING -> isStringAutoDefault()
-                    ? DataMasker.autoRuleForColumn(MaskColumnCategory.STRING, DataMaskRuleDetector.detect(samples))
-                    : configuredStringRule();
-            case NUMERIC -> configuredNumericRule();
-            case TEMPORAL -> configuredTemporalRule();
-            case LOB -> configuredLobRule();
-            default -> DataMaskRule.NONE;
-        };
+        return selectAutoMaskRule(category, configuredStringRuleValue(),
+                configuredNumericRule(), configuredTemporalRule(), configuredLobRule(), samples);
+    }
+
+    public static DataMaskConfig defaultRulesConfig(List<MaskColumnInfo> columns,
+                                                    Map<String, List<String>> samplesByColumn) {
+        return defaultRulesConfig(columns, samplesByColumn, configuredStringRuleValue(),
+                configuredNumericRule(), configuredTemporalRule(), configuredLobRule());
+    }
+
+    public static DataMaskConfig defaultRulesConfig(List<MaskColumnInfo> columns,
+                                                    Map<String, List<String>> samplesByColumn,
+                                                    String stringRuleValue,
+                                                    DataMaskRule numericRule,
+                                                    DataMaskRule temporalRule,
+                                                    DataMaskRule lobRule) {
+        Map<String, DataMaskRule> rulesByColumn = new LinkedHashMap<>();
+        if (columns != null) {
+            for (MaskColumnInfo column : columns) {
+                if (column == null || column.name().isBlank()) {
+                    continue;
+                }
+                List<String> samples = samplesByColumn == null
+                        ? null : samplesByColumn.get(column.name());
+                DataMaskRule rule = selectAutoMaskRule(column.category(), stringRuleValue,
+                        numericRule, temporalRule, lobRule, samples);
+                rulesByColumn.merge(column.name(), rule, (oldRule, newRule) ->
+                        oldRule != DataMaskRule.NONE ? oldRule : newRule);
+            }
+        }
+        return toMaskConfig(rulesByColumn);
     }
 
     public static DataMaskRule selectAutoMaskRule(MaskColumnCategory category,

@@ -82,4 +82,24 @@ public class ExportPreferencesTest {
                 config.asMap().get("c_num").parameter(), "default parameter filled");
         Assert.assertTrue(!ExportPreferences.toMaskConfig(null).hasActiveRules(), "null map gives empty config");
     }
+
+    @Test
+    public void defaultRulesConfigMatchesPreferenceRulesForSingleTableColumns() {
+        List<MaskColumnInfo> columns = List.of(
+                new MaskColumnInfo("c_phone", false, MaskColumnCategory.STRING, "varchar"),
+                new MaskColumnInfo("c_age", false, MaskColumnCategory.NUMERIC, "int"),
+                new MaskColumnInfo("c_clob", true, MaskColumnCategory.LOB, "clob"));
+        Map<String, List<String>> samples = Map.of("c_phone", List.of("13812345678", "13987654321"));
+
+        DataMaskConfig autoConfig = ExportPreferences.defaultRulesConfig(columns, samples, "AUTO",
+                DataMaskRule.RANDOM_NUMBER, DataMaskRule.NONE, DataMaskRule.NULL);
+        Assert.assertEquals(DataMaskRule.PHONE, autoConfig.asMap().get("c_phone").rule(), "string AUTO uses detected rule");
+        Assert.assertEquals(DataMaskRule.RANDOM_NUMBER, autoConfig.asMap().get("c_age").rule(), "numeric preference applied");
+        Assert.assertEquals(DataMaskRule.NULL, autoConfig.asMap().get("c_clob").rule(), "lob NULL preference applied");
+
+        DataMaskConfig explicitConfig = ExportPreferences.defaultRulesConfig(columns, samples, "EMAIL",
+                DataMaskRule.NONE, DataMaskRule.NONE, DataMaskRule.NONE);
+        Assert.assertEquals(1, explicitConfig.asMap().size(), "only explicit string rule active");
+        Assert.assertEquals(DataMaskRule.EMAIL, explicitConfig.asMap().get("c_phone").rule(), "explicit string rule used");
+    }
 }

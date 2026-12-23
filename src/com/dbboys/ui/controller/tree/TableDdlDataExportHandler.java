@@ -218,7 +218,14 @@ public final class TableDdlDataExportHandler {
     private static void continueAfterLobCheck(List<TreeItem<TreeData>> tableItems,
                                               List<TableExportPlan> plans,
                                               boolean containsLob) {
-        if (containsLob && ExportPreferences.isExportSqlCheckLob() && !AlertUtil.CustomAlertConfirm(
+        if (!ExportPreferences.isExportSqlCheckLob()) {
+            if (!AlertUtil.CustomAlertConfirm(
+                    I18n.t("common.hint", "提示"),
+                    I18n.t("export.confirm.lob_null_compat",
+                            "为保证SQL语句的兼容性，如果导出表格里含有大对象数据，将会置空，是否继续？"))) {
+                return;
+            }
+        } else if (containsLob && !AlertUtil.CustomAlertConfirm(
                 I18n.t("common.hint", "提示"),
                 I18n.t("metadata.export.confirm.lob_loss_sql",
                         "当前导出的部分表包含大对象，为保证导出SQL的通用性，大对象数据列将会被置空，是否需要继续导出为SQL脚本？"))) {
