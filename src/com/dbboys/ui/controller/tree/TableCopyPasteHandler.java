@@ -285,7 +285,10 @@ public final class TableCopyPasteHandler {
                 change.getControlNewText().matches("\\d{0,2}") ? change : null));
         writeThreadsField.disableProperty().bind(migrateDataCheck.selectedProperty().not());
 
-        HBox optionsRow = new HBox(8, migrateDataCheck, whereField,
+        CheckBox maskDataCheck = new CheckBox(I18n.t("tablecopy.dialog.mask_data", "脱敏"));
+        maskDataCheck.setSelected(false);
+        maskDataCheck.disableProperty().bind(migrateDataCheck.selectedProperty().not());
+        HBox optionsRow = new HBox(8, migrateDataCheck, whereField, maskDataCheck,
                 new Label(I18n.t("tablecopy.dialog.write_threads", "数据写入线程数(1-32)")),
                 writeThreadsField);
         HBox.setHgrow(whereField, Priority.ALWAYS);
@@ -561,7 +564,8 @@ public final class TableCopyPasteHandler {
             });
             if (migrateData) {
                 submitDataMigration(src, targetSession, targetDatabase, targetSchema, name, ddlTargetName,
-                        where, item, finalDeferred, parseWriteThreads(writeThreadsField.getText()));
+                        where, item, finalDeferred, parseWriteThreads(writeThreadsField.getText()),
+                        migrateData && maskDataCheck.isSelected());
             }
         });
     }
@@ -612,7 +616,10 @@ public final class TableCopyPasteHandler {
                 change.getControlNewText().matches("\\d{0,2}") ? change : null));
         writeThreadsField.disableProperty().bind(migrateDataCheck.selectedProperty().not());
 
-        HBox optionsRow = new HBox(8, migrateDataCheck, whereField,
+        CheckBox maskDataCheck = new CheckBox(I18n.t("tablecopy.dialog.mask_data", "脱敏"));
+        maskDataCheck.setSelected(false);
+        maskDataCheck.disableProperty().bind(migrateDataCheck.selectedProperty().not());
+        HBox optionsRow = new HBox(8, migrateDataCheck, whereField, maskDataCheck,
                 new Label(I18n.t("tablecopy.dialog.write_threads_brief", "写入线程数(1-32)")),
                 writeThreadsField);
         HBox.setHgrow(whereField, Priority.ALWAYS);
@@ -628,7 +635,7 @@ public final class TableCopyPasteHandler {
         ButtonType okType = new ButtonType(I18n.t("createconnect.button.confirm", "确认"), ButtonBar.ButtonData.OK_DONE);
         ButtonType cancelType = new ButtonType(I18n.t("createconnect.button.cancel", "取消"), ButtonBar.ButtonData.CANCEL_CLOSE);
         AlertUtil.ContentDialog dialog = AlertUtil.createContentDialog(
-                I18n.t("tablecopy.dialog.title_data", "粘贴表-迁移数据"), content, 520, 220, okType, cancelType);
+                I18n.t("tablecopy.dialog.title_data", "粘贴表-迁移数据"), content, 572, 220, okType, cancelType);
         if (dialog.showAndWait() != okType) {
             return;
         }
@@ -639,7 +646,7 @@ public final class TableCopyPasteHandler {
         }
         String where = whereField.getText() == null ? "" : whereField.getText().trim();
         submitDataMigration(src, dst, targetDatabase, targetSchema, srcTable, dstTable, where, item,
-                List.of(), parseWriteThreads(writeThreadsField.getText()));
+                List.of(), parseWriteThreads(writeThreadsField.getText()), maskDataCheck.isSelected());
     }
 
     // ------------------------------------------------------------------
@@ -929,7 +936,7 @@ public final class TableCopyPasteHandler {
                                             String srcTable, String dstTable, String where,
                                             TreeItem<TreeData> treeItem,
                                             List<String> deferredStatements,
-                                            int writeThreads) {
+                                            int writeThreads, boolean maskData) {
         // 库级 sqlmode（openGauss 系 DBCOMPATIBILITY）：数据迁移以粘贴目标库的属性为准，
         // 覆盖从列表连接复制的连接级 sqlmode；其余平台解析结果与连接口径一致
         String scopedSqlMode = MigrationConnectInfo.resolveSqlMode(dst, targetDatabase, targetSchema);
@@ -940,7 +947,7 @@ public final class TableCopyPasteHandler {
         TableMigrationService.MigrationRequest request = new TableMigrationService.MigrationRequest(
                 src, dst, targetDatabase, targetSchema, List.of(ref),
                 false, true, false, false, 1, writeThreads, Map.of(),
-                Map.of(srcTable, dstTable));
+                Map.of(srcTable, dstTable), maskData ? java.util.Set.of(srcTable) : java.util.Set.of());
         var task = new TableMigrationService().createTask(request, null);
         task.setOnSucceeded(e -> {
             TableMigrationService.MigrationSummary summary = task.getValue();

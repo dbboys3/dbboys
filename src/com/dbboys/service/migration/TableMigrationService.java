@@ -20,6 +20,11 @@ import com.dbboys.model.Index;
 import com.dbboys.model.MigrationObjectRef;
 import com.dbboys.model.Sql;
 import com.dbboys.model.TableConstraint;
+import com.dbboys.service.export.DataMaskConfig;
+import com.dbboys.service.export.DataMaskRule;
+import com.dbboys.service.export.DataMaskSpec;
+import com.dbboys.service.export.DataMasker;
+import com.dbboys.service.export.DefaultMaskConfigBuilder;
 import com.dbboys.service.BackgroundSqlService;
 import com.dbboys.service.JdbcRawValueSupport;
 import com.dbboys.service.ddl.DdlNormalizer;
@@ -109,7 +114,8 @@ public class TableMigrationService {
                                    String varcharMaxLength, String varcharOverflowType,
                                    boolean varcharOverflowIncludeLength,
                                    boolean skipTypeMapping,
-                                   java.util.Set<String> excludedMappingTypes) {
+                                   java.util.Set<String> excludedMappingTypes,
+                                   java.util.Set<String> maskTables) {
         /** 读/写线程数下限 1。 */
         public MigrationRequest {
             readThreadCount = Math.max(1, readThreadCount);
@@ -130,6 +136,36 @@ public class TableMigrationService {
             }
             excludedMappingTypes = excludedMappingTypes == null
                     ? java.util.Set.of() : java.util.Set.copyOf(excludedMappingTypes);
+            java.util.Set<String> normalizedMaskTables = new java.util.TreeSet<>(String.CASE_INSENSITIVE_ORDER);
+            if (maskTables != null) {
+                for (String mt : maskTables) {
+                    if (mt != null && !mt.isBlank()) normalizedMaskTables.add(mt.trim());
+                }
+            }
+            maskTables = java.util.Collections.unmodifiableSet(normalizedMaskTables);
+        }
+
+        public MigrationRequest(Connect source, Connect target,
+                                String targetDatabase, String targetSchema,
+                                List<MigrationObjectRef> objects,
+                                boolean migrateDdl, boolean migrateData, boolean overwrite,
+                                boolean truncateTable, int readThreadCount, int writeThreadCount,
+                                java.util.Map<String, String> mappings,
+                                java.util.Map<String, String> targetTableNames,
+                                int commitBatchSize, String characterLengthChange,
+                                String characterMaxLength, String characterOverflowType,
+                                boolean characterOverflowIncludeLength,
+                                String varcharMaxLength, String varcharOverflowType,
+                                boolean varcharOverflowIncludeLength,
+                                boolean skipTypeMapping,
+                                java.util.Set<String> excludedMappingTypes) {
+            this(source, target, targetDatabase, targetSchema, objects,
+                    migrateDdl, migrateData, overwrite, truncateTable,
+                    readThreadCount, writeThreadCount, mappings, targetTableNames,
+                    commitBatchSize, characterLengthChange, characterMaxLength,
+                    characterOverflowType, characterOverflowIncludeLength,
+                    varcharMaxLength, varcharOverflowType, varcharOverflowIncludeLength,
+                    skipTypeMapping, excludedMappingTypes, java.util.Set.of());
         }
 
         /** 兼容旧调用：超长字符不替换类型、不附加长度。 */
@@ -195,6 +231,21 @@ public class TableMigrationService {
                     readThreadCount, writeThreadCount, mappings, targetTableNames,
                     500, "N/A", "N/A", "N/A", false,
                     "N/A", "N/A", false, false, java.util.Set.of());
+        }
+
+        public MigrationRequest(Connect source, Connect target,
+                                String targetDatabase, String targetSchema,
+                                List<MigrationObjectRef> objects,
+                                boolean migrateDdl, boolean migrateData, boolean overwrite,
+                                boolean truncateTable, int readThreadCount, int writeThreadCount,
+                                java.util.Map<String, String> mappings,
+                                java.util.Map<String, String> targetTableNames,
+                                java.util.Set<String> maskTables) {
+            this(source, target, targetDatabase, targetSchema, objects,
+                    migrateDdl, migrateData, overwrite, truncateTable,
+                    readThreadCount, writeThreadCount, mappings, targetTableNames,
+                    500, "N/A", "N/A", "N/A", false,
+                    "N/A", "N/A", false, false, java.util.Set.of(), maskTables);
         }
 
         /** 数据插入使用的目标表名（默认与源表同名；仅改写 INSERT，DDL 建表脚本不改写）。 */
@@ -2561,6 +2612,7 @@ public class TableMigrationService {
                                AtomicReference<Exception> workerFatal) throws Exception {
         int batchSize = ctx.request.commitBatchSize();
         long readStartedNanos = System.nanoTime();
+        DataMaskConfig maskConfig = buildPipeMaskConfig(ctx, ws, pipe);
         long rowsRead = 0;
         int batchCount = 0;
         long enqueueWaitNanos = 0;
@@ -2574,6 +2626,7 @@ public class TableMigrationService {
             ctx.sessions.track(selectStmt);
             ctx.backSqlTask.setStmt(selectStmt);
             try (ResultSet rs = selectStmt.executeQuery()) {
+                DataMaskSpec[] maskSpecs = maskSpecsAt(rs.getMetaData(), pipe.types.length, maskConfig);
                 List<Object[]> rows = new ArrayList<>(batchSize);
                 while (rs.next()) {
                     checkCancelled(ctx.backSqlTask);
@@ -2583,6 +2636,13 @@ public class TableMigrationService {
                     Object[] row = new Object[pipe.types.length];
                     for (int i = 0; i < row.length; i++) {
                         row[i] = readValue(rs, i + 1, pipe.types[i]);
+                    }
+                    if (maskSpecs != null) {
+                        for (int i = 0; i < row.length; i++) {
+                            if (i < maskSpecs.length && maskSpecs[i] != null) {
+                                row[i] = applyMaskToValue(row[i], pipe.types[i], maskSpecs[i]);
+                            }
+                        }
                     }
                     rows.add(row);
                     rowsRead++;
@@ -2618,6 +2678,82 @@ public class TableMigrationService {
                     + ", readMs=" + readMillis
                     + ", enqueueWaitMs=" + enqueueWaitMillis
                     + ", rowsPerSec=" + rowsPerSecond);
+        }
+    }
+
+    private static DataMaskConfig buildPipeMaskConfig(MigrationContext ctx, WorkerSession ws, TablePipe pipe)
+            throws Exception {
+        if (!ctx.request.migrateData() || ctx.request.maskTables().isEmpty()
+                || !isMaskTableSelected(ctx.request.maskTables(), pipe.table)) {
+            return null;
+        }
+        DataMaskConfig config = DefaultMaskConfigBuilder.build(
+                ws.sourceConn, pipe.selectSql, () -> Thread.currentThread().isInterrupted());
+        logFile("MASK table=" + pipe.table.displayName()
+                + ", activeRules=" + (config == null ? 0 : config.asMap().size())
+                + ", maskTables=" + ctx.request.maskTables());
+        return config != null && config.hasActiveRules() ? config : null;
+    }
+
+    private static boolean isMaskTableSelected(java.util.Set<String> maskTables, MigrationObjectRef table) {
+        if (maskTables == null || maskTables.isEmpty() || table == null) return false;
+        String bare = unqualifyTableName(table.name());
+        String disp = table.displayName();
+        String bareDisp = unqualifyTableName(disp);
+        for (String entry : maskTables) {
+            if (entry == null || entry.isBlank()) continue;
+            String entryBare = unqualifyTableName(entry);
+            if (entry.equalsIgnoreCase(table.name()) || entry.equalsIgnoreCase(disp)
+                    || (entryBare != null && (entryBare.equals(bare) || entryBare.equals(bareDisp)))) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static String unqualifyTableName(String raw) {
+        if (raw == null) return "";
+        String s = raw.trim();
+        int dot = s.lastIndexOf('.');
+        if (dot >= 0) s = s.substring(dot + 1).trim();
+        return s.replace("`", "").replace(Character.toString((char) 34), "").replace("[", "").replace("]", "").trim();
+    }
+
+    private static DataMaskSpec[] maskSpecsAt(java.sql.ResultSetMetaData meta, int expectedColumns,
+                                              DataMaskConfig config) throws java.sql.SQLException {
+        if (config == null || !config.hasActiveRules() || meta == null) return null;
+        int count = Math.min(expectedColumns, meta.getColumnCount());
+        DataMaskSpec[] specs = new DataMaskSpec[count];
+        boolean any = false;
+        for (int i = 0; i < count; i++) {
+            specs[i] = DataMasker.activeSpecAt(config, meta, i + 1);
+            if (specs[i] != null) any = true;
+        }
+        return any ? specs : null;
+    }
+
+    private static Object applyMaskToValue(Object raw, TypeMapper.GenericType type, DataMaskSpec spec) {
+        if (spec == null || !spec.isActive() || spec.rule() == DataMaskRule.NULL || raw == null) {
+            return null;
+        }
+        String masked = DataMasker.applyMask(String.valueOf(raw), spec);
+        if (masked == null) return null;
+        switch (type == null ? TypeMapper.GenericType.OTHER : type) {
+            case TINYINT, SMALLINT, INTEGER, BIGINT, DECIMAL -> {
+                try { return new java.math.BigDecimal(masked); } catch (NumberFormatException e) { return masked; }
+            }
+            case FLOAT, DOUBLE -> {
+                try { return Double.parseDouble(masked); } catch (NumberFormatException e) { return masked; }
+            }
+            case DATE -> {
+                try { return java.sql.Date.valueOf(masked.length() >= 10 ? masked.substring(0, 10) : masked); }
+                catch (IllegalArgumentException e) { return masked; }
+            }
+            case TIME, DATETIME, TIMESTAMP -> {
+                try { return java.sql.Timestamp.valueOf(masked.length() <= 10 ? masked + " 00:00:00" : masked); }
+                catch (IllegalArgumentException e) { return masked; }
+            }
+            default -> { return masked; }
         }
     }
 

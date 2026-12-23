@@ -47,6 +47,9 @@ import javafx.scene.control.Label;
 import javafx.scene.control.ListCell;
 import javafx.scene.control.ListView;
 import javafx.scene.control.Separator;
+import javafx.scene.control.TableCell;
+import javafx.scene.control.TableColumn;
+import javafx.scene.control.TableView;
 import javafx.scene.control.TextField;
 import javafx.scene.control.TextFormatter;
 import javafx.scene.control.Tooltip;
@@ -149,6 +152,7 @@ public class MigrationDialogController {
     private Button editMappingButton;
     private Button saveButton;
     private VBox typeRowsBox;
+    private final Set<String> maskTableNames = new LinkedHashSet<>();
     private CheckBox selectAllTypesCheckBox;
 
     /** 各支持对象类型的选择状态（随源连接/平台重建）。 */
@@ -720,6 +724,8 @@ public class MigrationDialogController {
             skipTypeMapping = editingTask.isSkipTypeMapping();
             excludedMappingTypes = new LinkedHashSet<>(
                     editingTask.getExcludedMappingTypes());
+            maskTableNames.clear();
+            maskTableNames.addAll(editingTask.getMaskTables());
             ddlCheckBox.setSelected(editingTask.isMigrateDdl());
             dataCheckBox.setSelected(editingTask.isMigrateData());
             truncateCheckBox.setSelected(editingTask.isTruncateTable());
@@ -1953,7 +1959,8 @@ public class MigrationDialogController {
                 sourceCatalog == null ? null : sourceDatabaseLocales.get(sourceCatalog),
                 ts.customObjects,
                 cachedObjects,
-                !ts.custom);
+                !ts.custom,
+                ts.kind == MigrationObjectRef.Kind.TABLE ? maskTableNames : null);
         if (picked == null) {
             return;
         }
@@ -2789,6 +2796,7 @@ public class MigrationDialogController {
         task.setMigrateDdl(ddlCheckBox.isSelected());
         task.setMigrateData(dataCheckBox.isSelected());
         task.setTruncateTable(truncateCheckBox.isSelected());
+        task.setMaskTables(maskTableNames);
         task.setOverwrite(overwriteCheckBox.isSelected());
         // 读/写线程数输入框：非法输入/小于 1 回退为默认值 10
         task.setReadThreadCount(parseThreadCount(readThreadCountField));
@@ -3052,16 +3060,39 @@ public class MigrationDialogController {
         private static final double PICKER_W = 660;
         private static final double PICKER_H = 480;
 
+            private static CheckBox plainCheckBox() {
+                CheckBox cb = new CheckBox();
+                cb.setText("");
+                cb.setMnemonicParsing(false);
+                cb.getStyleClass().add("table-check-box");
+                cb.setAlignment(Pos.CENTER);
+                return cb;
+            }
+
+            private static HBox centeredHeaderBox(CheckBox cb) {
+                HBox box = new HBox(cb);
+                box.setAlignment(Pos.CENTER);
+                return box;
+            }
+
+            private static CheckBox cellCheckBox(BooleanProperty prop) {
+                CheckBox cb = plainCheckBox();
+                cb.selectedProperty().bindBidirectional(prop);
+                return cb;
+            }
+
         private static final class PickItem {
             final String name;
             final BooleanProperty selected;
             final javafx.beans.property.StringProperty where;
+            final BooleanProperty mask;
             /** 索引/外键的宿主表名（其余类型为 null）。 */
             final String parent;
 
-            PickItem(String name, boolean selected, String where, String parent) {
+            PickItem(String name, boolean selected, String where, String parent, boolean mask) {
                 this.name = name;
                 this.selected = new SimpleBooleanProperty(selected);
+                this.mask = new SimpleBooleanProperty(mask);
                 this.where = new javafx.beans.property.SimpleStringProperty(
                         where == null ? "" : where);
                 this.parent = parent;
@@ -3074,33 +3105,152 @@ public class MigrationDialogController {
                                         String databaseLocale,
                                         java.util.Map<String, String> initialWhereByName,
                                         List<MigrationObjectRef> cachedObjects,
-                                        boolean defaultSelectAll) {
+                                        boolean defaultSelectAll,
+                                        Set<String> maskNamesInOut) {
             Stage stage = new Stage();
 
             TextField searchField = new TextField();
             searchField.promptTextProperty().bind(
                     I18n.bind("migration.editor.pick_search", "Search object name"));
-            Button selectAllButton = new Button();
-            selectAllButton.textProperty().bind(I18n.bind("migration.editor.select_all", "Select All"));
-            Button selectNoneButton = new Button();
-            selectNoneButton.textProperty().bind(I18n.bind("migration.editor.select_none", "Clear"));
-            HBox topBar = new HBox(8, searchField, selectAllButton, selectNoneButton);
+            HBox topBar = new HBox(8, searchField);
             topBar.setAlignment(Pos.CENTER_LEFT);
             HBox.setHgrow(searchField, Priority.ALWAYS);
-
             Label placeholder = new Label();
             placeholder.textProperty().bind(I18n.bind("migration.status.loading", "Loading..."));
             ObservableList<PickItem> master = FXCollections.observableArrayList();
             FilteredList<PickItem> filtered = new FilteredList<>(master, item -> true);
             java.util.concurrent.atomic.AtomicBoolean itemsLoaded =
                     new java.util.concurrent.atomic.AtomicBoolean(false);
-            ListView<PickItem> listView = new ListView<>(filtered);
-            // picker-list：行高比默认少 20%，点击选中不改变行底色（样式见 cupertino-common.css 末尾）
-            listView.getStyleClass().add("picker-list");
-            listView.setPlaceholder(placeholder);
-            listView.setCellFactory(lv -> new PickCell(kind == MigrationObjectRef.Kind.TABLE));
-            VBox.setVgrow(listView, Priority.ALWAYS);
+            boolean isTableKind = kind == MigrationObjectRef.Kind.TABLE;
+TableView<PickItem> tableView = new com.dbboys.ui.component.CustomTableView<>();
+            tableView.setItems(filtered);
+            tableView.setContextMenu(null);
+            tableView.setColumnResizePolicy(TableView.CONSTRAINED_RESIZE_POLICY);
+            tableView.setPlaceholder(placeholder);
+            tableView.setSortPolicy(t -> false);
+            VBox.setVgrow(tableView, Priority.ALWAYS);
 
+            CheckBox selectHeader = plainCheckBox();
+            selectHeader.setAllowIndeterminate(false);
+            CheckBox maskHeader = isTableKind ? plainCheckBox() : null;
+            if (maskHeader != null) {
+                maskHeader.setAllowIndeterminate(false);
+                maskHeader.setTooltip(new Tooltip(I18n.t("migration.editor.mask_all", "全部脱敏")));
+            }
+
+            TableColumn<PickItem, BooleanProperty> selectCol = new TableColumn<>();
+            selectCol.textProperty().bind(I18n.bind("migration.editor.select_all", "全选"));
+            selectCol.setGraphic(centeredHeaderBox(selectHeader));
+            selectCol.setPrefWidth(75);
+            selectCol.setCellValueFactory(cd -> new javafx.beans.property.SimpleObjectProperty<>(cd.getValue().selected));
+            selectCol.setCellFactory(c -> new TableCell<>() {
+                @Override protected void updateItem(BooleanProperty prop, boolean empty) {
+                    super.updateItem(prop, empty);
+                    setText(null);
+                    if (empty || prop == null) { setGraphic(null); return; }
+                    setGraphic(cellCheckBox(prop));
+                }
+            });
+
+            TableColumn<PickItem, String> nameCol = new TableColumn<>();
+            nameCol.textProperty().bind(I18n.bind(kindKey(kind), kindFallback(kind)));
+            nameCol.setPrefWidth(210);
+            nameCol.setCellValueFactory(cd -> new javafx.beans.property.SimpleStringProperty(
+                    isParentedKind(kind) && cd.getValue().parent != null && !cd.getValue().parent.isBlank()
+                            ? cd.getValue().name + "  (" + cd.getValue().parent + ")" : cd.getValue().name));
+
+            java.util.List<TableColumn<PickItem, ?>> columns = new ArrayList<>();
+            columns.add(selectCol);
+            columns.add(nameCol);
+            if (isTableKind) {
+                TableColumn<PickItem, String> whereCol = new TableColumn<>();
+                whereCol.textProperty().bind(I18n.bind("migration.editor.where_hint", "WHERE 条件"));
+                whereCol.setPrefWidth(210);
+                whereCol.setCellValueFactory(cd -> new javafx.beans.property.SimpleStringProperty(cd.getValue().where.get()));
+                whereCol.setCellFactory(c -> new TableCell<>() {
+                    private final TextField field = new TextField();
+                    private javafx.beans.property.StringProperty boundProp;
+                    {
+                        field.promptTextProperty().bind(I18n.bind("migration.editor.where_hint", "WHERE 条件（可选）"));
+                    }
+                    @Override protected void updateItem(String text, boolean empty) {
+                        super.updateItem(text, empty);
+                        setText(null);
+                        if (boundProp != null) {
+                            field.textProperty().unbindBidirectional(boundProp);
+                            boundProp = null;
+                        }
+                        if (empty || getTableRow() == null || !(getTableRow().getItem() instanceof PickItem pi)) {
+                            setGraphic(null);
+                            return;
+                        }
+                        boundProp = pi.where;
+                        field.textProperty().bindBidirectional(boundProp);
+                        setGraphic(field);
+                    }
+                });
+                TableColumn<PickItem, BooleanProperty> maskCol = new TableColumn<>();
+                maskCol.textProperty().bind(I18n.bind("migration.editor.mask_checkbox", "脱敏"));
+                maskCol.setGraphic(centeredHeaderBox(maskHeader));
+                maskCol.setPrefWidth(85);
+                maskCol.setCellValueFactory(cd -> new javafx.beans.property.SimpleObjectProperty<>(cd.getValue().mask));
+                maskCol.setCellFactory(c -> new TableCell<>() {
+                    @Override protected void updateItem(BooleanProperty prop, boolean empty) {
+                        super.updateItem(prop, empty);
+                        setText(null);
+                        if (empty || prop == null) { setGraphic(null); return; }
+                        setGraphic(cellCheckBox(prop));
+                    }
+                });
+                columns.add(whereCol);
+                columns.add(maskCol);
+            }
+            tableView.getColumns().addAll(columns);
+            tableView.getColumns().forEach(col -> {
+                col.setSortable(false);
+                col.setReorderable(false);
+            });
+
+            final boolean[] headerGuard = {false};
+            Runnable refreshHeaders = () -> {
+                if (headerGuard[0]) return;
+                headerGuard[0] = true;
+                try {
+                    int selCount = 0, maskCount = 0;
+                    for (PickItem item : filtered) {
+                        if (item.selected.get()) selCount++;
+                        if (item.mask.get()) maskCount++;
+                    }
+                    selectHeader.setSelected(!filtered.isEmpty() && selCount == filtered.size());
+                    if (maskHeader != null) {
+                        maskHeader.setSelected(!filtered.isEmpty() && maskCount == filtered.size());
+                    }
+                } finally {
+                    headerGuard[0] = false;
+                }
+            };
+            selectHeader.setOnAction(e -> {
+                if (headerGuard[0]) return;
+                boolean on = selectHeader.isSelected();
+                headerGuard[0] = true;
+                try {
+                    for (PickItem item : filtered) item.selected.set(on);
+                } finally {
+                    headerGuard[0] = false;
+                }
+            });
+            if (maskHeader != null) {
+                maskHeader.setOnAction(e -> {
+                    if (headerGuard[0]) return;
+                    boolean on = maskHeader.isSelected();
+                    headerGuard[0] = true;
+                    try {
+                        for (PickItem item : filtered) item.mask.set(on);
+                    } finally {
+                        headerGuard[0] = false;
+                    }
+                });
+            }
             searchField.textProperty().addListener((obs, o, n) -> {
                 String needle = n == null ? "" : n.trim().toLowerCase(Locale.ROOT);
                 filtered.setPredicate(item -> needle.isEmpty()
@@ -3111,19 +3261,9 @@ public class MigrationDialogController {
                     placeholder.textProperty().unbind();
                     placeholder.setText("");
                 }
+                refreshHeaders.run();
             });
-            selectAllButton.setOnAction(e -> {
-                for (PickItem item : filtered) {
-                    item.selected.set(true);
-                }
-            });
-            selectNoneButton.setOnAction(e -> {
-                for (PickItem item : filtered) {
-                    item.selected.set(false);
-                }
-            });
-
-            VBox content = new VBox(8, topBar, listView);
+            VBox content = new VBox(8, topBar, tableView);
 
             List<MigrationObjectRef> result = new ArrayList<>();
 
@@ -3140,14 +3280,19 @@ public class MigrationDialogController {
                     items.add(new PickItem(ref.name(),
                             defaultSelectAll || (initialWhereByName != null
                                     && initialWhereByName.containsKey(ref.name())),
-                            slot, parent));
+                            slot, parent, maskNamesInOut != null && maskNamesInOut.contains(ref.name())));
                 }
                 items.sort(Comparator
                         .comparing((PickItem item) -> item.name.trim(),
                                 String.CASE_INSENSITIVE_ORDER)
                         .thenComparing(item -> item.name.trim()));
                 master.setAll(items);
-                itemsLoaded.set(true);
+                for (PickItem item : master) {
+                    item.selected.addListener((obs, ov, nv) -> refreshHeaders.run());
+                    if (isTableKind) item.mask.addListener((obs, ov, nv) -> refreshHeaders.run());
+                }
+                refreshHeaders.run();
+ itemsLoaded.set(true);
                 placeholder.textProperty().unbind();
                 placeholder.setText(items.isEmpty() ? "(0)" : "");
             } else {
@@ -3181,7 +3326,7 @@ public class MigrationDialogController {
                         items.add(new PickItem(name,
                                 defaultSelectAll || (initialWhereByName != null
                                         && initialWhereByName.containsKey(name)),
-                                slot, parent));
+                                slot, parent, maskNamesInOut != null && maskNamesInOut.contains(name)));
                     }
                     items.sort(Comparator
                             .comparing((PickItem item) -> item.name.trim(),
@@ -3189,7 +3334,12 @@ public class MigrationDialogController {
                             .thenComparing(item -> item.name.trim()));
                     Platform.runLater(() -> {
                         master.setAll(items);
-                        itemsLoaded.set(true);
+                for (PickItem item : master) {
+                    item.selected.addListener((obs, ov, nv) -> refreshHeaders.run());
+                    if (isTableKind) item.mask.addListener((obs, ov, nv) -> refreshHeaders.run());
+                }
+                refreshHeaders.run();
+ itemsLoaded.set(true);
                         placeholder.textProperty().unbind();
                         if (loadError != null) {
                             placeholder.setText(loadError);
@@ -3224,58 +3374,18 @@ public class MigrationDialogController {
                                         item.name, item.where.get()));
                     }
                 }
+                if (maskNamesInOut != null) {
+                    Set<String> pickedMasks = new LinkedHashSet<>();
+                    for (PickItem item : master) {
+                        if (item.selected.get() && item.mask.get()) pickedMasks.add(item.name);
+                    }
+                    maskNamesInOut.clear();
+                    maskNamesInOut.addAll(pickedMasks);
+                }
             });
             ButtonType pickedType = dialog.showAndWait();
             return pickedType == okType ? result : null;
         }
 
-        /** 行单元格：CheckBox 勾选 + TABLE 时的 WHERE 条件输入框。 */
-        private static final class PickCell extends ListCell<PickItem> {
-            private final boolean showWhere;
-            private final CheckBox checkBox = new CheckBox();
-            private final TextField whereField = new TextField();
-            private final HBox rowBox = new HBox(8);
-            private PickItem bound;
-
-            PickCell(boolean showWhere) {
-                this.showWhere = showWhere;
-                // 对象名中的下划线必须原样显示，不能作为 JavaFX 助记符解析。
-                checkBox.setMnemonicParsing(false);
-                whereField.promptTextProperty().bind(
-                        I18n.bind("migration.editor.where_hint", "WHERE 条件（可选）"));
-                whereField.setPrefWidth(220);
-                whereField.setFocusTraversable(false);
-                rowBox.setAlignment(Pos.CENTER_LEFT);
-                HBox.setHgrow(checkBox, Priority.ALWAYS);
-            }
-
-            @Override
-            protected void updateItem(PickItem item, boolean empty) {
-                super.updateItem(item, empty);
-                if (bound != null) {
-                    checkBox.selectedProperty().unbindBidirectional(bound.selected);
-                    whereField.textProperty().unbindBidirectional(bound.where);
-                    bound = null;
-                }
-                if (empty || item == null) {
-                    setText(null);
-                    setGraphic(null);
-                    return;
-                }
-                if (item.parent != null && !item.parent.isBlank()) {
-                    checkBox.setText(item.name + "  (" + item.parent + ")");
-                } else {
-                    checkBox.setText(item.name);
-                }
-                checkBox.selectedProperty().bindBidirectional(item.selected);
-                rowBox.getChildren().setAll(checkBox);
-                if (showWhere) {
-                    whereField.textProperty().bindBidirectional(item.where);
-                    rowBox.getChildren().add(whereField);
-                }
-                bound = item;
-                setGraphic(rowBox);
-            }
-        }
     }
 }

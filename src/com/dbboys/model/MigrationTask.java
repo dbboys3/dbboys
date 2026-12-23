@@ -92,6 +92,8 @@ public class MigrationTask extends TreeData {
     /** 保存任务时写入迁移明细的对象；仅在当前保存调用链中传递，不额外持久化快照。 */
     /** 保存后供详情页立即刷新的内存预览；不写入 SQLite。 */
     private transient List<MigrationObjectRef> savePreviewObjects;
+    /** 勾选默认脱敏的表名集合（持久化于 c_options JSON），默认空=不脱敏。 */
+    private final java.util.Set<String> maskTables = new java.util.HashSet<>();
 
     public MigrationTask() {}
 
@@ -131,6 +133,7 @@ public class MigrationTask extends TreeData {
         copy.setSkipTypeMapping(isSkipTypeMapping());
         copy.setExcludedMappingTypesJson(getExcludedMappingTypesJson());
         copy.setObjectsJson(getObjectsJson());
+        copy.setMaskTables(getMaskTables());
         copy.setMappingsJson(getMappingsJson());
         copy.setInfo(getInfo());
         copy.setLastStartTime(getLastStartTime());
@@ -289,6 +292,7 @@ public class MigrationTask extends TreeData {
         obj.put("varcharOverflowIncludeLength", isVarcharOverflowIncludeLength() ? 1 : 0);
         obj.put("skipTypeMapping", isSkipTypeMapping() ? 1 : 0);
         obj.put("excludedMappingTypes", getExcludedMappingTypesJson());
+        obj.put("maskTables", new org.json.JSONArray(new java.util.TreeSet<>(maskTables)));
         obj.put("sourceSqlmode", getSourceSqlmode());
         obj.put("sourceDbLocale", getSourceDbLocale());
         obj.put("targetSqlmode", getTargetSqlmode());
@@ -350,6 +354,15 @@ public class MigrationTask extends TreeData {
             setTargetDbLocale(obj.optString("targetDbLocale", ""));
             setSourceDatabase(obj.optString("sourceDatabase", ""));
             setSourceSchema(obj.optString("sourceSchema", ""));
+            java.util.Set<String> masks = new java.util.HashSet<>();
+            org.json.JSONArray maskArr = obj.optJSONArray("maskTables");
+            if (maskArr != null) {
+                for (int i = 0; i < maskArr.length(); i++) {
+                    String mn = maskArr.optString(i, "");
+                    if (mn != null && !mn.isBlank()) masks.add(mn.trim());
+                }
+            }
+            setMaskTables(masks);
             if (!obj.has("readThreads") && !obj.has("writeThreads") && obj.has("threads")) {
                 int legacy = obj.optInt("threads", 10);
                 setReadThreadCount(legacy);
@@ -358,6 +371,17 @@ public class MigrationTask extends TreeData {
         } catch (Exception ignored) {
             log.warn("Non-fatal exception caught and ignored (fallback behavior unchanged)", ignored);
             // 容忍损坏数据，保持默认值
+        }
+    }
+
+    public java.util.Set<String> getMaskTables() { return java.util.Set.copyOf(maskTables); }
+
+    public void setMaskTables(java.util.Set<String> names) {
+        maskTables.clear();
+        if (names != null) {
+            for (String n : names) {
+                if (n != null && !n.isBlank()) maskTables.add(n.trim());
+            }
         }
     }
 

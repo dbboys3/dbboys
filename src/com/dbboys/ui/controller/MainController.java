@@ -2281,6 +2281,7 @@ public class MainController {
         copy.setReadThreadCount(orig.getReadThreadCount());
         copy.setWriteThreadCount(orig.getWriteThreadCount());
         copy.setObjectsJson(orig.getObjectsJson());
+        copy.setMaskTables(orig.getMaskTables());
         copy.setMappingsJson(orig.getMappingsJson());
         copy.setInfo(orig.getInfo());
 

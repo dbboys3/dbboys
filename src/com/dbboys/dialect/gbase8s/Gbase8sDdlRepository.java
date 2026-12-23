@@ -559,7 +559,7 @@ public final class Gbase8sDdlRepository implements DdlRepository {
             case 53:
                 coltypeName = "BIGSERIAL";          break;
             case 63:
-                coltypeName = "VARCHAR2";           break;
+                coltypeName = collength == 65535 ? "TEXT" : "VARCHAR2";           break;
             case 64:
                 coltypeName = "NVARCHAR2";          break;
             case 65:

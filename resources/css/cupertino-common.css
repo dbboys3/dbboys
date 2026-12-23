@@ -3916,7 +3916,7 @@ Text {
 .alert-body .button:hover,
 .dialog-pane .button:hover {
   -fx-background-color: -color-dialog-button-hover-bg;
-  -fx-cursor: hand;
+  -fx-cursor: default;
 }
 .alert-body .button:default,
 .alert-body .button.accent,
@@ -6958,4 +6958,8 @@ o6XsZown0t5sfo/4K+vj7PuXPn6i9evDgGGKFQyOjp6Qm3t7d/RDcBGmUYEP7jgoKCzYsWLfJYa7quU2
   -fx-border-color: -color-border-default;
   -fx-padding: 0;
   -fx-background-insets: 0;
+}
+
+.button, .button:hover {
+  -fx-cursor: default;
 }
