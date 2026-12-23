@@ -52,6 +52,16 @@ public class SqlExecutionHelper {
     }
 
     public void cancelCurrentExecution() {
+        if (ctrl.resultSetBatchSaveCancellers != null && !ctrl.resultSetBatchSaveCancellers.isEmpty()) {
+            for (Runnable cancelAction : new java.util.ArrayList<>(ctrl.resultSetBatchSaveCancellers)) {
+                try {
+                    cancelAction.run();
+                } catch (Exception ex) {
+                    log.warn("Cancel result set batch save failed: {}", ex.getMessage());
+                }
+            }
+            return;
+        }
         if (ctrl.sqlTask != null) {
             //必须设置为false，否则oracle会中断连接
             ctrl.sqlTask.cancel(false);
@@ -515,6 +525,7 @@ public class SqlExecutionHelper {
         ctrl.activeResultSetController = ctrl.customResultsetTab.resultSetTabController;
         if (ctrl.customResultsetTab.resultSetTabController != null) {
             ctrl.customResultsetTab.resultSetTabController.setChangeResultSink(ctrl::appendUpdateResults);
+            ctrl.customResultsetTab.resultSetTabController.setSqlTabTaskOwner(ctrl);
         }
         ctrl.sqlStartTime = System.currentTimeMillis();
         try {

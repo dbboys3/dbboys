@@ -101,6 +101,8 @@ public class SqlTabController {
     public CustomResultsetTab customResultsetTab;
     //结果集表格相关列表
     public ObservableList<UpdateResult> updateResults;
+    /** 正在执行的结果集批量保存取消动作集合：非空时 SQL 停止按钮优先取消它们。 */
+    final java.util.Set<Runnable> resultSetBatchSaveCancellers = java.util.concurrent.ConcurrentHashMap.newKeySet();
     public FilteredList<UpdateResult> filteredUpdateResults;
     public UpdateResult updateResult;
     public String sqlInit = "";  //表或视图拖动新建tab后自动执行的sql

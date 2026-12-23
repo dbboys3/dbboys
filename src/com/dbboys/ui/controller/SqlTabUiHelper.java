@@ -115,6 +115,7 @@ public class SqlTabUiHelper {
                 ResultSetTabController controller =
                         new ResultSetTabController(ctrl.sqlConnect, ctrl.sqlExecuteProcessStackPane);
                 controller.setChangeResultSink(ctrl::appendUpdateResults);
+                controller.setSqlTabTaskOwner(ctrl);
                 return controller;
             }
             try {

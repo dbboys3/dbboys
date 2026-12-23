@@ -31,6 +31,9 @@ import org.apache.logging.log4j.Logger;
 public class ResultSetEditHelper {
     private static final Logger log = LogManager.getLogger(ResultSetEditHelper.class);
     private static final int BATCH_EXECUTE_CHUNK_SIZE = 500;
+    private final java.util.concurrent.atomic.AtomicBoolean batchSaveCancelRequested =
+            new java.util.concurrent.atomic.AtomicBoolean(false);
+    private volatile PreparedStatement activeBatchSaveStatement;
 
     private final ResultSetTabController ctrl;
     private final DatabasePlatformResolver platformResolver;
@@ -599,6 +602,7 @@ public class ResultSetEditHelper {
             List<ResultSetBatchSqlBuilder.RowData> deletes,
             List<ResultSetBatchSqlBuilder.RowData> updates,
             List<ResultSetBatchSqlBuilder.RowData> inserts) throws Exception {
+        checkBatchSaveCancelled();
         List<ResultSetBatchSqlBuilder.StatementPlan> plans = ResultSetBatchSqlBuilder.buildPlans(
                 table, tableCols, pkIndices, deletes, updates, inserts, this::oracleBareColumnNameForUpdate);
         if (plans.isEmpty()) {
@@ -640,14 +644,23 @@ public class ResultSetEditHelper {
             try {
                 SimpleDateFormat sdf = new SimpleDateFormat("yyyy-MM-dd HH:mm:ss.SSS");
                 for (ResultSetBatchSqlBuilder.StatementPlan plan : plans) {
+                    checkBatchSaveCancelled();
                     results.add(executePlanInTransaction(conn, sessionConnect, plan, sdf));
                 }
+                checkBatchSaveCancelled();
                 conn.commit();
             } catch (Exception e) {
                 try {
                     conn.rollback();
                 } catch (SQLException rb) {
                     e.addSuppressed(rb);
+                }
+                if (batchSaveCancelRequested.get()
+                        && !(e instanceof java.util.concurrent.CancellationException)) {
+                    java.util.concurrent.CancellationException ce =
+                            new java.util.concurrent.CancellationException("Result set batch save cancelled");
+                    ce.initCause(e);
+                    throw ce;
                 }
                 throw e;
             } finally {
@@ -665,6 +678,8 @@ public class ResultSetEditHelper {
                 }
             }
             return results;
+        } catch (java.util.concurrent.CancellationException e) {
+            throw e;
         } catch (SQLException e) {
             throw e;
         } catch (Exception e) {
@@ -680,17 +695,19 @@ public class ResultSetEditHelper {
         try (PreparedStatement ps = conn.prepareStatement(plan.sql)) {
             int pendingInBatch = 0;
             for (List<ResultSetBatchSqlBuilder.Param> params : plan.batches) {
+                checkBatchSaveCancelled();
                 bindPlanParams(ps, params);
                 ps.addBatch();
                 pendingInBatch++;
                 if (pendingInBatch >= BATCH_EXECUTE_CHUNK_SIZE) {
-                    affected += ResultSetBatchSqlBuilder.sumBatchCounts(ps.executeBatch());
+                    affected += runBatchFlush(ps);
                     ps.clearBatch();
                     pendingInBatch = 0;
                 }
             }
             if (pendingInBatch > 0) {
-                affected += ResultSetBatchSqlBuilder.sumBatchCounts(ps.executeBatch());
+                checkBatchSaveCancelled();
+                affected += runBatchFlush(ps);
                 ps.clearBatch();
             }
         }
@@ -713,6 +730,50 @@ public class ResultSetEditHelper {
                     I18n.t("resultset.mark.batch_insert", "结果集批量新增（%d 行）"), plan.sourceRowCount));
         }
         return u;
+    }
+
+    private int runBatchFlush(PreparedStatement ps) throws SQLException {
+        checkBatchSaveCancelled();
+        activeBatchSaveStatement = ps;
+        try {
+            return ResultSetBatchSqlBuilder.sumBatchCounts(ps.executeBatch());
+        } catch (SQLException e) {
+            if (batchSaveCancelRequested.get()) {
+                throw new java.util.concurrent.CancellationException("Result set batch save cancelled");
+            }
+            throw e;
+        } finally {
+            activeBatchSaveStatement = null;
+        }
+    }
+
+    private void checkBatchSaveCancelled() {
+        if (batchSaveCancelRequested.get()) {
+            throw new java.util.concurrent.CancellationException("Result set batch save cancelled");
+        }
+    }
+
+    public void resetBatchSaveCancelFlag() {
+        batchSaveCancelRequested.set(false);
+    }
+
+    public boolean isBatchSaveCancelRequested() {
+        return batchSaveCancelRequested.get();
+    }
+
+    /** 供停止按钮取消使用：只置取消标记并取消当前 Statement（后台线程执行，不阻塞 FX 线程）。 */
+    public void requestCancelBatchSave() {
+        batchSaveCancelRequested.set(true);
+        com.dbboys.app.AppExecutor.runAsync(() -> {
+            PreparedStatement ps = activeBatchSaveStatement;
+            if (ps != null) {
+                try {
+                    ps.cancel();
+                } catch (Exception e) {
+                    log.debug("Cancel active batch statement skipped: {}", e.getMessage());
+                }
+            }
+        });
     }
 
     private static void bindPlanParams(PreparedStatement ps, List<ResultSetBatchSqlBuilder.Param> params)

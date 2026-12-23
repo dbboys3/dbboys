@@ -216,6 +216,12 @@ public class ResultSetTabController {
         this.changeResultSink = sink;
     }
 
+    private volatile SqlTabController sqlTabTaskOwner;
+
+    public void setSqlTabTaskOwner(SqlTabController owner) {
+        this.sqlTabTaskOwner = owner;
+    }
+
     public boolean getResultSetEditAllowed() {
         return resultSetEditAllowed.get();
     }
@@ -1033,48 +1039,122 @@ public class ResultSetTabController {
         List<String> colsSnapshot = resultTableCols != null ? new ArrayList<>(resultTableCols) : new ArrayList<>();
         List<Integer> pkSnapshot = resultTablePriNum != null ? new ArrayList<>(resultTablePriNum) : new ArrayList<>();
 
+        editHelper.resetBatchSaveCancelFlag();
         savingPendingDml.set(true);
         resultSetTableView.setDisable(true);
         sqlExecuteProcessStackPane.setVisible(true);
         sqlExecuteProcessLabel.setText(I18n.t("resultset.notice.batch_saving", "结果集变更正在保存，请稍等..."));
 
-        AppExecutor.runAsync(() -> {
-            try {
-                List<UpdateResult> savedResults = editHelper.saveBatchInNewConnectionTransaction(
-                        table, colsSnapshot, pkSnapshot, deleteData, updateData, insertData);
-                Platform.runLater(() -> {
-                    finishBatchSaveProgress();
-                    for (Object itemObj : resultSetTableView.getItems()) {
-                        if (itemObj instanceof ResultSetRow rr) {
-                            rr.clearStateAfterSave();
-                        }
-                    }
-                    resultSetTableView.getSelectionModel().clearSelection();
-                    removeDeletedRowsInBatch(deletedRowsToRemove);
-                    syncEmptyResultPlaceholder();
-                    resultSetTableView.refresh();
-                    if (changeResultSink != null && !savedResults.isEmpty()) {
-                        changeResultSink.accept(savedResults);
-                    }
-                    if (!savedResults.isEmpty()) {
-                        NotificationUtil.showMainNotification(
-                                I18n.t("resultset.notice.batch_save_done", "保存成功，已在新连接的单个事务中提交"));
-                    }
-                });
-            } catch (Exception ex) {
-                log.error("Result set batch save failed: {}", ex.getMessage(), ex);
-                String detail = ex instanceof SQLException sqlEx
-                        ? "[" + sqlEx.getErrorCode() + "]" + sqlEx.getMessage()
-                        : ex.getMessage();
-                Platform.runLater(() -> {
-                    finishBatchSaveProgress();
-                    AlertUtil.CustomAlert(
-                            I18n.t("common.error", "错误"),
-                            I18n.t("resultset.error.batch_rollback", "保存失败，已回滚本批全部修改：")
-                                    + "\n" + (detail != null ? detail : ex.toString()));
-                });
+        final java.util.concurrent.atomic.AtomicBoolean executionStarted =
+                new java.util.concurrent.atomic.AtomicBoolean(false);
+        final java.util.concurrent.atomic.AtomicBoolean uiFinalized =
+                new java.util.concurrent.atomic.AtomicBoolean(false);
+        final java.util.concurrent.atomic.AtomicReference<Runnable> cancelActionRef =
+                new java.util.concurrent.atomic.AtomicReference<>();
+
+        Task<Void> batchSaveTask = new Task<>() {
+            @Override
+            protected Void call() throws Exception {
+                if (isCancelled() || editHelper.isBatchSaveCancelRequested()
+                        || !executionStarted.compareAndSet(false, true)) {
+                    finishBatchSaveUiOnce(uiFinalized, false, true, List.of(), null,
+                            cancelActionRef.get(), deletedRowsToRemove);
+                    return null;
+                }
+                try {
+                    List<UpdateResult> savedResults = editHelper.saveBatchInNewConnectionTransaction(
+                            table, colsSnapshot, pkSnapshot, deleteData, updateData, insertData);
+                    finishBatchSaveUiOnce(uiFinalized, true, false, savedResults, null,
+                            cancelActionRef.get(), deletedRowsToRemove);
+                    return null;
+                } catch (java.util.concurrent.CancellationException ce) {
+                    finishBatchSaveUiOnce(uiFinalized, false, true, List.of(), ce,
+                            cancelActionRef.get(), deletedRowsToRemove);
+                    throw ce;
+                } catch (Exception ex) {
+                    boolean cancelled = editHelper.isBatchSaveCancelRequested();
+                    finishBatchSaveUiOnce(uiFinalized, false, cancelled, List.of(), ex,
+                            cancelActionRef.get(), deletedRowsToRemove);
+                    throw ex;
+                }
+            }
+        };
+
+        Runnable cancelAction = () -> {
+            editHelper.requestCancelBatchSave();
+            batchSaveTask.cancel(false);
+        };
+        cancelActionRef.set(cancelAction);
+
+        batchSaveTask.setOnCancelled(ev -> {
+            if (executionStarted.compareAndSet(false, true)) {
+                finishBatchSaveUiOnce(uiFinalized, false, true, List.of(), null,
+                        cancelAction, deletedRowsToRemove);
             }
         });
+
+        if (sqlTabTaskOwner != null) {
+            sqlTabTaskOwner.resultSetBatchSaveCancellers.add(cancelAction);
+            sqlTabTaskOwner.sqlTask = batchSaveTask;
+        }
+        AppExecutor.runTask(batchSaveTask);
+    }
+
+    private void finishBatchSaveUiOnce(
+            java.util.concurrent.atomic.AtomicBoolean uiFinalized,
+            boolean success,
+            boolean cancelledOnly,
+            List<UpdateResult> savedResults,
+            Exception error,
+            Runnable cancelAction,
+            List<ObservableList<String>> deletedRowsToRemove) {
+        Runnable work = () -> {
+            if (!uiFinalized.compareAndSet(false, true)) {
+                return;
+            }
+            if (sqlTabTaskOwner != null && cancelAction != null) {
+                sqlTabTaskOwner.resultSetBatchSaveCancellers.remove(cancelAction);
+            }
+            finishBatchSaveProgress();
+            if (success) {
+                resultSetTableView.getSelectionModel().clearSelection();
+                for (Object itemObj : resultSetTableView.getItems()) {
+                    if (itemObj instanceof ResultSetRow rr) {
+                        rr.clearStateAfterSave();
+                    }
+                }
+                removeDeletedRowsInBatch(deletedRowsToRemove);
+                if (!deletedRowsToRemove.isEmpty()) {
+                    sqlFetchedOffset = Math.max(0, sqlFetchedOffset - deletedRowsToRemove.size());
+                }
+                syncEmptyResultPlaceholder();
+                resultSetTableView.refresh();
+                if (changeResultSink != null && savedResults != null && !savedResults.isEmpty()) {
+                    changeResultSink.accept(savedResults);
+                }
+                if (savedResults != null && !savedResults.isEmpty()) {
+                    NotificationUtil.showMainNotification(
+                            I18n.t("resultset.notice.batch_save_done", "保存成功，已在新连接的单个事务中提交"));
+                }
+            } else if (cancelledOnly || error instanceof java.util.concurrent.CancellationException) {
+                NotificationUtil.showMainNotification(
+                        I18n.t("resultset.notice.batch_save_cancelled", "已取消保存，本批修改已回滚"));
+            } else if (error != null) {
+                log.error("Result set batch save failed: {}", error.getMessage(), error);
+                String detail = error instanceof SQLException sqlEx
+                        ? "[" + sqlEx.getErrorCode() + "]" + sqlEx.getMessage()
+                        : error.getMessage();
+                AlertUtil.CustomAlert(
+                        I18n.t("common.error", "错误"),
+                        I18n.t("resultset.error.batch_rollback", "保存失败，已回滚本批全部修改：")
+                                + "\n" + (detail != null ? detail : error.toString()));
+            }
+        };
+        if (Platform.isFxApplicationThread()) {
+            work.run();
+        } else {
+            Platform.runLater(work);
+        }
     }
 
     private void finishBatchSaveProgress() {
