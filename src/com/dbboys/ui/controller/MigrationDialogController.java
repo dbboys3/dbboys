@@ -21,6 +21,7 @@ import com.dbboys.model.Schema;
 import com.dbboys.model.TreeData;
 import com.dbboys.service.BackgroundSqlService;
 import com.dbboys.service.migration.MigrationConnectInfo;
+import com.dbboys.service.migration.type.CharacterLengthDefaults;
 import com.dbboys.ui.dialog.AlertUtil;
 import com.dbboys.ui.dialog.CustomWindowFrameUtil;
 import com.dbboys.ui.icon.IconFactory;
@@ -219,6 +220,8 @@ public class MigrationDialogController {
             new EnumMap<>(MigrationObjectRef.Kind.class);
     private String sourceTaskSqlmode = "";
     private String targetTaskSqlmode = "";
+    private String lastCharDefaultsScopeKey;
+    private int charDefaultsGeneration;
 
     /**
      * 打开任务编辑器。taskOrNull=null 为新建；返回配置好的任务（不落库，由调用方持久化），
@@ -251,6 +254,8 @@ public class MigrationDialogController {
         picksScopeKey = null;
         sourceTaskSqlmode = taskOrNull == null ? "" : taskOrNull.getSourceSqlmode();
         targetTaskSqlmode = taskOrNull == null ? "" : taskOrNull.getTargetSqlmode();
+        lastCharDefaultsScopeKey = null;
+        charDefaultsGeneration = 0;
         manualCountRefreshOnly = taskOrNull != null && taskOrNull.getId() != 0;
 
         dialogStage = new Stage();
@@ -617,6 +622,7 @@ public class MigrationDialogController {
             reloadSourceCatalogs();
             refreshSourceDbTypeLabel();
             refreshMappingScope();
+            scheduleCharacterLengthDefaultsRule(false);
         });
         sourceDbChoiceBox.getSelectionModel().selectedItemProperty().addListener((obs, o, n) -> {
             if (!applyingEcho) {
@@ -631,6 +637,7 @@ public class MigrationDialogController {
             cancelSourceObjectListLoad();
             reloadObjectLists(!applyingEcho);
             refreshSourceDbTypeLabel();
+            scheduleCharacterLengthDefaultsRule(false);
         });
         sourceSchemaChoiceBox.getSelectionModel().selectedItemProperty().addListener((obs, o, n) -> {
             if (!applyingEcho) {
@@ -650,6 +657,7 @@ public class MigrationDialogController {
             refreshMappingEditButton();
             refreshTargetDbTypeLabel();
             refreshMappingScope();
+            scheduleCharacterLengthDefaultsRule(false);
         });
         targetDbChoiceBox.getSelectionModel().selectedItemProperty().addListener((obs, o, n) -> {
             Connect target = targetChoiceBox.getValue();
@@ -764,6 +772,9 @@ public class MigrationDialogController {
             refreshMappingEditButton();
         } finally {
             applyingEcho = false;
+        }
+        if (isNewTask()) {
+            scheduleCharacterLengthDefaultsRule(true);
         }
     }
 
@@ -1637,6 +1648,78 @@ public class MigrationDialogController {
         refreshSelectAllState();
     }
 
+    /**
+     * 异步解析两端 SQLMODE 后回填字符长度输入框：两端数据库类型一致则置空，
+     * 否则填目标默认规则。scopeKey 去重保证程序性刷新不会覆盖用户手动修改。
+     */
+    private void scheduleCharacterLengthDefaultsRule(boolean force) {
+        Connect source = sourceChoiceBox == null ? null : sourceChoiceBox.getValue();
+        Connect target = targetChoiceBox == null ? null : targetChoiceBox.getValue();
+        if (source == null || target == null || charMaxLengthField == null) {
+            return;
+        }
+        String sourceDb = currentSourceCatalog();
+        String sourceSchema = currentSourceSchema();
+        String targetDb = targetDbChoiceBox.getValue();
+        String targetSchema = targetSchemaChoiceBox.getValue();
+        int generation = ++charDefaultsGeneration;
+        AppExecutor.runAsync(() -> {
+            String sourceSqlMode = MigrationConnectInfo.resolveSqlMode(
+                    source, sourceDb, sourceSchema);
+            String targetSqlMode = MigrationConnectInfo.resolveSqlMode(
+                    target, targetDb, targetSchema);
+            String sourceMappingType = MigrationConnectInfo.resolveDbTypeFromSqlMode(
+                    sourceSqlMode, source.getDbtype());
+            String targetMappingType = MigrationConnectInfo.resolveDbTypeFromSqlMode(
+                    targetSqlMode, target.getDbtype());
+            boolean sameDbType = source.getDbtype() != null && target.getDbtype() != null
+                    && source.getDbtype().equalsIgnoreCase(target.getDbtype());
+            boolean sourceHasSqlMode = CharacterLengthDefaults.hasSqlModeValue(sourceSqlMode);
+            boolean targetHasSqlMode = CharacterLengthDefaults.hasSqlModeValue(targetSqlMode);
+            String scopeKey = source.getId() + "|" + source.getDbtype() + "|" + sourceMappingType
+                    + "|" + sourceHasSqlMode + "|" + target.getId() + "|" + target.getDbtype()
+                    + "|" + targetMappingType + "|" + targetHasSqlMode;
+            Platform.runLater(() -> {
+                if (generation != charDefaultsGeneration
+                        || sourceChoiceBox.getValue() != source
+                        || targetChoiceBox.getValue() != target) {
+                    return;
+                }
+                if (!force) {
+                    if (lastCharDefaultsScopeKey == null) {
+                        lastCharDefaultsScopeKey = scopeKey;
+                        if (!isNewTask()) {
+                            return;
+                        }
+                    } else if (scopeKey.equals(lastCharDefaultsScopeKey)) {
+                        return;
+                    } else {
+                        lastCharDefaultsScopeKey = scopeKey;
+                    }
+                } else {
+                    lastCharDefaultsScopeKey = scopeKey;
+                }
+                if (sameDbType) {
+                    charMaxLengthField.setText("");
+                    charOverflowTypeField.setText("");
+                    charOverflowIncludeLengthCheckBox.setSelected(true);
+                    varcharMaxLengthField.setText("");
+                    varcharOverflowTypeField.setText("");
+                    varcharOverflowIncludeLengthCheckBox.setSelected(true);
+                } else {
+                    CharacterLengthDefaults.Values defaults = CharacterLengthDefaults.forTarget(
+                            target.getDbtype(), targetHasSqlMode);
+                    charMaxLengthField.setText(defaults.charMaxLength());
+                    charOverflowTypeField.setText(defaults.charOverflowType());
+                    charOverflowIncludeLengthCheckBox.setSelected(defaults.charIncludeLength());
+                    varcharMaxLengthField.setText(defaults.varcharMaxLength());
+                    varcharOverflowTypeField.setText(defaults.varcharOverflowType());
+                    varcharOverflowIncludeLengthCheckBox.setSelected(defaults.varcharIncludeLength());
+                }
+            });
+        });
+    }
+
     /** 重置迁移参数，保留源/目标范围、对象列表和对象选择。 */
     private void resetMigrationSettings() {
         ddlCheckBox.setSelected(true);
@@ -1647,12 +1730,7 @@ public class MigrationDialogController {
         writeThreadCountField.setText("10");
         commitBatchSizeField.setText("500");
         setCharacterLengthChangeValue("N/A");
-        charMaxLengthField.setText("");
-        charOverflowTypeField.setText("");
-        charOverflowIncludeLengthCheckBox.setSelected(true);
-        varcharMaxLengthField.setText("");
-        varcharOverflowTypeField.setText("");
-        varcharOverflowIncludeLengthCheckBox.setSelected(true);
+        scheduleCharacterLengthDefaultsRule(true);
         mappings = new LinkedHashMap<>();
         skipTypeMapping = false;
         excludedMappingTypes = new LinkedHashSet<>();
@@ -2372,6 +2450,7 @@ public class MigrationDialogController {
                 if (!Objects.equals(text, targetDbTypeValue.getText())) {
                     targetDbTypeValue.setText(text);
                 }
+                scheduleCharacterLengthDefaultsRule(false);
                 refreshMappingScope();
             });
         });

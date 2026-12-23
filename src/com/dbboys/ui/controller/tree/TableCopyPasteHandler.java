@@ -707,7 +707,8 @@ public final class TableCopyPasteHandler {
                     sourceType, targetType, sourceEffectiveType, nativeReplay,
                     srcTable, dstTable,
                     MigrationConnectInfo.usesOracleQuotedIdentifiers(dst, targetType),
-                    dst == null ? null : dst.getDbtype());
+                    dst == null ? null : dst.getDbtype(),
+                    dst == null ? null : dst.getSqlmode());
         } catch (ObjectDdlService.DdlUnsupportedException e) {
             throw new IllegalStateException(
                     I18n.t("tablecopy.error.ddl_unsupported", "该数据库不支持导出此对象的DDL"));

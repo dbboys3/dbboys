@@ -7,6 +7,7 @@ import com.dbboys.model.ColumnsInfo;
 import com.dbboys.model.ForeignKey;
 import com.dbboys.model.TableConstraint;
 import com.dbboys.service.migration.SqlModeDdlSupport;
+import com.dbboys.service.migration.type.CharacterLengthDefaults;
 import com.dbboys.service.migration.type.TypeMapper;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
@@ -58,6 +59,19 @@ public final class TableDdlConverter {
                                        String srcTable, String dstTable,
                                        boolean oracleQuoteIdentifiers,
                                        String targetProductDbType) throws Exception {
+        return convert(sourceConn, sourcePlatform, sourceDbName, sourceMappingType,
+                targetType, sourceEffectiveType, nativeReplay, srcTable, dstTable,
+                oracleQuoteIdentifiers, targetProductDbType, null);
+    }
+
+    public static ConvertedDdl convert(Connection sourceConn, DatabasePlatform sourcePlatform,
+                                       String sourceDbName, String sourceMappingType,
+                                       String targetType, String sourceEffectiveType,
+                                       boolean nativeReplay,
+                                       String srcTable, String dstTable,
+                                       boolean oracleQuoteIdentifiers,
+                                       String targetProductDbType,
+                                       String targetSqlMode) throws Exception {
         List<String> triggerStatements = fetchTableTriggerDdl(
                 sourceConn, sourcePlatform, sourceDbName, srcTable);
         List<ForeignKey> sourceForeignKeys;
@@ -127,12 +141,24 @@ public final class TableDdlConverter {
             LOG.error("Exception caught and handled by fallback (no rethrow)", e);
             LOG.debug("获取表注释失败: {}", e.getMessage(), e);
         }
+        boolean targetHasSqlMode = CharacterLengthDefaults.hasSqlModeValue(targetSqlMode)
+                || "ORACLE".equalsIgnoreCase(targetType)
+                || "MYSQL".equalsIgnoreCase(targetType);
+        CharacterLengthDefaults.Values charDefaults = CharacterLengthDefaults.forTarget(
+                targetProductDbType, targetHasSqlMode);
+        java.util.Map<String, String> columnTargetTypeOverrides = TypeMapper.applyCharacterLengthChange(
+                sourceMappingType, columns, "N/A",
+                charDefaults.charMaxLength(), charDefaults.charOverflowType(),
+                charDefaults.charIncludeLength(),
+                charDefaults.varcharMaxLength(), charDefaults.varcharOverflowType(),
+                charDefaults.varcharIncludeLength());
         List<String> warnings = new ArrayList<>();
         String script = TypeMapper.buildCreateTableScript(
                 sourceMappingType, targetType, dstTable, columns, primaryKeyColumns, tableComment,
                 warnings, null, "MYSQL".equalsIgnoreCase(targetType),
                 oracleQuoteIdentifiers, tableConstraints,
-                sourcePlatform.getDbType(), targetProductDbType);
+                sourcePlatform.getDbType(), targetProductDbType,
+                false, java.util.Set.of(), columnTargetTypeOverrides);
         if (!warnings.isEmpty()) {
             // 类型回退说明作为注释行放在最前，确认执行时会被剔除
             StringBuilder sb = new StringBuilder();

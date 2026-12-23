@@ -38,11 +38,6 @@ final class MysqlTypeRenderer implements TargetTypeRenderer {
                 if (length <= 0) {
                     yield "VARCHAR(255)";
                 }
-                if (length > 16383) {
-                    warnings.add("目标平台 MYSQL 的 VARCHAR 长度 " + length
-                            + " 超限（>16383），列 " + name + " 已改为 TEXT");
-                    yield "TEXT";
-                }
                 yield "VARCHAR(" + length + ")";
             }
             case TEXT -> "TEXT";

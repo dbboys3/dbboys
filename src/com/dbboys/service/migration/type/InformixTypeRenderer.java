@@ -41,14 +41,6 @@ final class InformixTypeRenderer implements TargetTypeRenderer {
                 if (length <= 0) {
                     yield "VARCHAR(255)";
                 }
-                if (length > 32739) {
-                    warnings.add("目标平台 " + target + " 的 LVARCHAR 长度 " + length
-                            + " 超限（>32739），列 " + name + " 已改为 TEXT");
-                    yield "TEXT";
-                }
-                if (length > 255) {
-                    yield "LVARCHAR(" + length + ")";
-                }
                 yield "VARCHAR(" + length + ")";
             }
             case TEXT, CLOB -> "TEXT";

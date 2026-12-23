@@ -6,6 +6,7 @@ import com.dbboys.model.TableConstraint;
 import com.dbboys.service.ddl.DdlTextSupport;
 
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -224,20 +225,20 @@ public final class TypeMapper {
      * 按迁移任务设置调整 CHAR/VARCHAR 类列长度。支持 *N、/N（向上取整）、+N、-N、
      * 直接输入正整数作为固定长度；N/A、空值或无法识别的值保持原长度。
      */
-    public static void applyCharacterLengthChange(String sourceDbType,
-                                                  List<ColumnsInfo> columns,
-                                                  String change) {
-        applyCharacterLengthChange(sourceDbType, columns, change, "N/A");
+    public static Map<String, String> applyCharacterLengthChange(String sourceDbType,
+                                                                 List<ColumnsInfo> columns,
+                                                                 String change) {
+        return applyCharacterLengthChange(sourceDbType, columns, change, "N/A");
     }
 
     /**
      * 调整字符列长度并应用最大长度上限。最大长度仅接受 N/A 或正整数。
      */
-    public static void applyCharacterLengthChange(String sourceDbType,
-                                                  List<ColumnsInfo> columns,
-                                                  String change,
-                                                  String maxLength) {
-        applyCharacterLengthChange(sourceDbType, columns, change, maxLength,
+    public static Map<String, String> applyCharacterLengthChange(String sourceDbType,
+                                                                 List<ColumnsInfo> columns,
+                                                                 String change,
+                                                                 String maxLength) {
+        return applyCharacterLengthChange(sourceDbType, columns, change, maxLength,
                 "N/A", false);
     }
 
@@ -245,21 +246,22 @@ public final class TypeMapper {
      * 调整字符列长度并应用最大长度规则。超过最大长度且配置了替代类型时，
      * 返回列名到替代类型 DDL 的覆盖映射；替代类型可附加实际长度。
      */
-    public static void applyCharacterLengthChange(
+    public static Map<String, String> applyCharacterLengthChange(
             String sourceDbType, List<ColumnsInfo> columns, String change,
             String maxLength, String overflowType, boolean includeOverflowLength) {
-        applyCharacterLengthChange(sourceDbType, columns, change,
+        return applyCharacterLengthChange(sourceDbType, columns, change,
                 maxLength, overflowType, includeOverflowLength,
                 maxLength, overflowType, includeOverflowLength);
     }
 
-    public static void applyCharacterLengthChange(
+    public static Map<String, String> applyCharacterLengthChange(
             String sourceDbType, List<ColumnsInfo> columns, String change,
             String charMaxLength, String charOverflowType, boolean charIncludeLength,
             String varcharMaxLength, String varcharOverflowType,
             boolean varcharIncludeLength) {
+        Map<String, String> overrides = new LinkedHashMap<>();
         if (columns == null || columns.isEmpty()) {
-            return;
+            return overrides;
         }
         String value = change == null ? "N/A" : change.trim().replace('×', '*').replace(" ", "");
         boolean adjustmentActive = !value.isBlank() && !"N/A".equalsIgnoreCase(value);
@@ -287,7 +289,7 @@ public final class TypeMapper {
         CharacterLengthRule varcharRule =
                 characterLengthRule(varcharMaxLength, varcharOverflowType, varcharIncludeLength);
         if (!adjustmentActive && charRule.maximum() <= 0 && varcharRule.maximum() <= 0) {
-            return;
+            return overrides;
         }
         for (ColumnsInfo column : columns) {
             if (column == null) {
@@ -320,8 +322,10 @@ public final class TypeMapper {
             }
             if (rule.maximum() > 0 && adjusted > rule.maximum()) {
                 if (!rule.overflowType().isBlank()) {
-                    column.setColType(rule.overflowType()
-                            + (rule.includeLength() ? "(" + adjusted + ")" : ""));
+                    String overrideDdl = rule.overflowType()
+                            + (rule.includeLength() && rule.overflowType().indexOf('(') < 0
+                            ? "(" + adjusted + ")" : "");
+                    overrides.put(column.getColName(), overrideDdl);
                 } else {
                     adjusted = rule.maximum();
                 }
@@ -329,6 +333,7 @@ public final class TypeMapper {
             column.setTypeP(adjusted);
             column.setColLength(adjusted);
         }
+        return overrides;
     }
 
     private record CharacterLengthRule(int maximum, String overflowType, boolean includeLength) {}
@@ -337,8 +342,8 @@ public final class TypeMapper {
             String maxLength, String overflowType, boolean includeLength) {
         int maximum = 0;
         String overflow = overflowType == null ? "" : overflowType.trim();
-        if (overflow.isEmpty() || "N/A".equalsIgnoreCase(overflow)) {
-            return new CharacterLengthRule(0, "", includeLength);
+        if (overflow.equalsIgnoreCase("N/A")) {
+            overflow = "";
         }
         if (maxLength != null && !maxLength.isBlank()
                 && !"N/A".equalsIgnoreCase(maxLength.trim())) {
@@ -657,12 +662,27 @@ public final class TypeMapper {
             boolean oracleQuoteIdentifiers, List<TableConstraint> tableConstraints,
             String sourceProductDbType, String targetProductDbType,
             boolean preserveSourceTypes, Set<String> excludedSourceTypes) {
+        return buildCreateTableScript(sourceDbType, targetDbType, tableName, columns,
+                primaryKeyColumns, tableComment, warnings, globalTypeOverrides,
+                mysqlQuoteIdentifiers, oracleQuoteIdentifiers, tableConstraints,
+                sourceProductDbType, targetProductDbType, preserveSourceTypes,
+                excludedSourceTypes, Map.of());
+    }
+
+    public static String buildCreateTableScript(String sourceDbType, String targetDbType,
+            String tableName, List<ColumnsInfo> columns, List<String> primaryKeyColumns,
+            String tableComment, List<String> warnings,
+            Map<String, String> globalTypeOverrides, boolean mysqlQuoteIdentifiers,
+            boolean oracleQuoteIdentifiers, List<TableConstraint> tableConstraints,
+            String sourceProductDbType, String targetProductDbType,
+            boolean preserveSourceTypes, Set<String> excludedSourceTypes,
+            Map<String, String> columnTargetTypeOverrides) {
         return String.join(";\n", buildStatements(sourceDbType, targetDbType, tableName, columns,
                 primaryKeyColumns, tableComment, warnings, globalTypeOverrides,
                 mysqlQuoteIdentifiers, oracleQuoteIdentifiers,
                 true, new ArrayList<>(), tableConstraints,
                 sourceProductDbType, targetProductDbType, preserveSourceTypes,
-                excludedSourceTypes)) + ";";
+                excludedSourceTypes, columnTargetTypeOverrides)) + ";";
     }
 
     /**
@@ -699,7 +719,7 @@ public final class TypeMapper {
         List<String> statements = buildStatements(sourceDbType, targetDbType, tableName, columns,
                 primaryKeyColumns, tableComment, warnings, globalTypeOverrides,
                 false, is(targetDbType, "ORACLE"), false, pkStatements, List.of(),
-                sourceProductDbType, targetProductDbType, false, Set.of());
+                sourceProductDbType, targetProductDbType, false, Set.of(), Map.of());
         String createTable = statements.get(0) + ";";
         List<String> constraintStatements = new ArrayList<>();
         for (String pk : pkStatements) {
@@ -724,7 +744,8 @@ public final class TypeMapper {
             boolean oracleQuoteIdentifiers, boolean inlinePrimaryKey, List<String> pkOut,
             List<TableConstraint> tableConstraints,
             String sourceProductDbType, String targetProductDbType,
-            boolean preserveSourceTypes, Set<String> excludedSourceTypes) {
+            boolean preserveSourceTypes, Set<String> excludedSourceTypes,
+            Map<String, String> columnTargetTypeOverrides) {
         boolean mysql = is(targetDbType, "MYSQL");
         boolean pg = isPostgresFamily(targetDbType);
         boolean postgresProduct = isPostgresFamily(targetProductDbType);
@@ -799,8 +820,13 @@ public final class TypeMapper {
             boolean excludedSourceType = excludedSourceTypes != null
                     && excludedSourceTypes.contains(
                     ColumnType.baseName(column.getColType()));
+            String lengthOverride = columnTargetTypeOverrides == null
+                    ? null : columnTargetTypeOverrides.get(column.getColName());
             if (preserveSourceTypes || excludedSourceType || unmappedInWhitelist) {
                 typeSql = sourceTypeDeclaration(column);
+            } else if (lengthOverride != null && !lengthOverride.isBlank()) {
+                typeSql = lengthOverride;
+                warnings.add("列 " + col + " 超出最大长度，按界面规则使用目标类型 " + typeSql);
             } else if (globalOverride != null) {
                 // 全局自定义目标类型：原样使用，跳过归一化/类型映射（含 SERIAL 替换）
                 typeSql = globalOverride;

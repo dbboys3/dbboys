@@ -26,6 +26,7 @@ import com.dbboys.service.ddl.DdlNormalizer;
 import com.dbboys.service.ddl.DdlTextSupport;
 import com.dbboys.service.ddl.ForeignKeyDdlBuilder;
 import com.dbboys.service.ddl.ObjectDdlService;
+import com.dbboys.service.migration.type.CharacterLengthDefaults;
 import com.dbboys.service.migration.type.TypeMapper;
 import javafx.concurrent.Task;
 import org.apache.logging.log4j.LogManager;
@@ -1915,13 +1916,28 @@ public class TableMigrationService {
             log.debug("Read table constraints failed for {}", objectName, e);
             tableConstraints = List.of();
         }
+        Map<String, String> columnTargetTypeOverrides;
         if (!useDefaultTableMapping) {
-            TypeMapper.applyCharacterLengthChange(
+            columnTargetTypeOverrides = TypeMapper.applyCharacterLengthChange(
                     sourceMappingType, columns, ctx.request.characterLengthChange(),
                     ctx.request.characterMaxLength(), ctx.request.characterOverflowType(),
                     ctx.request.characterOverflowIncludeLength(),
                     ctx.request.varcharMaxLength(), ctx.request.varcharOverflowType(),
                     ctx.request.varcharOverflowIncludeLength());
+        } else {
+            Connect targetConnect = ctx.request.target();
+            String targetSqlMode = targetConnect == null ? null : targetConnect.getSqlmode();
+            boolean targetHasSqlMode = CharacterLengthDefaults.hasSqlModeValue(targetSqlMode)
+                    || "ORACLE".equalsIgnoreCase(ctx.targetMappingType)
+                    || "MYSQL".equalsIgnoreCase(ctx.targetMappingType);
+            CharacterLengthDefaults.Values charDefaults = CharacterLengthDefaults.forTarget(
+                    targetConnect == null ? null : targetConnect.getDbtype(), targetHasSqlMode);
+            columnTargetTypeOverrides = TypeMapper.applyCharacterLengthChange(
+                    sourceMappingType, columns, "N/A",
+                    charDefaults.charMaxLength(), charDefaults.charOverflowType(),
+                    charDefaults.charIncludeLength(),
+                    charDefaults.varcharMaxLength(), charDefaults.varcharOverflowType(),
+                    charDefaults.varcharIncludeLength());
         }
         List<String> primaryKeyColumns = ctx.sourceMeta.getPrimaryKeyColumns(ws.sourceConn, objectName);
         String tableComment = null;
@@ -1940,7 +1956,8 @@ public class TableMigrationService {
                 oracleTargetUsesQuotes(ctx), tableConstraints,
                 ctx.request.source() == null ? null : ctx.request.source().getDbtype(),
                 ctx.request.target() == null ? null : ctx.request.target().getDbtype(),
-                preserveSourceTypes, excludedSourceTypes);
+                preserveSourceTypes, excludedSourceTypes,
+                columnTargetTypeOverrides);
         for (String warning : warnings) {
             log(ctx.listener, String.format(
                     I18n.t("migration.log.type_fallback", "%s type fallback: %s"), object.displayName(), warning));

@@ -1,5 +1,6 @@
 package com.dbboys.service.migration;
 
+import com.dbboys.service.migration.type.CharacterLengthDefaults;
 import com.dbboys.test.Assert;
 import com.dbboys.test.Test;
 
@@ -74,11 +75,18 @@ public class TableMigrationServiceTest {
         big.setColType("VARCHAR2");
         big.setTypeP(65535);
         java.util.List<String> warnings = new java.util.ArrayList<>();
+        java.util.List<com.dbboys.model.ColumnsInfo> cols = java.util.List.of(v, big);
+        CharacterLengthDefaults.Values defaults = CharacterLengthDefaults.forTarget("ORACLE", false);
+        java.util.Map<String, String> overrides =
+                com.dbboys.service.migration.type.TypeMapper.applyCharacterLengthChange(
+                        "MYSQL", cols, "N/A",
+                        defaults.charMaxLength(), defaults.charOverflowType(), defaults.charIncludeLength(),
+                        defaults.varcharMaxLength(), defaults.varcharOverflowType(), defaults.varcharIncludeLength());
 
         String sql = com.dbboys.service.migration.type.TypeMapper.buildCreateTableScript(
-                "MYSQL", "ORACLE", "t_mysql_table", java.util.List.of(v, big), null, null,
+                "MYSQL", "ORACLE", "t_mysql_table", cols, null, null,
                 warnings, java.util.Map.of(), false, true, java.util.List.of(),
-                "GBASE 8S", "ORACLE");
+                "GBASE 8S", "ORACLE", false, java.util.Set.of(), overrides);
 
         Assert.assertContains(sql, "\"NAME\" VARCHAR2(128)",
                 "MySQL-mode VARCHAR maps by default rule with its length");

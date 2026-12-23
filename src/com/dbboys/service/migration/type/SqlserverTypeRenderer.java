@@ -34,13 +34,12 @@ final class SqlserverTypeRenderer implements TargetTypeRenderer {
             }
             case FLOAT -> "REAL";
             case DOUBLE -> "FLOAT";
-            case CHAR -> length > 4000
-                    ? "NVARCHAR(MAX)" : "NCHAR(" + (length > 0 ? length : 1) + ")";
+            case CHAR -> "NCHAR(" + (length > 0 ? length : 1) + ")";
             case VARCHAR -> {
                 if (length <= 0) {
                     yield "NVARCHAR(255)";
                 }
-                yield length > 4000 ? "NVARCHAR(MAX)" : "NVARCHAR(" + length + ")";
+                yield "NVARCHAR(" + length + ")";
             }
             case TEXT, CLOB, JSON -> "NVARCHAR(MAX)";
             case DATE -> "DATE";

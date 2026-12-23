@@ -39,11 +39,6 @@ final class OracleTypeRenderer implements TargetTypeRenderer {
                 if (length <= 0) {
                     yield "VARCHAR2(255)";
                 }
-                if (length > 4000) {
-                    warnings.add("目标平台 " + target + " 不支持 VARCHAR 长度 " + length
-                            + "（>4000），列 " + name + " 已改为 CLOB");
-                    yield "CLOB";
-                }
                 yield "VARCHAR2(" + length + ")";
             }
             case TEXT, CLOB -> "CLOB";

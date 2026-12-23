@@ -23,7 +23,7 @@ final class PostgresTypeRenderer implements TargetTypeRenderer {
             case FLOAT -> "REAL";
             case DOUBLE -> "DOUBLE PRECISION";
             case CHAR -> "CHAR(" + (length > 0 ? length : 1) + ")";
-            case VARCHAR -> length <= 0 || length > 10485760
+            case VARCHAR -> length <= 0
                     ? "TEXT" : "VARCHAR(" + length + ")";
             case TEXT, CLOB -> "TEXT";
             case DATE -> "DATE";
