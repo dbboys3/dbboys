@@ -142,16 +142,23 @@ public class RemoteInstallWizard {
         private String name;
         private String value;
         private String description;
+        private final List<String> options;
 
         private InstallConfigItem(String id, String name, String value, String description) {
+            this(id, name, value, description, List.of());
+        }
+
+        private InstallConfigItem(String id, String name, String value, String description,
+                                  List<String> options) {
             this.id = id;
             this.name = name;
             this.value = value;
             this.description = description;
+            this.options = options == null ? List.of() : List.copyOf(options);
         }
 
         private InstallConfigItem(InstallConfigItem other) {
-            this(other.id, other.name, other.value, other.description);
+            this(other.id, other.name, other.value, other.description, other.options);
         }
     }
 
@@ -1334,6 +1341,31 @@ public class RemoteInstallWizard {
         return selectedSteps;
     }
 
+    private static void commitInstallConfigValue(InstallConfigItem rowData,
+                                                 String oldValue,
+                                                 ObservableList<InstallConfigItem> datalist,
+                                                 CustomTableView<InstallConfigItem> tableView) {
+        if (rowData == null || !"data_file_path".equals(rowData.id)) {
+            return;
+        }
+        try {
+            String remoteScript =
+                    "path=" + shellQuote(rowData.value) + ";" +
+                            "while [ ! -e \"$path\" ]; do " +
+                            "  path=$(dirname \"$path\"); " +
+                            "  [ \"$path\" = \"/\" ] && break; " +
+                            "done;" +
+                            "df -m \"$path\" |tail -1 |awk '{print $4/1000}'";
+            freeDiskSize = Double.valueOf(executeCommand(remoteScript));
+        } catch (Exception e) {
+            rowData.value = oldValue == null ? null : oldValue;
+            tableView.refresh();
+            log.error("Operation failed", e);
+            throw new RuntimeException(e);
+        }
+        applyDiskSizeDefaults(datalist, freeDiskSize);
+        tableView.refresh();
+    }
     private static void applyDiskSizeDefaults(ObservableList<InstallConfigItem> source, double availableDiskSize) {
         List<RemoteInstallField> fields = toRemoteInstallFields(source);
         activeProvider.applyDiskSizeDefaults(fields, availableDiskSize);
@@ -1387,58 +1419,16 @@ public class RemoteInstallWizard {
         nameColumn.setPrefWidth(150);
         TableColumn<InstallConfigItem, Object> valueColumn = new TableColumn<>();
         valueColumn.textProperty().bind(I18n.bind("remote.install.modifyenv.column.value", "值（可修改）"));
-        valueColumn.setCellFactory(col -> new CustomLostFocusCommitTableCell<InstallConfigItem, Object>());
+        valueColumn.setCellFactory(col -> new InlineEditFieldTableCell<>(
+                item -> item.value,
+                (item, value) -> item.value = value == null ? "" : value,
+                item -> item.options,
+                (rowData, oldValue) -> commitInstallConfigValue(rowData, oldValue, datalist, tableView)
+        ));
         valueColumn.setCellValueFactory(data -> Bindings.createObjectBinding(() -> data.getValue().value));
-        valueColumn.setReorderable(false); // 禁用拖动
-        valueColumn.setEditable(true);
         valueColumn.setReorderable(false);
+        valueColumn.setEditable(true);
         valueColumn.setPrefWidth(120);
-
-        valueColumn.setOnEditCommit(event -> {
-            Object oldvalue = (Object) event.getOldValue();
-
-            // 获取当前行的模型数据（ObservableList<String>）
-            InstallConfigItem rowData = event.getRowValue();
-
-            // 获取编辑后的新值
-            Object newValue = event.getNewValue();
-
-            // 更新ObservableList中索引1的位置（与cellValueFactory对应）
-            if (rowData != null) {
-                rowData.value = newValue == null ? "" : newValue.toString();
-                if ("data_file_path".equals(rowData.id)) {
-                    try {
-                        String remoteScript =
-                                "path=" + shellQuote(String.valueOf(newValue)) + ";" +
-                                        "while [ ! -e \"$path\" ]; do " +
-                                        "  path=$(dirname \"$path\"); " +
-                                        "  [ \"$path\" = \"/\" ] && break; " +
-                                        "done;" +
-                                        "df -m \"$path\" |tail -1 |awk '{print $4/1000}'";
-                        freeDiskSize= Double.valueOf(executeCommand(remoteScript));
-                        //System.out.println("checkResult is:"+checkResult);
-                        /*
-                        if((executeCommandWithExitStatus("test -d "+newValue) == 0)) {
-                            diskSize = Double.parseDouble(executeCommand("df -m " + newValue + " |tail -1 |awk '{print $4/1000}'"));
-                        }else{
-                            event.getRowValue().set(2, oldvalue == null ? null : oldvalue.toString());
-                            event.getTableView().refresh();
-                        }
-
-                         */
-                    } catch (Exception e) {
-                        rowData.value = oldvalue == null ? null : oldvalue.toString();
-                        event.getTableView().refresh();
-                        log.error("Operation failed", e);
-                        throw new RuntimeException(e);
-                    }
-                    //diskSize=1024000000.0;
-                    applyDiskSizeDefaults(datalist, freeDiskSize);
-                }
-                tableView.refresh();
-            }
-        });
-
         TableColumn<InstallConfigItem, Object> labelColumn = new TableColumn<>();
         labelColumn.textProperty().bind(I18n.bind("remote.install.modifyenv.column.desc", "说明"));
         labelColumn.setCellFactory(col -> new CustomLostFocusCommitTableCell<InstallConfigItem, Object>());
@@ -1511,7 +1501,9 @@ public class RemoteInstallWizard {
         }
         for (RemoteInstallField field : fields) {
             if (field != null) {
-                items.add(new InstallConfigItem(field.getId(), field.getLabel(), field.getValue(), field.getDescription()));
+                items.add(new InstallConfigItem(
+                        field.getId(), field.getLabel(), field.getValue(),
+                        field.getDescription(), field.getOptions()));
             }
         }
         return items;
@@ -1523,7 +1515,8 @@ public class RemoteInstallWizard {
             return fields;
         }
         for (InstallConfigItem item : source) {
-            fields.add(new RemoteInstallField(item.id, item.name, item.value, item.description));
+            fields.add(new RemoteInstallField(
+                    item.id, item.name, item.value, item.description, item.options));
         }
         return fields;
     }

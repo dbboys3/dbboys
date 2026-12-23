@@ -12,6 +12,11 @@ import java.util.ArrayList;
 import java.util.List;
 
 public final class OracleRemoteProvider implements RemoteDatabaseProvider {
+    private static final List<String> DATABASE_CHARACTER_SETS = List.of(
+            "AL32UTF8", "ZHS16GBK", "ZHS16CGB231280", "UTF8");
+    private static final List<String> NATIONAL_CHARACTER_SETS = List.of(
+            "AL16UTF16", "UTF8");
+
     @Override
     public String id() {
         return "oracle";
@@ -181,11 +186,13 @@ public final class OracleRemoteProvider implements RemoteDatabaseProvider {
         fields.add(new RemoteInstallField(OracleRemoteFields.ORACLE_CHARACTER_SET,
                 I18n.t("remote.install.oracle.cfg.charset.name", "Character Set"),
                 "AL32UTF8",
-                I18n.t("remote.install.oracle.cfg.charset.desc", "Database character set (AL32UTF8 for full Unicode).")));
+                I18n.t("remote.install.oracle.cfg.charset.desc", "Database character set (AL32UTF8 for full Unicode)."),
+                DATABASE_CHARACTER_SETS));
         fields.add(new RemoteInstallField(OracleRemoteFields.ORACLE_NATIONAL_CHARACTER_SET,
                 I18n.t("remote.install.oracle.cfg.ncharset.name", "National Character Set"),
                 "AL16UTF16",
-                I18n.t("remote.install.oracle.cfg.ncharset.desc", "National character set for NCHAR/NVARCHAR2 columns.")));
+                I18n.t("remote.install.oracle.cfg.ncharset.desc", "National character set for NCHAR/NVARCHAR2 columns."),
+                NATIONAL_CHARACTER_SETS));
         fields.add(new RemoteInstallField(OracleRemoteFields.ORACLE_LISTENER_PORT,
                 I18n.t("remote.install.oracle.cfg.port.name", "Listener Port"),
                 "1521",
