@@ -291,6 +291,7 @@ public final class TableCopyPasteHandler {
         HBox optionsRow = new HBox(8, migrateDataCheck, whereField, maskDataCheck,
                 new Label(I18n.t("tablecopy.dialog.write_threads", "数据写入线程数(1-32)")),
                 writeThreadsField);
+        optionsRow.setAlignment(Pos.CENTER_LEFT);
         HBox.setHgrow(whereField, Priority.ALWAYS);
 
         Label noteLabel = new Label(I18n.t("tablecopy.dialog.original_ddl", "源对象DDL（注释参考，不会执行）") + ":");
@@ -622,6 +623,7 @@ public final class TableCopyPasteHandler {
         HBox optionsRow = new HBox(8, migrateDataCheck, whereField, maskDataCheck,
                 new Label(I18n.t("tablecopy.dialog.write_threads_brief", "写入线程数(1-32)")),
                 writeThreadsField);
+        optionsRow.setAlignment(Pos.CENTER_LEFT);
         HBox.setHgrow(whereField, Priority.ALWAYS);
 
         // 源对象位置：连接名 / catalog.schema.表名（表）

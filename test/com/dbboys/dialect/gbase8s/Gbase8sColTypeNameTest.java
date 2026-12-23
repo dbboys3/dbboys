@@ -10,16 +10,16 @@ public class Gbase8sColTypeNameTest {
     public void coltype63SentinelCollengthMapsToTextInsteadOfVarchar2() {
         Assert.assertEquals("TEXT",
                 Gbase8sDdlRepository.getColTypeName(63, 65535, 0, 0, null, "MySQL"),
-                "coltype=63 with TEXT sentinel collength 65535 must map to TEXT");
+                "coltype=63 with TEXT sentinel collength 65535 maps to TEXT");
         Assert.assertEquals("VARCHAR2",
                 Gbase8sDdlRepository.getColTypeName(63, 20, 0, 0, null, "MySQL"),
                 "regular VARCHAR2 length 20 maps to VARCHAR2");
         Assert.assertEquals("VARCHAR2",
                 Gbase8sDdlRepository.getColTypeName(63, 32767, 0, 0, null, "Oracle"),
-                "max VARCHAR2 length 32767 still maps to VARCHAR2");
+                "max VARCHAR2 length 32767 maps to VARCHAR2");
         Assert.assertEquals("VARCHAR2",
                 Gbase8sDdlRepository.getColTypeName(63 + 256, 4000, 0, 0, null, "MySQL"),
-                "nullable bit in coltype is masked before case switch");
+                "nullable bit in coltype masked before switch");
     }
 
     @Test
