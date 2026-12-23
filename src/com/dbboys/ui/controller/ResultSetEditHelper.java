@@ -2,6 +2,8 @@ package com.dbboys.ui.controller;
 
 import com.dbboys.core.ConnectionService;
 import com.dbboys.core.DatabasePlatformResolver;
+import com.dbboys.core.SqlModeCapability;
+import com.dbboys.core.SqlexeRepository;
 import com.dbboys.app.AppContext;
 import com.dbboys.infra.i18n.I18n;
 import com.dbboys.infra.db.LocalDbRepository;
@@ -28,6 +30,7 @@ import org.apache.logging.log4j.Logger;
 
 public class ResultSetEditHelper {
     private static final Logger log = LogManager.getLogger(ResultSetEditHelper.class);
+    private static final int BATCH_EXECUTE_CHUNK_SIZE = 500;
 
     private final ResultSetTabController ctrl;
     private final DatabasePlatformResolver platformResolver;
@@ -587,6 +590,146 @@ public class ResultSetEditHelper {
 
     static Object resultCellValueForSql(String value) {
         return value == null || "[NULL]".equals(value) ? null : value;
+    }
+
+    public List<UpdateResult> saveBatchInNewConnectionTransaction(
+            String table,
+            List<String> tableCols,
+            List<Integer> pkIndices,
+            List<ResultSetBatchSqlBuilder.RowData> deletes,
+            List<ResultSetBatchSqlBuilder.RowData> updates,
+            List<ResultSetBatchSqlBuilder.RowData> inserts) throws Exception {
+        List<ResultSetBatchSqlBuilder.StatementPlan> plans = ResultSetBatchSqlBuilder.buildPlans(
+                table, tableCols, pkIndices, deletes, updates, inserts, this::oracleBareColumnNameForUpdate);
+        if (plans.isEmpty()) {
+            return new ArrayList<>();
+        }
+        Connect sessionConnect = new Connect(ctrl.sqlConnect);
+        String sessionSchema = null;
+        try {
+            Connection sharedConn = ctrl.sqlConnect.getConn();
+            if (sharedConn != null && !sharedConn.isClosed()) {
+                sessionSchema = sharedConn.getSchema();
+            }
+        } catch (Exception e) {
+            log.debug("Read current schema on background thread skipped: {}", e.getMessage());
+        }
+        String sessionSqlMode = sessionConnect.getSqlmode();
+        try (Connection conn = connectionService.getConnectionWithSessionInit(sessionConnect)) {
+            if (sessionSchema != null && !sessionSchema.isBlank()) {
+                try {
+                    conn.setSchema(sessionSchema);
+                } catch (Exception e) {
+                    log.warn("Set schema on result set batch connection skipped: {}", e.getMessage());
+                }
+            }
+            if (sessionSqlMode != null && !sessionSqlMode.isBlank()) {
+                SqlexeRepository sqlexe = platformResolver.sqlexe(ctrl.sqlConnect);
+                if (sqlexe instanceof SqlModeCapability smc && smc.supportsSqlModeChange()
+                        && !sessionSqlMode.equals(sessionConnect.getSqlmode())) {
+                    try {
+                        smc.changeSqlMode(conn, sessionSqlMode);
+                    } catch (Exception e) {
+                        throw new SQLException("Sync session SQLMODE failed: " + sessionSqlMode, e);
+                    }
+                }
+            }
+            boolean previousAutoCommit = conn.getAutoCommit();
+            conn.setAutoCommit(false);
+            List<UpdateResult> results = new ArrayList<>();
+            try {
+                SimpleDateFormat sdf = new SimpleDateFormat("yyyy-MM-dd HH:mm:ss.SSS");
+                for (ResultSetBatchSqlBuilder.StatementPlan plan : plans) {
+                    results.add(executePlanInTransaction(conn, sessionConnect, plan, sdf));
+                }
+                conn.commit();
+            } catch (Exception e) {
+                try {
+                    conn.rollback();
+                } catch (SQLException rb) {
+                    e.addSuppressed(rb);
+                }
+                throw e;
+            } finally {
+                try {
+                    conn.setAutoCommit(previousAutoCommit);
+                } catch (Exception ignored) {
+                    // connection is closed right after
+                }
+            }
+            for (UpdateResult u : results) {
+                try {
+                    LocalDbRepository.saveSqlHistory(u);
+                } catch (Exception histEx) {
+                    log.warn("Save SQL history failed: {}", histEx.getMessage());
+                }
+            }
+            return results;
+        } catch (SQLException e) {
+            throw e;
+        } catch (Exception e) {
+            throw new SQLException("Result set batch save failed", e);
+        }
+    }
+
+    private UpdateResult executePlanInTransaction(Connection conn, Connect sessionConnect,
+                                                  ResultSetBatchSqlBuilder.StatementPlan plan,
+                                                  SimpleDateFormat sdf) throws SQLException {
+        long begin = System.currentTimeMillis();
+        int affected = 0;
+        try (PreparedStatement ps = conn.prepareStatement(plan.sql)) {
+            if (plan.batch) {
+                int pendingInBatch = 0;
+                for (List<ResultSetBatchSqlBuilder.Param> params : plan.batches) {
+                    bindPlanParams(ps, params);
+                    ps.addBatch();
+                    pendingInBatch++;
+                    if (pendingInBatch >= BATCH_EXECUTE_CHUNK_SIZE) {
+                        affected += ResultSetBatchSqlBuilder.sumBatchCounts(ps.executeBatch());
+                        ps.clearBatch();
+                        pendingInBatch = 0;
+                    }
+                }
+                if (pendingInBatch > 0) {
+                    affected += ResultSetBatchSqlBuilder.sumBatchCounts(ps.executeBatch());
+                    ps.clearBatch();
+                }
+            } else {
+                bindPlanParams(ps, plan.batches.get(0));
+                affected = ps.executeUpdate();
+            }
+        }
+        long finish = System.currentTimeMillis();
+        UpdateResult u = new UpdateResult();
+        u.setConnectId(sessionConnect.getId());
+        u.setResult(I18n.t("sql.exec.success"));
+        u.setStartTime(sdf.format(begin));
+        u.setEndTime(sdf.format(finish));
+        u.setElapsedTime(String.format(Locale.ROOT, "%.3f", (finish - begin) / 1000.0) + " sec");
+        u.setAffectedRows(affected);
+        u.setDatabase(sessionConnect.getEffectiveCatalog());
+        u.setUpdateSql(plan.sql);
+        switch (plan.kind) {
+            case "DELETE" -> u.setMark(String.format(
+                    I18n.t("resultset.mark.batch_delete", "结果集合并删除（%d 行）"), plan.sourceRowCount));
+            case "UPDATE" -> u.setMark(String.format(
+                    I18n.t("resultset.mark.batch_update", "结果集批量更新（%d 行）"), plan.sourceRowCount));
+            default -> u.setMark(String.format(
+                    I18n.t("resultset.mark.batch_insert", "结果集批量新增（%d 行）"), plan.sourceRowCount));
+        }
+        return u;
+    }
+
+    private static void bindPlanParams(PreparedStatement ps, List<ResultSetBatchSqlBuilder.Param> params)
+            throws SQLException {
+        for (int i = 0; i < params.size(); i++) {
+            ResultSetBatchSqlBuilder.Param p = params.get(i);
+            if (p.binary != null) {
+                ps.setBytes(i + 1, p.binary);
+            } else {
+                ps.setObject(i + 1, p.value);
+            }
+        }
     }
 
     private static String normalizeIdentifier(String identifier) {

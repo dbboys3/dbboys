@@ -513,6 +513,9 @@ public class SqlExecutionHelper {
     private void executeSelectOrCallInBatch(SimpleDateFormat sdf, Sql sql, Task<?> task) throws InterruptedException, java.io.IOException {
         ctrl.customResultsetTab = new CustomResultsetTab(ctrl.sqlConnect, ctrl.sqlExecuteProcessStackPane);
         ctrl.activeResultSetController = ctrl.customResultsetTab.resultSetTabController;
+        if (ctrl.customResultsetTab.resultSetTabController != null) {
+            ctrl.customResultsetTab.resultSetTabController.setChangeResultSink(ctrl::appendUpdateResults);
+        }
         ctrl.sqlStartTime = System.currentTimeMillis();
         try {
             if (sql.getSqlType().equals("SELECT")) {

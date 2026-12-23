@@ -23,6 +23,7 @@ import com.dbboys.infra.config.ConfigManager;
 import com.dbboys.ui.notification.NotificationUtil;
 import com.dbboys.ui.dialog.AlertUtil;
 import com.dbboys.model.Connect;
+import com.dbboys.model.UpdateResult;
 import javafx.application.Platform;
 import javafx.beans.binding.Bindings;
 import javafx.beans.property.BooleanProperty;
@@ -225,14 +226,22 @@ public class ResultSetTabController {
         editCommitMode = commitMode;
     }
 
+    private java.util.function.Consumer<List<UpdateResult>> changeResultSink;
+
+    public void setChangeResultSink(java.util.function.Consumer<List<UpdateResult>> sink) {
+        this.changeResultSink = sink;
+    }
+
     public boolean getResultSetEditAllowed() {
         return resultSetEditAllowed.get();
     }
 
+    private final BooleanProperty savingPendingDml = new SimpleBooleanProperty(false);
+
     private void bindUiState() {
         var toolbarDisabled = Bindings.createBooleanBinding(
-                () -> !resultSetEditAllowed.get(),
-                resultSetEditAllowed);
+                () -> !resultSetEditAllowed.get() || savingPendingDml.get(),
+                resultSetEditAllowed, savingPendingDml);
         resultSetInsertRowButton.disableProperty().bind(toolbarDisabled);
         resultSetDeleteRowButton.disableProperty().bind(toolbarDisabled);
         resultSetSaveEditsButton.disableProperty().bind(toolbarDisabled);
@@ -1026,66 +1035,92 @@ public class ResultSetTabController {
     }
 
     private void saveAllPendingDml() {
+        if (savingPendingDml.get()) {
+            return;
+        }
         stopResultSetCellEdit();
         if (!hasPendingDml()) {
             NotificationUtil.showMainNotification(I18n.t("resultset.edit.nothing_to_save", "没有待保存的更改。"));
             return;
         }
-        SimpleStringProperty txForSave =
-                editSqlTransactionText != null ? editSqlTransactionText : new SimpleStringProperty("");
-        List<ObservableList<String>> deletes = new ArrayList<>(pendingDeleteRows);
-        List<ObservableList<String>> updates = new ArrayList<>(pendingUpdateRows);
-        List<ObservableList<String>> inserts = new ArrayList<>(pendingInsertRows);
-        Map<ObservableList<String>, ObservableList<String>> snapCopy = new IdentityHashMap<>();
-        for (ObservableList<String> r : updates) {
-            ObservableList<String> s = originalRowSnapshots.get(r);
-            if (s != null) {
-                snapCopy.put(r, copyResultRow(s));
-            }
-        }
+        savingPendingDml.set(true);
+        resultSetTableView.setDisable(true);
+        sqlExecuteProcessStackPane.setVisible(true);
+        sqlExecuteProcessLabel.setText(I18n.t("resultset.notice.batch_saving", "结果集变更正在保存，请稍等..."));
+
         Set<ObservableList<String>> deleteIdentity = Collections.newSetFromMap(new IdentityHashMap<>());
-        deleteIdentity.addAll(deletes);
+        deleteIdentity.addAll(pendingDeleteRows);
+        List<ObservableList<String>> deletedRowsToRemove = new ArrayList<>(pendingDeleteRows);
+        List<ResultSetBatchSqlBuilder.RowData> deleteData = new ArrayList<>();
+        for (ObservableList<String> row : deletedRowsToRemove) {
+            deleteData.add(new ResultSetBatchSqlBuilder.RowData(row, null, copyBinaryEditsForSave(row)));
+        }
+        List<ResultSetBatchSqlBuilder.RowData> updateData = new ArrayList<>();
+        for (ObservableList<String> row : new ArrayList<>(pendingUpdateRows)) {
+            if (deleteIdentity.contains(row)) {
+                continue;
+            }
+            ObservableList<String> snap = originalRowSnapshots.get(row);
+            if (snap == null) {
+                continue;
+            }
+            updateData.add(new ResultSetBatchSqlBuilder.RowData(row, snap, copyBinaryEditsForSave(row)));
+        }
+        List<ResultSetBatchSqlBuilder.RowData> insertData = new ArrayList<>();
+        for (ObservableList<String> row : new ArrayList<>(pendingInsertRows)) {
+            if (deleteIdentity.contains(row)) {
+                continue;
+            }
+            insertData.add(new ResultSetBatchSqlBuilder.RowData(row, null, copyBinaryEditsForSave(row)));
+        }
+        String table = resultFromTable;
+        List<String> colsSnapshot = resultTableCols != null ? new ArrayList<>(resultTableCols) : new ArrayList<>();
+        List<Integer> pkSnapshot = resultTablePriNum != null ? new ArrayList<>(resultTablePriNum) : new ArrayList<>();
 
         AppExecutor.runAsync(() -> {
             try {
-                for (ObservableList<String> row : deletes) {
-                    editHelper.deleteRow(row, txForSave, editCommitMode);
-                }
-                for (ObservableList<String> row : updates) {
-                    if (deleteIdentity.contains(row)) {
-                        continue;
-                    }
-                    ObservableList<String> snap = snapCopy.get(row);
-                    if (snap == null) {
-                        continue;
-                    }
-                    editHelper.flushRowUpdates(row, snap, txForSave, editCommitMode);
-                }
-                for (ObservableList<String> row : inserts) {
-                    if (deleteIdentity.contains(row)) {
-                        continue;
-                    }
-                    editHelper.insertRow(row, txForSave, editCommitMode);
-                }
+                List<UpdateResult> savedResults = editHelper.saveBatchInNewConnectionTransaction(
+                        table, colsSnapshot, pkSnapshot, deleteData, updateData, insertData);
                 Platform.runLater(() -> {
-                    for (ObservableList<String> row : deletes) {
-                        removeResultSetRowByIdentity(row);
-                    }
+                    finishBatchSaveProgress();
+                    removeDeletedRowsInBatch(deletedRowsToRemove);
                     clearAllPendingDmlState();
                     syncEmptyResultPlaceholder();
-                });
-            } catch (SQLException ex) {
-                log.error(ex.getMessage(), ex);
-                Platform.runLater(() -> {
-                    if (SqlErrorUtil.isDisconnectError(sqlConnect, ex)) {
-                        hiddenDisconnectedButton.fire();
-                    } else {
-                        AlertUtil.CustomAlert(I18n.t("common.error", "错误"),
-                                "[" + ex.getErrorCode() + "]" + ex.getMessage());
+                    if (changeResultSink != null && !savedResults.isEmpty()) {
+                        changeResultSink.accept(savedResults);
                     }
+                    if (!savedResults.isEmpty()) {
+                        NotificationUtil.showMainNotification(
+                                I18n.t("resultset.notice.batch_save_done", "保存成功，已在新连接的单个事务中提交"));
+                    }
+                });
+            } catch (Exception ex) {
+                log.error("Result set batch save failed: {}", ex.getMessage(), ex);
+                String detail = ex instanceof SQLException sqlEx
+                        ? "[" + sqlEx.getErrorCode() + "]" + sqlEx.getMessage()
+                        : ex.getMessage();
+                Platform.runLater(() -> {
+                    finishBatchSaveProgress();
+                    AlertUtil.CustomAlert(
+                            I18n.t("common.error", "错误"),
+                            I18n.t("resultset.error.batch_rollback", "保存失败，已回滚本批全部修改：")
+                                    + "\n" + (detail != null ? detail : ex.toString()));
                 });
             }
         });
+    }
+
+    private void finishBatchSaveProgress() {
+        savingPendingDml.set(false);
+        resultSetTableView.setDisable(false);
+        if (sqlTask == null || !sqlTask.isRunning()) {
+            sqlExecuteProcessStackPane.setVisible(false);
+        }
+    }
+
+    private Map<Integer, byte[]> copyBinaryEditsForSave(ObservableList<String> row) {
+        Map<Integer, byte[]> edits = pendingBinaryLobEdits.get(row);
+        return edits == null || edits.isEmpty() ? Map.of() : new HashMap<>(edits);
     }
 
     private void cancelAllPendingDml() {
@@ -1108,6 +1143,25 @@ public class ResultSetTabController {
         }
         clearAllPendingDmlState();
         syncEmptyResultPlaceholder();
+    }
+
+    private void removeDeletedRowsInBatch(List<ObservableList<String>> rowsToRemove) {
+        if (rowsToRemove == null || rowsToRemove.isEmpty()) {
+            return;
+        }
+        Set<ObservableList<String>> removeSet = Collections.newSetFromMap(new IdentityHashMap<>());
+        removeSet.addAll(rowsToRemove);
+        ObservableList<ObservableList<String>> items = resultSetTableView.getItems();
+        if (items == null || items.isEmpty()) {
+            return;
+        }
+        List<ObservableList<String>> remaining = new ArrayList<>(items.size());
+        for (ObservableList<String> row : items) {
+            if (!removeSet.contains(row)) {
+                remaining.add(row);
+            }
+        }
+        items.setAll(remaining);
     }
 
     private boolean removeResultSetRowByIdentity(ObservableList<String> targetRow) {

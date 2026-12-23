@@ -112,7 +112,10 @@ public class SqlTabUiHelper {
         FXMLLoader loader = new FXMLLoader(getClass().getResource("/fxml/ResultSetTab.fxml"));
         loader.setControllerFactory(clazz -> {
             if (clazz == ResultSetTabController.class) {
-                return new ResultSetTabController(ctrl.sqlConnect, ctrl.sqlExecuteProcessStackPane);
+                ResultSetTabController controller =
+                        new ResultSetTabController(ctrl.sqlConnect, ctrl.sqlExecuteProcessStackPane);
+                controller.setChangeResultSink(ctrl::appendUpdateResults);
+                return controller;
             }
             try {
                 return clazz.getDeclaredConstructor().newInstance();

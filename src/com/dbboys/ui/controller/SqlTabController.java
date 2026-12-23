@@ -281,6 +281,25 @@ public class SqlTabController {
         });
     }
 
+    void appendUpdateResults(List<UpdateResult> results) {
+        if (results == null || results.isEmpty()) {
+            return;
+        }
+        Runnable task = () -> {
+            if (updateResults == null) {
+                return;
+            }
+            updateResults.addAll(results);
+            applyUpdateResultFilter();
+            refreshResultFilterButtons();
+        };
+        if (Platform.isFxApplicationThread()) {
+            task.run();
+        } else {
+            Platform.runLater(task);
+        }
+    }
+
     void applyUpdateResultFilter() {
         if (filteredUpdateResults == null) {
             return;
