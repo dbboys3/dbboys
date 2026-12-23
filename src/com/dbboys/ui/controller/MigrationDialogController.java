@@ -4,6 +4,7 @@ import com.dbboys.app.AppExecutor;
 import com.dbboys.app.AppState;
 import com.dbboys.core.DatabasePlatform;
 import com.dbboys.core.MetadataRepository;
+import com.dbboys.core.PlatformCapability;
 import com.dbboys.core.PlatformResolvers;
 import com.dbboys.infra.db.LocalDbRepository;
 import com.dbboys.infra.db.MetadataLoadTimeout;
@@ -103,8 +104,8 @@ public class MigrationDialogController {
                             String.CASE_INSENSITIVE_ORDER);
     private static final double DIALOG_W = 720;
     private static final double DIALOG_MIN_W = 558;
-    private static final double DIALOG_H = 540;
-    private static final double DIALOG_MIN_H = 420;
+    private static final double DIALOG_H = 612;
+    private static final double DIALOG_MIN_H = 480;
     private static final double TYPE_SELECTION_WIDTH = 300;
     private static final double SETTING_INPUT_WIDTH = 100;
     private static final double CHARACTER_LENGTH_INPUT_WIDTH = 49;
@@ -2222,13 +2223,23 @@ public class MigrationDialogController {
                     source, sourceDatabase, sourceSchema);
             String targetDbType = MigrationConnectInfo.resolveTargetMappingType(
                     target, targetDatabase, targetSchema);
+            String sourceSqlMode = MigrationConnectInfo.resolveSqlMode(source);
+            String targetSqlMode = MigrationConnectInfo.resolveSqlMode(target);
+            boolean sourceSupportsSqlMode = sourceSqlMode != null && !sourceSqlMode.isBlank()
+                    && !"sqlmode=none".equalsIgnoreCase(sourceSqlMode.trim())
+                    && PlatformResolvers.get().requirePlatform(source)
+                    .has(PlatformCapability.SUPPORTS_SQL_MODE);
+            boolean showTableSqlModeWarning = source.getDbtype() != null
+                    && "GBASE 8S".equalsIgnoreCase(source.getDbtype())
+                    && sourceSupportsSqlMode;
             Platform.runLater(() -> {
                 MigrationMappingDialogController dialogController =
                         new MigrationMappingDialogController();
                 Map<String, String> result = dialogController.showAndWait(
                         dialogStage, taskName, sourceDbType, targetDbType,
                         source.getDbtype(), target.getDbtype(), mappings,
-                        skipTypeMapping, excludedMappingTypes);
+                        skipTypeMapping, excludedMappingTypes,
+                        sourceSqlMode, targetSqlMode, showTableSqlModeWarning);
                 if (result != null) {
                     mappings = result;
                     skipTypeMapping = dialogController.isClearedAll();
@@ -2382,14 +2393,16 @@ public class MigrationDialogController {
                 MigrationObjectRef.Kind.TABLE,
                 MigrationObjectRef.Kind.INDEX,
                 MigrationObjectRef.Kind.FOREIGN_KEY,
+                MigrationObjectRef.Kind.TRIGGER,
                 MigrationObjectRef.Kind.VIEW,
                 MigrationObjectRef.Kind.SEQUENCE,
                 MigrationObjectRef.Kind.SYNONYM,
-                MigrationObjectRef.Kind.TRIGGER,
                 MigrationObjectRef.Kind.FUNCTION,
                 MigrationObjectRef.Kind.PROCEDURE,
                 MigrationObjectRef.Kind.PACKAGE,
-                MigrationObjectRef.Kind.TYPE);
+                MigrationObjectRef.Kind.TYPE,
+                MigrationObjectRef.Kind.QUEUE,
+                MigrationObjectRef.Kind.JOB);
     }
 
     /** 源端会话：schema 非空→catalog=库 + sessionCatalog=模式；否则走方言 setSessionCatalog。 */
@@ -2499,6 +2512,8 @@ public class MigrationDialogController {
             case TYPE -> "Types";
             case INDEX -> "Indexes";
             case FOREIGN_KEY -> "Foreign Keys";
+            case QUEUE -> "Queues";
+            case JOB -> "Jobs";
             case ALL -> "All";
         };
     }

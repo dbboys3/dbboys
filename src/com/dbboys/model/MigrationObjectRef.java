@@ -24,7 +24,7 @@ public record MigrationObjectRef(String catalog, String schema, Kind kind, Strin
                                  String parent) {
                                      private static final Logger log = LogManager.getLogger(MigrationObjectRef.class);
 
-    public enum Kind { TABLE, VIEW, SEQUENCE, SYNONYM, TRIGGER, FUNCTION, PROCEDURE, PACKAGE, TYPE, INDEX, FOREIGN_KEY, ALL }
+    public enum Kind { TABLE, VIEW, SEQUENCE, SYNONYM, TRIGGER, FUNCTION, PROCEDURE, PACKAGE, TYPE, INDEX, FOREIGN_KEY, QUEUE, JOB, ALL }
 
     public MigrationObjectRef {
         catalog = normalize(catalog);

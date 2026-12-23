@@ -6876,6 +6876,10 @@ o6XsZown0t5sfo/4K+vj7PuXPn6i9evDgGGKFQyOjp6Qm3t7d/RDcBGmUYEP7jgoKCzYsWLfJYa7quU2
   -fx-text-fill: -color-danger-fg;
 }
 
+.mapping-sqlmode-warning-label {
+  -fx-text-fill: -color-danger-fg;
+}
+
 .migration-stats-total-text {
   -fx-text-fill: -color-fg-default;
 }

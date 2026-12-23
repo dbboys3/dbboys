@@ -71,7 +71,7 @@ public class ViewSynonymDdlConverterTest {
                 "CREATE OR REPLACE VIEW \"APP\".\"V_EMP\" AS",
                 "Oracle view header rebuilt");
         Assert.assertContains(converted,
-                "SELECT \"ID\", COALESCE(\"NAME\", '') AS \"NAME\"",
+                "SELECT \"ID\", NVL(\"NAME\", '') AS \"NAME\"",
                 "SQL Server identifiers and ISNULL converted");
         Assert.assertContains(converted, "FROM \"DBO\".\"EMP\"",
                 "SQL Server qualified base table converted");
@@ -204,5 +204,71 @@ public class ViewSynonymDdlConverterTest {
         Assert.assertContains(postgresTarget,
                 "SELECT \"id\", 'plain text' AS \"label\" FROM \"src\".\"source_table\"",
                 "MySQL double-quoted literal becomes a SQL string");
+    }
+
+    @Test
+    public void gbaseOracleViewRewritesInformixSyntaxForRealOracle() {
+        String source = """
+                SET ENVIRONMENT SQLMODE 'Oracle';
+                create view zb_v (gsdm, bdrq, txt) as
+                select x0.gsdm, LEFT (x0.bdrq ,4 ), x1.name ::lvarchar(2048)
+                from (select x3.gsdm, x3.id, x3.name from t_inner x3) x1(gsdm,id,name)on (x0.gsdm = x1.gsdm )
+                where equal(x0.id ,x1.id ) and x0.code = NVL(x1.id ,-1 ) and x0.memo != 'a::b'
+                  and (x0.a = 1) and (x0.b = 2)
+                """;
+
+        String converted = ViewSynonymDdlConverter.convertView(
+                source, "zb_v", "ORACLE", "ORACLE", null, true, "GBASE 8S", "ORACLE");
+
+        Assert.assertNotContains(converted, "SET ENVIRONMENT SQLMODE", "sqlmode removed");
+        Assert.assertNotContains(converted, "gsdm,id,name)", "derived alias column list removed");
+        Assert.assertContains(converted, "x1 on", "derived alias kept before ON");
+        Assert.assertContains(converted, "SUBSTR(x0.bdrq, 1, 4)", "LEFT function converted");
+        Assert.assertContains(converted, "CAST(x1.name AS VARCHAR2(2048))", "lvarchar cast converted");
+        Assert.assertContains(converted, "(x0.id = x1.id)", "equal function converted");
+        Assert.assertContains(converted, "NVL(x1.id ,-1 )", "NVL preserved on Oracle");
+        Assert.assertContains(converted, "'a::b'", "string literal cast marker preserved");
+        Assert.assertContains(converted, "and (x0.a = 1) and (x0.b = 2)",
+                "parenthesized predicates are not mistaken for alias column lists");
+    }
+
+    @Test
+    public void oracleTargetKeepsNvlForMixedCharNumericFallback() {
+        String source = "create view v_t as select nvl(djbh, -1) from zb_cgjh";
+        String converted = ViewSynonymDdlConverter.convertView(
+                source, "v_t", "ORACLE", "ORACLE", null, true);
+        Assert.assertContains(converted, "nvl(djbh, -1)",
+                "Oracle NVL is not replaced with type-strict COALESCE");
+        Assert.assertNotContains(converted, "COALESCE", "no COALESCE on Oracle target");
+    }
+
+    @Test
+    public void derivedAliasColumnListNamesArePushedIntoFirstSelectBranch() {
+        String source = """
+                create view v_union as select q.kmdm, q.kmmc from
+                (select a, CASE WHEN x = 1 THEN 'y' ELSE 'z' END from t1
+                 union all select b, 'n' from t2) q(kmdm,kmmc)on (q.kmdm = q.kmmc)
+                """;
+
+        String converted = ViewSynonymDdlConverter.convertView(
+                source, "v_union", "ORACLE", "ORACLE", null, true, "GBASE 8S", "ORACLE");
+
+        Assert.assertContains(converted, "a AS kmdm", "first select item renamed by position");
+        Assert.assertContains(converted, "END AS kmmc", "CASE expression aliased without inner parens");
+        Assert.assertNotContains(converted, "q(kmdm,kmmc)", "outer derived alias column list removed");
+        int firstAlias = converted.indexOf("AS kmmc");
+        Assert.assertEquals(firstAlias, converted.lastIndexOf("AS kmmc"),
+                "UNION second branch is not aliased redundantly");
+        Assert.assertContains(converted, "q on", "derived table alias kept before ON");
+    }
+
+    @Test
+    public void derivedAliasColumnCountMismatchFallsBackWithoutCorruptingSelect() {
+        String source = "create view v_m as select * from (select a from t) q(k1,k2) where q.a > 0";
+        String converted = ViewSynonymDdlConverter.convertView(
+                source, "v_m", "ORACLE", "ORACLE", null, true, "GBASE 8S", "ORACLE");
+
+        Assert.assertContains(converted, "select a from t) q where",
+                "mismatched alias list dropped without touching inner select");
     }
 }

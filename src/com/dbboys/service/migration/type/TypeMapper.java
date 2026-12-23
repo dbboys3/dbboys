@@ -3,6 +3,7 @@ package com.dbboys.service.migration.type;
 import com.dbboys.core.TemporalDefaultSql;
 import com.dbboys.model.ColumnsInfo;
 import com.dbboys.model.TableConstraint;
+import com.dbboys.service.ddl.DdlTextSupport;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -392,7 +393,7 @@ public final class TypeMapper {
      * @return 可直接拼进 DDL 的字面量文本，或 null 表示不输出 DEFAULT 子句
      */
     private static String mapDefault(String def, String sourceDbType, String targetDbType,
-            String targetProductDbType, String col, List<String> warnings) {
+            String targetProductDbType, String sourceProductDbType, String col, List<String> warnings) {
         if (def == null) {
             return null;
         }
@@ -410,6 +411,9 @@ public final class TypeMapper {
             return d;
         }
         String upper = d.toUpperCase(Locale.ROOT);
+        if (isOracleFamily(targetDbType) && d.matches("(?i)NOW\\s*\\(\\s*\\d*\\s*\\)")) {
+            return "LOCALTIMESTAMP";
+        }
         String temporalDefault = TemporalDefaultSql.map(
                 upper, targetDbType, targetProductDbType);
         if (temporalDefault != null) {
@@ -426,6 +430,12 @@ public final class TypeMapper {
                 }
                 return "TRUE".equals(upper) ? "1" : "0";
             default:
+                if (isOracleFamily(targetDbType)) {
+                    d = DdlTextSupport.normalizeOracleTemporalKeywords(d);
+                    if (isInformixFamily(sourceProductDbType) || isInformixFamily(sourceDbType)) {
+                        d = DdlTextSupport.rewriteInformixCasts(d, targetDbType);
+                    }
+                }
                 if (isSafeDefaultExpression(d)) {
                     if (!sameDefaultDialectFamily(sourceDbType, targetDbType)) {
                         warnings.add("列 " + col + " 的默认值表达式 '" + def
@@ -818,14 +828,21 @@ public final class TypeMapper {
                 typeSql = typeSql + " UNSIGNED";
             }
 
-            StringBuilder line = new StringBuilder("  " + outputCol + " " + typeSql);
             String generationExpression = column.getGenerationExpression();
             boolean generated = generationExpression != null
                     && !generationExpression.isBlank();
+            String renderedExpression = null;
             if (generated) {
-                String renderedExpression = rewriteGenerationExpressionForTarget(
+                renderedExpression = rewriteGenerationExpressionForTarget(
                         generationExpression.trim(), sourceDbType, targetDbType,
-                        quoteMysqlIdentifiers, quoteOracleIdentifiers, targetProductDbType);
+                        quoteMysqlIdentifiers, quoteOracleIdentifiers, targetProductDbType,
+                        sourceProductDbType);
+                if (oracleTarget) {
+                    typeSql = widenOracleGeneratedType(typeSql, renderedExpression, col, warnings);
+                }
+            }
+            StringBuilder line = new StringBuilder("  " + outputCol + " " + typeSql);
+            if (generated) {
                 line.append(" GENERATED ALWAYS AS (").append(renderedExpression).append(")");
                 String storage = column.getGenerationStorage();
                 if ("VIRTUAL".equalsIgnoreCase(storage) && postgresProduct) {
@@ -837,7 +854,7 @@ public final class TypeMapper {
                 }
             } else {
                 String def = mapDefault(column.getColDef(), sourceDbType, targetDbType,
-                        targetProductDbType, col, warnings);
+                        targetProductDbType, sourceProductDbType, col, warnings);
                 if (def != null) {
                     line.append(" DEFAULT ").append(def);
                 }
@@ -989,6 +1006,35 @@ public final class TypeMapper {
         return "ALTER TABLE " + tableName + " ADD PRIMARY KEY (" + cols + ")";
     }
 
+    /** 生成列 CAST 到 VARCHAR2(n) 时，列声明长度不能小于 n，否则 Oracle 建表报 ORA-12899。 */
+    static String widenOracleGeneratedType(String typeSql, String renderedExpression,
+                                           String colName, List<String> warnings) {
+        if (typeSql == null || renderedExpression == null) {
+            return typeSql;
+        }
+        java.util.regex.Matcher typeMatcher = java.util.regex.Pattern
+                .compile("(?i)^(CHAR|VARCHAR2)\\s*\\(\\s*(\\d+)\\s*\\)$")
+                .matcher(typeSql.trim());
+        if (!typeMatcher.matches()) {
+            return typeSql;
+        }
+        int declared = Integer.parseInt(typeMatcher.group(2));
+        java.util.regex.Matcher castMatcher = java.util.regex.Pattern
+                .compile("(?i)\\bAS\\s+VARCHAR2\\s*\\(\\s*(\\d+)\\s*\\)")
+                .matcher(renderedExpression);
+        int required = declared;
+        while (castMatcher.find()) {
+            required = Math.max(required, Integer.parseInt(castMatcher.group(1)));
+        }
+        int effective = Math.min(required, 4000);
+        if (effective <= declared) {
+            return typeSql;
+        }
+        warnings.add("列 " + colName + " 生成表达式长度为 " + effective
+                + "，超过声明长度 " + declared + "，已改为 VARCHAR2(" + effective + ")");
+        return "VARCHAR2(" + effective + ")";
+    }
+
     /** Converts identifier quoting inside generated expressions to the target dialect. */
     private static String rewriteGenerationExpressionForTarget(
             String expression,
@@ -996,7 +1042,8 @@ public final class TypeMapper {
             String targetDbType,
             boolean mysqlQuoteIdentifiers,
             boolean oracleQuoteIdentifiers,
-            String targetProductDbType) {
+            String targetProductDbType,
+            String sourceProductDbType) {
         if (expression == null || expression.isBlank()) {
             return "";
         }
@@ -1065,7 +1112,14 @@ public final class TypeMapper {
             result.append(ch);
             i++;
         }
-        return result.toString();
+        String rewritten = result.toString();
+        if (oracleTarget) {
+            rewritten = DdlTextSupport.normalizeOracleTemporalKeywords(rewritten);
+            if (isInformixFamily(sourceProductDbType) || isInformixFamily(sourceDbType)) {
+                rewritten = DdlTextSupport.rewriteInformixCasts(rewritten, targetDbType);
+            }
+        }
+        return rewritten;
     }
 
     private static int scanExpressionIdentifier(String text, int start, char quote) {

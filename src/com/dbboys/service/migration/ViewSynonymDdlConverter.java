@@ -2,7 +2,10 @@ package com.dbboys.service.migration;
 
 import com.dbboys.service.ddl.DdlTextSupport;
 
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Locale;
+import java.util.Set;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -64,6 +67,18 @@ public final class ViewSynonymDdlConverter {
                                      String targetSemanticType,
                                      String targetSchema,
                                      boolean quoteOracleNames) {
+        return convertView(sourceDdl, fallbackName, sourceSemanticType, targetSemanticType,
+                targetSchema, quoteOracleNames, null, null);
+    }
+
+    public static String convertView(String sourceDdl,
+                                     String fallbackName,
+                                     String sourceSemanticType,
+                                     String targetSemanticType,
+                                     String targetSchema,
+                                     boolean quoteOracleNames,
+                                     String sourceProductDbType,
+                                     String targetProductDbType) {
         if (sourceDdl == null || sourceDdl.isBlank()) {
             return sourceDdl;
         }
@@ -93,8 +108,21 @@ public final class ViewSynonymDdlConverter {
                 ? "" : " (" + convertQuotedIdentifiers(
                         stripOuterParentheses(columnList), sourceSemanticType,
                         targetSemanticType, quoteOracleNames) + ")";
+        String sourceBody = stripTerminators(body);
+        boolean gbaseSource = is(sourceProductDbType, "GBASE 8S")
+                || is(sourceProductDbType, "INFORMIX")
+                || sourceDdl.toUpperCase(Locale.ROOT).contains("SET ENVIRONMENT SQLMODE");
+        boolean realOracleTarget = is(targetSemanticType, "ORACLE")
+                && (targetProductDbType == null || targetProductDbType.isBlank()
+                || is(targetProductDbType, "ORACLE"));
+        if (gbaseSource && realOracleTarget) {
+            sourceBody = stripDerivedTableColumnLists(sourceBody);
+            sourceBody = DdlTextSupport.rewriteInformixCasts(sourceBody, "ORACLE");
+            sourceBody = rewriteInformixFunctionCalls(sourceBody);
+            sourceBody = DdlTextSupport.normalizeOracleTemporalKeywords(sourceBody);
+        }
         String convertedBody = convertViewBody(
-                stripTerminators(body), sourceSemanticType, targetSemanticType);
+                sourceBody, sourceSemanticType, targetSemanticType);
 
         String createPrefix = viewCreatePrefix(targetSemanticType);
         return createPrefix + targetName + targetColumns + " AS\n"
@@ -270,9 +298,10 @@ public final class ViewSynonymDdlConverter {
     private static String mapWord(String word, String sourceType,
                                   String targetType, boolean functionCall) {
         String upper = word.toUpperCase(Locale.ROOT);
-        if (functionCall && ("NVL".equals(upper)
-                || "IFNULL".equals(upper)
-                || "ISNULL".equals(upper))) {
+        if (functionCall && ("IFNULL".equals(upper) || "ISNULL".equals(upper))) {
+            return isOracleFamily(targetType) ? "NVL" : "COALESCE";
+        }
+        if (functionCall && "NVL".equals(upper) && !isOracleFamily(targetType)) {
             return "COALESCE";
         }
         if (functionCall && is(targetType, "SQLSERVER") && "LENGTH".equals(upper)) {
@@ -542,6 +571,377 @@ public final class ViewSynonymDdlConverter {
         }
         String name = split >= 0 ? value.substring(split + 1) : value;
         return DdlTextSupport.unquoteIdentifier(name);
+    }
+
+    private static final Pattern DERIVED_ALIAS_CANDIDATE = Pattern.compile(
+            "\\)\\s*(?:AS\\s+)?(\"(?:[^\"]|\"\")*\"|[A-Za-z_][A-Za-z0-9_$#]*)\\s*\\(",
+            Pattern.CASE_INSENSITIVE);
+    private static final Pattern COLUMN_LIST_ITEMS = Pattern.compile(
+            "\\s*(?:\"[^\"]*\"|`[^`]*`|\\[[^\\]]*\\]|[A-Za-z_][A-Za-z0-9_$#]*)"
+                    + "(?:\\s*,\\s*(?:\"[^\"]*\"|`[^`]*`|\\[[^\\]]*\\]|[A-Za-z_][A-Za-z0-9_$#]*))*\\s*");
+    private static final Pattern SELECT_KEYWORD = Pattern.compile("(?i)\\b(?:SELECT|WITH)\\b");
+    private static final Set<String> DERIVED_ALIAS_RESERVED = Set.of(
+            "AND", "OR", "ON", "WHERE", "WHEN", "THEN", "ELSE", "END", "LEFT", "RIGHT",
+            "INNER", "OUTER", "CROSS", "FULL", "JOIN", "FROM", "GROUP", "ORDER", "BY",
+            "HAVING", "UNION", "MINUS", "INTERSECT", "AS", "IN", "NOT", "EXISTS", "VALUES",
+            "SELECT", "CASE", "FETCH", "LIMIT", "OFFSET", "CONNECT", "START", "QUALIFY");
+    private static final Set<String> DERIVED_ALIAS_FOLLOWERS = Set.of(
+            "ON", "WHERE", "LEFT", "RIGHT", "INNER", "OUTER", "CROSS", "FULL", "JOIN",
+            "GROUP", "ORDER", "HAVING", "UNION", "MINUS", "INTERSECT", "CONNECT", "START",
+            "QUALIFY");
+    private static final Pattern INFORMIX_FUNC_CALL = Pattern.compile(
+            "\\b(LEFT|RIGHT|EQUAL)\\s*\\(", Pattern.CASE_INSENSITIVE);
+
+    /**
+     * GBase / Informix emit {@code (subquery) alias(col1, col2)} where the outer
+     * column list names the subquery columns positionally. Oracle does not allow
+     * the alias column list, so push each name into the first SELECT branch as
+     * {@code AS col} and keep only {@code alias}. Innermost lists go first.
+     */
+    static String stripDerivedTableColumnLists(String sql) {
+        if (sql == null || sql.indexOf(')') < 0) {
+            return sql;
+        }
+        String current = sql;
+        for (int pass = 0; pass < 128; pass++) {
+            String clean = codeOnlySql(current);
+            List<AliasCandidate> all = new ArrayList<>();
+            Matcher matcher = DERIVED_ALIAS_CANDIDATE.matcher(clean);
+            while (matcher.find()) {
+                AliasCandidate candidate = toAliasCandidate(current, clean, matcher);
+                if (candidate != null) {
+                    all.add(candidate);
+                }
+            }
+            List<AliasCandidate> innermost = new ArrayList<>();
+            for (AliasCandidate candidate : all) {
+                boolean hasInner = false;
+                for (AliasCandidate other : all) {
+                    if (other != candidate
+                            && other.openSubquery > candidate.openSubquery
+                            && other.closeSubquery <= candidate.closeSubquery) {
+                        hasInner = true;
+                        break;
+                    }
+                }
+                if (!hasInner) {
+                    innermost.add(candidate);
+                }
+            }
+            if (innermost.isEmpty()) {
+                return current;
+            }
+            innermost.sort(java.util.Comparator.comparingInt(
+                    (AliasCandidate c) -> c.openSubquery).reversed());
+            StringBuilder next = new StringBuilder(current);
+            for (AliasCandidate candidate : innermost) {
+                String inner = current.substring(candidate.openSubquery + 1, candidate.closeSubquery);
+                String innerRewritten = applyPositionalColumnAliases(inner, candidate.columnTokens);
+                next.replace(candidate.openSubquery, candidate.replaceEnd,
+                        "(" + innerRewritten + ") " + candidate.aliasToken + " ");
+            }
+            current = next.toString();
+        }
+        return current;
+    }
+
+    private record AliasCandidate(int openSubquery, int closeSubquery,
+                                  int replaceEnd, String aliasToken,
+                                  List<String> columnTokens) {
+    }
+
+    private static AliasCandidate toAliasCandidate(String sql, String clean, Matcher matcher) {
+        String aliasToken = matcher.group(1);
+        String bareAlias = unquoteAlias(aliasToken);
+        if (DERIVED_ALIAS_RESERVED.contains(bareAlias.toUpperCase(Locale.ROOT))) {
+            return null;
+        }
+        int closeSubquery = matcher.start();
+        int openColumns = matcher.end() - 1;
+        int closeColumns = matchingParen(clean, openColumns);
+        if (closeColumns < 0
+                || !COLUMN_LIST_ITEMS.matcher(clean.substring(openColumns + 1, closeColumns)).matches()) {
+            return null;
+        }
+        int openSubquery = matchingOpenParen(clean, closeSubquery);
+        if (openSubquery < 0 || !SELECT_KEYWORD.matcher(
+                clean.substring(openSubquery + 1, closeSubquery)).find()) {
+            return null;
+        }
+        int after = closeColumns + 1;
+        while (after < clean.length() && Character.isWhitespace(clean.charAt(after))) {
+            after++;
+        }
+        if (after < clean.length()) {
+            char next = clean.charAt(after);
+            if (next != ',' && next != ')' && next != ';') {
+                int wordEnd = after;
+                while (wordEnd < clean.length() && Character.isLetter(clean.charAt(wordEnd))) {
+                    wordEnd++;
+                }
+                if (wordEnd == after || !DERIVED_ALIAS_FOLLOWERS.contains(
+                        clean.substring(after, wordEnd).toUpperCase(Locale.ROOT))) {
+                    return null;
+                }
+            }
+        }
+        List<String> columnTokens = new ArrayList<>();
+        Matcher columns = Pattern.compile(
+                "\"(?:[^\"]|\"\")*\"|`[^`]*`|\\[[^\\]]*\\]|[A-Za-z_][A-Za-z0-9_$#]*")
+                .matcher(sql.substring(openColumns + 1, closeColumns));
+        while (columns.find()) {
+            columnTokens.add(columns.group());
+        }
+        if (columnTokens.isEmpty()) {
+            return null;
+        }
+        return new AliasCandidate(openSubquery, closeSubquery, after, aliasToken, columnTokens);
+    }
+
+    private static String applyPositionalColumnAliases(String inner, List<String> columnTokens) {
+        String clean = codeOnlySql(inner);
+        int p = 0;
+        while (p < clean.length() && Character.isWhitespace(clean.charAt(p))) {
+            p++;
+        }
+        if (!startsWithKeyword(clean, p, "SELECT")) {
+            return inner;
+        }
+        int itemsStart = p + "SELECT".length();
+        itemsStart = skipWhitespace(clean, itemsStart);
+        for (String modifier : List.of("DISTINCT", "ALL")) {
+            if (startsWithKeyword(clean, itemsStart, modifier)) {
+                itemsStart = skipWhitespace(clean, itemsStart + modifier.length());
+                break;
+            }
+        }
+        int depth = 0;
+        int listEnd = inner.length();
+        List<Integer> commas = new ArrayList<>();
+        for (int i = itemsStart; i < clean.length(); i++) {
+            char c = clean.charAt(i);
+            if (c == '(') {
+                depth++;
+            } else if (c == ')') {
+                depth--;
+                if (depth < 0) {
+                    return inner;
+                }
+            } else if (c == ',' && depth == 0) {
+                commas.add(i);
+            } else if (depth == 0 && Character.isLetter(c)
+                    && (i == itemsStart || !isWordPart(clean.charAt(i - 1)))) {
+                int wEnd = i + 1;
+                while (wEnd < clean.length() && isWordPart(clean.charAt(wEnd))) {
+                    wEnd++;
+                }
+                String word = clean.substring(i, wEnd).toUpperCase(Locale.ROOT);
+                if (word.equals("FROM") || word.equals("UNION")
+                        || word.equals("MINUS") || word.equals("INTERSECT")) {
+                    listEnd = i;
+                    break;
+                }
+                i = wEnd - 1;
+            }
+        }
+        List<String> selectItems = new ArrayList<>();
+        int itemStart = itemsStart;
+        for (int comma : commas) {
+            selectItems.add(inner.substring(itemStart, comma).trim());
+            itemStart = comma + 1;
+        }
+        selectItems.add(inner.substring(itemStart, listEnd).trim());
+        if (selectItems.size() != columnTokens.size()
+                || selectItems.stream().anyMatch(String::isEmpty)) {
+            return inner;
+        }
+        List<String> aliased = new ArrayList<>(selectItems.size());
+        for (int i = 0; i < selectItems.size(); i++) {
+            aliased.add(withSelectItemAlias(selectItems.get(i), columnTokens.get(i)));
+        }
+        String tail = inner.substring(listEnd).stripLeading();
+        return inner.substring(0, itemsStart) + String.join(", ", aliased)
+                + (tail.isEmpty() ? "" : " " + tail);
+    }
+
+    private static String withSelectItemAlias(String item, String aliasToken) {
+        Matcher existing = Pattern.compile(
+                "(?is)^(.+)\\s+AS\\s+(?:\"(?:[^\"]|\"\")*\"|[A-Za-z_][A-Za-z0-9_$#]*)\\s*$")
+                .matcher(item);
+        String expr = existing.matches() ? existing.group(1).trim() : item;
+        return expr + " AS " + aliasToken;
+    }
+
+    private static boolean startsWithKeyword(String text, int index, String keyword) {
+        if (index < 0 || index + keyword.length() > text.length()
+                || !text.regionMatches(true, index, keyword, 0, keyword.length())) {
+            return false;
+        }
+        int after = index + keyword.length();
+        return after >= text.length() || !isWordPart(text.charAt(after));
+    }
+
+    private static int skipWhitespace(String text, int index) {
+        int i = index;
+        while (i < text.length() && Character.isWhitespace(text.charAt(i))) {
+            i++;
+        }
+        return i;
+    }
+
+    private static boolean isWordPart(char ch) {
+        return Character.isLetterOrDigit(ch) || ch == '_' || ch == '$' || ch == '#';
+    }
+
+    /** Rewrites Informix LEFT/RIGHT/equal functions into Oracle expressions. */
+    static String rewriteInformixFunctionCalls(String body) {
+        if (body == null || body.isEmpty()) {
+            return body;
+        }
+        String current = body;
+        for (int guard = 0; guard < 10_000; guard++) {
+            String clean = codeOnlySql(current);
+            Matcher matcher = INFORMIX_FUNC_CALL.matcher(clean);
+            boolean replaced = false;
+            while (matcher.find()) {
+                int nameStart = matcher.start();
+                int before = nameStart - 1;
+                while (before >= 0 && Character.isWhitespace(current.charAt(before))) {
+                    before--;
+                }
+                if (before >= 0 && current.charAt(before) == '.') {
+                    continue;
+                }
+                int openParen = matcher.end() - 1;
+                int closeParen = matchingParen(clean, openParen);
+                if (closeParen < 0) {
+                    continue;
+                }
+                List<String> args = splitFunctionArguments(current, clean, openParen, closeParen);
+                String name = matcher.group(1).toUpperCase(Locale.ROOT);
+                String replacement = null;
+                if ("LEFT".equals(name) && args.size() == 2) {
+                    replacement = "SUBSTR(" + args.get(0) + ", 1, " + args.get(1) + ")";
+                } else if ("RIGHT".equals(name) && args.size() == 2) {
+                    replacement = "SUBSTR(" + args.get(0) + ", -(" + args.get(1) + "))";
+                } else if ("EQUAL".equals(name) && args.size() == 2) {
+                    replacement = "(" + args.get(0) + " = " + args.get(1) + ")";
+                }
+                if (replacement != null) {
+                    current = current.substring(0, nameStart) + replacement
+                            + current.substring(closeParen + 1);
+                    replaced = true;
+                    break;
+                }
+            }
+            if (!replaced) {
+                return current;
+            }
+        }
+        return current;
+    }
+
+    private static List<String> splitFunctionArguments(String original, String clean,
+                                                       int openParen, int closeParen) {
+        List<String> args = new ArrayList<>();
+        int depth = 0;
+        int argStart = openParen + 1;
+        for (int i = openParen + 1; i < closeParen; i++) {
+            char c = clean.charAt(i);
+            if (c == '(') {
+                depth++;
+            } else if (c == ')') {
+                depth--;
+            } else if (c == ',' && depth == 0) {
+                args.add(original.substring(argStart, i).trim());
+                argStart = i + 1;
+            }
+        }
+        String last = original.substring(argStart, closeParen).trim();
+        if (!last.isEmpty() || !args.isEmpty()) {
+            args.add(last);
+        }
+        return args;
+    }
+
+    private static int matchingParen(String clean, int openParen) {
+        int depth = 0;
+        for (int i = openParen; i < clean.length(); i++) {
+            char c = clean.charAt(i);
+            if (c == '(') {
+                depth++;
+            } else if (c == ')' && --depth == 0) {
+                return i;
+            }
+        }
+        return -1;
+    }
+
+    private static int matchingOpenParen(String clean, int closeParen) {
+        int depth = 0;
+        for (int i = closeParen; i >= 0; i--) {
+            char c = clean.charAt(i);
+            if (c == ')') {
+                depth++;
+            } else if (c == '(' && --depth == 0) {
+                return i;
+            }
+        }
+        return -1;
+    }
+
+    private static String unquoteAlias(String token) {
+        String value = token.trim();
+        if (value.length() >= 2 && value.charAt(0) == '"'
+                && value.charAt(value.length() - 1) == '"') {
+            return value.substring(1, value.length() - 1).replace("\"\"", "\"");
+        }
+        return value;
+    }
+
+    /** Same-length SQL text with string literals, comments and quoted interiors blanked. */
+    private static String codeOnlySql(String sql) {
+        char[] chars = sql.toCharArray();
+        for (int i = 0; i < sql.length();) {
+            char c = sql.charAt(i);
+            if (c == '\'' || c == '"' || c == '`') {
+                int end = scanQuoted(sql, i, c, false);
+                for (int j = i + 1; j < end - 1 && j < sql.length(); j++) {
+                    chars[j] = ' ';
+                }
+                i = end;
+                continue;
+            }
+            if (c == '[') {
+                int end = sql.indexOf(']', i + 1);
+                end = end < 0 ? sql.length() : end + 1;
+                for (int j = i + 1; j < end - 1 && j < sql.length(); j++) {
+                    chars[j] = ' ';
+                }
+                i = end;
+                continue;
+            }
+            if (c == '-' && i + 1 < sql.length() && sql.charAt(i + 1) == '-') {
+                int end = sql.indexOf('\n', i + 2);
+                end = end < 0 ? sql.length() : end;
+                for (int j = i; j < end; j++) {
+                    chars[j] = ' ';
+                }
+                i = end;
+                continue;
+            }
+            if (c == '/' && i + 1 < sql.length() && sql.charAt(i + 1) == '*') {
+                int end = sql.indexOf("*/", i + 2);
+                end = end < 0 ? sql.length() : end + 2;
+                for (int j = i; j < end && j < sql.length(); j++) {
+                    chars[j] = ' ';
+                }
+                i = end;
+                continue;
+            }
+            i++;
+        }
+        return new String(chars);
     }
 
     private static boolean isIdentifierStart(char ch) {

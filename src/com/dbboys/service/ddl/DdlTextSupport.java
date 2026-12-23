@@ -26,28 +26,123 @@ public final class DdlTextSupport {
     }
 
     /**
-     * 替换/剥离 DDL 中的限定词（大小写不敏感，保留原引号风格，替换时大小写跟随源文本）。
+     * 替换/剥离 SQL 代码区的限定词（大小写不敏感，保留原引号风格，大小写跟随源文本）。
+     * 跳过单引号字符串、行/块注释和美元引号字符串；引号必须成对匹配，不误删字符串引号。
      * {@code replacement} 为 null 时剥离 {@code qualifier.} 前缀。
      */
     public static String rewriteQualifier(String ddl, String qualifier, String replacement) {
         if (ddl == null || qualifier == null || qualifier.isBlank()) {
             return ddl;
         }
+        String q = Pattern.quote(qualifier.trim());
         Pattern pattern = Pattern.compile(
-                "(?i)(?<![\\w$#\"'`\\[])([\"'`\\[]?)("
-                        + Pattern.quote(qualifier.trim())
-                        + ")([\"'`\\]]?)\\.");
-        Matcher matcher = pattern.matcher(ddl);
-        StringBuilder result = new StringBuilder();
-        while (matcher.find()) {
-            String text = replacement == null
-                    ? ""
-                    : matcher.group(1) + adjustCase(matcher.group(2), replacement)
-                    + matcher.group(3) + ".";
-            matcher.appendReplacement(result, Matcher.quoteReplacement(text));
+                "(?i)(?<![\\w$#\"'`\\[])("
+                        + "\"" + q + "\""
+                        + "|`" + q + "`"
+                        + "|\\[" + q + "\\]"
+                        + "|" + q
+                        + ")\\s*\\.");
+        StringBuilder result = new StringBuilder(ddl.length());
+        StringBuilder code = new StringBuilder();
+        for (int i = 0; i < ddl.length();) {
+            char ch = ddl.charAt(i);
+            if (ch == '\'') {
+                flushQualifierCode(result, code, pattern, replacement);
+                int end = scanSingleQuotedLiteral(ddl, i);
+                result.append(ddl, i, end);
+                i = end;
+                continue;
+            }
+            if (ch == '-' && i + 1 < ddl.length() && ddl.charAt(i + 1) == '-') {
+                flushQualifierCode(result, code, pattern, replacement);
+                int end = ddl.indexOf('\n', i + 2);
+                end = end < 0 ? ddl.length() : end;
+                result.append(ddl, i, end);
+                i = end;
+                continue;
+            }
+            if (ch == '/' && i + 1 < ddl.length() && ddl.charAt(i + 1) == '*') {
+                flushQualifierCode(result, code, pattern, replacement);
+                int end = ddl.indexOf("*/", i + 2);
+                end = end < 0 ? ddl.length() : end + 2;
+                result.append(ddl, i, end);
+                i = end;
+                continue;
+            }
+            if (ch == '$' && (i == 0 || !isSqlIdentifierPart(ddl.charAt(i - 1)))) {
+                int tagEnd = i + 1;
+                while (tagEnd < ddl.length()
+                        && (Character.isLetterOrDigit(ddl.charAt(tagEnd))
+                        || ddl.charAt(tagEnd) == '_')) {
+                    tagEnd++;
+                }
+                if (tagEnd < ddl.length() && ddl.charAt(tagEnd) == '$') {
+                    String delimiter = ddl.substring(i, tagEnd + 1);
+                    int close = ddl.indexOf(delimiter, tagEnd + 1);
+                    if (close >= 0) {
+                        flushQualifierCode(result, code, pattern, replacement);
+                        int end = close + delimiter.length();
+                        result.append(ddl, i, end);
+                        i = end;
+                        continue;
+                    }
+                }
+            }
+            code.append(ch);
+            i++;
         }
-        matcher.appendTail(result);
+        flushQualifierCode(result, code, pattern, replacement);
         return result.toString();
+    }
+
+    private static void flushQualifierCode(StringBuilder out, StringBuilder code,
+                                           Pattern pattern, String replacement) {
+        if (code.length() == 0) {
+            return;
+        }
+        Matcher matcher = pattern.matcher(code);
+        StringBuilder segment = new StringBuilder();
+        while (matcher.find()) {
+            String matched = matcher.group(1);
+            String text = replacement == null ? ""
+                    : replacementWithMatchedQuote(matched, replacement);
+            matcher.appendReplacement(segment, Matcher.quoteReplacement(text));
+        }
+        matcher.appendTail(segment);
+        out.append(segment);
+        code.setLength(0);
+    }
+
+    private static String replacementWithMatchedQuote(String matched, String replacement) {
+        char first = matched.charAt(0);
+        if (first == '"' || first == '`') {
+            String inner = matched.substring(1, matched.length() - 1);
+            String adjusted = adjustCase(inner, replacement);
+            return first + adjusted.replace(String.valueOf(first),
+                    String.valueOf(first) + first) + first + ".";
+        }
+        if (first == '[') {
+            String inner = matched.substring(1, matched.length() - 1);
+            return "[" + adjustCase(inner, replacement).replace("]", "]]") + "].";
+        }
+        return adjustCase(matched, replacement) + ".";
+    }
+
+    private static int scanSingleQuotedLiteral(String text, int start) {
+        for (int i = start + 1; i < text.length(); i++) {
+            if (text.charAt(i) == '\'') {
+                if (i + 1 < text.length() && text.charAt(i + 1) == '\'') {
+                    i++;
+                } else {
+                    return i + 1;
+                }
+            }
+        }
+        return text.length();
+    }
+
+    private static boolean isSqlIdentifierPart(char ch) {
+        return Character.isLetterOrDigit(ch) || ch == '_' || ch == '$' || ch == '#';
     }
 
     /** 大小写跟随源文本：源全大写则目标大写、源全小写则目标小写，否则原样。 */
@@ -336,5 +431,294 @@ public final class DdlTextSupport {
                 .filter(s -> !s.isEmpty())
                 .map(mapper)
                 .collect(Collectors.joining(", "));
+    }
+
+    /**
+     * Converts Informix / GBase postfix casts ({@code expr :: type}) into Oracle
+     * {@code CAST(expr AS type)} expressions outside string literals and comments.
+     */
+    public static String rewriteInformixCasts(String expression, String targetDbType) {
+        if (expression == null || expression.indexOf("::") < 0
+                || targetDbType == null
+                || "GBASE 8S".equalsIgnoreCase(targetDbType.trim())
+                || "INFORMIX".equalsIgnoreCase(targetDbType.trim())) {
+            return expression;
+        }
+        StringBuilder result = new StringBuilder(expression.length());
+        for (int i = 0; i < expression.length();) {
+            char ch = expression.charAt(i);
+            if (ch == '\'' || ch == '"' || ch == '`') {
+                int end = scanQuotedText(expression, i, ch);
+                result.append(expression, i, end);
+                i = end;
+                continue;
+            }
+            if (ch == '[') {
+                int end = expression.indexOf(']', i + 1);
+                end = end < 0 ? expression.length() : end + 1;
+                result.append(expression, i, end);
+                i = end;
+                continue;
+            }
+            if (ch == '-' && i + 1 < expression.length() && expression.charAt(i + 1) == '-') {
+                int end = expression.indexOf('\n', i + 2);
+                end = end < 0 ? expression.length() : end;
+                result.append(expression, i, end);
+                i = end;
+                continue;
+            }
+            if (ch == '/' && i + 1 < expression.length() && expression.charAt(i + 1) == '*') {
+                int end = expression.indexOf("*/", i + 2);
+                end = end < 0 ? expression.length() : end + 2;
+                result.append(expression, i, end);
+                i = end;
+                continue;
+            }
+            if (ch == ':' && i + 1 < expression.length() && expression.charAt(i + 1) == ':') {
+                int operandStart = findCastOperandStart(result);
+                int typeStart = skipSpacesForward(expression, i + 2);
+                int typeEnd = scanCastTypeEnd(expression, typeStart);
+                if (operandStart >= 0 && operandStart < result.length() && typeEnd > typeStart) {
+                    String operand = result.substring(operandStart).strip();
+                    String rawType = expression.substring(typeStart, typeEnd).trim();
+                    String targetCastType = oracleCastTypeName(rawType);
+                    if (!operand.isEmpty() && targetCastType != null) {
+                        result.delete(operandStart, result.length());
+                        result.append("CAST(").append(operand)
+                                .append(" AS ").append(targetCastType).append(')');
+                        i = typeEnd;
+                        continue;
+                    }
+                }
+            }
+            result.append(ch);
+            i++;
+        }
+        return result.toString();
+    }
+
+    /** Replaces Informix datetime-qualified temporal keywords nested inside expressions. */
+    public static String normalizeOracleTemporalKeywords(String text) {
+        if (text == null || text.isEmpty()) {
+            return text;
+        }
+        String replaced = text.replaceAll(
+                "(?i)\\bSYSDATE\\s+YEAR\\s+TO\\s+"
+                        + "(?:SECOND|MINUTE|HOUR|DAY|MONTH|FRACTION\\s*\\(\\s*[1-5]\\s*\\))",
+                "SYSDATE");
+        return replaced.replaceAll(
+                "(?i)\\bCURRENT\\s+YEAR\\s+TO\\s+"
+                        + "(?:SECOND|MINUTE|HOUR|DAY|MONTH|FRACTION\\s*\\(\\s*[1-5]\\s*\\))",
+                "CURRENT_TIMESTAMP");
+    }
+
+    private static int scanQuotedText(String text, int start, char quote) {
+        for (int i = start + 1; i < text.length(); i++) {
+            if (text.charAt(i) == quote) {
+                if (i + 1 < text.length() && text.charAt(i + 1) == quote) {
+                    i++;
+                } else {
+                    return i + 1;
+                }
+            }
+        }
+        return text.length();
+    }
+
+    private static int skipSpacesForward(String text, int index) {
+        int i = index;
+        while (i < text.length() && Character.isWhitespace(text.charAt(i))) {
+            i++;
+        }
+        return i;
+    }
+
+    private static int scanCastTypeEnd(String text, int start) {
+        if (start >= text.length() || !Character.isLetter(text.charAt(start))) {
+            return start;
+        }
+        int end = start + 1;
+        while (end < text.length() && isCastWordPart(text.charAt(end))) {
+            end++;
+        }
+        String firstWord = text.substring(start, end).toUpperCase(Locale.ROOT);
+        while (end < text.length()) {
+            int next = skipSpacesForward(text, end);
+            int wordEnd = next;
+            while (wordEnd < text.length() && Character.isLetter(text.charAt(wordEnd))) {
+                wordEnd++;
+            }
+            if (wordEnd == next) {
+                break;
+            }
+            String nextWord = text.substring(next, wordEnd).toUpperCase(Locale.ROOT);
+            boolean allowed = switch (firstWord) {
+                case "TIMESTAMP" -> Set.of("WITH", "TIME", "LOCAL", "ZONE").contains(nextWord);
+                case "DATETIME", "INTERVAL" -> Set.of("YEAR", "MONTH", "DAY", "HOUR", "MINUTE",
+                        "SECOND", "TO", "FRACTION").contains(nextWord);
+                case "DOUBLE" -> "PRECISION".equals(nextWord);
+                case "CHARACTER" -> "VARYING".equals(nextWord);
+                case "LONG" -> "RAW".equals(nextWord);
+                default -> false;
+            };
+            if (!allowed) {
+                break;
+            }
+            end = wordEnd;
+        }
+        int afterWords = skipSpacesForward(text, end);
+        if (afterWords < text.length() && text.charAt(afterWords) == '(') {
+            int close = findMatchingCloseParen(text, afterWords);
+            if (close > afterWords) {
+                return close + 1;
+            }
+        }
+        return end;
+    }
+
+    private static boolean isCastWordPart(char ch) {
+        return Character.isLetterOrDigit(ch) || ch == '_' || ch == '$' || ch == '#';
+    }
+
+    private static int findMatchingCloseParen(String text, int openIndex) {
+        int depth = 0;
+        for (int i = openIndex; i < text.length(); i++) {
+            char c = text.charAt(i);
+            if (c == '\'' || c == '"') {
+                i = scanQuotedText(text, i, c) - 1;
+                continue;
+            }
+            if (c == '(') {
+                depth++;
+            } else if (c == ')' && --depth == 0) {
+                return i;
+            }
+        }
+        return -1;
+    }
+
+    private static int findCastOperandStart(StringBuilder sb) {
+        int i = sb.length() - 1;
+        while (i >= 0 && Character.isWhitespace(sb.charAt(i))) {
+            i--;
+        }
+        if (i < 0) {
+            return -1;
+        }
+        char last = sb.charAt(i);
+        if (last == ')' || last == ']') {
+            char open = last == ')' ? '(' : '[';
+            int depth = 0;
+            char quote = 0;
+            for (int j = i; j >= 0; j--) {
+                char c = sb.charAt(j);
+                if (quote != 0) {
+                    if (c == quote) {
+                        if (j > 0 && sb.charAt(j - 1) == quote) {
+                            j--;
+                        } else {
+                            quote = 0;
+                        }
+                    }
+                    continue;
+                }
+                if (c == '\'' || c == '"') {
+                    quote = c;
+                } else if (c == last) {
+                    depth++;
+                } else if (c == open && --depth == 0) {
+                    int k = j - 1;
+                    while (k >= 0 && Character.isWhitespace(sb.charAt(k))) {
+                        k--;
+                    }
+                    if (k >= 0 && (isCastWordPart(sb.charAt(k)) || sb.charAt(k) == '"')) {
+                        return findQualifiedIdentifierStart(sb, k);
+                    }
+                    return j;
+                }
+            }
+            return -1;
+        }
+        if (last == '\'' || last == '"' || last == '`') {
+            for (int j = i - 1; j >= 0; j--) {
+                if (sb.charAt(j) == last) {
+                    return j;
+                }
+            }
+            return -1;
+        }
+        if (isCastWordPart(last)) {
+            return findQualifiedIdentifierStart(sb, i);
+        }
+        return -1;
+    }
+
+    private static int findQualifiedIdentifierStart(StringBuilder sb, int end) {
+        int i = end;
+        while (i >= 0) {
+            char c = sb.charAt(i);
+            if (isCastWordPart(c)) {
+                i--;
+            } else if (c == '"') {
+                int open = i - 1;
+                while (open >= 0 && sb.charAt(open) != '"') {
+                    open--;
+                }
+                i = open - 1;
+            } else if (c == '.') {
+                i--;
+            } else {
+                break;
+            }
+        }
+        int start = i + 1;
+        while (start < end && sb.charAt(start) == '.') {
+            start++;
+        }
+        return start;
+    }
+
+    private static String oracleCastTypeName(String rawType) {
+        String normalized = rawType.trim().replaceAll("\\s+", " ").toUpperCase(Locale.ROOT);
+        String base = normalized;
+        int paren = base.indexOf('(');
+        if (paren >= 0) {
+            base = base.substring(0, paren).trim();
+        }
+        Integer param = null;
+        Integer scale = null;
+        if (paren >= 0 && normalized.endsWith(")")) {
+            String[] parts = normalized.substring(paren + 1, normalized.length() - 1).split(",");
+            String first = parts[0].trim();
+            if (first.matches("\\d+")) {
+                param = Integer.parseInt(first);
+            }
+            if (parts.length > 1 && parts[1].trim().matches("\\d+")) {
+                scale = Integer.parseInt(parts[1].trim());
+            }
+        }
+        return switch (base) {
+            case "LVARCHAR", "VARCHAR", "VARCHAR2" ->
+                    "VARCHAR2(" + (param == null || param <= 0 ? 255 : Math.min(param, 4000)) + ")";
+            case "NVARCHAR", "NVARCHAR2" ->
+                    "NVARCHAR2(" + (param == null || param <= 0 ? 255 : Math.min(param, 4000)) + ")";
+            case "CHAR", "CHARACTER" ->
+                    "CHAR(" + (param == null || param <= 0 ? 1 : Math.min(param, 2000)) + ")";
+            case "NCHAR" ->
+                    "NCHAR(" + (param == null || param <= 0 ? 1 : Math.min(param, 1000)) + ")";
+            case "INT", "INT2", "INT4", "INTEGER", "BIGINT", "INT8", "SERIAL", "SERIAL8", "BIGSERIAL" ->
+                    "NUMBER(38,0)";
+            case "SMALLINT" -> "NUMBER(5,0)";
+            case "DECIMAL", "NUMERIC", "NUMBER", "MONEY" -> param != null
+                    ? "NUMBER(" + Math.min(param, 38) + ","
+                    + Math.min(scale == null ? 0 : scale, 127) + ")" : "NUMBER";
+            case "FLOAT", "SMALLFLOAT", "DOUBLE PRECISION" -> "DOUBLE PRECISION";
+            case "TEXT" -> "VARCHAR2(4000)";
+            case "DATE" -> "DATE";
+            case "DATETIME", "TIMESTAMP" -> "TIMESTAMP";
+            case "BLOB", "BYTE" -> "BLOB";
+            case "CLOB" -> "CLOB";
+            default -> null;
+        };
     }
 }

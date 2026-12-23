@@ -350,7 +350,7 @@ public final class MigrationTaskRunner {
             item.setChecksum(record.getChecksum());
             restored.add(item);
         }
-        moveTypeItemsToTop(restored);
+        orderRunItemsByPhase(restored);
         task.getRunItems().setAll(restored);
         return true;
     }
@@ -473,7 +473,7 @@ public final class MigrationTaskRunner {
         for (MigrationObjectRef ref : refs) {
             items.add(new MigrationRunItem(ref));
         }
-        moveTypeItemsToTop(items);
+        orderRunItemsByPhase(items);
         return items;
     }
 
@@ -548,12 +548,33 @@ public final class MigrationTaskRunner {
                 new StoredObjectInfo(false, "", "");
     }
 
-    static void moveTypeItemsToTop(List<MigrationRunItem> items) {
+    /** 与实际迁移阶段一致：TYPE → TABLE → 其他非视图对象 → VIEW（同阶段内稳定保持原顺序）。 */
+    static void orderRunItemsByPhase(List<MigrationRunItem> items) {
         if (items == null || items.size() < 2) {
             return;
         }
         items.sort(java.util.Comparator.comparingInt(item ->
-                item != null && item.getKind() == MigrationObjectRef.Kind.TYPE ? 0 : 1));
+                migrationPhaseRank(item == null ? null : item.getKind())));
+    }
+
+    private static List<MigrationObjectRef> orderRefsByPhase(List<MigrationObjectRef> objects) {
+        List<MigrationObjectRef> copy = new ArrayList<>(objects);
+        copy.sort(java.util.Comparator.comparingInt(ref ->
+                migrationPhaseRank(ref == null ? null : ref.kind())));
+        return copy;
+    }
+
+    private static int migrationPhaseRank(MigrationObjectRef.Kind kind) {
+        if (kind == MigrationObjectRef.Kind.TYPE) {
+            return 0;
+        }
+        if (kind == MigrationObjectRef.Kind.TABLE) {
+            return 1;
+        }
+        if (kind == MigrationObjectRef.Kind.VIEW) {
+            return 3;
+        }
+        return 2;
     }
 
     // ==================================================================
@@ -629,7 +650,9 @@ public final class MigrationTaskRunner {
                     MigrationObjectRef.Kind.PACKAGE,
                     MigrationObjectRef.Kind.TYPE,
                     MigrationObjectRef.Kind.INDEX,
-                    MigrationObjectRef.Kind.FOREIGN_KEY)
+                    MigrationObjectRef.Kind.FOREIGN_KEY,
+                    MigrationObjectRef.Kind.QUEUE,
+                    MigrationObjectRef.Kind.JOB)
                     : List.of(kind);
             for (MigrationObjectRef.Kind requestedKind : requested) {
                 addReferences(result,
@@ -677,10 +700,11 @@ public final class MigrationTaskRunner {
         applyDatabaseLocale(targetSession, task.getTargetDbLocale());
         log.info("Migration session locales prepared: taskId={}, sourceLocale={}, targetLocale={}",
                 task.getId(), task.getSourceDbLocale(), task.getTargetDbLocale());
+        List<MigrationObjectRef> orderedObjects = orderRefsByPhase(objects);
         TableMigrationService.MigrationRequest request = new TableMigrationService.MigrationRequest(
                 sourceSession, targetSession,
                 task.getTargetDatabase(), task.getTargetSchema(),
-                objects,
+                orderedObjects,
                 task.isMigrateDdl(), task.isMigrateData(), task.isOverwrite(),
                 task.isTruncateTable(), task.getReadThreadCount(), task.getWriteThreadCount(),
                 task.getMappings(), java.util.Map.of(), task.getCommitBatchSize(),
@@ -692,11 +716,11 @@ public final class MigrationTaskRunner {
                 task.getExcludedMappingTypes());
 
         // 明细行：按展开后对象生成 PENDING 行（明细中央 tab 的 TableView 直接绑定；只显示对象名）
-        List<MigrationRunItem> pendingItems = new ArrayList<>(objects.size());
-        for (MigrationObjectRef ref : objects) {
+        List<MigrationRunItem> pendingItems = new ArrayList<>(orderedObjects.size());
+        for (MigrationObjectRef ref : orderedObjects) {
             pendingItems.add(new MigrationRunItem(ref));
         }
-        moveTypeItemsToTop(pendingItems);
+        orderRunItemsByPhase(pendingItems);
         task.getRunItems().setAll(pendingItems);
 
         task.getLastRunLog().clear();

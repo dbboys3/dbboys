@@ -1,5 +1,7 @@
 package com.dbboys.service.migration;
 
+import com.dbboys.service.ddl.DdlTextSupport;
+
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import java.util.Collection;
@@ -252,17 +254,7 @@ public final class SqlModeDdlSupport {
     }
 
     private static String removeQualifier(String ddl, String qualifier) {
-        Pattern pattern = Pattern.compile(
-                "(?i)(?<![\\w$#\"'`\\[])([\"'`\\[]?)("
-                        + Pattern.quote(qualifier)
-                        + ")([\"'`\\]]?)\\.");
-        Matcher matcher = pattern.matcher(ddl);
-        StringBuilder result = new StringBuilder();
-        while (matcher.find()) {
-            matcher.appendReplacement(result, "");
-        }
-        matcher.appendTail(result);
-        return result.toString();
+        return DdlTextSupport.rewriteQualifier(ddl, qualifier, null);
     }
 
     private static String unquoteIdentifier(String identifier) {

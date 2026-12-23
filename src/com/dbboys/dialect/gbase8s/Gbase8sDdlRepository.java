@@ -817,9 +817,14 @@ public final class Gbase8sDdlRepository implements DdlRepository {
                 columnsInfo.setIsNullable(last.isIsNullable());
                 columnsInfo.setIsPK(last.isIsPK());
                 columnsInfo.setColDefType(last.getColDefType());
-                columnsInfo.setColDef(last.getRawColDef()
-                        + trimColDefChunk(columnsInfo.getRawColDef(), last.getColDefType()));
-                columnsInfo.setGenerationExpression(last.getGenerationExpression());
+                String mergedDef = last.getRawColDef()
+                        + trimColDefChunk(columnsInfo.getRawColDef(), last.getColDefType());
+                if ("G".equalsIgnoreCase(last.getColDefType())) {
+                    mergedDef = normalizeNumericTrailingDot(mergedDef);
+                }
+                columnsInfo.setColDef(mergedDef);
+                columnsInfo.setGenerationExpression("G".equalsIgnoreCase(last.getColDefType())
+                        ? mergedDef : last.getGenerationExpression());
                 columnsInfo.setGenerationStorage(last.getGenerationStorage());
                 columnsInfo.setIsAutoincrement(last.isIsAutoincrement());
                 columnsInfo.setOnUpdateCurrentTimestamp(

@@ -115,7 +115,9 @@ public class CustomMigrationTaskTab extends CustomTab {
             MigrationObjectRef.Kind.FUNCTION,
             MigrationObjectRef.Kind.PROCEDURE,
             MigrationObjectRef.Kind.PACKAGE,
-            MigrationObjectRef.Kind.TYPE);
+            MigrationObjectRef.Kind.TYPE,
+            MigrationObjectRef.Kind.QUEUE,
+            MigrationObjectRef.Kind.JOB);
     private Button successFilterButton;
     private Button failureFilterButton;
     private FilterMode filterMode = FilterMode.ALL;
@@ -1326,6 +1328,8 @@ public class CustomMigrationTaskTab extends CustomTab {
             case TYPE -> I18n.t("migration.kind.type", "Type");
             case INDEX -> I18n.t("migration.kind.index", "Index");
             case FOREIGN_KEY -> I18n.t("migration.kind.foreign_key", "Foreign Key");
+            case QUEUE -> I18n.t("migration.kind.queue", "Queue");
+            case JOB -> I18n.t("migration.kind.job", "Job");
             case ALL -> I18n.t("migration.kind.all", "All");
         };
     }

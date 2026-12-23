@@ -379,7 +379,10 @@ public final class TableCopyPasteHandler {
                                         originalDdl, name, sourceEffectiveType,
                                         pasteTargetType, targetSchema,
                                         MigrationConnectInfo.usesOracleQuotedIdentifiers(
-                                                targetSession, pasteTargetType)),
+                                                targetSession, pasteTargetType),
+                                        src == null ? null : src.getDbtype(),
+                                        targetSession == null ? null
+                                                : targetSession.getDbtype()),
                                 List.of(), name);
                     } else if (kind == CopyKind.SYNONYM && !replayNative) {
                         convertedDdl = new ConvertedDdl(

@@ -77,6 +77,8 @@ public final class ObjectDdlService {
             case PROCEDURE -> ObjectKind.PROCEDURE;
             case PACKAGE -> ObjectKind.PACKAGE;
             case TYPE -> ObjectKind.TYPE;
+            case QUEUE -> ObjectKind.QUEUE;
+            case JOB -> ObjectKind.SCHEDULER_JOB;
             default -> null;
         };
     }

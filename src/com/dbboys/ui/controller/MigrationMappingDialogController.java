@@ -14,6 +14,7 @@ import com.dbboys.ui.icon.IconFactory;
 import com.dbboys.ui.icon.IconPaths;
 import com.dbboys.ui.util.MenuItemUtil;
 import javafx.beans.property.ReadOnlyObjectWrapper;
+import javafx.geometry.Rectangle2D;
 import javafx.event.ActionEvent;
 import javafx.collections.FXCollections;
 import javafx.collections.ObservableList;
@@ -28,8 +29,10 @@ import javafx.scene.control.TableColumn;
 import javafx.scene.control.TableView;
 import javafx.scene.control.TextField;
 import javafx.scene.layout.Priority;
+import javafx.scene.layout.Region;
 import javafx.scene.layout.VBox;
 import javafx.scene.input.Clipboard;
+import javafx.stage.Screen;
 import javafx.stage.Window;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
@@ -48,7 +51,7 @@ import java.util.Set;
 public class MigrationMappingDialogController {
     private static final Logger log = LogManager.getLogger(MigrationMappingDialogController.class);
     private static final double DIALOG_W = 456;
-    private static final double DIALOG_H = 490;
+    private static final double TABLE_PREFERRED_HEIGHT = 420;
 
     private CustomTableView<MappingRow> mappingTable;
     // 字段类型映射的源库实际类型
@@ -57,6 +60,9 @@ public class MigrationMappingDialogController {
     private String targetDbType;
     private String sourceProductDbType;
     private String targetProductDbType;
+    private String sourceSqlMode;
+    private String targetSqlMode;
+    private boolean showTableSqlModeWarning;
     private final ObservableList<MappingRow> rows = FXCollections.observableArrayList();
     private List<String> sourceTypes = List.of();
     private List<String> targetTypes = List.of();
@@ -95,10 +101,28 @@ public class MigrationMappingDialogController {
                                            Map<String, String> initial,
                                            boolean initiallyCleared,
                                            Set<String> initiallyExcludedTypes) {
+        return showAndWait(owner, taskName, sourceDbType, targetDbType,
+                sourceProductDbType, targetProductDbType, initial,
+                initiallyCleared, initiallyExcludedTypes, null, null, false);
+    }
+
+    public Map<String, String> showAndWait(Window owner, String taskName,
+                                           String sourceDbType, String targetDbType,
+                                           String sourceProductDbType,
+                                           String targetProductDbType,
+                                           Map<String, String> initial,
+                                           boolean initiallyCleared,
+                                           Set<String> initiallyExcludedTypes,
+                                           String sourceSqlMode,
+                                           String targetSqlMode,
+                                           boolean showTableSqlModeWarning) {
         this.sourceDbType = sourceDbType;
         this.targetDbType = targetDbType;
         this.sourceProductDbType = blankTo(sourceProductDbType, sourceDbType);
         this.targetProductDbType = blankTo(targetProductDbType, targetDbType);
+        this.sourceSqlMode = sourceSqlMode;
+        this.targetSqlMode = targetSqlMode;
+        this.showTableSqlModeWarning = showTableSqlModeWarning;
         this.sourceTypes = sortedTypes(columnTypes(sourceDbType, this.sourceProductDbType));
         this.targetTypes = sortedTypes(columnTypes(targetDbType, this.targetProductDbType));
         this.mappingNotRequired = !MigrationConnectInfo.requiresTypeMapping(
@@ -117,6 +141,20 @@ public class MigrationMappingDialogController {
         this.result = null;
 
         VBox content = buildContent(initial == null ? Map.of() : initial);
+        Rectangle2D screenBounds = screenVisualBounds(owner);
+        double availableWidth = Math.max(320, screenBounds.getWidth() - 32);
+        double availableHeight = Math.max(280, screenBounds.getHeight() - 32);
+        double dialogWidth = Math.min(DIALOG_W, availableWidth);
+        double wrapWidth = Math.max(120, dialogWidth - 24);
+        double headerHeight = 0;
+        for (javafx.scene.Node node : content.getChildren()) {
+            if (node instanceof Label label) {
+                headerHeight += label.prefHeight(wrapWidth);
+            }
+        }
+        double spacings = Math.max(0, content.getChildren().size() - 1) * content.getSpacing();
+        double preferredHeight = TABLE_PREFERRED_HEIGHT + headerHeight + spacings + 16;
+        double dialogHeight = Math.min(availableHeight, Math.max(280, preferredHeight));
         ButtonType addType = new ButtonType(
                 I18n.t("migration.mapping.add", "Add Mapping"), ButtonBar.ButtonData.LEFT);
         ButtonType resetType = new ButtonType(
@@ -131,8 +169,9 @@ public class MigrationMappingDialogController {
                 String.format(I18n.t("migration.mapping.title", "Custom Data Mapping - %s"),
                         taskName == null ? "" : taskName),
                 content,
-                DIALOG_W,
-                DIALOG_H,
+                dialogWidth,
+                dialogHeight,
+                owner,
                 addType,
                 resetType,
                 clearType,
@@ -223,13 +262,72 @@ public class MigrationMappingDialogController {
         mappingTable.setSortPolicy(param -> false);
         mappingTable.getColumns().forEach(column -> column.setReorderable(false));
         VBox.setVgrow(mappingTable, Priority.ALWAYS);
-        Label ruleLabel = new Label((sourceDbType == null ? "" : sourceDbType)
-                + " -> " + (targetDbType == null ? "" : targetDbType));
-        ruleLabel.getStyleClass().add("mapping-rule-label");
-        VBox content = new VBox(8, ruleLabel, mappingTable);
+        VBox content = new VBox(8);
+        Label sourceInfoLabel = infoLabel(
+                dbInfoText("migration.label.source_dbtype", "Source DB", sourceProductDbType, sourceSqlMode));
+        Label targetInfoLabel = infoLabel(
+                dbInfoText("migration.label.target_dbtype", "Target DB", targetProductDbType, targetSqlMode));
+        sourceInfoLabel.prefWidthProperty().bind(content.widthProperty());
+        targetInfoLabel.prefWidthProperty().bind(content.widthProperty());
+        content.getChildren().addAll(sourceInfoLabel, targetInfoLabel);
+        if (showTableSqlModeWarning) {
+            Label warningLabel = infoLabel(I18n.t(
+                    "migration.mapping.table_sqlmode_warning",
+                    "如果表sqlmode与当前连接sqlmode不一致，将忽略自定义映射关系按默认sqlmode映射迁移"));
+            warningLabel.getStyleClass().add("mapping-sqlmode-warning-label");
+            warningLabel.prefWidthProperty().bind(content.widthProperty());
+            warningLabel.setMaxWidth(Double.MAX_VALUE);
+            content.getChildren().add(warningLabel);
+        }
+        content.getChildren().add(mappingTable);
 
         populateRows(initial);
         return content;
+    }
+
+    private static Label infoLabel(String text) {
+        Label label = new Label(text);
+        label.getStyleClass().add("mapping-rule-label");
+        label.setWrapText(true);
+        label.setMinWidth(0);
+        label.setMinHeight(Region.USE_PREF_SIZE);
+        label.setMaxWidth(Double.MAX_VALUE);
+        return label;
+    }
+
+    private static String dbInfoText(String labelKey, String defaultLabel,
+                                     String productDbType, String sqlMode) {
+        String base = I18n.t(labelKey, defaultLabel) + ": "
+                + (productDbType == null ? "" : productDbType);
+        String mode = cleanSqlMode(sqlMode);
+        return mode.isEmpty() ? base : base + "    SQLMODE: " + mode;
+    }
+
+    private static String cleanSqlMode(String sqlMode) {
+        if (sqlMode == null || sqlMode.isBlank()) {
+            return "";
+        }
+        String value = sqlMode.trim();
+        if (value.toLowerCase(java.util.Locale.ROOT).startsWith("sqlmode=")) {
+            value = value.substring("sqlmode=".length()).trim();
+        }
+        if (value.isEmpty() || "none".equalsIgnoreCase(value)) {
+            return "";
+        }
+        return value;
+    }
+
+    private static Rectangle2D screenVisualBounds(Window owner) {
+        Window resolved = owner != null && owner.isShowing() ? owner : null;
+        if (resolved != null) {
+            List<Screen> screens = Screen.getScreensForRectangle(
+                    resolved.getX(), resolved.getY(),
+                    resolved.getWidth(), resolved.getHeight());
+            if (!screens.isEmpty()) {
+                return screens.get(0).getVisualBounds();
+            }
+        }
+        return Screen.getPrimary().getVisualBounds();
     }
 
     private void populateRows(Map<String, String> initial) {
