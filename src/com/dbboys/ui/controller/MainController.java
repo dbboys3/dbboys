@@ -2197,37 +2197,40 @@ public class MainController {
         Button okBtn = dlg.getButton(btnOk);
         okBtn.setDisable(true);
         textField.textProperty().addListener((obs, o, n) -> {
-            textField.setText(n.replace(" ", ""));
-            if (n.isBlank() || n.equals(data.getName())) {
-                okBtn.setDisable(true);
+            if (!n.equals(textField.getText())) {
                 return;
             }
-            boolean exists = false;
-            if (data instanceof com.dbboys.model.MigrationTask) {
-                for (TreeItem<TreeData> folderChild : migrationTreeView.getRoot().getChildren()) {
-                    for (TreeItem<TreeData> taskChild : folderChild.getChildren()) {
-                        if (taskChild.getValue() instanceof com.dbboys.model.MigrationTask existing
-                                && existing.getName().equals(n)) {
-                            exists = true;
-                            break;
-                        }
-                    }
-                    if (exists) break;
-                }
-            } else {
-                for (TreeItem<TreeData> treeItem : migrationTreeView.getRoot().getChildren()) {
-                    if (treeItem.getValue() instanceof com.dbboys.ui.treemodel.MigrationFolder existing
-                            && existing.getName().equals(n)) {
-                        exists = true;
-                        break;
-                    }
-                }
-            }
-            okBtn.setDisable(exists);
+            textField.setText(n.replace(" ", ""));
+            String candidate = textField.getText();
+            okBtn.setDisable(candidate.isBlank() || candidate.equals(data.getName()));
         });
 
         if (dlg.showAndWait() == btnOk) {
-            data.setName(textField.getText());
+            String newName = textField.getText().trim();
+            if (newName.isBlank() || newName.equals(data.getName())) {
+                return;
+            }
+            if (data instanceof com.dbboys.model.MigrationTask task) {
+                if (com.dbboys.infra.db.LocalDbRepository.checkMigrationTaskNameExists(newName, task.getId())) {
+                    AlertUtil.CustomAlert(
+                            I18n.t("common.error", "错误"),
+                            String.format(I18n.t("migration.error.name_exists", "任务名称\"%s\"已被使用"), newName));
+                    return;
+                }
+            } else {
+                for (TreeItem<TreeData> treeItem : migrationTreeView.getRoot().getChildren()) {
+                    if (treeItem.getValue() != data
+                            && treeItem.getValue() instanceof com.dbboys.ui.treemodel.MigrationFolder existing
+                            && existing.getName() != null
+                            && existing.getName().equalsIgnoreCase(newName)) {
+                        AlertUtil.CustomAlert(
+                                I18n.t("common.error", "错误"),
+                                String.format(I18n.t("markdown.tree.error.same_name_exists", "已存在同名文件/文件夹!")));
+                        return;
+                    }
+                }
+            }
+            data.setName(newName);
             if (data instanceof com.dbboys.model.MigrationTask task) {
                 com.dbboys.infra.db.LocalDbRepository.updateMigrationTask(task);
             } else if (data instanceof com.dbboys.ui.treemodel.MigrationFolder folder) {

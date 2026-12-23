@@ -2702,17 +2702,13 @@ public class MigrationDialogController {
             showError(I18n.t("migration.error.no_name", "Please enter a task name"));
             return false;
         }
-        // 新建任务：任务名不能与现有任务重复（大小写不敏感）
-        if (isNewTask()) {
-            String newName = nameField.getText().trim();
-            for (MigrationTask existing : LocalDbRepository.getAllMigrationTasks()) {
-                if (existing != null && existing.getName() != null
-                        && existing.getName().equalsIgnoreCase(newName)) {
-                    showError(String.format(I18n.t("migration.error.name_exists",
-                            "Task name \"%s\" is already in use"), newName));
-                    return false;
-                }
-            }
+        // 新建/编辑重命名：任务名不能与除自身外的现有任务重复（大小写不敏感，直接查库）
+        String newName = nameField.getText().trim();
+        long excludeTaskId = editingTask == null ? 0L : editingTask.getId();
+        if (LocalDbRepository.checkMigrationTaskNameExists(newName, excludeTaskId)) {
+            showError(String.format(I18n.t("migration.error.name_exists",
+                    "Task name \"%s\" is already in use"), newName));
+            return false;
         }
         Connect source = sourceChoiceBox.getValue();
         Connect target = targetChoiceBox.getValue();

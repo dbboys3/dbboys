@@ -1120,6 +1120,26 @@ public  class LocalDbRepository {
     }
 
     // ---- MIGRATION TASK CRUD ----
+    /** 检查迁移任务名是否已被其他任务占用（大小写不敏感，excludeId 用于重命名时排除自身）。 */
+    public static boolean checkMigrationTaskNameExists(String name, long excludeId) {
+        if (name == null || name.trim().isEmpty()) {
+            return false;
+        }
+        String sql = "SELECT 1 FROM t_migration_task WHERE lower(c_name) = lower(?) AND c_id != ? LIMIT 1";
+        return Boolean.TRUE.equals(withSqliteLock(() -> {
+            try (PreparedStatement ps = conn.prepareStatement(sql)) {
+                ps.setString(1, name.trim());
+                ps.setLong(2, excludeId);
+                try (ResultSet rs = ps.executeQuery()) {
+                    return rs.next();
+                }
+            } catch (SQLException e) {
+                log.error("Failed to check migration task name", e);
+                return false;
+            }
+        }));
+    }
+
     public static List<MigrationTask> getAllMigrationTasks() {
         List<MigrationTask> list = new ArrayList<>();
         String sql = "SELECT c_id, c_parentid, c_name, c_source_id, c_target_id, c_target_database, c_target_schema, "
