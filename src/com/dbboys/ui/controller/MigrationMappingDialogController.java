@@ -153,14 +153,8 @@ public class MigrationMappingDialogController {
             }
         }
         double spacings = Math.max(0, content.getChildren().size() - 1) * content.getSpacing();
-        double preferredHeight = TABLE_PREFERRED_HEIGHT + headerHeight + spacings + 16;
+        double preferredHeight = TABLE_PREFERRED_HEIGHT + headerHeight + spacings + 46;
         double dialogHeight = Math.min(availableHeight, Math.max(280, preferredHeight));
-        ButtonType addType = new ButtonType(
-                I18n.t("migration.mapping.add", "Add Mapping"), ButtonBar.ButtonData.LEFT);
-        ButtonType resetType = new ButtonType(
-                I18n.t("migration.mapping.reset", "Reset"), ButtonBar.ButtonData.LEFT);
-        ButtonType clearType = new ButtonType(
-                I18n.t("migration.mapping.clear", "清空"), ButtonBar.ButtonData.LEFT);
         ButtonType okType = new ButtonType(
                 I18n.t("common.confirm", "Confirm"), ButtonBar.ButtonData.OK_DONE);
         ButtonType cancelType = new ButtonType(
@@ -172,27 +166,8 @@ public class MigrationMappingDialogController {
                 dialogWidth,
                 dialogHeight,
                 owner,
-                addType,
-                resetType,
-                clearType,
                 okType,
                 cancelType);
-        Button addButton = dialog.getButton(addType);
-        addButton.getStyleClass().add("small");
-        addButton.setOnAction(e -> {
-            clearedAll = false;
-            addRow("", "", "");
-            scrollToBottom();
-        });
-        Button resetButton = dialog.getButton(resetType);
-        resetButton.getStyleClass().add("small");
-        resetButton.setOnAction(e -> resetRows());
-        Button clearButton = dialog.getButton(clearType);
-        clearButton.getStyleClass().add("small");
-        clearButton.setOnAction(e -> {
-            rows.clear();
-            clearedAll = true;
-        });
         Button okButton = dialog.getButton(okType);
         okButton.addEventFilter(ActionEvent.ACTION, e -> result = collectResult());
         ButtonType pickedType = dialog.showAndWait();
@@ -280,6 +255,29 @@ public class MigrationMappingDialogController {
             content.getChildren().add(warningLabel);
         }
         content.getChildren().add(mappingTable);
+
+        javafx.scene.layout.HBox actionButtonBar = new javafx.scene.layout.HBox();
+        actionButtonBar.setAlignment(javafx.geometry.Pos.CENTER_LEFT);
+        actionButtonBar.setSpacing(6);
+        actionButtonBar.setPadding(new javafx.geometry.Insets(6, 0, 0, 0));
+        Button addButton = new Button(I18n.t("migration.mapping.add", "Add Mapping"));
+        addButton.getStyleClass().add("small");
+        addButton.setOnAction(e -> {
+            clearedAll = false;
+            addRow("", "", "");
+            scrollToBottom();
+        });
+        Button resetButton = new Button(I18n.t("migration.mapping.reset", "Reset"));
+        resetButton.getStyleClass().add("small");
+        resetButton.setOnAction(e -> resetRows());
+        Button clearButton = new Button(I18n.t("migration.mapping.clear", "清空"));
+        clearButton.getStyleClass().add("small");
+        clearButton.setOnAction(e -> {
+            rows.clear();
+            clearedAll = true;
+        });
+        actionButtonBar.getChildren().addAll(addButton, resetButton, clearButton);
+        content.getChildren().add(actionButtonBar);
 
         populateRows(initial);
         return content;
