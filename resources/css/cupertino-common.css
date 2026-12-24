@@ -1249,6 +1249,9 @@ Text {
   -fx-alignment: CENTER-LEFT;
   -fx-padding: 0 0.5em 0 0.5em;
 }
+.table-view > .column-header-background .column-header .icon-button-default {
+  -fx-fill: -color-header-fg;
+}
 .table-view > .column-header-background .column-header GridPane {
   -fx-padding: 0 4px 0 0;
 }

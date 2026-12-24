@@ -621,6 +621,17 @@ public class CustomGenericStyledArea extends GenericStyledArea {
         markEmbeddedContextMenuNode(tableView);
         tableView.getStyleClass().add("MarkdownTableView");
         tableView.setTableMenuButtonVisible(false);
+        // RichTextFX 首次嵌入表头时不会重新解析表头的 looked-up color，挂载后刷新一次主题色。
+        tableView.sceneProperty().addListener((obs, oldScene, newScene) -> {
+            if (newScene != null) {
+                Platform.runLater(() -> refreshMarkdownTableHeaderLabels(tableView));
+            }
+        });
+        tableView.skinProperty().addListener((obs, oldSkin, newSkin) -> {
+            if (newSkin != null) {
+                Platform.runLater(() -> refreshMarkdownTableHeaderLabels(tableView));
+            }
+        });
 
         final double fixedCellSize = 22.0;
         tableView.setFixedCellSize(fixedCellSize);
@@ -702,6 +713,21 @@ public class CustomGenericStyledArea extends GenericStyledArea {
         });
 
         return tableView;
+    }
+
+    private static void refreshMarkdownTableHeaderLabels(CustomTableView<?> tableView) {
+        for (Node node : tableView.lookupAll(".column-header .label")) {
+            if (!(node instanceof Label label)) {
+                continue;
+            }
+            String style = label.getStyle();
+            if (style != null && style.contains("-fx-text-fill")) {
+                continue;
+            }
+            String trimmed = style == null ? "" : style.stripTrailing();
+            String prefix = trimmed.isEmpty() ? "" : trimmed.endsWith(";") ? trimmed + " " : trimmed + "; ";
+            label.setStyle(prefix + "-fx-text-fill: -color-table-header-fg;");
+        }
     }
 
     protected static void markEmbeddedContextMenuNode(Node node) {
