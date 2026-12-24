@@ -461,22 +461,22 @@ public class CustomMarkdownTreeCell extends TreeCell<Markdown> {
         int dot = name.lastIndexOf('.');
         String type = (dot > 0 && dot < name.length() - 1)
                 ? name.substring(dot + 1).toUpperCase(Locale.ROOT) : "FILE";
-        return type + " / " + formatFileSize(f.length());
+        return type + "/" + formatFileSize(f.length());
     }
 
     private static String formatFileSize(long bytes) {
         if (bytes < 1024) {
-            return bytes + " B";
+            return bytes + "B";
         }
         double kb = bytes / 1024.0;
         if (kb < 1024) {
-            return String.format(Locale.ROOT, "%.1f KB", kb);
+            return String.format(Locale.ROOT, "%.1fKB", kb);
         }
         double mb = kb / 1024.0;
         if (mb < 1024) {
-            return String.format(Locale.ROOT, "%.1f MB", mb);
+            return String.format(Locale.ROOT, "%.1fMB", mb);
         }
-        return String.format(Locale.ROOT, "%.1f GB", mb / 1024.0);
+        return String.format(Locale.ROOT, "%.1fGB", mb / 1024.0);
     }
 
     private static boolean hasExtension(File file, String extension) {

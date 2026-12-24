@@ -8,6 +8,7 @@ import java.nio.charset.CodingErrorAction;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.Locale;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 
@@ -25,6 +26,45 @@ public final class TextFileDecoder {
 
     public static String readString(Path path) throws IOException {
         return decode(Files.readAllBytes(path));
+    }
+
+    /** Counts LF-terminated lines; a trailing partial line without LF counts as one line. */
+    public static long countLines(Path path) throws IOException {
+        byte[] buffer = new byte[64 * 1024];
+        long newlines = 0;
+        long totalBytes = 0;
+        int lastByte = -1;
+        try (java.io.InputStream in = Files.newInputStream(path)) {
+            int read;
+            while ((read = in.read(buffer)) != -1) {
+                totalBytes += read;
+                for (int i = 0; i < read; i++) {
+                    if (buffer[i] == (byte) '\n') {
+                        newlines++;
+                    }
+                }
+                lastByte = buffer[read - 1] & 0xFF;
+            }
+        }
+        if (totalBytes == 0) {
+            return 0;
+        }
+        return newlines + (lastByte == '\n' ? 0 : 1);
+    }
+
+    public static String formatFileSize(long bytes) {
+        if (bytes < 1024) {
+            return Math.max(0, bytes) + "B";
+        }
+        double kb = bytes / 1024.0;
+        if (kb < 1024) {
+            return String.format(Locale.ROOT, "%.1fKB", kb);
+        }
+        double mb = kb / 1024.0;
+        if (mb < 1024) {
+            return String.format(Locale.ROOT, "%.1fMB", mb);
+        }
+        return String.format(Locale.ROOT, "%.1fGB", mb / 1024.0);
     }
 
     public static String decode(byte[] bytes) {
