@@ -2,9 +2,9 @@ package com.dbboys.ui.component.completion.provider;
 
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.concurrent.ConcurrentHashMap;
 
 /**
  * Thread-safe cache for schema object names (tables, views, synonyms, system tables)
@@ -18,7 +18,16 @@ import java.util.concurrent.ConcurrentHashMap;
  */
 public final class SchemaObjectsCache {
 
-    private static final Map<String, List<CachedObject>> CACHE = new ConcurrentHashMap<>();
+    /** 限制最多缓存的模式库数量，避免长期切换不同库后静态缓存只增不减。 */
+    static final int MAX_CACHED_DATABASES = 128;
+
+    private static final Map<String, List<CachedObject>> CACHE = Collections.synchronizedMap(
+            new LinkedHashMap<>(64, 0.75f, true) {
+                @Override
+                protected boolean removeEldestEntry(Map.Entry<String, List<CachedObject>> eldest) {
+                    return size() > MAX_CACHED_DATABASES;
+                }
+            });
 
     private SchemaObjectsCache() {}
 
@@ -42,10 +51,16 @@ public final class SchemaObjectsCache {
         return result != null ? result : List.of();
     }
 
-    /** Clear all cached entries for a given connection (e.g. when a tab is closed). */
+    /** Clear all cached entries for a given connection (e.g. on disconnect). */
     public static void evict(int connectId) {
         String prefix = connectId + ":";
-        CACHE.keySet().removeIf(k -> k.startsWith(prefix));
+        synchronized (CACHE) {
+            CACHE.keySet().removeIf(k -> k.startsWith(prefix));
+        }
+    }
+
+    static int cachedDatabaseCount() {
+        return CACHE.size();
     }
 
     // ---- inner types ----

@@ -30,6 +30,7 @@ import org.apache.logging.log4j.Logger;
 public final class SchemaObjectsFetcher {
 
     private static final Logger log = LogManager.getLogger(SchemaObjectsFetcher.class);
+    private static final java.util.Set<String> IN_FLIGHT = java.util.concurrent.ConcurrentHashMap.newKeySet();
 
     private SchemaObjectsFetcher() {}
 
@@ -37,17 +38,32 @@ public final class SchemaObjectsFetcher {
      * Launch a background fetch for schema objects on the given connect+database.
      * <p>
      * Safe to call from any thread.  The actual work runs on {@link AppExecutor}'s
-     * thread pool.
+     * thread pool. 同一连接+库的并发重复抓取会自动合并去重。
      */
     public static void fetchAsync(Connect connect, CatalogNode database) {
         if (connect == null || isDefaultConnect(connect)) return;
         if (database == null || database.getName() == null || database.getName().isBlank()) return;
 
+        String dbName = database.getName();
+        String flightKey = connect.getId() + ":" + dbName.toLowerCase(java.util.Locale.ROOT);
+        if (!IN_FLIGHT.add(flightKey)) {
+            return;
+        }
+
         // Snapshot connect info for the background thread — Connect is mutable on the FX thread
         Connect snapshot = new Connect(connect);
-        String dbName = database.getName();
-
-        AppExecutor.runAsync(() -> fetchAndCache(snapshot, dbName));
+        try {
+            AppExecutor.runAsync(() -> {
+                try {
+                    fetchAndCache(snapshot, dbName);
+                } finally {
+                    IN_FLIGHT.remove(flightKey);
+                }
+            });
+        } catch (RuntimeException e) {
+            IN_FLIGHT.remove(flightKey);
+            throw e;
+        }
     }
 
     private static boolean isDefaultConnect(Connect connect) {

@@ -21,6 +21,7 @@ import javafx.application.Platform;
 import javafx.beans.binding.Bindings;
 import javafx.beans.value.ObservableValue;
 import javafx.beans.value.ChangeListener;
+import javafx.event.EventHandler;
 import javafx.geometry.Pos;
 import javafx.scene.Group;
 import javafx.scene.SnapshotParameters;
@@ -86,6 +87,7 @@ public class CustomTreeCell extends TreeCell<TreeData> {
     private final Tooltip tooltip = new Tooltip();
     private Connect observedConnect;
     private ChangeListener<Boolean> connectionStateListener;
+    private final EventHandler<ContextMenuEvent> hideTooltipOnContextMenuFilter = e -> tooltip.hide();
  
     public CustomTreeCell() {
         loadingIcon.setFitWidth(iconSize);
@@ -121,10 +123,11 @@ public class CustomTreeCell extends TreeCell<TreeData> {
         applyPrimaryIconStyle(defaultDbIcon);
 
         treeViewProperty().addListener((obs, oldTv, newTv) -> {
+            if (oldTv != null) {
+                oldTv.removeEventFilter(ContextMenuEvent.CONTEXT_MENU_REQUESTED, hideTooltipOnContextMenuFilter);
+            }
             if (newTv != null) {
-                newTv.addEventFilter(ContextMenuEvent.CONTEXT_MENU_REQUESTED, e -> {
-                    tooltip.hide();
-                });
+                newTv.addEventFilter(ContextMenuEvent.CONTEXT_MENU_REQUESTED, hideTooltipOnContextMenuFilter);
             }
         });
 
@@ -712,6 +715,8 @@ public class CustomTreeCell extends TreeCell<TreeData> {
         getStyleClass().remove(CONNECTED_TREE_STYLE);
         nameLabel.getStyleClass().removeAll(CONNECTED_TEXT_STYLE, DISCONNECTED_TEXT_STYLE);
         descripLabel.textProperty().unbind();
+        nameLabel.textProperty().unbind();
+        tooltip.textProperty().unbind();
         nodeIcon.setVisible(true);
         nodeIconImage.setImage(null);
         nodeIconImage.setVisible(false);

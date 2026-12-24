@@ -176,6 +176,9 @@ public class TreeNavigator {
 
     public static void disconnectItem(TreeItem<TreeData> selectedItem) {
         Connect connect =(Connect)selectedItem.getValue();
+        if (connect != null) {
+            com.dbboys.ui.component.completion.provider.SchemaObjectsCache.evict(connect.getId());
+        }
         try {
             //关闭主连接
             if(connect.getConn()!=null&&!connect.getConn().isClosed()) {
