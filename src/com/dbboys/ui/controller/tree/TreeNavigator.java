@@ -349,38 +349,44 @@ public class TreeNavigator {
             Stage stage = new Stage();
 
             dialogPane.setHeader(null);
-            int dialogW = 501;
-            int dialogH = 370;
-            int titleBarHeight = 28;
-            int contentH = dialogH - titleBarHeight;
-
-            dialogPane.setMinSize(dialogW, contentH);
-            dialogPane.setPrefSize(dialogW, contentH);
-            dialogPane.setMaxSize(dialogW, contentH);
+            // 不在入 Scene 前调用 prefHeight（无样式表/皮肤时会返回错误值）；
+            // 不锁 maxSize，用固定首选宽高经 fitToScreen 按当前屏幕收敛，保证内容完整显示
+            dialogPane.setMaxSize(Double.MAX_VALUE, Double.MAX_VALUE);
+            CustomWindowFrameUtil.PopupSize popupSize = CustomWindowFrameUtil.fitToScreen(
+                    520, 396, 480, 320, AppState.getWindow());
+            dialogPane.setMinSize(
+                    Math.min(480, popupSize.minWidth()),
+                    Math.max(200, popupSize.minHeight() - 32));
+            dialogPane.setPrefSize(
+                    popupSize.width(),
+                    Math.max(200, popupSize.height() - 32));
 
             SimpleStringProperty titleProp = new SimpleStringProperty(I18n.t("createconnect.dialog.title"));
             CustomWindowFrameUtil.Frame frame = CustomWindowFrameUtil.createModalPopup(
                     stage,
                     titleProp,
                     dialogPane,
-                    dialogW,
-                    dialogH,
+                    popupSize.width(),
+                    popupSize.height(),
                     false
             );
             stage.setResizable(false);
-            stage.sizeToScene();
 
             controller.init(treeDataParam, isCopy, stage);
+            stage.sizeToScene();
             frame.closeButton.setOnAction(e -> stage.close());
 
             TextField connectNameTextField = (TextField) loader.getNamespace().get("connectNameTextField");
-            stage.setOnShown(event -> connectNameTextField.requestFocus());
-
-            javafx.stage.Window owner = AppState.getWindow();
-            if (owner instanceof Stage ownerStage) {
-                stage.setX(ownerStage.getX() + (ownerStage.getWidth() - dialogW) / 2);
-                stage.setY(ownerStage.getY() + (ownerStage.getHeight() - dialogH) / 2);
-            }
+            stage.setOnShown(event -> {
+                connectNameTextField.requestFocus();
+                javafx.stage.Window owner = AppState.getWindow();
+                double ownerX = owner != null ? owner.getX() : 0;
+                double ownerY = owner != null ? owner.getY() : 0;
+                double ownerW = owner != null && owner.getWidth() > 0 ? owner.getWidth() : stage.getWidth();
+                double ownerH = owner != null && owner.getHeight() > 0 ? owner.getHeight() : stage.getHeight();
+                stage.setX(ownerX + (ownerW - stage.getWidth()) / 2);
+                stage.setY(ownerY + (ownerH - stage.getHeight()) / 2);
+            });
 
             stage.showAndWait();
         } catch (Exception e) {

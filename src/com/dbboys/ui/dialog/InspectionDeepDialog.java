@@ -153,11 +153,13 @@ public class InspectionDeepDialog {
         content.setPadding(new Insets(8));
         content.setFillWidth(true);
 
+        CustomWindowFrameUtil.PopupSize popupSize = CustomWindowFrameUtil.fitToScreen(
+                DIALOG_WIDTH, DIALOG_HEIGHT, Math.min(560, DIALOG_WIDTH), Math.min(320, DIALOG_HEIGHT), owner);
         DialogPane dialogPane = new DialogPane();
         dialogPane.setHeader(null);
         dialogPane.setContent(content);
-        dialogPane.setMinSize(DIALOG_WIDTH, DIALOG_HEIGHT - 28);
-        dialogPane.setPrefSize(DIALOG_WIDTH, DIALOG_HEIGHT - 28);
+        dialogPane.setMinSize(popupSize.minWidth(), Math.max(180, popupSize.minHeight() - 28));
+        dialogPane.setPrefSize(popupSize.width(), Math.max(180, popupSize.height() - 28));
         ButtonType startType = new ButtonType("start", ButtonBar.ButtonData.OK_DONE);
         ButtonType closeType = new ButtonType("close", ButtonBar.ButtonData.CANCEL_CLOSE);
         dialogPane.getButtonTypes().setAll(startType, closeType);
@@ -246,7 +248,7 @@ public class InspectionDeepDialog {
 
         dialog.titleProperty().bind(I18n.bind("inspection.deep.title", "深度巡检并生成报告"));
         CustomWindowFrameUtil.Frame frame = CustomWindowFrameUtil.createPopup(
-                dialog, dialog.titleProperty(), dialogPane, DIALOG_WIDTH, DIALOG_HEIGHT, false, null);
+                dialog, dialog.titleProperty(), dialogPane, popupSize.width(), popupSize.height(), false, null);
         frame.closeButton.setOnAction(e -> {
             if (currentTask[0] != null && currentTask[0].isRunning()) {
                 currentTask[0].cancel();

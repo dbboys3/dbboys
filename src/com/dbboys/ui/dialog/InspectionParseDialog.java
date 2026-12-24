@@ -117,11 +117,13 @@ public class InspectionParseDialog {
         content.setPadding(new Insets(8));
         content.setFillWidth(true);
 
+        CustomWindowFrameUtil.PopupSize popupSize = CustomWindowFrameUtil.fitToScreen(
+                DIALOG_WIDTH, DIALOG_HEIGHT, Math.min(560, DIALOG_WIDTH), Math.min(320, DIALOG_HEIGHT), owner);
         DialogPane dialogPane = new DialogPane();
         dialogPane.setHeader(null);
         dialogPane.setContent(content);
-        dialogPane.setMinSize(DIALOG_WIDTH, DIALOG_HEIGHT - 28);
-        dialogPane.setPrefSize(DIALOG_WIDTH, DIALOG_HEIGHT - 28);
+        dialogPane.setMinSize(popupSize.minWidth(), Math.max(180, popupSize.minHeight() - 28));
+        dialogPane.setPrefSize(popupSize.width(), Math.max(180, popupSize.height() - 28));
         ButtonType runType = new ButtonType("run", ButtonBar.ButtonData.OK_DONE);
         ButtonType closeType = new ButtonType("close", ButtonBar.ButtonData.CANCEL_CLOSE);
         dialogPane.getButtonTypes().setAll(runType, closeType);
@@ -202,7 +204,7 @@ public class InspectionParseDialog {
 
         dialog.titleProperty().bind(I18n.bind("inspection.dialog.title", "巡检数据解析"));
         CustomWindowFrameUtil.Frame frame = CustomWindowFrameUtil.createPopup(
-                dialog, dialog.titleProperty(), dialogPane, DIALOG_WIDTH, DIALOG_HEIGHT, false, null);
+                dialog, dialog.titleProperty(), dialogPane, popupSize.width(), popupSize.height(), false, null);
         frame.closeButton.setOnAction(e -> dialog.close());
         if (owner != null) {
             dialog.initOwner(owner);

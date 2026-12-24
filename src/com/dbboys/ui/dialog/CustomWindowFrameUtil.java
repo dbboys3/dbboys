@@ -131,6 +131,11 @@ public final class CustomWindowFrameUtil {
         // 非模态面板不设 owner：Windows 上 owned 窗口没有独立任务栏按钮；
         // 独立窗口才能最小化到任务栏并点击恢复
         Window resolvedOwner = modality == Modality.NONE ? null : (owner != null ? owner : AppState.getWindow());
+        // 初始宽高统一按当前屏幕可视区域封顶：避免调用方传死大尺寸在小屏或高缩放下超出屏幕
+        PopupSize fitted = fitToScreen(width, height,
+                Math.min(200, width), Math.min(100, height), resolvedOwner);
+        width = fitted.width();
+        height = fitted.height();
         if (resolvedOwner != null) {
             stage.initOwner(resolvedOwner);
         }

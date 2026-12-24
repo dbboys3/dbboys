@@ -138,12 +138,14 @@ public class OnlogParseDialog {
         content.setFillWidth(true);
 
         // 与安装/卸载向导一致：DialogPane + 底部按钮栏；
-        // 强制最小/首选高度填满自定义边框（标题栏高28），否则 DialogPane 只按内容高度显示，底部留白
+        // 尺寸按当前屏幕可视区域收敛，小屏/高缩放下不会超出屏幕或无法缩放查看底部按钮
+        CustomWindowFrameUtil.PopupSize popupSize = CustomWindowFrameUtil.fitToScreen(
+                DIALOG_WIDTH, DIALOG_HEIGHT, Math.min(560, DIALOG_WIDTH), Math.min(320, DIALOG_HEIGHT), null);
         DialogPane dialogPane = new DialogPane();
         dialogPane.setHeader(null);
         dialogPane.setContent(content);
-        dialogPane.setMinSize(DIALOG_WIDTH, DIALOG_HEIGHT - 28);
-        dialogPane.setPrefSize(DIALOG_WIDTH, DIALOG_HEIGHT - 28);
+        dialogPane.setMinSize(popupSize.minWidth(), Math.max(180, popupSize.minHeight() - 28));
+        dialogPane.setPrefSize(popupSize.width(), Math.max(180, popupSize.height() - 28));
         ButtonType runType = new ButtonType("run", ButtonBar.ButtonData.OK_DONE);
         ButtonType closeType = new ButtonType("close", ButtonBar.ButtonData.CANCEL_CLOSE);
         dialogPane.getButtonTypes().setAll(runType, closeType);
@@ -243,7 +245,7 @@ public class OnlogParseDialog {
         // 与安装/卸载向导相同的自定义边框，固定尺寸（不可缩放、无最大化按钮）；
         // 非模态（createPopup），有独立任务栏按钮，可最小化/还原
         CustomWindowFrameUtil.Frame frame = CustomWindowFrameUtil.createPopup(
-                dialog, dialog.titleProperty(), dialogPane, DIALOG_WIDTH, DIALOG_HEIGHT, false, null);
+                dialog, dialog.titleProperty(), dialogPane, popupSize.width(), popupSize.height(), false, null);
         frame.closeButton.setOnAction(e -> dialog.close());
         return dialog;
     }
