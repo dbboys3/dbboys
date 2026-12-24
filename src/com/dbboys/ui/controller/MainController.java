@@ -994,9 +994,7 @@ public class MainController {
     /** Saves split positions, closes the stage, and exits. Call after requestClose() returns true. */
     public void performCloseAndExit() {
         String split1Content = String.valueOf(AppState.getSplit1Pos());
-        String split2Content = String.valueOf(AppState.getSplit2Pos());
         ConfigManager.setProperty("SPLIT_DRIVER_MAIN", split1Content);
-        ConfigManager.setProperty("SPLIT_DRIVER_SQL", split2Content);
         Stage stage = (Stage) root.getScene().getWindow();
         stage.close();
         AppExecutor.shutdown();

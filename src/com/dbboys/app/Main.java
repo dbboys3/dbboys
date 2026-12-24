@@ -156,9 +156,8 @@ public class Main extends Application {
                 LocalDbRepository.migrateTConnectTable();
     
 
-                //从配置文件读取分隔符位置，配置文件保存的是最后一次拖动的位置
+                //从配置文件读取主界面分隔符位置
                 AppState.setSplit1Pos(Double.parseDouble(ConfigManager.getProperty("SPLIT_DRIVER_MAIN", "0.2")));
-                AppState.setSplit2Pos(Double.parseDouble(ConfigManager.getProperty("SPLIT_DRIVER_SQL", "0.6")));
 
                 //加载主界面
                 FXMLLoader loader = new FXMLLoader(getClass().getResource("/fxml/Main.fxml"));

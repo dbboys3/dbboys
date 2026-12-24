@@ -15,7 +15,6 @@ public class ConfigManagerDefaultsTest {
         Assert.assertEquals("0", defaults.get("DEFAULT_LISTVIEW_TAB"), "default listview tab");
         Assert.assertEquals("200", defaults.get("RESULT_FETCH_PER_TIME"), "default fetch size");
         Assert.assertEquals("0.2", defaults.get("SPLIT_DRIVER_MAIN"), "default main split");
-        Assert.assertEquals("0.6", defaults.get("SPLIT_DRIVER_SQL"), "default sql split");
         Assert.assertEquals("13", defaults.get("SQL_EDITOR_FONT_SIZE"), "default editor font size");
         Assert.assertEquals("13", defaults.get("SSH_TERMINAL_FONT_SIZE"), "default terminal font size");
         Assert.assertEquals("false", defaults.get("SSH_TERMINAL_RAWLOG"), "default terminal rawlog");

@@ -181,15 +181,7 @@ public class SqlTabUiHelper {
     }
 
     public void setupSplitPaneBehavior() {
-        Platform.runLater(() -> ctrl.sqlSplitPane.setDividerPositions(
-                AppState.getSqlEditCodeAreaIsMax() == 1 ? 1 : ctrl.sqlSplitPaneDividerPosition));
-        if (!ctrl.sqlSplitPane.getDividers().isEmpty()) {
-            ctrl.sqlSplitPane.getDividers().get(0).positionProperty().addListener((obs, oldPos, newPos) -> {
-                if (AppState.getSqlEditCodeAreaIsMax() != 1 && newPos.doubleValue() < 1.0) {
-                    ctrl.sqlSplitPaneDividerPosition = newPos.doubleValue();
-                }
-            });
-        }
+        ctrl.sqlSplitPane.setDividerPositions(AppState.getSqlEditCodeAreaIsMax() == 1 ? 1 : 0.6);
     }
 
     public void bindEditorSizeToPane() {

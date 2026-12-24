@@ -90,7 +90,7 @@ public class SqlTabController {
     //
     public boolean isRefreshConnectList=false;
     //分隔符位置
-    public Double sqlSplitPaneDividerPosition = AppState.getSplit2Pos();
+    public Double sqlSplitPaneDividerPosition = 0.6;
     public Connect sqlConnect = new Connect();
     public Task<Void> sqlTask = new Task<>() {
         @Override
@@ -694,8 +694,8 @@ public class SqlTabController {
                     resetResultTabsForNewRun();
                     sqlTask = executionHelper.createExecuteSqlTask();
                     AppExecutor.runTask(sqlTask);
-                    if (sqlSplitPane.getDividers().get(0).getPosition() > AppState.getSplit2Pos()) {
-                        sqlSplitPane.getDividers().get(0).setPosition(AppState.getSplit2Pos());
+                    if (sqlSplitPane.getDividers().get(0).getPosition() > 0.6) {
+                        sqlSplitPane.getDividers().get(0).setPosition(0.6);
                     }
                 }
             }
@@ -719,8 +719,8 @@ public class SqlTabController {
                     sqlExecuteProcessStackPane.setVisible(true);
                     sqlTask = executionHelper.createExplainTask();
                     AppExecutor.runTask(sqlTask);
-                    if (sqlSplitPane.getDividers().get(0).getPosition() > AppState.getSplit2Pos()) {
-                        sqlSplitPane.getDividers().get(0).setPosition(AppState.getSplit2Pos());
+                    if (sqlSplitPane.getDividers().get(0).getPosition() > 0.6) {
+                        sqlSplitPane.getDividers().get(0).setPosition(0.6);
                     }
                 }
             }

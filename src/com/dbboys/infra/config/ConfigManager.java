@@ -18,7 +18,6 @@ public class ConfigManager {
         Map.entry("DEFAULT_LISTVIEW_TAB", "0"),
         Map.entry("RESULT_FETCH_PER_TIME", "200"),
         Map.entry("SPLIT_DRIVER_MAIN", "0.2"),
-        Map.entry("SPLIT_DRIVER_SQL", "0.6"),
         Map.entry("SQL_EDITOR_FONT_SIZE", "13"),
         Map.entry("SSH_TERMINAL_FONT_SIZE", "13"),
         Map.entry("SSH_TERMINAL_RAWLOG", "false"),

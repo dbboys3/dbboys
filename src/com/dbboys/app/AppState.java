@@ -31,7 +31,6 @@ public final class AppState {
     private static final ObjectProperty<MainController> mainController = new SimpleObjectProperty<>();
     private static final ObjectProperty<Scene> scene = new SimpleObjectProperty<>();
     private static final DoubleProperty split1Pos = new SimpleDoubleProperty(0.2);
-    private static final DoubleProperty split2Pos = new SimpleDoubleProperty(0.6);
     private static final DoubleProperty split3Pos = new SimpleDoubleProperty(1);
     private static final ObjectProperty<Version> version = new SimpleObjectProperty<>();
     private static double sqlEditCodeAreaIsMax = 0;
@@ -112,10 +111,6 @@ public final class AppState {
     public static double getSplit1Pos() { return split1Pos.get(); }
     public static void setSplit1Pos(double v) { split1Pos.set(v); }
     public static DoubleProperty split1PosProperty() { return split1Pos; }
-
-    public static double getSplit2Pos() { return split2Pos.get(); }
-    public static void setSplit2Pos(double v) { split2Pos.set(v); }
-    public static DoubleProperty split2PosProperty() { return split2Pos; }
 
     public static double getSplit3Pos() { return split3Pos.get(); }
     public static void setSplit3Pos(double v) { split3Pos.set(v); }
