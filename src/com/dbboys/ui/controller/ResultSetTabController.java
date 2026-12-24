@@ -58,6 +58,7 @@ import java.util.HashMap;
 import java.util.HashSet;
 import java.util.IdentityHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.TreeMap;
@@ -1258,7 +1259,7 @@ public class ResultSetTabController {
         }
         syncEmptyResultPlaceholder();
         resultSetFetchedRowsLabel.setText(String.valueOf(dataRowCountOnUi()));
-        sqlUsedTimeLabel.setText(String.valueOf(sqlFetchedTime / 1000.0));
+        sqlUsedTimeLabel.setText(String.format(Locale.ROOT, "%.3f", sqlFetchedTime / 1000.0));
     }
 
     public void init() {
@@ -1275,20 +1276,22 @@ public class ResultSetTabController {
             resultSetEditAllowed.set(false);
             resultSetTableView.setEditable(false);
             resultSetTableView.getSelectionModel().clearSelection();
-            if (resultSetTableView.getColumns().size() > 1) {
-                resultSetTableView.getColumns().setAll(resultSetTableView.getColumns().get(0));
-            } else {
-                resultSetTableView.getColumns().clear();
-            }
+            retainRowNumberColumn(resultSetTableView.getColumns());
             resultSetCountButton.setVisible(true);
             resultSetCountButton.setManaged(true);
             resultSetTableView.getItems().clear();
             syncEmptyResultPlaceholder();
             resultSetFetchedRowsLabel.setText("0");
             resultSetTotalRowsLabel.setText("?");
-            sqlUsedTimeLabel.setText("0");
+            sqlUsedTimeLabel.setText("0.000");
         });
 
+    }
+
+    static void retainRowNumberColumn(ObservableList<?> columns) {
+        if (columns != null && columns.size() > 1) {
+            columns.remove(1, columns.size());
+        }
     }
 
     public Task<Void> createGetNextPageResultSetTask() {
@@ -1431,7 +1434,7 @@ public class ResultSetTabController {
         Platform.runLater(() -> {
             if (isFetchGenerationCurrent(generation)) {
                 resultSetFetchedRowsLabel.setText(String.valueOf(dataRowCountOnUi()));
-                sqlUsedTimeLabel.setText(String.valueOf(sqlFetchedTime / 1000.0));
+                sqlUsedTimeLabel.setText(String.format(Locale.ROOT, "%.3f", sqlFetchedTime / 1000.0));
             }
         });
         return sqlFetchedTime;
@@ -1518,7 +1521,7 @@ public class ResultSetTabController {
                     resultSetCountButton.setVisible(false);
                     resultSetCountButton.setManaged(false);
                     resultSetFetchedRowsLabel.setText(String.valueOf(dataRowCountOnUi()));
-                    sqlUsedTimeLabel.setText(String.valueOf(sqlFetchedTime / 1000.0));
+                    sqlUsedTimeLabel.setText(String.format(Locale.ROOT, "%.3f", sqlFetchedTime / 1000.0));
                 }
             });
         }

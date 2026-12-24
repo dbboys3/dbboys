@@ -99,7 +99,7 @@ public class ResultSetEditHelper {
         updateResult.setConnectId(ctrl.sqlConnect.getId());
         updateResult.setStartTime(sdf.format(sql_begin_time));
         updateResult.setEndTime(sdf.format(sql_finish_time));
-        updateResult.setElapsedTime(String.format("%.3f", (sql_finish_time - sql_begin_time) / 1000.0) + " sec");
+        updateResult.setElapsedTime(String.format(Locale.ROOT, "%.3f", (sql_finish_time - sql_begin_time) / 1000.0) + " sec");
         updateResult.setAffectedRows(sqlAffect);
         updateResult.setDatabase(ctrl.sqlConnect.getEffectiveCatalog());
         updateResult.setUpdateSql(updateSql);
@@ -182,7 +182,7 @@ public class ResultSetEditHelper {
         updateResult.setConnectId(ctrl.sqlConnect.getId());
         updateResult.setStartTime(sdf.format(sqlBegin));
         updateResult.setEndTime(sdf.format(sqlFinish));
-        updateResult.setElapsedTime(String.format("%.3f", (sqlFinish - sqlBegin) / 1000.0) + " sec");
+        updateResult.setElapsedTime(String.format(Locale.ROOT, "%.3f", (sqlFinish - sqlBegin) / 1000.0) + " sec");
         updateResult.setAffectedRows(sqlAffect);
         updateResult.setDatabase(ctrl.sqlConnect.getEffectiveCatalog());
         updateResult.setUpdateSql(insertSql);
@@ -235,7 +235,7 @@ public class ResultSetEditHelper {
         updateResult.setConnectId(ctrl.sqlConnect.getId());
         updateResult.setStartTime(sdf.format(sqlBegin));
         updateResult.setEndTime(sdf.format(sqlFinish));
-        updateResult.setElapsedTime(String.format("%.3f", (sqlFinish - sqlBegin) / 1000.0) + " sec");
+        updateResult.setElapsedTime(String.format(Locale.ROOT, "%.3f", (sqlFinish - sqlBegin) / 1000.0) + " sec");
         updateResult.setAffectedRows(sqlAffect);
         updateResult.setDatabase(ctrl.sqlConnect.getEffectiveCatalog());
         updateResult.setUpdateSql(sqlStr);
@@ -349,7 +349,7 @@ public class ResultSetEditHelper {
         updateResult.setConnectId(ctrl.sqlConnect.getId());
         updateResult.setStartTime(sdf.format(sqlBegin));
         updateResult.setEndTime(sdf.format(sqlFinish));
-        updateResult.setElapsedTime(String.format("%.3f", (sqlFinish - sqlBegin) / 1000.0) + " sec");
+        updateResult.setElapsedTime(String.format(Locale.ROOT, "%.3f", (sqlFinish - sqlBegin) / 1000.0) + " sec");
         updateResult.setAffectedRows(sqlAffect);
         updateResult.setDatabase(ctrl.sqlConnect.getEffectiveCatalog());
         updateResult.setUpdateSql(updateSqlText);

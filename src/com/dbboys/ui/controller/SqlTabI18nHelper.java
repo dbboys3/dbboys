@@ -8,6 +8,7 @@ import javafx.scene.control.*;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 
 public class SqlTabI18nHelper {
     private static final String COMMIT_AUTO = "AUTO";
@@ -50,12 +51,12 @@ public class SqlTabI18nHelper {
     }
 
     public String formatExecuteTime(double seconds) {
-        String value = String.valueOf(Math.round(seconds * 10.0) / 10.0);
+        String value = String.format(Locale.ROOT, "%.3f", seconds);
         return String.format(I18n.t("sql.exec.time"), value);
     }
 
     public String formatElapsedSeconds(long millis) {
-        String value = String.format("%.3f", millis / 1000.0);
+        String value = String.format(Locale.ROOT, "%.3f", millis / 1000.0);
         return String.format(I18n.t("sql.exec.elapsed"), value);
     }
 
