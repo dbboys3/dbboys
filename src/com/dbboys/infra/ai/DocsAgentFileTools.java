@@ -2,6 +2,25 @@ package com.dbboys.infra.ai;
 
 import dev.langchain4j.agent.tool.P;
 import dev.langchain4j.agent.tool.Tool;
+import org.apache.pdfbox.Loader;
+import org.apache.pdfbox.pdmodel.PDDocument;
+import org.apache.pdfbox.text.PDFTextStripper;
+import org.apache.poi.hwpf.extractor.WordExtractor;
+import org.apache.poi.ss.usermodel.Cell;
+import org.apache.poi.ss.usermodel.DataFormatter;
+import org.apache.poi.ss.usermodel.FormulaEvaluator;
+import org.apache.poi.ss.usermodel.Row;
+import org.apache.poi.ss.usermodel.Sheet;
+import org.apache.poi.ss.usermodel.Workbook;
+import org.apache.poi.ss.usermodel.WorkbookFactory;
+import org.apache.poi.hslf.usermodel.HSLFSlide;
+import org.apache.poi.hslf.usermodel.HSLFSlideShow;
+import org.apache.poi.sl.usermodel.GroupShape;
+import org.apache.poi.sl.usermodel.Shape;
+import org.apache.poi.sl.usermodel.TableShape;
+import org.apache.poi.sl.usermodel.TextShape;
+import org.apache.poi.xslf.usermodel.XSLFSlide;
+import org.apache.poi.xslf.usermodel.XMLSlideShow;
 import org.apache.poi.xwpf.extractor.XWPFWordExtractor;
 import org.apache.poi.xwpf.usermodel.XWPFDocument;
 import org.apache.poi.openxml4j.opc.OPCPackage;
@@ -23,7 +42,9 @@ import java.nio.file.attribute.BasicFileAttributes;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Comparator;
+import java.util.HashMap;
 import java.util.LinkedHashSet;
+import java.util.Map;
 import java.util.List;
 import java.util.Locale;
 import java.util.Set;
@@ -37,6 +58,12 @@ import java.util.regex.Pattern;
  */
 public final class DocsAgentFileTools {
     private static final long MAX_FILE_BYTES = 15L * 1024 * 1024;
+    private static final long MAX_PDF_FILE_BYTES = 100L * 1024 * 1024;
+    private static final long MAX_PPT_FILE_BYTES = 80L * 1024 * 1024;
+    private static final long MAX_EXCEL_FILE_BYTES = 50L * 1024 * 1024;
+    private static final int MAX_EXCEL_ROWS_PER_SHEET = 50_000;
+    private static final int MAX_EXCEL_TOTAL_TEXT_CHARS = 5_000_000;
+    private static final int MAX_CACHED_BINARY_DOCS = 8;
     private static final int MAX_VISITED_FILES = 5000;
     private static final int MAX_TOOL_JSON_CHARS = 7000;
     private static final int MAX_READ_CHARS = 7500;
@@ -54,6 +81,8 @@ public final class DocsAgentFileTools {
     private final BooleanSupplier cancelledSupplier;
     private final Set<String> readPaths = Collections.synchronizedSet(new LinkedHashSet<>());
     private final Set<String> searchPaths = Collections.synchronizedSet(new LinkedHashSet<>());
+    /** 单次问答内缓存已解析的 PDF 行文本：避免多次搜索重复解析大 PDF；不缓存小 md 避免全目录扫描挤掉缓存。 */
+    private final Map<String, CachedDoc> binaryDocCache = new HashMap<>();
 
     public DocsAgentFileTools(Path docsRoot,
                               Consumer<String> progressListener,
@@ -94,7 +123,7 @@ public final class DocsAgentFileTools {
         return docsRoot.resolve(relativePath).normalize();
     }
 
-    @Tool("在文档目录中搜索文件正文，返回命中文件的相对路径、命中行数及带行号的片段。适用于先找到相关文档和行号。")
+    @Tool("在文档目录中搜索文件正文（支持 Markdown、TXT、Word（doc/docx）、PPT（ppt/pptx）、Excel（xls/xlsx）、HTML 和 PDF 手册/错误码手册），返回命中文件的相对路径、命中行数及带行号的片段。")
     public String searchFiles(
             @P(name = "keywords", value = "搜索关键词，多个关键词用逗号分隔，如 \"锁超时,DEADLOCK_TIMEOUT\"；字面量匹配，不区分大小写") String keywords,
             @P(name = "subdir", value = "可选的子目录相对路径，不传或传 . 表示整个文档目录", required = false) String subdir,
@@ -147,15 +176,16 @@ public final class DocsAgentFileTools {
                     }
                     scanned[0]++;
                     try {
-                        String content = readText(file);
-                        if (content == null || content.isEmpty()) {
+                        CachedDoc doc = loadDoc(file);
+                        if (doc.lines().length == 0) {
                             return FileVisitResult.CONTINUE;
                         }
-                        String[] lines = splitLines(content);
+                        String[] lines = doc.lines();
+                        String[] lowerLines = doc.lowerLines();
                         JSONArray snippets = new JSONArray();
                         int hitLines = 0;
                         for (int i = 0; i < lines.length; i++) {
-                            String lower = lines[i].toLowerCase(Locale.ROOT);
+                            String lower = lowerLines[i];
                             boolean matched = false;
                             for (String kw : keywordsLower) {
                                 if (lower.contains(kw)) {
@@ -215,7 +245,7 @@ public final class DocsAgentFileTools {
         }
     }
 
-    @Tool("按行读取文档原文（支持 .md/.txt/.docx/.html），返回带行号的文本和总行数。若 hasMore=true 可增大 startLine 继续读取后续内容。")
+    @Tool("按行读取文档原文（支持 .md/.txt/.doc/.docx/.ppt/.pptx/.xls/.xlsx/.html/.pdf；PDF 带 --- 第 N 页 ---、PPT 带 --- 幻灯片 N ---、Excel 带 --- 工作表: 名称 --- 标记，Excel 每行按单元格用 | 分隔），返回带行号的文本和总行数。若 hasMore=true 可用 nextStartLine 继续读取后续内容。")
     public String readFile(
             @P(name = "path", value = "文档文件相对路径，必须来自 searchFiles 或 listFiles 的返回结果") String path,
             @P(name = "startLine", value = "起始行号（从 1 开始），默认 1", required = false) Integer startLine,
@@ -229,7 +259,7 @@ public final class DocsAgentFileTools {
             }
             Path file = resolveSafe(path);
             if (file == null || !Files.isRegularFile(file) || !isSupportedTextFile(file)) {
-                return errorJson("文件不存在或不在支持的文档类型内（支持 .md/.txt/.docx/.html）: " + path);
+                return errorJson("文件不存在或不在支持的文档类型内（支持 .md/.txt/.doc/.docx/.ppt/.pptx/.xls/.xlsx/.html/.pdf）: " + path);
             }
             int from = startLine == null ? 1 : Math.max(1, startLine);
             int maxL = maxLines == null ? 120 : Math.max(10, Math.min(200, maxLines));
@@ -237,7 +267,8 @@ public final class DocsAgentFileTools {
             String fileName = file.getFileName() != null ? file.getFileName().toString() : path;
             notifyProgress("正在阅读文档：" + fileName + (from > 1 ? "（从第 " + from + " 行）" : ""));
 
-            String[] lines = splitLines(readText(file));
+            CachedDoc cached = loadDoc(file);
+            String[] lines = cached.lines();
             int totalLines = lines.length;
             if (totalLines == 0 || from > totalLines) {
                 return new JSONObject()
@@ -274,6 +305,17 @@ public final class DocsAgentFileTools {
                     .put("hasMore", hasMore);
             if (hasMore) {
                 obj.put("nextStartLine", endLine + 1);
+            }
+            if (cached.pageCount() > 0) {
+                String fnLower = fileName.toLowerCase(Locale.ROOT);
+                boolean isPpt = fnLower.endsWith(".ppt") || fnLower.endsWith(".pptx");
+                boolean isExcel = fnLower.endsWith(".xls") || fnLower.endsWith(".xlsx");
+                obj.put(isPpt ? "totalSlides" : (isExcel ? "totalSheets" : "totalPages"), cached.pageCount());
+            }
+            if (!cached.hasContent()) {
+                obj.put("note", cached.pageCount() > 0
+                        ? "该文档页/幻灯片未提取到文字内容（可能内容主要为图片或纯图形）"
+                        : "文件内容为空");
             }
             obj.put("content", sb.toString().trim());
             return obj.toString();
@@ -396,8 +438,249 @@ public final class DocsAgentFileTools {
     static boolean isSupportedTextFile(Path file) {
         String name = file.getFileName() == null ? "" : file.getFileName().toString().toLowerCase(Locale.ROOT);
         return name.endsWith(".md") || name.endsWith(".markdown")
-                || name.endsWith(".txt") || name.endsWith(".docx")
-                || name.endsWith(".html") || name.endsWith(".htm");
+                || name.endsWith(".txt") || name.endsWith(".doc") || name.endsWith(".docx")
+                || name.endsWith(".xls") || name.endsWith(".xlsx")
+                || name.endsWith(".html") || name.endsWith(".htm")
+                || name.endsWith(".pdf")
+                || name.endsWith(".ppt") || name.endsWith(".pptx");
+    }
+
+    private CachedDoc loadDoc(Path file) throws Exception {
+        String lowerName = file.getFileName().toString().toLowerCase(Locale.ROOT);
+        boolean isPdf = lowerName.endsWith(".pdf");
+        boolean isPpt = lowerName.endsWith(".ppt") || lowerName.endsWith(".pptx");
+        boolean isExcel = lowerName.endsWith(".xls") || lowerName.endsWith(".xlsx");
+        if (!isPdf && !isPpt && !isExcel) {
+            return CachedDoc.of(splitLines(readText(file)), 0);
+        }
+        String key = file.toAbsolutePath().normalize().toString();
+        synchronized (binaryDocCache) {
+            CachedDoc cached = binaryDocCache.get(key);
+            if (cached != null) {
+                return cached;
+            }
+        }
+        String docName = file.getFileName() != null ? file.getFileName().toString() : key;
+        if (isPdf) {
+            notifyProgress("正在解析 PDF 手册（首次提取文本需数秒）：" + docName);
+        } else if (isPpt) {
+            notifyProgress("正在解析 PPT 演示文稿：" + docName);
+        } else {
+            notifyProgress("正在解析 Excel 表格：" + docName);
+        }
+        DocumentLines docLines;
+        if (isPdf) {
+            docLines = extractPdf(file);
+        } else if (isPpt) {
+            docLines = extractPptLines(file);
+        } else {
+            docLines = extractExcelLines(file);
+        }
+        CachedDoc created = CachedDoc.of(docLines.lines(), docLines.pageCount());
+        synchronized (binaryDocCache) {
+            if (binaryDocCache.size() < MAX_CACHED_BINARY_DOCS) {
+                binaryDocCache.put(key, created);
+            }
+        }
+        return created;
+    }
+
+    private static DocumentLines extractExcelLines(Path file) throws Exception {
+        long size = Files.size(file);
+        if (size > MAX_EXCEL_FILE_BYTES) {
+            throw new IOException("Excel 文件过大（" + (size / 1024 / 1024) + "MB），超出读取上限");
+        }
+        List<String> lines = new ArrayList<>();
+        int sheetCount;
+        boolean truncated = false;
+        int totalChars = 0;
+
+        try (InputStream in = Files.newInputStream(file); Workbook workbook = WorkbookFactory.create(in)) {
+            sheetCount = workbook.getNumberOfSheets();
+            DataFormatter formatter = new DataFormatter();
+            FormulaEvaluator evaluator = workbook.getCreationHelper().createFormulaEvaluator();
+
+            outer:
+            for (int s = 0; s < sheetCount; s++) {
+                Sheet sheet = workbook.getSheetAt(s);
+                if (sheet == null) {
+                    continue;
+                }
+                String sheetName = sheet.getSheetName() == null ? String.valueOf(s + 1) : sheet.getSheetName().trim();
+                lines.add("--- 工作表: " + sheetName + " ---");
+                totalChars += sheetName.length() + 30;
+
+                int sheetRowCount = 0;
+                for (Row row : sheet) {
+                    if (row == null || ++sheetRowCount > MAX_EXCEL_ROWS_PER_SHEET) {
+                        truncated = true;
+                        break;
+                    }
+                    int first = row.getFirstCellNum();
+                    int last = row.getLastCellNum();
+                    if (first < 0 || last <= first) {
+                        continue;
+                    }
+                    // 避免被格式化到很右侧的空列（如 16384 列）拖慢：每行最多扫描前 100 列
+                    int endCol = Math.min(last, first + 100);
+                    StringBuilder rowText = new StringBuilder();
+                    for (int c = first; c < endCol; c++) {
+                        Cell cell = row.getCell(c);
+                        if (cell == null) {
+                            continue;
+                        }
+                        String value = formatCellText(cell, formatter, evaluator);
+                        if (value.isEmpty()) {
+                            continue;
+                        }
+                        if (rowText.length() > 0) {
+                            rowText.append(" | ");
+                        }
+                        rowText.append(value);
+                    }
+                    String rowStr = rowText.toString();
+                    if (!rowStr.isBlank()) {
+                        lines.add(rowStr);
+                        totalChars += rowStr.length();
+                        if (totalChars > MAX_EXCEL_TOTAL_TEXT_CHARS) {
+                            truncated = true;
+                            break outer;
+                        }
+                    }
+                }
+            }
+        }
+        if (truncated) {
+            lines.add("--- 注意：Excel 内容超出单次提取行数或长度上限，超出部分未包含 ---");
+        }
+        return new DocumentLines(lines.toArray(new String[0]), sheetCount);
+    }
+
+    private static String formatCellText(Cell cell, DataFormatter formatter, FormulaEvaluator evaluator) {
+        String raw;
+        try {
+            raw = formatter.formatCellValue(cell, evaluator);
+        } catch (Exception evalError) {
+            try {
+                raw = formatter.formatCellValue(cell);
+            } catch (Exception ignored) {
+                raw = cell.toString();
+            }
+        }
+        return raw == null ? "" : raw.replaceAll("\\s+", " ").trim();
+    }
+
+    private static DocumentLines extractPptLines(Path file) throws Exception {
+        long size = Files.size(file);
+        if (size > MAX_PPT_FILE_BYTES) {
+            throw new IOException("PPT 文件过大（" + (size / 1024 / 1024) + "MB），超出读取上限");
+        }
+        List<String> lines = new ArrayList<>();
+        String lower = file.getFileName().toString().toLowerCase(Locale.ROOT);
+        int slideCount = 0;
+        if (lower.endsWith(".pptx")) {
+            try (InputStream in = Files.newInputStream(file); XMLSlideShow ppt = new XMLSlideShow(in)) {
+                List<XSLFSlide> slides = ppt.getSlides();
+                slideCount = slides.size();
+                for (int i = 0; i < slides.size(); i++) {
+                    lines.add("--- 幻灯片 " + (i + 1) + " ---");
+                    List<String> slideLines = new ArrayList<>();
+                    collectShapeTexts(slides.get(i).getShapes(), slideLines);
+                    addNonBlankLines(lines, slideLines);
+                }
+            }
+        } else {
+            try (InputStream in = Files.newInputStream(file); HSLFSlideShow ppt = new HSLFSlideShow(in)) {
+                List<HSLFSlide> slides = ppt.getSlides();
+                slideCount = slides.size();
+                for (int i = 0; i < slides.size(); i++) {
+                    lines.add("--- 幻灯片 " + (i + 1) + " ---");
+                    List<String> slideLines = new ArrayList<>();
+                    collectShapeTexts(slides.get(i).getShapes(), slideLines);
+                    addNonBlankLines(lines, slideLines);
+                }
+            }
+        }
+        return new DocumentLines(lines.toArray(new String[0]), slideCount);
+    }
+
+    private static void collectShapeTexts(List<? extends Shape<?, ?>> shapes, List<String> out) {
+        if (shapes == null) {
+            return;
+        }
+        for (Shape<?, ?> shape : shapes) {
+            if (shape instanceof GroupShape<?, ?> group) {
+                collectShapeTexts(group.getShapes(), out);
+            } else if (shape instanceof TableShape<?, ?> table) {
+                int rows = table.getNumberOfRows();
+                int cols = table.getNumberOfColumns();
+                for (int r = 0; r < rows; r++) {
+                    StringBuilder rowText = new StringBuilder();
+                    for (int c = 0; c < cols; c++) {
+                        String cell = "";
+                        try {
+                            String cellText = table.getCell(r, c).getText();
+                            cell = cellText == null ? "" : cellText.replaceAll("\\s+", " ").trim();
+                        } catch (Exception ignored) {
+                            // 空单元格
+                        }
+                        if (rowText.length() > 0) {
+                            rowText.append(" | ");
+                        }
+                        rowText.append(cell);
+                    }
+                    if (!rowText.toString().isBlank()) {
+                        out.add(rowText.toString());
+                    }
+                }
+            } else if (shape instanceof TextShape<?, ?> textShape) {
+                String text = textShape.getText();
+                if (text != null && !text.isBlank()) {
+                    for (String line : text.split("\\r?\\n")) {
+                        if (!line.isBlank()) {
+                            out.add(line.strip());
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private static void addNonBlankLines(List<String> target, List<String> lines) {
+        for (String line : lines) {
+            if (line != null && !line.isBlank()) {
+                target.add(line);
+            }
+        }
+    }
+
+    private static DocumentLines extractPdf(Path file) throws Exception {
+        long size = Files.size(file);
+        if (size > MAX_PDF_FILE_BYTES) {
+            throw new IOException("PDF 文件过大（" + (size / 1024 / 1024) + "MB），超出读取上限");
+        }
+        List<String> lines = new ArrayList<>();
+        int pageCount;
+        try (PDDocument doc = Loader.loadPDF(Files.readAllBytes(file))) {
+            pageCount = doc.getNumberOfPages();
+            PDFTextStripper stripper = new PDFTextStripper();
+            stripper.setSortByPosition(true);
+            stripper.setPageEnd("\f");
+            String full = stripper.getText(doc);
+            String[] pages = full.split("\f", -1);
+            for (int p = 1; p <= pageCount; p++) {
+                lines.add("--- 第 " + p + " 页 ---");
+                if (p - 1 < pages.length) {
+                    for (String rawLine : pages[p - 1].split("\\r?\\n")) {
+                        String clean = rawLine.strip();
+                        if (!clean.isEmpty()) {
+                            lines.add(clean);
+                        }
+                    }
+                }
+            }
+        }
+        return new DocumentLines(lines.toArray(new String[0]), pageCount);
     }
 
     private static String readText(Path file) throws Exception {
@@ -406,6 +689,11 @@ public final class DocsAgentFileTools {
             throw new IOException("文件过大（" + (size / 1024 / 1024) + "MB），超出读取上限");
         }
         String lower = file.getFileName().toString().toLowerCase(Locale.ROOT);
+        if (lower.endsWith(".doc")) {
+            try (InputStream in = Files.newInputStream(file); WordExtractor extractor = new WordExtractor(in)) {
+                return extractor.getText();
+            }
+        }
         if (lower.endsWith(".docx")) {
             try (InputStream in = Files.newInputStream(file);
                  OPCPackage pkg = OPCPackage.open(in);
@@ -493,4 +781,20 @@ public final class DocsAgentFileTools {
     }
 
     private record FileHits(String path, int hitCount, JSONArray snippets) {}
+
+    private record DocumentLines(String[] lines, int pageCount) {}
+
+    private record CachedDoc(String[] lines, String[] lowerLines, int pageCount, boolean hasContent) {
+        static CachedDoc of(String[] lines, int pageCount) {
+            String[] lower = new String[lines.length];
+            boolean content = false;
+            for (int i = 0; i < lines.length; i++) {
+                lower[i] = lines[i].toLowerCase(Locale.ROOT);
+                if (!lines[i].startsWith("--- ") && !lines[i].isBlank()) {
+                    content = true;
+                }
+            }
+            return new CachedDoc(lines, lower, pageCount, pageCount == 0 ? lines.length > 0 : content);
+        }
+    }
 }

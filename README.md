@@ -133,7 +133,7 @@
 |------|------|
 | UI 框架 | JavaFX 25.0.3 |
 | SSH / SFTP | Apache MINA SSHD |
-| 全文检索 | Apache Lucene + IK Analyzer |
+| AI Agent 工具调用 | LangChain4j |
 | Excel 导入导出 | Apache POI |
 | JSON 解析 | org.json |
 | 日志 | Apache Log4j 2 |

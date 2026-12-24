@@ -58,15 +58,17 @@ import java.util.regex.Pattern;
 public class CustomGenericStyledArea extends GenericStyledArea {
     private static final Logger log = LogManager.getLogger(CustomGenericStyledArea.class);
     private static final String EMBEDDED_CONTEXT_MENU_NODE_KEY = "custom.embeddedContextMenuNode";
-    public static final Pattern IMG_PATTERN = Pattern.compile("!\\[.*?]\\((.*?)\\)");
-    public static final Pattern LINK_PATTERN = Pattern.compile("\\[(.*?)\\]\\((.*?)\\)");
+    // 链接目标支持一层平衡括号（如路径里的文件名“(1).pdf”），避免在第一个内部 ')' 提前截断；内部括号用非捕获组保持 group 索引不变
+    private static final String LINK_DEST_BALANCED = "(?:[^()]|\\([^()]*\\))*";
+    public static final Pattern IMG_PATTERN = Pattern.compile("!\\[.*?]\\((" + LINK_DEST_BALANCED + ")\\)");
+    public static final Pattern LINK_PATTERN = Pattern.compile("\\[(.*?)\\]\\((" + LINK_DEST_BALANCED + ")\\)");
     public static final Pattern INLINE_CODE_PATTERN = Pattern.compile("`(.*?)`");
     public static final Pattern BOLD_PATTERN = Pattern.compile("\\*\\*([^*]+)\\*\\*");
     public static final Pattern TABLE_LINE_PATTERN = Pattern.compile("^\\s*\\|.*\\|\\s*$");
     public static final Pattern TABLE_SEPARATOR_PATTERN = Pattern.compile("^\\s*\\|(\\s*-+\\s*\\|)+\\s*$");
     // 同时匹配 Markdown 链接、纯 http 链接和粗体
     public static final Pattern COMBINED_PATTERN = Pattern.compile(
-            "(\\[.*?]\\(.*?\\)|https?://[^\\s\\\"]+|\\*\\*[^*]+\\*\\*)"
+            "(\\[.*?]\\(" + LINK_DEST_BALANCED + "\\)|https?://[^\\s\\\"]+|\\*\\*[^*]+\\*\\*)"
     );
     public static final Pattern HEADING_PATTERN = Pattern.compile("^#{1,6} .*$");
     public static final Set<String> DOC_TYPES = Set.of(

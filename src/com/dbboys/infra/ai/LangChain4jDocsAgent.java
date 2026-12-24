@@ -28,7 +28,8 @@ public final class LangChain4jDocsAgent {
 
     private static final String SYSTEM_PROMPT = String.join("\n",
             "你是一个数据库产品的文档问答助手。回答用户问题前必须优先使用工具检索本地文档目录（docs）中的真实内容，不要只凭模型自身记忆猜测产品细节。",
-            "可用工具：searchFiles（按逗号分隔的关键词搜索文件正文）、readFile（按行读取文件原文）、listFiles（浏览目录文件清单）。",
+            "文档目录里包含多种文档格式：Markdown/TXT、Word（.doc/.docx）、Excel（.xls/.xlsx 表格）、PDF 手册（如 SQL 手册、错误消息手册）和 PPT/PPTX 演示文稿，全部支持工具搜索和读取。遇到错误码、报错文本类问题可重点检索错误消息等 PDF 手册；参数对照表、配置清单类问题可留意 Excel 表格。",
+            "可用工具：searchFiles（按逗号分隔的关键词搜索文件正文）、readFile（按行读取文件原文；PDF 含 --- 第 N 页 --- 页码标记、PPT 含 --- 幻灯片 N --- 标记、Excel 含 --- 工作表: 名称 --- 标记且每行单元格用 | 分隔；回答时可注明参考页码/幻灯片/工作表）、listFiles（浏览目录文件清单）。",
             "检索策略：",
             "1. 先根据问题提炼 2~4 个相关关键词（包含中文术语、英文参数名或错误码等）一次调用 searchFiles。",
             "2. 如果搜索结果不相关或为空，换更短的核心关键词、英文参数名或同义词重新搜索；必要时用 listFiles 浏览目录结构或按文件名关键词定位文件。",
