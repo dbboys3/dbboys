@@ -160,7 +160,7 @@ public class ResultSetTabController {
     };
 //获取主键相关变量
     public List<Integer> resultTablePriNum = new ArrayList<>();
-    public String resultFromTable;
+    public volatile String resultFromTable;
     public List<String> resultTableCols = new ArrayList<>();
     /** 大对象列号（1 基）：行内只存预览，生成 INSERT/UPDATE SQL 时须排除以免写入截断值。 */
     public final Set<Integer> lobColumnIndices = new HashSet<>();
@@ -209,6 +209,14 @@ public class ResultSetTabController {
     public void setEditCommitContext(SimpleStringProperty tx, ChoiceBox<?> commitMode) {
         editSqlTransactionText = tx;
         editCommitMode = commitMode;
+    }
+
+    SimpleStringProperty editTransactionTextForCell() {
+        return editSqlTransactionText;
+    }
+
+    ChoiceBox<?> editCommitModeForCell() {
+        return editCommitMode;
     }
 
     private java.util.function.Consumer<List<UpdateResult>> changeResultSink;
@@ -448,6 +456,18 @@ public class ResultSetTabController {
         return resultSetTableView.getItems().size() - (placeholderInserted ? 1 : 0);
     }
 
+    public boolean isSingleTableSource() {
+        return resultFromTable != null && !resultFromTable.isBlank();
+    }
+
+    static String singleSourceTable(String sql) {
+        String table = sql == null ? null : SqlParserUtil.getFromTable(sql);
+        if (table == null || table.isBlank() || table.indexOf(',') >= 0) {
+            return null;
+        }
+        return table;
+    }
+
     private void setupResultSetContextMenu() {
         resultSetTableView.generateInsertSqlMenuItem.setOnAction(e -> generateInsertSql());
         resultSetTableView.generateUpdateSqlMenuItem.setOnAction(e -> generateUpdateSql());
@@ -456,26 +476,20 @@ public class ResultSetTabController {
         resultSetTableView.getContextMenu().getItems().add(1, resultSetTableView.pasteMenuItem);
         resultSetTableView.pasteMenuItem.setOnAction(e -> pasteClipboardIntoSelection());
 
-        // 覆盖单元格级 ContextMenu（CustomTableCell 有独立的复制菜单），强制弹出 TableView 级菜单
-        resultSetTableView.addEventFilter(javafx.scene.input.ContextMenuEvent.CONTEXT_MENU_REQUESTED, e -> {
-            e.consume();
-            javafx.application.Platform.runLater(() -> {
-                ContextMenu menu = resultSetTableView.getContextMenu();
-                if (menu != null) {
-                    menu.show(resultSetTableView, e.getScreenX(), e.getScreenY());
-                }
-            });
-        });
+        // 结果集单元格不创建自身菜单（useOwnContextMenu=false），右键由 TableView 原生弹出 table 菜单
         resultSetTableView.getContextMenu().setOnShowing(e -> {
-            boolean hasSelection = !resultSetTableView.getSelectionModel().getSelectedCells().isEmpty();
+            boolean hasSelection = !resultSetTableView.getSelectionModel().getSelectedCells().isEmpty()
+                    && resultRowCount() > 0;
             resultSetTableView.copyMenuItem.setDisable(!hasSelection);
 
-            boolean editable = resultSetEditAllowed.get();
-            resultSetTableView.generateInsertSqlMenuItem.setDisable(!hasSelection);
-            resultSetTableView.generateUpdateSqlMenuItem.setDisable(!hasSelection || !editable);
-            resultSetTableView.generateDeleteSqlMenuItem.setDisable(!hasSelection || !editable);
-            resultSetTableView.generateSelectSqlMenuItem.setDisable(!hasSelection || !editable);
-            resultSetTableView.pasteMenuItem.setDisable(!hasSelection || !editable
+            boolean singleTable = isSingleTableSource();
+            boolean hasKey = resultTablePriNum != null && !resultTablePriNum.isEmpty();
+            resultSetTableView.generateInsertSqlMenuItem.setDisable(!singleTable || !hasSelection);
+            resultSetTableView.generateSelectSqlMenuItem.setDisable(!singleTable || !hasSelection);
+            resultSetTableView.generateUpdateSqlMenuItem.setDisable(!singleTable || !hasSelection || !hasKey);
+            resultSetTableView.generateDeleteSqlMenuItem.setDisable(!singleTable || !hasSelection || !hasKey);
+            resultSetTableView.generateSqlMenu.setDisable(!singleTable || !hasSelection);
+            resultSetTableView.pasteMenuItem.setDisable(!hasSelection || !resultSetEditAllowed.get()
                     || !Clipboard.getSystemClipboard().hasString());
         });
     }
@@ -1239,7 +1253,6 @@ public class ResultSetTabController {
             binaryLobCells.putAll(batchBinary);
         }
         resultSetTableView.getItems().addAll(batch);
-        syncEmptyResultPlaceholder();
         resultSetFetchedRowsLabel.setText(String.valueOf(dataRowCountOnUi()));
     }
 
@@ -1263,6 +1276,15 @@ public class ResultSetTabController {
     }
 
     public void init() {
+        resetInternal(true);
+    }
+
+    public void resetForNewQuery() {
+        resetInternal(false);
+    }
+
+    private void resetInternal(boolean clearDataColumns) {
+        resultFromTable = null;
         bumpFetchGeneration();
         callHasResultSet = false;
         closeResultSet();
@@ -1276,16 +1298,21 @@ public class ResultSetTabController {
             resultSetEditAllowed.set(false);
             resultSetTableView.setEditable(false);
             resultSetTableView.getSelectionModel().clearSelection();
-            retainRowNumberColumn(resultSetTableView.getColumns());
+            if (clearDataColumns) {
+                retainRowNumberColumn(resultSetTableView.getColumns());
+                colList.clear();
+                if (columnBuilder != null) {
+                    columnBuilder.clearAppliedSpecs();
+                }
+            }
             resultSetCountButton.setVisible(true);
             resultSetCountButton.setManaged(true);
             resultSetTableView.getItems().clear();
-            syncEmptyResultPlaceholder();
+            placeholderInserted = false;
             resultSetFetchedRowsLabel.setText("0");
             resultSetTotalRowsLabel.setText("?");
             sqlUsedTimeLabel.setText("0.000");
         });
-
     }
 
     static void retainRowNumberColumn(ObservableList<?> columns) {
@@ -1363,7 +1390,7 @@ public class ResultSetTabController {
 
 
     public long executeSelect(String sqlExe, Task<?> sqlTask, Boolean showFething, SimpleStringProperty sqlTransactionText, ChoiceBox<?> commitmode) throws SQLException {
-        init();
+        resetForNewQuery();
         sqlFetchedRows = 0;
         final boolean showFetching = Boolean.TRUE.equals(showFething);
         sqlStatement = sqlConnect.getConn().prepareStatement(sqlExe);
@@ -1391,7 +1418,8 @@ public class ResultSetTabController {
         sqlFetchedTime = sqlEndTime - sqlStartTime;
         sqlMetaData = sqlResultSet.getMetaData();
         int columnCount = sqlMetaData.getColumnCount();
-        columnBuilder.buildColumns(sqlMetaData, showFetching, sqlTransactionText, commitmode);
+        resultFromTable = singleSourceTable(sqlExe);
+        List<ResultSetColumnBuilder.ColumnSpec> columnSpecs = columnBuilder.buildColumnSpecs(sqlMetaData);
         sqlStartTime = System.currentTimeMillis();
         int perpage = fetchHelper.getPerPageLimit();
         if (showFetching) {
@@ -1403,7 +1431,7 @@ public class ResultSetTabController {
             }
             lastSqlTextField.setText(sqlExe);
             lastSqlTextField.getTooltip().setText(sqlExe);
-            resultSetTableView.getColumns().addAll(colList);
+            columnBuilder.applyColumnsOnFx(columnSpecs, showFetching, sqlTransactionText, commitmode);
             syncEmptyResultPlaceholder();
         });
 
@@ -1433,6 +1461,7 @@ public class ResultSetTabController {
         sqlFetchedTime += sqlEndTime - sqlStartTime;
         Platform.runLater(() -> {
             if (isFetchGenerationCurrent(generation)) {
+                syncEmptyResultPlaceholder();
                 resultSetFetchedRowsLabel.setText(String.valueOf(dataRowCountOnUi()));
                 sqlUsedTimeLabel.setText(String.format(Locale.ROOT, "%.3f", sqlFetchedTime / 1000.0));
             }
@@ -1474,7 +1503,7 @@ public class ResultSetTabController {
             sqlFetchedTime = sqlEndTime - sqlStartTime;
             sqlMetaData = sqlResultSet.getMetaData();
             int columnCount = sqlMetaData.getColumnCount();
-            columnBuilder.buildColumns(sqlMetaData, false, null, null);
+            List<ResultSetColumnBuilder.ColumnSpec> callColumnSpecs = columnBuilder.buildColumnSpecs(sqlMetaData);
 
             sqlStartTime = System.currentTimeMillis();
             //存储过程结果无法通过重新执行查询来翻页，一次全部取完
@@ -1488,7 +1517,7 @@ public class ResultSetTabController {
                 }
                 lastSqlTextField.setText(sqlExe);
                 lastSqlTextField.getTooltip().setText(sqlExe);
-                resultSetTableView.getColumns().addAll(colList);
+                columnBuilder.applyColumnsOnFx(callColumnSpecs, false, null, null);
                 syncEmptyResultPlaceholder();
             });
 
@@ -1531,7 +1560,7 @@ public class ResultSetTabController {
 
     public void getPrimaryKeys(String sqlExe) {
         resultTablePriNum.clear();
-        resultFromTable = SqlParserUtil.getFromTable(sqlExe);
+        resultFromTable = singleSourceTable(sqlExe);
         sqlTask = new Task<>() {
             @Override
             protected Void call() throws Exception {
@@ -1651,6 +1680,9 @@ public class ResultSetTabController {
             sqlResultSetList.clear();
             colList.clear();
             lobColumnIndices.clear();
+            if (columnBuilder != null) {
+                columnBuilder.clearAppliedSpecs();
+            }
             resultTablePriNum.clear();
             resultTableCols.clear();
             sqlParamList.clear();

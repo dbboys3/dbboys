@@ -35,7 +35,13 @@ import java.math.BigInteger;
 import java.nio.charset.StandardCharsets;
 import java.sql.ResultSetMetaData;
 import java.sql.SQLException;
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.List;
 import java.util.Locale;
+import java.util.Objects;
+import javafx.beans.value.ObservableValue;
+import javafx.util.Callback;
 
 public class ResultSetColumnBuilder {
     private static final Logger log = LogManager.getLogger(ResultSetColumnBuilder.class);
@@ -54,65 +60,256 @@ public class ResultSetColumnBuilder {
     /** Column property keys: numeric type flags recorded at build time, reused by batch paste validation. */
     private static final String COL_INTEGRAL = "resultset.col.integral";
     private static final String COL_DECIMAL = "resultset.col.decimal";
+    private static final String COL_SPEC = "resultset.col.spec";
+    private static final String HEADER_NAME_LABEL = "resultset.header.nameLabel";
+    private static final String HEADER_TYPE_BADGE = "resultset.header.typeBadge";
+    private static final Comparator<Object> TEXT_COMPARATOR = (str1, str2) -> {
+        if (str1 == null && str2 == null) return 0;
+        if (str1 == null) return -1;
+        if (str2 == null) return 1;
+        return str1.toString().compareToIgnoreCase(str2.toString());
+    };
 
     private enum LobViewMode {
         TEXT, BYTES, IMAGE
     }
 
     private final ResultSetTabController ctrl;
+    private final Callback<TableColumn.CellDataFeatures<ObservableList<String>, Object>, ObservableValue<Object>> sharedCellValueFactory;
+    private final Callback<TableColumn<ObservableList<String>, Object>, TableCell<ObservableList<String>, Object>> sharedCellFactory;
 
     public ResultSetColumnBuilder(ResultSetTabController ctrl) {
         this.ctrl = ctrl;
+        this.sharedCellFactory = col -> createResultCell();
+        this.sharedCellValueFactory = data -> {
+            TableColumn<ObservableList<String>, Object> column = data.getTableColumn();
+            return Bindings.createObjectBinding(() -> {
+                ColumnSpec spec = currentSpecOf(column);
+                ObservableList<String> row = data.getValue();
+                if (spec == null || row == null) {
+                    return null;
+                }
+                int index = spec.colIndex();
+                if (index < 0 || index >= row.size()) {
+                    return null;
+                }
+                String raw = row.get(index);
+                if (spec.integral()) {
+                    return parseIntegralCell(raw);
+                }
+                if (spec.decimal()) {
+                    return parseDecimalCell(raw);
+                }
+                return raw;
+            }, data.getValue());
+        };
     }
 
-    public void buildColumns(ResultSetMetaData metaData,
-                             boolean allowEdit,
-                             SimpleStringProperty sqlTransactionText,
-                             ChoiceBox<?> commitmode) throws SQLException {
-        ctrl.setEditCommitContext(sqlTransactionText, commitmode);
-        ctrl.colList.clear();
-        ctrl.lobColumnIndices.clear();
-        int columnCount = metaData.getColumnCount();
-        double avgColWidth = (ctrl.resultSetTableView.getWidth() - 30) / columnCount;
-        for (int j = 1; j <= columnCount; j++) {
-            final int columnIndex = j;
+    record ColumnSpec(int colIndex, String colName, String headerType, String typeName,
+                      ResultSetFetchHelper.LobKind lobKind,
+                      boolean integral, boolean decimal, boolean rowIdColumn) {}
+
+    public static List<ColumnSpec> buildColumnSpecs(ResultSetMetaData metaData) throws SQLException {
+        int count = metaData.getColumnCount();
+        List<ColumnSpec> specs = new ArrayList<>(count);
+        for (int j = 1; j <= count; j++) {
             String rawTypeName = metaData.getColumnTypeName(j);
-            String normalizedTypeName = rawTypeName == null ? "" : rawTypeName.trim();
-            final String colTypeNameFinal = normalizedTypeName;
-            final String headerTypeFinal = buildDisplayType(metaData, j, normalizedTypeName);
-            final ResultSetFetchHelper.LobKind lobKind = ResultSetFetchHelper.lobKindOf(normalizedTypeName);
-            if (lobKind != ResultSetFetchHelper.LobKind.NONE) {
-                ctrl.lobColumnIndices.add(j);
-            }
-            String colName = metaData.getColumnLabel(j);
-            if (colName == null || colName.isBlank()) {
-                colName = metaData.getColumnName(j);
-            }
-            if (colName == null || colName.isBlank()) {
-                colName = "COLUMN_" + j;
-            }
-            boolean rowIdColumn = isRowIdKey(colName);
+            String typeName = rawTypeName == null ? "" : rawTypeName.trim();
+            String colName = resolveColumnName(metaData, j);
+            specs.add(new ColumnSpec(
+                    j, colName, buildDisplayType(metaData, j, typeName), typeName,
+                    ResultSetFetchHelper.lobKindOf(typeName),
+                    isIntegralType(typeName), isDecimalType(typeName), isRowIdKey(colName)));
+        }
+        return specs;
+    }
 
+    private static String resolveColumnName(ResultSetMetaData metaData, int j) throws SQLException {
+        String colName = metaData.getColumnLabel(j);
+        if (colName == null || colName.isBlank()) {
+            colName = metaData.getColumnName(j);
+        }
+        return colName == null || colName.isBlank() ? "COLUMN_" + j : colName;
+    }
+
+    /** FX thread only: updates pooled TableColumn configs in place and keeps attached cells alive. */
+    private List<ColumnSpec> lastAppliedSpecs;
+
+    public void applyColumnsOnFx(List<ColumnSpec> specs,
+                                 boolean allowEdit,
+                                 SimpleStringProperty sqlTransactionText,
+                                 ChoiceBox<?> commitmode) {
+        ObservableList<TableColumn<ObservableList<String>, Object>> tableColumns =
+                ctrl.resultSetTableView.getColumns();
+        if (canReuseAttached(specs)) {
+            ctrl.setEditCommitContext(sqlTransactionText, commitmode);
+            for (TableColumn<ObservableList<String>, Object> column : ctrl.colList) {
+                resetKeyBadge(column);
+            }
+            return;
+        }
+
+        if (!ctrl.resultSetTableView.getItems().isEmpty()) {
+            ctrl.resultSetTableView.getItems().clear();
+        }
+        List<TableColumn<ObservableList<String>, Object>> freshColumns = new ArrayList<>(specs.size());
+        double avgColWidth = (ctrl.resultSetTableView.getWidth() - 30) / (double) Math.max(1, specs.size());
+        for (ColumnSpec spec : specs) {
             TableColumn<ObservableList<String>, Object> column = new TableColumn<>();
-            if (isIntegralType(normalizedTypeName)) {
-                column.setCellValueFactory(data -> Bindings.createObjectBinding(() ->
-                        parseIntegralCell(data.getValue().get(columnIndex))));
-            } else if (isDecimalType(normalizedTypeName)) {
-                column.setCellValueFactory(data -> Bindings.createObjectBinding(() ->
-                        parseDecimalCell(data.getValue().get(columnIndex))));
-            } else {
-                column.setCellValueFactory(data -> Bindings.createObjectBinding(() -> data.getValue().get(columnIndex)));
-                column.setComparator((str1, str2) -> {
-                    if (str1 == null && str2 == null) return 0;
-                    if (str1 == null) return -1;
-                    if (str2 == null) return 1;
-                    return str1.toString().compareToIgnoreCase(str2.toString());
-                });
-            }
+            configureColumn(column, spec, allowEdit && sqlTransactionText != null && commitmode != null,
+                    sqlTransactionText, commitmode, avgColWidth);
+            freshColumns.add(column);
+        }
 
-            column.setCellFactory(col -> new CustomLostFocusCommitTableCell<ObservableList<String>, Object>() {
+        List<TableColumn<ObservableList<String>, Object>> desired = new ArrayList<>(freshColumns.size() + 1);
+        if (!tableColumns.isEmpty()) {
+            desired.add(tableColumns.get(0));
+        }
+        desired.addAll(freshColumns);
+        tableColumns.setAll(desired);
+
+        ctrl.colList.clear();
+        ctrl.colList.addAll(freshColumns);
+        ctrl.lobColumnIndices.clear();
+        for (ColumnSpec spec : specs) {
+            if (spec.lobKind() != ResultSetFetchHelper.LobKind.NONE) {
+                ctrl.lobColumnIndices.add(spec.colIndex());
+            }
+        }
+        ctrl.setEditCommitContext(sqlTransactionText, commitmode);
+        lastAppliedSpecs = new ArrayList<>(specs);
+    }
+
+    public void clearAppliedSpecs() {
+        lastAppliedSpecs = null;
+    }
+
+    private boolean canReuseAttached(List<ColumnSpec> specs) {
+        if (lastAppliedSpecs == null || !lastAppliedSpecs.equals(specs)
+                || ctrl.colList.size() != specs.size()
+                || ctrl.resultSetTableView.getColumns().size() != specs.size() + 1) {
+            return false;
+        }
+        for (int i = 0; i < specs.size(); i++) {
+            if (ctrl.resultSetTableView.getColumns().get(i + 1) != ctrl.colList.get(i)) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    private static void resetKeyBadge(TableColumn<ObservableList<String>, Object> column) {
+        Label keyBadge = labelProp(column, HEADER_KEY_BADGE);
+        if (keyBadge != null && (keyBadge.isVisible() || (keyBadge.getText() != null && !keyBadge.getText().isEmpty()))) {
+            keyBadge.setText("");
+            keyBadge.setManaged(false);
+            keyBadge.setVisible(false);
+        }
+    }
+
+    private void configureColumn(TableColumn<ObservableList<String>, Object> column,
+                                 ColumnSpec spec,
+                                 boolean canEditContext,
+                                 SimpleStringProperty sqlTransactionText,
+                                 ChoiceBox<?> commitmode,
+                                 double avgColWidth) {
+        String oldName = column.getProperties().get(HEADER_NAME) instanceof String s ? s : null;
+        column.getProperties().put(COL_SPEC, spec);
+        column.getProperties().put(HEADER_NAME, spec.colName());
+        column.getProperties().put(HEADER_TYPE, spec.headerType());
+        column.getProperties().put(COL_INTEGRAL, spec.integral());
+        column.getProperties().put(COL_DECIMAL, spec.decimal());
+
+        if (column.getCellValueFactory() != sharedCellValueFactory) {
+            column.setCellValueFactory(sharedCellValueFactory);
+        }
+        if (column.getCellFactory() != sharedCellFactory) {
+            column.setCellFactory(sharedCellFactory);
+        }
+        if (column.getComparator() == null) {
+            column.setComparator(TEXT_COMPARATOR);
+        }
+
+        if (column.getGraphic() == null) {
+            VBox headerBox = buildColumnHeader(column, spec.colName(), spec.headerType());
+            column.setGraphic(headerBox);
+            headerBox.addEventHandler(MouseEvent.MOUSE_CLICKED, event -> {
+                ctrl.resultSetTableView.getSelectionModel().clearSelection();
+                if (ctrl.resultRowCount() > 0) {
+                    ctrl.resultSetTableView.getSelectionModel().selectRange(
+                            0, column, ctrl.resultRowCount() - 1, column);
+                }
+                event.consume();
+            });
+        }
+        Label nameLabel = labelProp(column, HEADER_NAME_LABEL);
+        if (nameLabel != null && !spec.colName().equals(nameLabel.getText())) {
+            nameLabel.setText(spec.colName());
+        }
+        Label typeBadge = labelProp(column, HEADER_TYPE_BADGE);
+        if (typeBadge != null && !spec.headerType().equals(typeBadge.getText())) {
+            typeBadge.setText(spec.headerType());
+        }
+        Label keyBadge = labelProp(column, HEADER_KEY_BADGE);
+        if (keyBadge != null && (keyBadge.isVisible() || (keyBadge.getText() != null && !keyBadge.getText().isEmpty()))) {
+            keyBadge.setText("");
+            keyBadge.setManaged(false);
+            keyBadge.setVisible(false);
+        }
+        updateHeaderTooltip(column, null);
+
+        column.setEditable(!spec.rowIdColumn());
+        if (canEditContext && !spec.rowIdColumn()) {
+            bindEditableColumn(column, spec.colIndex(), spec.integral(), spec.decimal());
+        } else {
+            column.setOnEditCommit(null);
+        }
+        double preferredWidth = Math.max(
+                Math.max(spec.colName().length() * 15.0, spec.headerType().length() * 7.0 + 28), avgColWidth);
+        if (oldName == null || !oldName.equals(spec.colName())) {
+            column.setPrefWidth(preferredWidth);
+        }
+        column.setReorderable(false);
+    }
+
+    private static Label labelProp(TableColumn<ObservableList<String>, Object> column, String key) {
+        return column.getProperties().get(key) instanceof Label label ? label : null;
+    }
+
+    private static ColumnSpec currentSpecOf(TableColumn<?, ?> column) {
+        if (column == null) {
+            return null;
+        }
+        return column.getProperties().get(COL_SPEC) instanceof ColumnSpec spec ? spec : null;
+    }
+
+    private static boolean sameOrderByIdentity(List<TableColumn<ObservableList<String>, Object>> a,
+                                               List<TableColumn<ObservableList<String>, Object>> b) {
+        if (a.size() != b.size()) return false;
+        for (int i = 0; i < a.size(); i++) {
+            if (a.get(i) != b.get(i)) return false;
+        }
+        return true;
+    }
+
+    private TableCell<ObservableList<String>, Object> createResultCell() {
+        return 
+new CustomLostFocusCommitTableCell<ObservableList<String>, Object>() {
+                @Override
+                protected boolean useOwnContextMenu() {
+                    return false;
+                }
+
                 {
+                    setContextMenu(ctrl.resultSetTableView.getContextMenu());
                     setOnMouseClicked(ev -> {
+                        ColumnSpec spec = currentSpecOf(getTableColumn());
+                        ResultSetFetchHelper.LobKind lobKind = spec != null
+                                ? spec.lobKind() : ResultSetFetchHelper.LobKind.NONE;
+                        int columnIndex = spec != null ? spec.colIndex() : 0;
+                        String colTypeNameFinal = spec != null ? spec.typeName() : "";
+                        SimpleStringProperty sqlTransactionText = ctrl.editTransactionTextForCell();
+                        ChoiceBox<?> commitmode = ctrl.editCommitModeForCell();
                         if (lobKind != ResultSetFetchHelper.LobKind.NONE
                                 && ev.getButton() == MouseButton.PRIMARY
                                 && ev.getClickCount() == 1
@@ -129,6 +326,10 @@ public class ResultSetColumnBuilder {
 
                 @Override
                 protected void updateItem(Object item, boolean empty) {
+                    ColumnSpec spec = currentSpecOf(getTableColumn());
+                    ResultSetFetchHelper.LobKind lobKind = spec != null
+                            ? spec.lobKind() : ResultSetFetchHelper.LobKind.NONE;
+                    int columnIndex = spec != null ? spec.colIndex() : 0;
                     getStyleClass().remove(CELL_PENDING_UPDATE_STYLE);
                     super.updateItem(item, empty);
                     if (empty) {
@@ -726,31 +927,7 @@ public class ResultSetColumnBuilder {
                     }
                     lobDataPopupStage.showAndWait();
                 }
-            });
-
-            column.setEditable(!rowIdColumn);
-            if (allowEdit && !rowIdColumn && sqlTransactionText != null && commitmode != null) {
-                bindEditableColumn(column, columnIndex, isIntegralType(normalizedTypeName), isDecimalType(normalizedTypeName));
-            }
-            ctrl.colList.add(column);
-
-            VBox headerBox = buildColumnHeader(column, colName, headerTypeFinal);
-            double preferredWidth = Math.max(
-                    Math.max(colName.length() * 15.0, headerTypeFinal.length() * 7.0 + 28),
-                    avgColWidth
-            );
-            column.setPrefWidth(preferredWidth);
-            column.setReorderable(false);
-            column.setGraphic(headerBox);
-            column.getGraphic().addEventHandler(MouseEvent.MOUSE_CLICKED, event -> {
-                ctrl.resultSetTableView.getSelectionModel().clearSelection();
-                if (ctrl.resultRowCount() > 0) {
-                    ctrl.resultSetTableView.getSelectionModel().selectRange(
-                            0, column, ctrl.resultRowCount() - 1, column);
-                }
-                event.consume();
-            });
-        }
+            };
     }
 
     public void markColumnKey(int columnIndex, String keyText) {
@@ -795,11 +972,10 @@ public class ResultSetColumnBuilder {
 
         Tooltip tooltip = new Tooltip(buildHeaderTooltip(colName, headerType, null));
         tooltip.setShowDelay(Duration.millis(100));
-        nameLabel.setTooltip(tooltip);
-        keyBadge.setTooltip(tooltip);
-        typeBadge.setTooltip(tooltip);
         Tooltip.install(headerBox, tooltip);
 
+        column.getProperties().put(HEADER_NAME_LABEL, nameLabel);
+        column.getProperties().put(HEADER_TYPE_BADGE, typeBadge);
         column.getProperties().put(HEADER_KEY_BADGE, keyBadge);
         column.getProperties().put(HEADER_TOOLTIP, tooltip);
         column.getProperties().put(HEADER_NAME, colName);
@@ -836,13 +1012,13 @@ public class ResultSetColumnBuilder {
         return isRowIdKey(keyText) ? HEADER_ROWID_BADGE_STYLE : HEADER_PRI_BADGE_STYLE;
     }
 
-    private boolean isRowIdKey(String keyText) {
+    private static boolean isRowIdKey(String keyText) {
         String trimmed = keyText == null ? "" : keyText.trim();
         return "ROWID".equalsIgnoreCase(trimmed)
                 || "IFX_ROW_ID".equalsIgnoreCase(trimmed);
     }
 
-    private boolean isIntegralType(String typeName) {
+    private static boolean isIntegralType(String typeName) {
         String normalized = normalizeTypeName(typeName);
         return normalized.equals("int")
                 || normalized.equals("integer")
@@ -851,7 +1027,7 @@ public class ResultSetColumnBuilder {
                 || normalized.equals("bigint");
     }
 
-    private boolean isDecimalType(String typeName) {
+    private static boolean isDecimalType(String typeName) {
         String normalized = normalizeTypeName(typeName);
         return normalized.equals("float")
                 || normalized.equals("decimal")
@@ -861,7 +1037,7 @@ public class ResultSetColumnBuilder {
                 || normalized.equals("real");
     }
 
-    private String buildDisplayType(ResultSetMetaData metaData, int columnIndex, String typeName) throws SQLException {
+    private static String buildDisplayType(ResultSetMetaData metaData, int columnIndex, String typeName) throws SQLException {
         String normalized = normalizeTypeName(typeName);
         if (normalized.isEmpty()) {
             return "";
@@ -898,7 +1074,7 @@ public class ResultSetColumnBuilder {
         return typeName;
     }
 
-    private String normalizeTypeName(String typeName) {
+    private static String normalizeTypeName(String typeName) {
         return typeName == null ? "" : typeName.trim().toLowerCase(Locale.ROOT);
     }
 

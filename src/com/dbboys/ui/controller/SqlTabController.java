@@ -328,7 +328,7 @@ public class SqlTabController {
                 }
             }
             if (currentResultSetTabController != null) {
-                currentResultSetTabController.init();
+                currentResultSetTabController.resetForNewQuery();
             }
             if (resultsetTabPane != null && resultsetSummaryTab != null) {
                 resultsetTabPane.getSelectionModel().select(resultsetSummaryTab);
@@ -788,6 +788,11 @@ public class SqlTabController {
 
     public void prepareForDatabaseSwitch() {
         resetResultTabsForNewRun();
+        runOnFx(() -> {
+            if (currentResultSetTabController != null) {
+                currentResultSetTabController.init();
+            }
+        });
     }
 
 

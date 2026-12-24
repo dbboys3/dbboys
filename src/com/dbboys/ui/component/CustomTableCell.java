@@ -153,17 +153,24 @@ public class CustomTableCell<S, T> extends TableCell<S, T> {
 
     }
 
+    /** Subclasses embedded in a table-level context menu can skip building a per-cell popup menu. */
+    protected boolean useOwnContextMenu() {
+        return true;
+    }
+
     public CustomTableCell() {
-        ContextMenu contextMenu = new CustomContextMenu();
-        CustomShortcutMenuItem copyItem = MenuItemUtil.createMenuItemI18n(
-                "customtablecell.menu.copy",
-                "Ctrl+C",
-                IconFactory.group(IconPaths.COPY, 0.7)
-        );
-        copyItem.setOnAction(event -> copyCellValue());
-        contextMenu.getItems().add(copyItem);
-        setContextMenu(contextMenu);
-        contextMenu.setOnShowing(event -> copyItem.setDisable(isEmpty()));
+        if (useOwnContextMenu()) {
+            ContextMenu contextMenu = new CustomContextMenu();
+            CustomShortcutMenuItem copyItem = MenuItemUtil.createMenuItemI18n(
+                    "customtablecell.menu.copy",
+                    "Ctrl+C",
+                    IconFactory.group(IconPaths.COPY, 0.7)
+            );
+            copyItem.setOnAction(event -> copyCellValue());
+            contextMenu.getItems().add(copyItem);
+            setContextMenu(contextMenu);
+            contextMenu.setOnShowing(event -> copyItem.setDisable(isEmpty()));
+        }
 
         setOnDragDetected(event -> {
             beginTableDrag();
@@ -179,6 +186,9 @@ public class CustomTableCell<S, T> extends TableCell<S, T> {
         });
 
         setOnMouseReleased(event -> {
+            if (event.getButton() != javafx.scene.input.MouseButton.PRIMARY) {
+                return;
+            }
             if (getTableView() instanceof CustomTableView<?> tableView) {
                 tableView.finishCellDrag();
             }
