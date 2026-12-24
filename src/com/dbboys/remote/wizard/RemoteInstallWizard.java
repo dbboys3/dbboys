@@ -73,7 +73,7 @@ public class RemoteInstallWizard {
     /** 步骤失败原因短于该长度时直接在弹窗中展示，否则提示检查日志。 */
     private static final int ERROR_DETAIL_MAX_LENGTH = 100;
     private static final double DIALOG_WIDTH = 600;
-    private static final double DIALOG_HEIGHT = 400;
+    private static final double DIALOG_HEIGHT = 430;
     private static final DoubleProperty progress = new SimpleDoubleProperty(0);
     private static final IntegerProperty currentStep = new SimpleIntegerProperty(1);
     private static final String BROWSE_ICON_PATH = "M9.8438 1.7184 Q12.0469 1.7184 13.9219 2.7965 Q15.7969 3.8746 16.8906 5.7496 Q18 7.609 18 9.8278 Q18 12.4684 16.4688 14.6246 L21.8906 20.0934 Q22.2656 20.4371 22.2812 20.9684 Q22.3125 21.484 21.9531 21.8746 Q21.5938 22.2496 21.0938 22.2809 Q20.5938 22.2965 20.2031 21.9684 L14.6406 16.4528 Q12.4844 17.984 9.8438 17.984 Q7.625 17.984 5.75 16.8903 Q3.8906 15.7809 2.8125 13.9059 Q1.7344 12.0309 1.7344 9.8278 Q1.7344 7.609 2.8125 5.7496 Q3.8906 3.8746 5.75 2.7965 Q7.625 1.7184 9.8438 1.7184 ZM9.8438 4.2496 Q8.3594 4.2496 7.0625 4.9996 Q5.7656 5.7496 5.0156 7.0465 Q4.2656 8.3434 4.2656 9.8278 Q4.2656 11.3121 5.0156 12.609 Q5.7656 13.9059 7.0625 14.6559 Q8.3594 15.3903 9.8594 15.3903 Q11.375 15.3903 12.6406 14.6559 Q13.9219 13.9059 14.6562 12.6403 Q15.4062 11.359 15.4062 9.859 Q15.4062 8.3434 14.6562 7.0778 Q13.9219 5.7965 12.6406 5.0309 Q11.375 4.2496 9.8438 4.2496 Z";
@@ -216,7 +216,7 @@ public class RemoteInstallWizard {
         mainDialogPane.setHeader(null);
         CustomWindowFrameUtil.PopupSize popupSize =
                 CustomWindowFrameUtil.fitToScreen(
-                        DIALOG_WIDTH, DIALOG_HEIGHT, 500, 340, parent);
+                        DIALOG_WIDTH, DIALOG_HEIGHT, 540, 380, parent);
         mainDialogPane.setMinSize(
                 popupSize.minWidth(), popupSize.minHeight() - 28);
         mainDialogPane.setPrefSize(

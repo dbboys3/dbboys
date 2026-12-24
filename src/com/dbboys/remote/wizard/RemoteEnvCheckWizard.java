@@ -37,7 +37,7 @@ import java.util.Properties;
 public class RemoteEnvCheckWizard {
     private static final int TOTAL_STEPS = 2;
     private static final double DIALOG_WIDTH = 600;
-    private static final double DIALOG_HEIGHT = 400;
+    private static final double DIALOG_HEIGHT = 430;
     private static final DoubleProperty progress = new SimpleDoubleProperty(0);
     private static final IntegerProperty currentStep = new SimpleIntegerProperty(1);
 
@@ -82,7 +82,7 @@ public class RemoteEnvCheckWizard {
         mainDialogPane.setHeader(null);
         CustomWindowFrameUtil.PopupSize popupSize =
                 CustomWindowFrameUtil.fitToScreen(
-                        DIALOG_WIDTH, DIALOG_HEIGHT, 500, 340, parent);
+                        DIALOG_WIDTH, DIALOG_HEIGHT, 540, 380, parent);
         mainDialogPane.setMinSize(
                 popupSize.minWidth(), popupSize.minHeight() - 28);
         mainDialogPane.setPrefSize(
