@@ -107,9 +107,6 @@ public class CustomInstanceInfoTableView extends CustomTableView {
                 0.4
         );
 
-        ((TableColumn<?, ?>) getColumns().get(0)).setMinWidth(30);
-        ((TableColumn<?, ?>) getColumns().get(0)).setMaxWidth(30);
-
         getColumns().addAll(
                 nameColumn,
                 dbTypeColumn,

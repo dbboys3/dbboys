@@ -192,8 +192,6 @@ public class CustomInstanceTab extends CustomTab {
         ImageView loading_icon = IconFactory.loadingImageView(0.7);
         checkStackPane = new StackPane(loading_icon);
         checkStackPane.getChildren().add(checkTableView);
-        ((TableColumn<?, ?>) checkTableView.getColumns().get(0)).setMaxWidth(30);
-        ((TableColumn<?, ?>) checkTableView.getColumns().get(0)).setMinWidth(30);
         checkStackPane.getStyleClass().add("bg-content");
         Button checkshotButton= new Button();
         checkshotButton.setGraphic(IconFactory.group(IconPaths.MAIN_SNAPSHOT, 0.35));
@@ -275,8 +273,6 @@ public class CustomInstanceTab extends CustomTab {
         configTableView.setColumnResizePolicy(TableView.CONSTRAINED_RESIZE_POLICY);
         configStackPane = new StackPane();
         configStackPane.getChildren().add(configTableView);
-        ((TableColumn<?, ?>) configTableView.getColumns().get(0)).setMaxWidth(36);
-        ((TableColumn<?, ?>) configTableView.getColumns().get(0)).setMinWidth(36);
         configStackPane.getStyleClass().add("bg-content");
         Button configshotButton= new Button();
         configshotButton.setGraphic(IconFactory.group(IconPaths.MAIN_SNAPSHOT, 0.35));
@@ -1285,10 +1281,6 @@ public class CustomInstanceTab extends CustomTab {
             column.setEditable(false);
             column.setPrefWidth(columnDef.prefWidth());
             checkTableView.getColumns().add(column);
-        }
-        if (!checkTableView.getColumns().isEmpty()) {
-            ((TableColumn<?, ?>) checkTableView.getColumns().get(0)).setMaxWidth(30);
-            ((TableColumn<?, ?>) checkTableView.getColumns().get(0)).setMinWidth(30);
         }
     }
 

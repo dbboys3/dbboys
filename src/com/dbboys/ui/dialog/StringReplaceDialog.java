@@ -73,12 +73,6 @@ public final class StringReplaceDialog {
         fromCol.setPrefWidth(210);
         toCol.setPrefWidth(210);
         table.getColumns().addAll(fromCol, toCol);
-        if (!table.getColumns().isEmpty()) {
-            TableColumn<Row, ?> rowNumCol = table.getColumns().get(0);
-            rowNumCol.setMinWidth(30);
-            rowNumCol.setPrefWidth(30);
-            rowNumCol.setMaxWidth(30);
-        }
         table.getColumns().forEach(c -> {
             c.setSortable(false);
             c.setReorderable(false);

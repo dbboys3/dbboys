@@ -6,10 +6,12 @@ import com.dbboys.ui.util.MenuItemUtil;
 import javafx.animation.Animation;
 import javafx.animation.KeyFrame;
 import javafx.animation.Timeline;
+import javafx.collections.ListChangeListener;
 import javafx.collections.ObservableList;
 import javafx.geometry.Point2D;
 import javafx.scene.control.*;
 import javafx.scene.input.*;
+import javafx.scene.text.Text;
 import javafx.util.Callback;
 import javafx.util.Duration;
 
@@ -20,6 +22,8 @@ import java.util.List;
 public class CustomTableView<S> extends TableView<S> {
     private static final double DRAG_AUTO_SCROLL_EDGE = 24;
     private static final Duration DRAG_AUTO_SCROLL_INTERVAL = Duration.millis(55);
+    private static final double ROW_NUMBER_MIN_WIDTH = 36;
+    private static final double ROW_NUMBER_HORIZONTAL_PADDING = 26;
 
     public final CustomShortcutMenuItem copyMenuItem;
     /** Created here for consistent i18n/icon, but not added to the context menu by default:
@@ -42,42 +46,67 @@ public class CustomTableView<S> extends TableView<S> {
     private int dragAutoScrollDirection;
     private Timeline dragAutoScrollTimeline;
 
+    private final TableColumn<S, Object> rowNumberColumn;
+    private double lastAutoRowNumberWidth = ROW_NUMBER_MIN_WIDTH;
+    private final ListChangeListener<S> rowNumberItemsListener = change -> updateRowNumberColumnWidth();
+
     public CustomTableView() {
         super();
         getStyleClass().add("custom-table-view");
-        TableColumn<S, Object> rowNumberColumn = new TableColumn<>("");
+        rowNumberColumn = new TableColumn<>("");
         rowNumberColumn.setCellFactory(new Callback<>() {
             @Override
             public TableCell<S, Object> call(TableColumn<S, Object> param) {
                 return new TableCell<>() {
+                    {
+                        setStyle("-fx-alignment: center;");
+                        setOnMouseClicked(event -> {
+                            if (!isEmpty() && getTableView() != null) {
+                                getTableView().getSelectionModel().clearAndSelect(getIndex());
+                            }
+                        });
+                    }
+
                     @Override
                     protected void updateItem(Object item, boolean empty) {
                         super.updateItem(item, empty);
-                        if (empty) {
-                            setText(null); // 空行不显示行号
-                            setOnMouseClicked(null);
-                        } else {
-                            setText(String.valueOf(getIndex() + 1)); // 行号从 1 开始
-                            setOnMouseClicked(event -> {
-                                int rowIndex = getIndex();
-                                getSelectionModel().clearAndSelect(rowIndex);
-                            });
-                        }
+                        setText(empty ? null : String.valueOf(getIndex() + 1));
                     }
                 };
             }
         });
 
         rowNumberColumn.setGraphic(IconFactory.group(IconPaths.RESULTSET_ROW_NUMBER, 0.65));
-
+        rowNumberColumn.setMaxWidth(Double.MAX_VALUE);
 
         setSelectionModel(new CustomTableSelectionModel<>(this));
         getSelectionModel().setSelectionMode(SelectionMode.MULTIPLE);
         getSelectionModel().setCellSelectionEnabled(true);
         setColumnResizePolicy(TableView.UNCONSTRAINED_RESIZE_POLICY);
         rowNumberColumn.setSortable(false);
-        rowNumberColumn.setPrefWidth(30);
+        rowNumberColumn.setMinWidth(ROW_NUMBER_MIN_WIDTH);
+        rowNumberColumn.setPrefWidth(ROW_NUMBER_MIN_WIDTH);
         getColumns().add(rowNumberColumn);
+
+        itemsProperty().addListener((obs, oldItems, newItems) -> {
+            if (oldItems != null) {
+                oldItems.removeListener(rowNumberItemsListener);
+            }
+            if (newItems != null) {
+                newItems.addListener(rowNumberItemsListener);
+            }
+            updateRowNumberColumnWidth();
+        });
+        if (getItems() != null) {
+            getItems().addListener(rowNumberItemsListener);
+        }
+        updateRowNumberColumnWidth();
+
+        skinProperty().addListener((obs, oldSkin, newSkin) -> {
+            if (newSkin != null) {
+                javafx.application.Platform.runLater(this::centerRowNumberHeaderIcon);
+            }
+        });
 
         copyMenuItem = MenuItemUtil.createMenuItemI18n(
                 "resultset.table.menu.copy",
@@ -149,6 +178,36 @@ public class CustomTableView<S> extends TableView<S> {
         });
         addEventFilter(MouseDragEvent.MOUSE_DRAG_RELEASED, event -> finishCellDrag());
         suppressUnscrollableVerticalWheel();
+    }
+
+    private void centerRowNumberHeaderIcon() {
+        for (javafx.scene.Node node : lookupAll(".column-header")) {
+            if (node instanceof javafx.scene.control.skin.TableColumnHeader header
+                    && header.getTableColumn() == rowNumberColumn
+                    && header.lookup(".label") instanceof Label headerLabel) {
+                headerLabel.setStyle("-fx-alignment: center; -fx-padding: 0;");
+            }
+        }
+    }
+
+    public double getRowNumberColumnPreferredWidth() {
+        int rowCount = getItems() == null ? 0 : getItems().size();
+        Text probe = new Text(String.valueOf(Math.max(1, rowCount)));
+        double textWidth = probe.getLayoutBounds().getWidth();
+        return Math.max(ROW_NUMBER_MIN_WIDTH, Math.ceil(textWidth) + ROW_NUMBER_HORIZONTAL_PADDING);
+    }
+
+    private void updateRowNumberColumnWidth() {
+        double needed = getRowNumberColumnPreferredWidth();
+        if (Math.abs(needed - lastAutoRowNumberWidth) < 0.01
+                && rowNumberColumn.getMinWidth() >= needed) {
+            return;
+        }
+        rowNumberColumn.setMinWidth(needed);
+        if (rowNumberColumn.getPrefWidth() <= lastAutoRowNumberWidth || rowNumberColumn.getPrefWidth() < needed) {
+            rowNumberColumn.setPrefWidth(needed);
+        }
+        lastAutoRowNumberWidth = needed;
     }
 
     /** Consume vertical wheel events when VirtualFlow has no real scrollable space. */

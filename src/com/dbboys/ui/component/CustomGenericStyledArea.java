@@ -997,11 +997,9 @@ public class CustomGenericStyledArea extends GenericStyledArea {
         if (tableView.getColumns().size() < numDataCols + 1) {
             return;
         }
-        final double rowNumW = 34;
+        final double rowNumW = tableView.getRowNumberColumnPreferredWidth();
         TableColumn<List<String>, ?> rowCol = tableView.getColumns().get(0);
         rowCol.setPrefWidth(rowNumW);
-        rowCol.setMinWidth(rowNumW);
-        rowCol.setMaxWidth(rowNumW);
 
         double sumNatural = 0;
         for (int i = 0; i < numDataCols; i++) {
