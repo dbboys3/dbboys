@@ -175,10 +175,6 @@ public final class AppState {
         return getMainController() == null ? null : getMainController().newSqlFileMenuItem;
     }
 
-    public static Button getRebuildMarkdownIndexButton() {
-        return getMainController() == null ? null : getMainController().rebuildMarkdownIndexButton;
-    }
-
     public static HBox getStatusHBox() {
         return getMainController() == null ? null : getMainController().statusHBox;
     }
@@ -213,14 +209,6 @@ public final class AppState {
 
     public static ImageView getStatusBackSqlProgress() {
         return getMainController() == null ? null : getMainController().statusBackSqlProgress;
-    }
-
-    public static StackPane getRebuildMarkdownIndexButtonStackpane() {
-        return getMainController() == null ? null : getMainController().rebuildMarkdownIndexButton_stackpane;
-    }
-
-    public static StackPane getMarkdownSearchIconStackPane() {
-        return getMainController() == null ? null : getMainController().markdownSearchIconStackPane;
     }
 
     public static Button getCreateConnect() {

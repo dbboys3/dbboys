@@ -16,7 +16,6 @@ import com.dbboys.ui.component.*;
 import com.dbboys.infra.i18n.I18n;
 import com.dbboys.infra.util.*;
 import com.dbboys.search.MarkdownUtil;
-import com.dbboys.search.MarkdownSearchUtil;
 import com.dbboys.infra.config.UpgradeUtil;
 import com.dbboys.infra.config.ConfigManager;
 import com.dbboys.ui.notification.NotificationUtil;
@@ -288,12 +287,6 @@ public class MainController {
     @FXML
     private Label doubleClickNewSqlLabel;
     @FXML
-    public StackPane rebuildMarkdownIndexButton_stackpane;
-    @FXML
-    public Button rebuildMarkdownIndexButton;
-    @FXML
-    public StackPane markdownSearchIconStackPane;
-    @FXML
     public StackPane downloadStackPane;
     @FXML
     public javafx.scene.layout.HBox statusRightGroupHBox;
@@ -303,7 +296,6 @@ public class MainController {
     public void initialize() {
         //UpgradeUtil.initDefaultConfig();  //初始化
         Main.loadProgressBar.setProgress(0.2);
-        initMarkdownIndex(false);
         Main.loadProgressBar.setProgress(0.4);
         initI18nBindings();
         setupMainIcons();
@@ -332,12 +324,6 @@ public class MainController {
 
 
 
-    private void initMarkdownIndex(boolean isNeedNotice){
-        Path dataDir = Paths.get("index");
-        if (Files.notExists(dataDir)) {
-            MarkdownSearchUtil.buildIndex(isNeedNotice);
-        } 
-    }
 
     private void initDownloadVisibility() {
         //如果没有下载，界面不显示
@@ -418,8 +404,7 @@ public class MainController {
         connectSearchButton.setGraphic(sidebarActionGroup(IconPaths.MAIN_SEARCH));
         sshSearchButton.setGraphic(sidebarActionGroup(IconPaths.MAIN_SEARCH));
         migrationSearchButton.setGraphic(sidebarActionGroup(IconPaths.MAIN_SEARCH));
-        rebuildMarkdownIndexButton.setGraphic(sidebarActionGroup(IconPaths.MAIN_REBUILD));
-        markdownSearchButton.setGraphic(sidebarActionGroup(IconPaths.MAIN_SEARCH));
+        markdownSearchButton.setGraphic(sidebarActionGroup(IconPaths.AI_SEND));
         statusBackSqlStopButton.setGraphic(IconFactory.groupFixedColor(IconPaths.SQL_STOP, 0.55, IconFactory.stopColor()));
         statusBackSqlListButton.setGraphic(IconFactory.group(IconPaths.MAIN_STATUS_LIST, 0.45));
         statusBackSqlProgress.setImage(new Image(IconPaths.LOADING_GIF));
@@ -620,45 +605,37 @@ public class MainController {
 
     private void initMarkdownPanel() {
         markdownTreeViewVBox.getChildren().add(MarkdownUtil.treeView);
+        HBox.setHgrow(markdownSearchTextField, Priority.ALWAYS);
+        markdownSearchButton.setDisable(markdownSearchTextField.getText() == null
+                || markdownSearchTextField.getText().isBlank());
 
-        Label rebuild_index_running_icon=new Label();
-        ImageView loading_icon = IconFactory.loadingImageView(0.7);
-        rebuild_index_running_icon.setGraphic(loading_icon);
-        Tooltip tooltip=new Tooltip();
-        tooltip.textProperty().bind(I18n.bind("main.tooltip.rebuild_index_running"));
-        tooltip.setShowDelay(Duration.millis(100));
-        rebuild_index_running_icon.setTooltip(tooltip);
-        rebuildMarkdownIndexButton_stackpane.getChildren().add(rebuild_index_running_icon);
-        rebuild_index_running_icon.visibleProperty().bind(rebuildMarkdownIndexButton.visibleProperty().not());
-
-        Label sreach_running_label=new Label();
-        ImageView sreach_running_icon = IconFactory.loadingImageView(0.7);
-        sreach_running_label.setGraphic(sreach_running_icon);
-        Tooltip sreach_running_tooltip=new Tooltip();
-        sreach_running_tooltip.textProperty().bind(I18n.bind("main.tooltip.searching"));
-        sreach_running_tooltip.setShowDelay(Duration.millis(100));
-        sreach_running_label.setTooltip(sreach_running_tooltip);
-        markdownSearchIconStackPane.getChildren().add(sreach_running_label);
-        sreach_running_label.visibleProperty().bind(markdownSearchButton.visibleProperty().not());
-
-        markdownSearchButton.setOnAction(event -> {
-            MarkdownSearchUtil.performSearch(markdownSearchTextField.getText());
-        });
-
+        markdownSearchButton.setOnAction(event -> sendAiQuestionFromMarkdownSidebar());
         markdownSearchTextField.textProperty().addListener((observable, oldValue, newValue) -> {
-            if(markdownSearchTextField.getText().isEmpty()){
-                markdownSearchButton.setDisable(true);
-            }else{
-                markdownSearchButton.setDisable(false);
+            markdownSearchButton.setDisable(newValue == null || newValue.isBlank());
+        });
+        markdownSearchTextField.setOnKeyPressed(event -> {
+            if (event.getCode() == javafx.scene.input.KeyCode.ENTER) {
+                sendAiQuestionFromMarkdownSidebar();
+                event.consume();
             }
         });
+    }
 
-        markdownSearchTextField.setOnKeyPressed(event -> {
-            // 判断按下的是否为 Enter 键（包含普通 Enter 和小键盘 Enter）
-            if (event.getCode() == javafx.scene.input.KeyCode.ENTER) {
-                if(!markdownSearchButton.isDisable()&&markdownSearchButton.isVisible()){
-                    markdownSearchButton.fire();
-                }
+    private void sendAiQuestionFromMarkdownSidebar() {
+        String text = markdownSearchTextField.getText();
+        if (text == null || text.isBlank() || aiController == null || aiTab == null) {
+            return;
+        }
+        String question = text.trim();
+        markdownSearchTextField.clear();
+        markdownSearchButton.setDisable(true);
+
+        treeviewTabPane.getSelectionModel().select(aiTab);
+        aiTab.titleToggle.setSelected(true);
+        aiController.sendAiQuestion(question);
+        Platform.runLater(() -> {
+            if (aiInputField != null) {
+                aiInputField.requestFocus();
             }
         });
     }
@@ -929,7 +906,7 @@ public class MainController {
         bindPrompt(connectSearchTextField, "main.prompt.search_objects");
         bindPrompt(sshSearchTextField, "main.prompt.search_ssh");
         bindPrompt(migrationSearchTextField, "migration.prompt.search");
-        bindPrompt(markdownSearchTextField, "main.prompt.search_knowledge");
+        bindPrompt(markdownSearchTextField, "main.prompt.ai_ask");
 
         bindTooltip(create_connect, "main.tooltip.new_connection");
         bindTooltip(create_ssh, "main.tooltip.new_connection");
@@ -940,9 +917,8 @@ public class MainController {
         bindTooltip(sshSearchButton, "main.tooltip.search_next");
         bindTooltip(migrationSearchTextField, "main.tooltip.search_objects_hint");
         bindTooltip(migrationSearchButton, "main.tooltip.search_next");
-        bindTooltip(rebuildMarkdownIndexButton, "main.tooltip.rebuild_index");
-        bindTooltip(markdownSearchTextField, "main.tooltip.case_insensitive");
-        bindTooltip(markdownSearchButton, "main.tooltip.start_search");
+        bindTooltip(markdownSearchTextField, "main.tooltip.ai_ask");
+        bindTooltip(markdownSearchButton, "main.tooltip.ai_ask");
         bindTooltip(statusBackSqlStopButton, "main.tooltip.stop_all_tasks");
         bindTooltip(statusBackSqlListButton, "main.tooltip.view_task_list");
         bindTooltip(snapshotRootButton, "main.tooltip.snapshot_to_clipboard");
@@ -2782,10 +2758,6 @@ public class MainController {
         TreeViewUtil.showCreateConnectDialog(null,false);
     }
 
-
-    public void rebuildMarkdownIndex(){
-        MarkdownSearchUtil.buildIndex();
-    }
 
     @FXML
     public void sendAiMessage() {

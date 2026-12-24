@@ -22,7 +22,7 @@ import java.util.List;
 /**
  * Floating autocomplete popup positioned near the caret.
  *
- * <p>Uses {@link javafx.stage.Popup} (like {@code MarkdownSearchUtil}) to float
+ * <p>Uses {@link javafx.stage.Popup} (like an external popup) to float
  * above the editor without interfering with its layout.  Listens for outside
  * clicks and Escape to auto-dismiss.
  */

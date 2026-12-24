@@ -149,7 +149,6 @@ for %%f in (
   src\com\dbboys\dialect\gbase8s\inspection\InspectionAnalyzer.java
   src\com\dbboys\dialect\gbase8s\inspection\InspectionHtmlReport.java
   src\com\dbboys\dialect\gbase8s\inspection\InspectionDocxReport.java
-  src\com\dbboys\search\DocumentIndexTextExtractor.java
 ) do echo %%f>> "%SOURCES%"
 
 for /r "src\com\dbboys\model" %%f in (*.java) do echo %%f>> "%SOURCES%"

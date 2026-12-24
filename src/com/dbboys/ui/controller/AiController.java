@@ -4,7 +4,7 @@ import com.dbboys.app.AppExecutor;
 import com.dbboys.infra.i18n.I18n;
 import com.dbboys.infra.ai.AiApiClient;
 import com.dbboys.infra.ai.AiAuthClient;
-import com.dbboys.search.MarkdownSearchUtil;
+import com.dbboys.infra.ai.LangChain4jDocsAgent;
 import com.dbboys.ui.notification.NotificationUtil;
 import com.dbboys.ui.component.CustomAiStyledArea;
 import com.dbboys.ui.component.CustomUserTextarea;
@@ -28,15 +28,11 @@ import javafx.util.Duration;
 
 import java.nio.file.Paths;
 import java.util.ArrayList;
-import java.util.LinkedHashMap;
-import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.concurrent.Future;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Supplier;
-import java.util.regex.Matcher;
-import java.util.regex.Pattern;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 
@@ -47,7 +43,6 @@ import org.apache.logging.log4j.Logger;
  */
 public class AiController {
     private static final Logger log = LogManager.getLogger(AiController.class);
-    private static final Pattern AI_REFERENCE_LOCATION_PATTERN = Pattern.compile("第\\d+[页行]");
     private static final double USER_BUBBLE_MAX_WIDTH_RATIO = 0.7;
     private static final int MESSAGE_BUBBLE_RADIUS = 6;
     private static final double AI_INPUT_HEIGHT = 90;
@@ -56,6 +51,7 @@ public class AiController {
     private static final String AI_THINKING_LABEL_STYLE = "ai-thinking-label";
     private static final String AI_MEMORY_BTN_STYLE_OFF = "ai-memory-toggle-off";
     private static final String AI_MEMORY_BTN_STYLE_ON = "ai-memory-toggle-on";
+    private static final int DOCS_AGENT_MAX_REFERENCES = 6;
     private static final List<String> AI_AVAILABLE_MODELS = List.of(
             "deepseek-v4-flash",
             "deepseek-v4-pro",
@@ -309,168 +305,148 @@ public class AiController {
         String text = aiInputField.getText();
         if (text == null || text.isBlank()) return;
 
-        addUserMarkdownMessage(text);
         aiInputField.clear();
+        startAiQuestion(text);
+    }
+
+    /** 从侧栏 AI 提问框等外部入口跳转到 AI 对话后提问；正在生成时先取消旧任务再提问。 */
+    public void sendAiQuestion(String question) {
+        if (question == null || question.isBlank() || aiChatMessages == null) {
+            return;
+        }
+        if (aiTaskFuture != null && !aiTaskFuture.isDone()) {
+            cancelAiRequest();
+        }
+        startAiQuestion(question.trim());
+    }
+
+    private void startAiQuestion(String text) {
+        addUserMarkdownMessage(text);
         scrollAiChatToBottom();
 
         if (!AiAuthClient.hasConfiguredApi()) {
             addAiMarkdownMessage(buildApiKeyGuideMessage());
             return;
         }
+        sendDocsAgentMessage(text);
+    }
 
+    private void sendDocsAgentMessage(String question) {
         AiMessageView messageView = addStreamingAiMessage(I18n.t("ai.replying"));
         aiStreamingMessage = messageView;
         updateAiSendButtonText(true);
         aiCancelled = false;
 
+        List<LangChain4jDocsAgent.HistoryTurn> history = aiMemoryEnabled
+                ? snapshotAiConversationHistory().stream()
+                        .map(m -> new LangChain4jDocsAgent.HistoryTurn(m.role(), m.content()))
+                        .toList()
+                : List.of();
+
         aiTaskFuture = AppExecutor.submit(() -> {
-            List<MarkdownSearchUtil.KnowledgeReference> references =
-                    MarkdownSearchUtil.loadAiKnowledgeFromSearch(text);
-            List<AiConversationMessage> historySnapshot = aiMemoryEnabled
-                    ? snapshotAiConversationHistory()
-                    : List.of();
-            String prompt = buildAiPrompt(text, references, historySnapshot);
-            String reply = AiApiClient.chatStream(prompt, delta -> {
-                if (aiCancelled || delta == null || delta.isEmpty()) {
-                    return;
-                }
-                messageView.appendRaw(delta);
-                scheduleAiMessageRender(messageView);
-            });
-            Platform.runLater(() -> {
-                if (aiCancelled) {
+            try {
+                LangChain4jDocsAgent.DocsAgentResult result = LangChain4jDocsAgent.ask(
+                        question,
+                        history,
+                        progress -> {
+                            if (!aiCancelled && progress != null) {
+                                Platform.runLater(() -> {
+                                    if (!aiCancelled) {
+                                        messageView.stopThinkingAnimation();
+                                        messageView.streamingLabel.setText(progress);
+                                    }
+                                });
+                            }
+                        },
+                        () -> aiCancelled);
+
+                Platform.runLater(() -> {
+                    if (aiCancelled) {
+                        aiStreamingMessage = null;
+                        aiTaskFuture = null;
+                        updateAiSendButtonText(false);
+                        return;
+                    }
+                    String answer = result.answer() == null || result.answer().isBlank()
+                            ? I18n.t("ai.notice.api_error")
+                            : result.answer();
+                    String cleanAnswer = sanitizeAiReplyForDisplay(answer);
+                    rememberAiConversationTurn(question, cleanAnswer);
+                    renderAiMessage(messageView,
+                            appendDocsAgentReferences(cleanAnswer, result.referencePaths()), true);
+                    scrollAiChatToBottom();
                     aiStreamingMessage = null;
                     aiTaskFuture = null;
                     updateAiSendButtonText(false);
-                    return;
-                }
-                String content = reply != null && !reply.isEmpty() ? reply : I18n.t("ai.notice.api_error");
-                rememberAiConversationTurn(text, sanitizeAiReplyForDisplay(reply));
-                content = appendAiReferences(content, references);
-                renderAiMessage(messageView, content, true);
-                scrollAiChatToBottom();
-                aiStreamingMessage = null;
-                aiTaskFuture = null;
-                updateAiSendButtonText(false);
-            });
+                });
+            } catch (java.util.concurrent.CancellationException cancelledEx) {
+                Platform.runLater(() -> {
+                    aiStreamingMessage = null;
+                    aiTaskFuture = null;
+                    updateAiSendButtonText(false);
+                });
+            } catch (Exception ex) {
+                log.error("LangChain4j docs agent request failed", ex);
+                Platform.runLater(() -> {
+                    if (aiCancelled) {
+                        aiStreamingMessage = null;
+                        aiTaskFuture = null;
+                        updateAiSendButtonText(false);
+                        return;
+                    }
+                    String content = I18n.t("ai.notice.api_error") + "\n\n" + extractAgentErrorMessage(ex);
+                    renderAiMessage(messageView, content, true);
+                    scrollAiChatToBottom();
+                    aiStreamingMessage = null;
+                    aiTaskFuture = null;
+                    updateAiSendButtonText(false);
+                });
+            }
         });
     }
 
-    private String buildAiPrompt(String userQuestion,
-                                 List<MarkdownSearchUtil.KnowledgeReference> references,
-                                 List<AiConversationMessage> history) {
-        String safeQuestion = userQuestion == null ? "" : userQuestion.trim();
-        StringBuilder prompt = new StringBuilder();
-        prompt.append("请优先参考下面提供的知识库检索结果回答用户问题。");
-        prompt.append("如果检索内容不足以支撑结论，结合通用知识或网络信息补充完整。");
-        if (history != null && !history.isEmpty()) {
-            prompt.append("\n\n最近对话历史（按时间顺序，最多保留最近")
-                    .append(AI_HISTORY_TURNS)
-                    .append("轮）：");
-            for (AiConversationMessage message : history) {
-                if (message == null || message.content() == null || message.content().isBlank()) {
-                    continue;
-                }
-                prompt.append("\n\n[")
-                        .append("assistant".equalsIgnoreCase(message.role()) ? "助手" : "用户")
-                        .append("]\n")
-                        .append(message.content().trim());
+    private static String extractAgentErrorMessage(Throwable throwable) {
+        Throwable current = throwable;
+        String message = "";
+        while (current != null) {
+            if (current.getMessage() != null && !current.getMessage().isBlank()) {
+                message = current.getMessage().replaceAll("\\s+", " ").trim();
             }
+            current = current.getCause();
         }
-        prompt.append("\n\n当前用户问题：\n").append(safeQuestion);
-        if (!references.isEmpty()) {
-            prompt.append("\n\n知识库检索结果（与侧边栏搜索一致，按相关性排序，共")
-                    .append(references.size())
-                    .append("条片段）：");
-            for (int i = 0; i < references.size(); i++) {
-                MarkdownSearchUtil.KnowledgeReference ref = references.get(i);
-                prompt.append("\n\n[").append(i + 1).append("]");
-                if (ref.title() != null && !ref.title().isBlank()) {
-                    prompt.append("\n来源：").append(ref.title());
-                }
-                if (ref.snippet() != null && !ref.snippet().isBlank()) {
-                    prompt.append("\n摘要：").append(ref.snippet());
-                }
-            }
-        } else {
-            prompt.append("\n\n知识库检索结果：未匹配到相关文档。");
-        }
-        return prompt.toString();
+        return message.length() > 600 ? message.substring(0, 600) + "…" : message;
     }
 
-    private String appendAiReferences(String reply, List<MarkdownSearchUtil.KnowledgeReference> references) {
-        String content = sanitizeAiReplyForDisplay(reply == null ? "" : reply.trim()).trim();
-        if (references == null || references.isEmpty()) {
-            return content;
+    private String appendDocsAgentReferences(String answer, List<String> referencePaths) {
+        String clean = answer == null ? "" : answer.trim();
+        if (referencePaths == null || referencePaths.isEmpty()) {
+            return clean;
         }
-        StringBuilder builder = new StringBuilder(content);
-        if (!content.isEmpty()) {
+        StringBuilder builder = new StringBuilder(clean);
+        if (!clean.isEmpty()) {
             builder.append("\n\n");
         }
         builder.append("参考文档：\n");
-        int displayIndex = 1;
-        LinkedHashMap<String, LinkedHashSet<String>> shownPaths = new LinkedHashMap<>();
-        for (MarkdownSearchUtil.KnowledgeReference ref : references) {
-            if (ref == null || ref.path() == null || ref.path().isBlank()) {
+        java.util.LinkedHashSet<String> shown = new java.util.LinkedHashSet<>();
+        int index = 1;
+        for (String rawPath : referencePaths) {
+            if (rawPath == null || rawPath.isBlank()) {
                 continue;
             }
-            LinkedHashSet<String> pageLabels = shownPaths.get(ref.path());
-            if (pageLabels == null) {
-                if (shownPaths.size() >= MarkdownSearchUtil.AI_UI_REFERENCE_LINK_COUNT) {
+            try {
+                java.nio.file.Path normalized = Paths.get(rawPath).toAbsolutePath().normalize();
+                String target = normalized.toString().replace('\\', '/');
+                if (!shown.add(target) || index > DOCS_AGENT_MAX_REFERENCES) {
                     continue;
                 }
-                pageLabels = new LinkedHashSet<>();
-                shownPaths.put(ref.path(), pageLabels);
+                String title = normalized.getFileName() != null
+                        ? normalized.getFileName().toString() : target;
+                builder.append(index++).append(". [").append(title).append("](").append(target).append(")\n");
+            } catch (Exception ignored) {
+                // 无效路径跳过
             }
-            pageLabels.addAll(extractAiReferenceLocationLabels(ref.title()));
         }
-        for (java.util.Map.Entry<String, LinkedHashSet<String>> entry : shownPaths.entrySet()) {
-            String path = entry.getKey();
-            if (path == null || path.isBlank()) {
-                continue;
-            }
-            String linkTarget = path.replace('\\', '/');
-            String title;
-            try {
-                title = Paths.get(path).getFileName().toString();
-            } catch (Exception ex) {
-                log.error("Exception caught and handled by fallback (no rethrow)", ex);
-                title = linkTarget;
-            }
-            String pageSuffix = formatAiReferencePageSuffix(entry.getValue());
-            builder.append(displayIndex++)
-                    .append(". [")
-                    .append(title)
-                    .append(pageSuffix)
-                    .append("](")
-                    .append(linkTarget)
-                    .append(")\n");
-        }
-        return builder.toString().trim();
-    }
-
-    private List<String> extractAiReferenceLocationLabels(String title) {
-        if (title == null || title.isBlank()) {
-            return List.of();
-        }
-        String detail = title;
-        int splitIndex = detail.indexOf(" · ");
-        if (splitIndex >= 0 && splitIndex + 3 < detail.length()) {
-            detail = detail.substring(splitIndex + 3);
-        }
-        List<String> pageLabels = new ArrayList<>();
-        Matcher matcher = AI_REFERENCE_LOCATION_PATTERN.matcher(detail);
-        while (matcher.find()) {
-            pageLabels.add(matcher.group());
-        }
-        return pageLabels;
-    }
-
-    private String formatAiReferencePageSuffix(LinkedHashSet<String> pageLabels) {
-        if (pageLabels == null || pageLabels.isEmpty()) {
-            return "";
-        }
-        return "（" + String.join("、", pageLabels) + "）";
+        return shown.isEmpty() ? clean : builder.toString().trim();
     }
 
     private List<AiConversationMessage> snapshotAiConversationHistory() {

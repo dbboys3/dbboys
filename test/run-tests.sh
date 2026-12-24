@@ -143,7 +143,6 @@ src/com/dbboys/dialect/gbase8s/inspection/InspectionReport.java
 src/com/dbboys/dialect/gbase8s/inspection/InspectionAnalyzer.java
 src/com/dbboys/dialect/gbase8s/inspection/InspectionHtmlReport.java
 src/com/dbboys/dialect/gbase8s/inspection/InspectionDocxReport.java
-src/com/dbboys/search/DocumentIndexTextExtractor.java
 EOF
 
 find src/com/dbboys/model -name "*.java" -type f >> "$SOURCES"

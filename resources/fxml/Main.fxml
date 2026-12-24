@@ -266,26 +266,17 @@
                         </CustomTreeviewTab>
                         <CustomTreeviewTab fx:id="markdownTab" closable="false">
                             <VBox fx:id="markdownTreeViewVBox" >
-                                <HBox minHeight="30" alignment="CENTER_LEFT">
-                                    <StackPane fx:id="rebuildMarkdownIndexButton_stackpane">
-                                    <Button fx:id="rebuildMarkdownIndexButton"  focusTraversable="false" styleClass="small" onAction="#rebuildMarkdownIndex">
-                                        <tooltip>
-                                            <Tooltip/>
-                                        </tooltip>
-                                    </Button>
-                                    </StackPane>
-                                    <CustomUserTextField fx:id="markdownSearchTextField" prefWidth="2000">
+                                <HBox minHeight="30" alignment="CENTER_LEFT" spacing="4">
+                                    <CustomUserTextField fx:id="markdownSearchTextField" prefWidth="2000" HBox.hgrow="ALWAYS">
                                         <tooltip>
                                             <Tooltip/>
                                         </tooltip>
                                     </CustomUserTextField>
-                                    <StackPane fx:id="markdownSearchIconStackPane" >
                                     <Button fx:id="markdownSearchButton"  focusTraversable="false" styleClass="small" disable="true">
                                         <tooltip>
                                             <Tooltip/>
                                         </tooltip>
                                     </Button>
-                                    </StackPane>
                                 </HBox>
                                 <!--
                                <TreeView fx:id="knowledge_treeview" prefHeight="2000"></TreeView>
