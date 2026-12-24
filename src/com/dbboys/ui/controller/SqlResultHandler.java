@@ -15,6 +15,8 @@ import javafx.scene.layout.StackPane;
 
 public class SqlResultHandler {
     private final SqlTabController ctrl;
+    private java.util.List<TableColumn<UpdateResult, Object>> resultColumns = java.util.List.of();
+    private TableColumn<UpdateResult, Object> markerColumn;
 
     public SqlResultHandler(SqlTabController ctrl) {
         this.ctrl = ctrl;
@@ -39,6 +41,8 @@ public class SqlResultHandler {
         TableColumn<UpdateResult, Object> begin = createColumn("sql.table.start_time", "startTime", 180);
         TableColumn<UpdateResult, Object> stop = createColumn("sql.table.end_time", "endTime", 180);
         TableColumn<UpdateResult, Object> markcol = createColumn("sql.table.note", "mark", 140);
+        resultColumns = java.util.List.of(resultcol, databasecol, sqlcol, affect, drution, begin, stop, markcol);
+        markerColumn = resultcol;
 
         ctrl.resultsetTotalTableView.setRowFactory(tv -> new TableRow<UpdateResult>() {
             private final Tooltip errorTooltip = CustomResultsetTableCell.createErrorTooltip();
@@ -54,8 +58,14 @@ public class SqlResultHandler {
                 }
             }
         });
-        ctrl.resultsetTotalTableView.getColumns().addAll(resultcol, databasecol, sqlcol, affect, drution, begin, stop, markcol);
         ctrl.updateResults = FXCollections.observableArrayList();
+        // 首次打开只保留序号列，产生第一条执行记录后再补上后面的结果列
+        ctrl.updateResults.addListener((javafx.collections.ListChangeListener.Change<? extends UpdateResult> change) -> {
+            if (!ctrl.updateResults.isEmpty()
+                    && !ctrl.resultsetTotalTableView.getColumns().contains(markerColumn)) {
+                ctrl.resultsetTotalTableView.getColumns().addAll(resultColumns);
+            }
+        });
         ctrl.filteredUpdateResults = new FilteredList<>(ctrl.updateResults, item -> true);
         ctrl.resultsetTotalTableView.setItems(ctrl.filteredUpdateResults);
         ctrl.applyUpdateResultFilter();
