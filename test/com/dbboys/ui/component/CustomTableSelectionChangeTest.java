@@ -1,4 +1,4 @@
-package com.dbboys.ui.controller;
+package com.dbboys.ui.component;
 
 import com.dbboys.test.Assert;
 import com.dbboys.test.Test;
@@ -7,7 +7,7 @@ import javafx.collections.ObservableList;
 import javafx.collections.ObservableListBase;
 import javafx.scene.control.TablePosition;
 
-public class ResultSetSelectionChangeTest {
+public class CustomTableSelectionChangeTest {
 
     private static final class CountingList extends ObservableListBase<TablePosition> {
         int getCalls = 0;
@@ -28,7 +28,7 @@ public class ResultSetSelectionChangeTest {
     public void selectionRefreshChangeSkipsBehaviorAddedLoopAndStillTriggersCellUpdate() {
         CountingList list = new CountingList();
         ListChangeListener.Change<? extends TablePosition> change =
-                ResultSetSelectionModel.SelectionRefreshChange.create(list);
+                CustomTableSelectionModel.SelectionRefreshChange.create(list);
 
         long start = System.nanoTime();
         int behaviorAddedLoopIterations = 0;
@@ -73,7 +73,7 @@ public class ResultSetSelectionChangeTest {
     public void changeNextAndResetContractIsSingleSubchange() {
         CountingList list = new CountingList();
         ListChangeListener.Change<? extends TablePosition> c =
-                ResultSetSelectionModel.SelectionRefreshChange.create(list);
+                CustomTableSelectionModel.SelectionRefreshChange.create(list);
         Assert.assertTrue(c.next(), "first next returns true");
         Assert.assertFalse(c.next(), "second next returns false");
         c.reset();

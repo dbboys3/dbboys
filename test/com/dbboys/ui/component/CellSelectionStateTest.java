@@ -1,4 +1,4 @@
-package com.dbboys.ui.controller;
+package com.dbboys.ui.component;
 
 import com.dbboys.test.Assert;
 import com.dbboys.test.Test;

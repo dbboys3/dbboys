@@ -1,4 +1,4 @@
-package com.dbboys.ui.controller;
+package com.dbboys.ui.component;
 
 import javafx.collections.FXCollections;
 import javafx.collections.ObservableList;
@@ -15,17 +15,17 @@ import java.util.BitSet;
 import java.util.List;
 
 /**
- * 结果集表格专用轻量选择模型：按列 BitSet 存选中格，避免 JavaFX 默认模型在 cellSelectionEnabled=true
+ * 轻量选择模型：按列 BitSet 存选中格，避免 JavaFX 默认模型在 cellSelectionEnabled=true
  * 全选时为每个单元格创建带 3 个 WeakReference 的 TablePosition（10w 行 × 12 列可达数百万对象）。
  */
-public class ResultSetSelectionModel<S> extends TableView.TableViewSelectionModel<S> {
+public class CustomTableSelectionModel<S> extends TableView.TableViewSelectionModel<S> {
     private final TableView<S> table;
     private final CellSelectionState state = new CellSelectionState();
     private final ObservableList<Integer> selectedIndicesList = FXCollections.observableArrayList();
     private final ObservableList<S> selectedItemsList = FXCollections.observableArrayList();
     private final SelectedCellsView selectedCellsView = new SelectedCellsView();
 
-    public ResultSetSelectionModel(TableView<S> tableView) {
+    public CustomTableSelectionModel(TableView<S> tableView) {
         super(tableView);
         this.table = tableView;
     }

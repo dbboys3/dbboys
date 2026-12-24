@@ -71,6 +71,7 @@ public class CustomTableView<S> extends TableView<S> {
         rowNumberColumn.setGraphic(IconFactory.group(IconPaths.RESULTSET_ROW_NUMBER, 0.65));
 
 
+        setSelectionModel(new CustomTableSelectionModel<>(this));
         getSelectionModel().setSelectionMode(SelectionMode.MULTIPLE);
         getSelectionModel().setCellSelectionEnabled(true);
         setColumnResizePolicy(TableView.UNCONSTRAINED_RESIZE_POLICY);

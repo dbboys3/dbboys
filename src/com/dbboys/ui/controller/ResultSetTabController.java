@@ -355,7 +355,6 @@ public class ResultSetTabController {
         placeholderVisibilityListener = (obs, oldVal, running) ->
                 resultSetTableView.setPlaceholder(running ? runningPlaceholder : tableviewEmptyLabel);
         sqlExecuteProcessStackPane.visibleProperty().addListener(placeholderVisibilityListener);
-        resultSetTableView.setSelectionModel(new ResultSetSelectionModel<>(resultSetTableView));
         resultSetTableView.getSelectionModel().setSelectionMode(SelectionMode.MULTIPLE);
         resultSetTableView.getSelectionModel().setCellSelectionEnabled(true);
         resultSetTableView.prefWidthProperty().bind(resultSetVBox.widthProperty());

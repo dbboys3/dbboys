@@ -1,4 +1,4 @@
-package com.dbboys.ui.controller;
+package com.dbboys.ui.component;
 
 import java.util.ArrayList;
 import java.util.BitSet;
