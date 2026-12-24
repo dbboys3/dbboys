@@ -120,15 +120,11 @@ public final class AlertUtil {
         ButtonType defaultButtonType = findDefaultButton(buttonTypes);
         ButtonType cancelButtonType = findCancelButton(buttonTypes);
 
-        HBox buttonBar = new HBox(10);
-        HBox leftButtons = new HBox(10);
-        HBox rightButtons = new HBox(10);
-        Region buttonSpacer = new Region();
-        HBox.setHgrow(buttonSpacer, Priority.ALWAYS);
-        buttonBar.getChildren().addAll(leftButtons, buttonSpacer, rightButtons);
+        ButtonBar buttonBar = new ButtonBar();
         Map<ButtonType, Button> buttonMap = new LinkedHashMap<>();
         for (ButtonType buttonType : buttonTypes) {
             Button button = new Button(buttonType.getText());
+            ButtonBar.setButtonData(button, buttonType.getButtonData());
             button.setFocusTraversable(true);
             button.setDefaultButton(buttonType == defaultButtonType);
             button.setCancelButton(buttonType == cancelButtonType);
@@ -137,12 +133,9 @@ public final class AlertUtil {
                 stage.close();
             });
             buttonMap.put(buttonType, button);
-            if (isLeftAlignedButton(buttonType)) {
-                leftButtons.getChildren().add(button);
-            } else {
-                rightButtons.getChildren().add(button);
-            }
+            buttonBar.getButtons().add(button);
         }
+        DialogButtonSupport.applyToButtonBar(buttonBar);
 
         VBox body = new VBox(content, buttonBar);
         body.setPadding(CONTENT_PADDING);
@@ -282,7 +275,7 @@ public final class AlertUtil {
                                                  CustomWindowFrameUtil.Frame frame,
                                                  VBox body,
                                                  Node content,
-                                                 HBox buttonBar) {
+                                                 Region buttonBar) {
         Platform.runLater(() -> {
             frame.root.applyCss();
             frame.root.layout();

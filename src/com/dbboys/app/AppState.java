@@ -81,6 +81,7 @@ public final class AppState {
         s.getStylesheets().remove(COMMON_STYLESHEET);
         s.getStylesheets().remove(LIGHT_STYLESHEET);
         s.getStylesheets().addAll(getAppStylesheets());
+        com.dbboys.ui.dialog.DialogButtonSupport.applyTo(s.getRoot());
     }
 
     public static void applyAppStylesheet(javafx.scene.control.Alert alert) {

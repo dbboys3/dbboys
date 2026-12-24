@@ -6957,3 +6957,84 @@ o6XsZown0t5sfo/4K+vj7PuXPn6i9evDgGGKFQyOjp6Qm3t7d/RDcBGmUYEP7jgoKCzYsWLfJYa7quU2
 .button, .button:hover {
   -fx-cursor: default;
 }
+
+/* 统一弹窗底部 ButtonBar 按钮：普通按钮与主按钮在常态/hover/focus/disabled 下保持一致 */
+.dialog-pane .button.dialog-action-button,
+.button.dialog-action-button {
+  -fx-padding: 4px 14px 4px 14px;
+  -fx-background-color: -color-bg-subtle;
+  -fx-background-insets: 0;
+  -fx-background-radius: 3px;
+  -fx-border-width: 0;
+  -fx-text-fill: -color-fg-default;
+  -fx-opacity: 1;
+}
+
+.dialog-pane .button.dialog-action-button:focused,
+.button.dialog-action-button:focused {
+  -fx-background-color: -color-bg-subtle;
+  -fx-border-width: 0;
+  -fx-text-fill: -color-fg-default;
+  -fx-opacity: 1;
+}
+
+.dialog-pane .button.dialog-action-button:hover,
+.dialog-pane .button.dialog-action-button:hover:focused,
+.button.dialog-action-button:hover,
+.button.dialog-action-button:hover:focused {
+  -fx-background-color: -color-dialog-button-hover-bg;
+  -fx-border-width: 0;
+  -fx-text-fill: -color-fg-default;
+  -fx-opacity: 1;
+}
+
+.dialog-pane .button.dialog-action-button:default,
+.dialog-pane .button.dialog-action-button.accent,
+.button.dialog-action-button:default,
+.button.dialog-action-button.accent {
+  -fx-background-color: -color-accent-emphasis;
+  -fx-border-color: transparent;
+  -fx-text-fill: -color-fg-emphasis;
+  -fx-opacity: 1;
+}
+
+.dialog-pane .button.dialog-action-button:default:focused,
+.button.dialog-action-button:default:focused {
+  -fx-background-color: -color-accent-emphasis;
+  -fx-border-color: transparent;
+  -fx-text-fill: -color-fg-emphasis;
+  -fx-opacity: 1;
+}
+
+.dialog-pane .button.dialog-action-button:default:hover,
+.dialog-pane .button.dialog-action-button:default:hover:focused,
+.dialog-pane .button.dialog-action-button.accent:hover,
+.dialog-pane .button.dialog-action-button.accent:hover:focused,
+.button.dialog-action-button:default:hover,
+.button.dialog-action-button:default:hover:focused,
+.button.dialog-action-button.accent:hover,
+.button.dialog-action-button.accent:hover:focused {
+  -fx-background-color: derive(-color-accent-emphasis, 12%);
+  -fx-border-color: transparent;
+  -fx-text-fill: -color-fg-emphasis;
+  -fx-opacity: 1;
+}
+
+.dialog-pane .button.dialog-action-button:default .font-icon,
+.dialog-pane .button.dialog-action-button:default:hover .font-icon,
+.dialog-pane .button.dialog-action-button.accent .font-icon,
+.dialog-pane .button.dialog-action-button.accent:hover .font-icon,
+.button.dialog-action-button:default .font-icon,
+.button.dialog-action-button:default:hover .font-icon,
+.button.dialog-action-button.accent .font-icon,
+.button.dialog-action-button.accent:hover .font-icon {
+  -fx-icon-color: -color-fg-emphasis;
+  -fx-fill: -color-fg-emphasis;
+}
+
+.dialog-pane .button.dialog-action-button:disabled,
+.dialog-pane .button.dialog-action-button:disabled:hover,
+.button.dialog-action-button:disabled,
+.button.dialog-action-button:disabled:hover {
+  -fx-opacity: 0.4;
+}

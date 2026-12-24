@@ -623,8 +623,11 @@ public class PopupWindowUtil {
             sqlPreviewPane.getScene().getWindow().hide();
         });
 
-        HBox buttonBar = new HBox(10, executeBtn, cancelBtn);
-        buttonBar.setAlignment(Pos.CENTER_RIGHT);
+        ButtonBar buttonBar = new ButtonBar();
+        ButtonBar.setButtonData(executeBtn, ButtonBar.ButtonData.OK_DONE);
+        ButtonBar.setButtonData(cancelBtn, ButtonBar.ButtonData.CANCEL_CLOSE);
+        buttonBar.getButtons().addAll(executeBtn, cancelBtn);
+        DialogButtonSupport.applyToButtonBar(buttonBar);
 
         VBox contentBox = new VBox(16, sqlPreviewPane, buttonBar);
         contentBox.setPadding(new Insets(16, 20, 18, 20));
