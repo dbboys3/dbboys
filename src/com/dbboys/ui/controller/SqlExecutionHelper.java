@@ -7,6 +7,7 @@ import com.dbboys.core.SqlErrorPositionCapability;
 import com.dbboys.core.SqlModeCapability;
 import com.dbboys.core.SqlParser;
 import com.dbboys.core.SqlParserSelector;
+import com.dbboys.core.TransactionSqlSupport;
 import com.dbboys.core.SqlexeRepository;
 import com.dbboys.app.AppContext;
 import com.dbboys.ui.component.CustomResultsetTab;
@@ -177,9 +178,6 @@ public class SqlExecutionHelper {
                             } else {
                                 if (!isCancelled()) {
                                     markStatementErrorLines(statementRange);
-                                }
-                                if (shouldClearTransactionAfterDdl(ctrl.sqlExe)) {
-                                    ctrl.sqlTransactionText.set("");
                                 }
                             }
 
@@ -665,34 +663,67 @@ public class SqlExecutionHelper {
                 Platform.runLater(() -> ctrl.sqlSqlModeChoiceBox.setValue(detectedSqlMode));
             }
 
-            trackTransactionState(sql);
+            trackTransactionState();
         }
     }
 
-    private void trackTransactionState(Sql sql) throws SQLException {
-        String upperSql = ctrl.sqlExe.toUpperCase().trim();
-        String sqlWithSemicolon = ctrl.sqlExe.endsWith(";") ? ctrl.sqlExe.trim() + "\n" : ctrl.sqlExe.trim() + ";\n";
-
-        if (ctrl.sqlConnect.getConn().getAutoCommit()) {
-            if (upperSql.startsWith("BEGIN WORK")) {
-                ctrl.sqlTransactionText.set(sqlWithSemicolon);
-            } else if (upperSql.startsWith("COMMIT") || upperSql.startsWith("ROLLBACK")) {
-                ctrl.sqlTransactionText.set("");
-            } else if (!ctrl.sqlTransactionText.get().isEmpty()) {
-                ctrl.sqlTransactionText.set(ctrl.sqlTransactionText.get() + sqlWithSemicolon);
-            }
-        } else if (autoCommitsDdl()) {
-            ctrl.sqlTransactionText.set(ctrl.sqlTransactionText.get() + sqlWithSemicolon);
-            if (isDdlStatement(upperSql)
-                    || upperSql.startsWith("COMMIT") || upperSql.startsWith("ROLLBACK")) {
-                ctrl.sqlTransactionText.set("");
-            }
+    private void trackTransactionState() throws SQLException {
+        boolean autoCommit = ctrl.sqlConnect.getConn().getAutoCommit();
+        boolean autoDdl = autoCommitsDdl();
+        String executedSql = ctrl.sqlExe;
+        Runnable update = () -> {
+            String current = ctrl.sqlTransactionText.get();
+            String next = TransactionSqlSupport.nextPendingSql(
+                    autoCommit, autoDdl, current, executedSql);
+            ctrl.sqlTransactionText.set(next);
+        };
+        if (Platform.isFxApplicationThread()) {
+            update.run();
         } else {
-            ctrl.sqlTransactionText.set(ctrl.sqlTransactionText.get() + sqlWithSemicolon);
-            if (upperSql.startsWith("COMMIT") || upperSql.startsWith("ROLLBACK")) {
-                ctrl.sqlTransactionText.set("");
-            }
+            Platform.runLater(update);
         }
+    }
+
+    public Task<Void> createTransactionControlTask(boolean commit) {
+        ctrl.sqlTask = new Task<>() {
+            @Override
+            protected Void call() throws Exception {
+                Connection conn = ctrl.sqlConnect == null ? null : ctrl.sqlConnect.getConn();
+                if (conn == null || conn.isClosed()) {
+                    throw new SQLException("Connection is closed");
+                }
+                try (Statement stmt = conn.createStatement()) {
+                    stmt.execute(commit ? "commit" : "rollback");
+                }
+                return null;
+            }
+        };
+        ctrl.sqlTask.setOnSucceeded(event -> {
+            ctrl.sqlTransactionText.set("");
+            ctrl.hideExecuteProcess();
+        });
+        ctrl.sqlTask.setOnCancelled(event -> ctrl.hideExecuteProcess());
+        ctrl.sqlTask.setOnFailed(event -> {
+            ctrl.hideExecuteProcess();
+            Throwable error = ctrl.sqlTask.getException();
+            log.error("Transaction {} failed", commit ? "commit" : "rollback", error);
+            SQLException sqlError = null;
+            for (Throwable t = error; t != null; t = t.getCause()) {
+                if (t instanceof SQLException se) {
+                    sqlError = se;
+                    break;
+                }
+            }
+            if (sqlError != null && SqlErrorUtil.isDisconnectError(ctrl.sqlConnect, sqlError)) {
+                ctrl.connectionDisconnected();
+            } else {
+                String message = sqlError != null
+                        ? "[" + sqlError.getErrorCode() + "]" + sqlError.getMessage()
+                        : String.valueOf(error == null ? "" : error.getMessage());
+                AlertUtil.CustomAlert(I18n.t("common.error"), message);
+            }
+        });
+        return ctrl.sqlTask;
     }
 
     // --- createExplainTask ---
@@ -748,7 +779,7 @@ public class SqlExecutionHelper {
         if (!SqlParserUtil.isExecutableStatement(normalizedSql)) {
             return "sql.explain.not_supported";
         }
-        if (isDdlStatement(normalizedSql.toUpperCase())) {
+        if (TransactionSqlSupport.isDdl(normalizedSql)) {
             return "sql.explain.not_supported";
         }
         return null;
@@ -836,17 +867,6 @@ public class SqlExecutionHelper {
             log.error("Exception caught and handled by fallback (no rethrow)", e);
             return false;
         }
-    }
-
-    private boolean shouldClearTransactionAfterDdl(String sql) {
-        return autoCommitsDdl() && isDdlStatement(sql == null ? "" : sql.trim().toUpperCase());
-    }
-
-    private boolean isDdlStatement(String upperSql) {
-        return upperSql.startsWith("ALTER")
-                || upperSql.startsWith("CREATE")
-                || upperSql.startsWith("DROP")
-                || upperSql.startsWith("TRUNCATE");
     }
 
     private String resolveEffectiveDatabase() {

@@ -502,9 +502,13 @@ public class SqlConnectionHandler {
         try {
             ctrl.sqlConnect.getConn().setAutoCommit(true);
             Platform.runLater(() -> {
+                ctrl.sqlTransactionText.set("");
                 ctrl.suppressCommitModeChange = true;
-                ctrl.sqlCommitModeChoiceBox.getSelectionModel().select(0);
-                ctrl.suppressCommitModeChange = false;
+                try {
+                    ctrl.sqlCommitModeChoiceBox.getSelectionModel().select(0);
+                } finally {
+                    ctrl.suppressCommitModeChange = false;
+                }
             });
         } catch (SQLException e) {
             log.error("Exception caught and handled by fallback (no rethrow)", e);
@@ -529,7 +533,11 @@ public class SqlConnectionHandler {
             return;
         }
         try {
-            ctrl.sqlConnect.getConn().setAutoCommit(ctrl.sqlCommitModeChoiceBox.getSelectionModel().getSelectedIndex() == 0);
+            boolean autoCommit = ctrl.sqlCommitModeChoiceBox.getSelectionModel().getSelectedIndex() == 0;
+            ctrl.sqlConnect.getConn().setAutoCommit(autoCommit);
+            if (autoCommit) {
+                ctrl.sqlTransactionText.set("");
+            }
         } catch (SQLException e) {
             log.error("Exception caught and handled by fallback (no rethrow)", e);
             handleCommitModeApplyFailure(e);
@@ -553,24 +561,35 @@ public class SqlConnectionHandler {
 
     public void setupCommitModeListener() {
         ctrl.sqlCommitModeChoiceBox.getSelectionModel().selectedItemProperty().addListener((observable, oldValue, newValue) -> {
-            if (ctrl.suppressCommitModeChange) {
+            if (ctrl.suppressCommitModeChange || newValue == null) {
                 return;
             }
-            if (ctrl.sqlConnect.getConn() != null) {
-                try {
-                    ctrl.sqlConnect.getConn().setAutoCommit(ctrl.sqlCommitModeChoiceBox.getSelectionModel().getSelectedIndex() == 0);
-                } catch (SQLException e) {
-                    log.error(e.getMessage(), e);
-                    if (SqlErrorUtil.isDisconnectError(ctrl.sqlConnect, e)) {
-                        ctrl.connectionDisconnected();
-                    } else {
-                        AppErrorHandler.handle(e);
-                        Platform.runLater(() -> {
-                            ctrl.suppressCommitModeChange = true;
+            int selectedIndex = ctrl.sqlCommitModeChoiceBox.getSelectionModel().getSelectedIndex();
+            if (selectedIndex < 0 || ctrl.sqlConnect == null || ctrl.sqlConnect.getConn() == null) {
+                return;
+            }
+            boolean autoCommit = selectedIndex == 0;
+            try {
+                if (ctrl.sqlConnect.getConn().getAutoCommit() != autoCommit) {
+                    ctrl.sqlConnect.getConn().setAutoCommit(autoCommit);
+                }
+                if (autoCommit) {
+                    ctrl.sqlTransactionText.set("");
+                }
+            } catch (SQLException e) {
+                log.error(e.getMessage(), e);
+                if (SqlErrorUtil.isDisconnectError(ctrl.sqlConnect, e)) {
+                    ctrl.connectionDisconnected();
+                } else {
+                    AppErrorHandler.handle(e);
+                    Platform.runLater(() -> {
+                        ctrl.suppressCommitModeChange = true;
+                        try {
                             ctrl.sqlCommitModeChoiceBox.getSelectionModel().select(oldValue);
+                        } finally {
                             ctrl.suppressCommitModeChange = false;
-                        });
-                    }
+                        }
+                    });
                 }
             }
         });
@@ -611,8 +630,13 @@ public class SqlConnectionHandler {
                 ctrl.sqlExecuteProcessStackPane.visibleProperty()
         ));
         ctrl.transactionBox.visibleProperty().bind(
-                Bindings.notEqual("", ctrl.sqlTransactionText)
+                Bindings.createBooleanBinding(
+                        () -> ctrl.sqlTransactionText.get() != null && !ctrl.sqlTransactionText.get().isEmpty(),
+                        ctrl.sqlTransactionText)
         );
+        ctrl.transactionBox.managedProperty().bind(ctrl.transactionBox.visibleProperty());
+        ctrl.transactionCommitButton.disableProperty().bind(ctrl.sqlExecuteProcessStackPane.visibleProperty());
+        ctrl.transactionRollbackButton.disableProperty().bind(ctrl.sqlExecuteProcessStackPane.visibleProperty());
         ctrl.sqlConnectChoiceBoxIconStackPane.disableProperty().bind(ctrl.sqlConnectChoiceBox.disableProperty());
         /*这两个disable绑定无效，改用透明度设置，删除绑定 
         ctrl.sqlDbIconPane.disableProperty().bind(ctrl.sqlConnectChoiceBox.disableProperty());

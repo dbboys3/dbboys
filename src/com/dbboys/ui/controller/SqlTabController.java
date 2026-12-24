@@ -518,22 +518,8 @@ public class SqlTabController {
             PopupWindowUtil.openSqlHistoryPopupWindow(sqlConnect.getId());
         });
 
-        transactionCommitButton.setOnAction(event -> {
-            int start = sqlEditCodeArea.getLength();
-            sqlEditCodeArea.appendText("\ncommit;");
-            sqlEditCodeArea.moveTo(start);
-            sqlEditCodeArea.requestFollowCaret();
-            sqlEditCodeArea.selectRange(sqlEditCodeArea.getLength() - "commit;".length(), sqlEditCodeArea.getLength());
-            sqlRunButton.fire();
-        });
-        transactionRollbackButton.setOnAction(event -> {
-            int start = sqlEditCodeArea.getLength();
-            sqlEditCodeArea.appendText("\nrollback;");
-            sqlEditCodeArea.moveTo(start);
-            sqlEditCodeArea.requestFollowCaret();
-            sqlEditCodeArea.selectRange(sqlEditCodeArea.getLength() - "rollback;".length(), sqlEditCodeArea.getLength());
-            sqlRunButton.fire();
-        });
+        transactionCommitButton.setOnAction(event -> executeTransactionControl(true));
+        transactionRollbackButton.setOnAction(event -> executeTransactionControl(false));
 
         sqlSqlModeChoiceBox.getSelectionModel().selectedItemProperty().addListener((observable, oldValue, newValue) -> {
             if (!sqlTask.isRunning() && newValue != null) {
@@ -578,6 +564,18 @@ public class SqlTabController {
 
 
 
+
+    private void executeTransactionControl(boolean commit) {
+        if (isDefaultConnectSelected() || sqlConnect == null || sqlConnect.getConn() == null) {
+            return;
+        }
+        if (sqlTask != null && sqlTask.isRunning()) {
+            return;
+        }
+        sqlExecuteProcessStackPane.setVisible(true);
+        sqlTask = executionHelper.createTransactionControlTask(commit);
+        AppExecutor.runTask(sqlTask);
+    }
 
     private void setupRunStopExplainActions() {
         sqlStopButton.setOnAction(event -> executionHelper.cancelCurrentExecution());

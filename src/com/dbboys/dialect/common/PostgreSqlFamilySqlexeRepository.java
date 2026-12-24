@@ -25,9 +25,10 @@ public abstract class PostgreSqlFamilySqlexeRepository
         }
     }
 
+    /** PostgreSQL-compatible DDL participates in the current transaction and can be rolled back. */
     @Override
     public boolean autoCommitsDdl() {
-        return true;
+        return false;
     }
 
     @Override

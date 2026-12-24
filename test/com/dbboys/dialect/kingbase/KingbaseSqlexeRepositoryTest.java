@@ -329,7 +329,9 @@ public class KingbaseSqlexeRepositoryTest {
 
     @Test
     public void autoCommitsDdl() {
-        Assert.assertTrue(repository.autoCommitsDdl(), "kingbase auto-commits ddl");
+        Assert.assertFalse(repository.autoCommitsDdl(), "kingbase ddl participates in transaction");
+        Assert.assertFalse(repository.autoCommitsDdl("sqlmode=oracle"),
+                "kingbase oracle-compatible ddl participates in transaction");
     }
 
     // ------------------------------------------------------------------

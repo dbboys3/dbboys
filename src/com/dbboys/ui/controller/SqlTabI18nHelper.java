@@ -204,13 +204,17 @@ public class SqlTabI18nHelper {
     }
 
     public void refreshCommitModeItems() {
-        String selected = ctrl.sqlCommitModeChoiceBox.getValue();
-        ctrl.sqlCommitModeChoiceBox.getItems().clear();
-        ctrl.sqlCommitModeChoiceBox.getItems().add(COMMIT_AUTO);
-        ctrl.sqlCommitModeChoiceBox.getItems().add(COMMIT_MANUAL);
-        if (selected == null || !ctrl.sqlCommitModeChoiceBox.getItems().contains(selected)) {
-            selected = COMMIT_AUTO;
+        int selectedIndex = ctrl.sqlCommitModeChoiceBox.getSelectionModel().getSelectedIndex();
+        if (selectedIndex < 0 || selectedIndex > 1) {
+            selectedIndex = 0;
         }
-        ctrl.sqlCommitModeChoiceBox.setValue(selected);
+        boolean previousSuppress = ctrl.suppressCommitModeChange;
+        ctrl.suppressCommitModeChange = true;
+        try {
+            ctrl.sqlCommitModeChoiceBox.getItems().setAll(COMMIT_AUTO, COMMIT_MANUAL);
+            ctrl.sqlCommitModeChoiceBox.getSelectionModel().select(selectedIndex);
+        } finally {
+            ctrl.suppressCommitModeChange = previousSuppress;
+        }
     }
 }
