@@ -217,6 +217,7 @@ public class ResultSetTabController {
     }
 
     private volatile SqlTabController sqlTabTaskOwner;
+    private volatile Object currentBatchSaveToken;
 
     public void setSqlTabTaskOwner(SqlTabController owner) {
         this.sqlTabTaskOwner = owner;
@@ -1039,6 +1040,8 @@ public class ResultSetTabController {
         List<String> colsSnapshot = resultTableCols != null ? new ArrayList<>(resultTableCols) : new ArrayList<>();
         List<Integer> pkSnapshot = resultTablePriNum != null ? new ArrayList<>(resultTablePriNum) : new ArrayList<>();
 
+        final Object saveToken = new Object();
+        currentBatchSaveToken = saveToken;
         editHelper.resetBatchSaveCancelFlag();
         savingPendingDml.set(true);
         resultSetTableView.setDisable(true);
@@ -1063,7 +1066,8 @@ public class ResultSetTabController {
                 }
                 try {
                     List<UpdateResult> savedResults = editHelper.saveBatchInNewConnectionTransaction(
-                            table, colsSnapshot, pkSnapshot, deleteData, updateData, insertData);
+                            table, colsSnapshot, pkSnapshot, deleteData, updateData, insertData,
+                            msg -> postBatchSaveProgress(saveToken, msg));
                     finishBatchSaveUiOnce(uiFinalized, true, false, savedResults, null,
                             cancelActionRef.get(), deletedRowsToRemove);
                     return null;
@@ -1115,8 +1119,9 @@ public class ResultSetTabController {
             if (sqlTabTaskOwner != null && cancelAction != null) {
                 sqlTabTaskOwner.resultSetBatchSaveCancellers.remove(cancelAction);
             }
-            finishBatchSaveProgress();
             if (success) {
+                sqlExecuteProcessLabel.setText(I18n.t("resultset.progress.sync_table",
+                        "数据库处理完成，正在同步结果集表格..."));
                 resultSetTableView.getSelectionModel().clearSelection();
                 for (Object itemObj : resultSetTableView.getItems()) {
                     if (itemObj instanceof ResultSetRow rr) {
@@ -1129,6 +1134,7 @@ public class ResultSetTabController {
                 }
                 syncEmptyResultPlaceholder();
                 resultSetTableView.refresh();
+                finishBatchSaveProgress();
                 if (changeResultSink != null && savedResults != null && !savedResults.isEmpty()) {
                     changeResultSink.accept(savedResults);
                 }
@@ -1137,9 +1143,11 @@ public class ResultSetTabController {
                             I18n.t("resultset.notice.batch_save_done", "保存成功，已在新连接的单个事务中提交"));
                 }
             } else if (cancelledOnly || error instanceof java.util.concurrent.CancellationException) {
+                finishBatchSaveProgress();
                 NotificationUtil.showMainNotification(
                         I18n.t("resultset.notice.batch_save_cancelled", "已取消保存，本批修改已回滚"));
             } else if (error != null) {
+                finishBatchSaveProgress();
                 log.error("Result set batch save failed: {}", error.getMessage(), error);
                 String detail = error instanceof SQLException sqlEx
                         ? "[" + sqlEx.getErrorCode() + "]" + sqlEx.getMessage()
@@ -1160,9 +1168,16 @@ public class ResultSetTabController {
     private void finishBatchSaveProgress() {
         savingPendingDml.set(false);
         resultSetTableView.setDisable(false);
-        if (sqlTask == null || !sqlTask.isRunning()) {
-            sqlExecuteProcessStackPane.setVisible(false);
-        }
+        sqlExecuteProcessStackPane.setVisible(false);
+    }
+
+    private void postBatchSaveProgress(Object token, String message) {
+        if (message == null) return;
+        Platform.runLater(() -> {
+            if (savingPendingDml.get() && currentBatchSaveToken == token && sqlExecuteProcessLabel != null) {
+                sqlExecuteProcessLabel.setText(message);
+            }
+        });
     }
 
     private void cancelAllPendingDml() {

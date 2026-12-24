@@ -602,12 +602,37 @@ public class ResultSetEditHelper {
             List<ResultSetBatchSqlBuilder.RowData> deletes,
             List<ResultSetBatchSqlBuilder.RowData> updates,
             List<ResultSetBatchSqlBuilder.RowData> inserts) throws Exception {
+        return saveBatchInNewConnectionTransaction(table, tableCols, pkIndices,
+                deletes, updates, inserts, null);
+    }
+
+    public List<UpdateResult> saveBatchInNewConnectionTransaction(
+            String table,
+            List<String> tableCols,
+            List<Integer> pkIndices,
+            List<ResultSetBatchSqlBuilder.RowData> deletes,
+            List<ResultSetBatchSqlBuilder.RowData> updates,
+            List<ResultSetBatchSqlBuilder.RowData> inserts,
+            java.util.function.Consumer<String> progress) throws Exception {
+        int delCount = deletes == null ? 0 : deletes.size();
+        int updCount = updates == null ? 0 : updates.size();
+        int insCount = inserts == null ? 0 : inserts.size();
+        reportProgress(progress, String.format(Locale.ROOT, I18n.t("resultset.progress.prepare_sql",
+                "正在生成批量 SQL（删除 %d 行，更新 %d 行，新增 %d 行）..."), delCount, updCount, insCount));
         checkBatchSaveCancelled();
         List<ResultSetBatchSqlBuilder.StatementPlan> plans = ResultSetBatchSqlBuilder.buildPlans(
                 table, tableCols, pkIndices, deletes, updates, inserts, this::oracleBareColumnNameForUpdate);
         if (plans.isEmpty()) {
             return new ArrayList<>();
         }
+        long deleteTotal = 0, updateTotal = 0, insertTotal = 0;
+        for (ResultSetBatchSqlBuilder.StatementPlan p : plans) {
+            if ("DELETE".equals(p.kind)) deleteTotal += p.sourceRowCount;
+            else if ("UPDATE".equals(p.kind)) updateTotal += p.sourceRowCount;
+            else if ("INSERT".equals(p.kind)) insertTotal += p.sourceRowCount;
+        }
+        reportProgress(progress, String.format(Locale.ROOT, I18n.t("resultset.progress.connecting",
+                "批量 SQL 已生成（共 %d 组），正在建立专用连接..."), plans.size()));
         Connect sessionConnect = new Connect(ctrl.sqlConnect);
         String sessionSchema = null;
         try {
@@ -641,15 +666,32 @@ public class ResultSetEditHelper {
             boolean previousAutoCommit = conn.getAutoCommit();
             conn.setAutoCommit(false);
             List<UpdateResult> results = new ArrayList<>();
+            long[] doneCounters = new long[3];
+            long[] kindTotals = new long[]{deleteTotal, updateTotal, insertTotal};
+            long[] lastProgressMs = {0L};
+            boolean[] kindStarted = new boolean[3];
             try {
                 SimpleDateFormat sdf = new SimpleDateFormat("yyyy-MM-dd HH:mm:ss.SSS");
                 for (ResultSetBatchSqlBuilder.StatementPlan plan : plans) {
                     checkBatchSaveCancelled();
-                    results.add(executePlanInTransaction(conn, sessionConnect, plan, sdf));
+                    int kindIdx = "DELETE".equals(plan.kind) ? 0 : ("UPDATE".equals(plan.kind) ? 1 : 2);
+                    if (!kindStarted[kindIdx]) {
+                        kindStarted[kindIdx] = true;
+                        if (kindIdx == 0) {
+                            reportProgress(progress, String.format(Locale.ROOT,
+                                    I18n.t("resultset.progress.delete_start", "开始批量删除（共 %d 行）..."), deleteTotal));
+                        }
+                    }
+                    results.add(executePlanInTransaction(conn, sessionConnect, plan, sdf,
+                            progress, kindIdx, kindTotals[kindIdx], doneCounters, lastProgressMs));
                 }
                 checkBatchSaveCancelled();
+                reportProgress(progress, I18n.t("resultset.progress.committing",
+                        "所有批次已执行完，正在提交事务（commit）..."));
                 conn.commit();
             } catch (Exception e) {
+                reportProgress(progress, I18n.t("resultset.progress.rolling_back",
+                        "正在回滚本批事务（rollback）..."));
                 try {
                     conn.rollback();
                 } catch (SQLException rb) {
@@ -670,6 +712,7 @@ public class ResultSetEditHelper {
                     // connection is closed right after
                 }
             }
+            reportProgress(progress, I18n.t("resultset.progress.committed", "事务已提交，正在保存执行记录..."));
             for (UpdateResult u : results) {
                 try {
                     LocalDbRepository.saveSqlHistory(u);
@@ -689,7 +732,10 @@ public class ResultSetEditHelper {
 
     private UpdateResult executePlanInTransaction(Connection conn, Connect sessionConnect,
                                                   ResultSetBatchSqlBuilder.StatementPlan plan,
-                                                  SimpleDateFormat sdf) throws SQLException {
+                                                  SimpleDateFormat sdf,
+                                                  java.util.function.Consumer<String> progress,
+                                                  int kindIdx, long totalForKind, long[] doneCounters,
+                                                  long[] lastProgressMs) throws SQLException {
         long begin = System.currentTimeMillis();
         int affected = 0;
         try (PreparedStatement ps = conn.prepareStatement(plan.sql)) {
@@ -701,6 +747,8 @@ public class ResultSetEditHelper {
                 pendingInBatch++;
                 if (pendingInBatch >= BATCH_EXECUTE_CHUNK_SIZE) {
                     affected += runBatchFlush(ps);
+                    kindDoneCountersAddAndReport(kindIdx, pendingInBatch, doneCounters,
+                            totalForKind, progress, lastProgressMs);
                     ps.clearBatch();
                     pendingInBatch = 0;
                 }
@@ -708,6 +756,8 @@ public class ResultSetEditHelper {
             if (pendingInBatch > 0) {
                 checkBatchSaveCancelled();
                 affected += runBatchFlush(ps);
+                kindDoneCountersAddAndReport(kindIdx, pendingInBatch, doneCounters,
+                        totalForKind, progress, lastProgressMs);
                 ps.clearBatch();
             }
         }
@@ -730,6 +780,31 @@ public class ResultSetEditHelper {
                     I18n.t("resultset.mark.batch_insert", "结果集批量新增（%d 行）"), plan.sourceRowCount));
         }
         return u;
+    }
+
+    private void kindDoneCountersAddAndReport(int kindIdx, int flushedCount, long[] doneCounters,
+                                              long totalForKind, java.util.function.Consumer<String> progress,
+                                              long[] lastProgressMs) {
+        doneCounters[kindIdx] += flushedCount;
+        long now = System.currentTimeMillis();
+        if (now - lastProgressMs[0] >= 120 || doneCounters[kindIdx] >= totalForKind) {
+            lastProgressMs[0] = now;
+            String key = kindIdx == 0 ? "resultset.progress.delete_running"
+                    : (kindIdx == 1 ? "resultset.progress.update_running" : "resultset.progress.insert_running");
+            String fallback = kindIdx == 0 ? "正在批量删除：已执行 %d / %d 行"
+                    : (kindIdx == 1 ? "正在批量更新：已执行 %d / %d 行" : "正在批量新增：已执行 %d / %d 行");
+            reportProgress(progress, String.format(Locale.ROOT, I18n.t(key, fallback),
+                    doneCounters[kindIdx], totalForKind));
+        }
+    }
+
+    private static void reportProgress(java.util.function.Consumer<String> progress, String message) {
+        if (progress != null) {
+            try {
+                progress.accept(message);
+            } catch (Exception ignored) {
+            }
+        }
     }
 
     private int runBatchFlush(PreparedStatement ps) throws SQLException {
