@@ -765,6 +765,7 @@ public class ResultSetEditHelper {
         UpdateResult u = new UpdateResult();
         u.setConnectId(sessionConnect.getId());
         u.setResult(I18n.t("sql.exec.success"));
+        u.setSuccess(true);
         u.setStartTime(sdf.format(begin));
         u.setEndTime(sdf.format(finish));
         u.setElapsedTime(String.format(Locale.ROOT, "%.3f", (finish - begin) / 1000.0) + " sec");

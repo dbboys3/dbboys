@@ -34,6 +34,7 @@ import javafx.collections.transformation.FilteredList;
 import javafx.concurrent.Task;
 import javafx.fxml.FXML;
 import javafx.scene.control.*;
+import javafx.scene.layout.BorderPane;
 import javafx.scene.layout.HBox;
 import javafx.scene.layout.Pane;
 import javafx.scene.layout.Region;
@@ -51,8 +52,11 @@ import org.fxmisc.flowless.VirtualizedScrollPane;
 import java.io.IOException;
 import java.sql.*;
 import java.util.ArrayList;
+import java.util.IdentityHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Locale;
+import java.util.Map;
 import java.util.concurrent.Future;
 import java.util.concurrent.atomic.AtomicBoolean;
 
@@ -98,7 +102,9 @@ public class SqlTabController {
     public CustomSearchReplaceVbox searchReplaceBox = new CustomSearchReplaceVbox(null);
     public VBox resultSetVBox = new VBox();
     public ResultSetTabController currentResultSetTabController;
-    public CustomResultsetTab customResultsetTab;
+    public Tab primaryResultTab;
+    public Tab explainTab;
+    public boolean primaryResultShown = false;
     //结果集表格相关列表
     public ObservableList<UpdateResult> updateResults;
     /** 正在执行的结果集批量保存取消动作集合：非空时 SQL 停止按钮优先取消它们。 */
@@ -160,7 +166,9 @@ public class SqlTabController {
     @FXML
     CustomTableView resultsetTotalTableView;
     @FXML
-    StackPane resultsetStackPane;
+    BorderPane resultsetSummaryPane;
+    @FXML
+    HBox resultSummaryToolbar;
     Button resultSuccessFilterButton;
     Button resultFailureFilterButton;
     HBox resultFilterButtonBox;
@@ -224,6 +232,9 @@ public class SqlTabController {
     SqlConnectionHandler connectionHandler;
     SqlResultHandler resultHandler;
     private ResultFilterMode resultFilterMode = ResultFilterMode.ALL;
+    ChangeListener<Locale> resultFilterLocaleListener;
+    private final Map<UpdateResult, Tab> summaryTabLinks = new IdentityHashMap<>();
+    private boolean resultUiDisposed = false;
 
     private enum ResultFilterMode {
         ALL,
@@ -232,38 +243,122 @@ public class SqlTabController {
     }
 
     void clearUpdateResults() {
-        Platform.runLater(() -> {
+        runOnFx(() -> {
             updateResults.clear();
+            summaryTabLinks.clear();
             refreshResultFilterButtons();
         });
     }
 
+    private void runOnFx(Runnable action) {
+        if (Platform.isFxApplicationThread()) {
+            action.run();
+        } else {
+            Platform.runLater(action);
+        }
+    }
+
     void finishExecution(int selectionStart, int selectionEnd) {
-        Platform.runLater(() -> {
+        runOnFx(() -> {
             sqlExecuteProcessStackPane.setVisible(false);
-            explain_result_stackpane.setVisible(false);
             sqlEditCodeArea.selectRange(selectionStart, selectionEnd);
         });
     }
 
     void hideExecuteProcess() {
-        Platform.runLater(() -> sqlExecuteProcessStackPane.setVisible(false));
+        runOnFx(() -> sqlExecuteProcessStackPane.setVisible(false));
     }
 
-    void setResultsetVisible(boolean visible) {
-        Platform.runLater(() -> resultSetVBox.setVisible(visible));
+    void showPrimaryResultSet() {
+        runOnFx(() -> {
+            if (resultsetTabPane == null || primaryResultTab == null) {
+                return;
+            }
+            if (!resultsetTabPane.getTabs().contains(primaryResultTab)) {
+                int summaryIndex = resultsetTabPane.getTabs().indexOf(resultsetSummaryTab);
+                resultsetTabPane.getTabs().add(Math.max(0, summaryIndex + 1), primaryResultTab);
+            }
+            resultsetTabPane.getSelectionModel().select(primaryResultTab);
+            primaryResultShown = true;
+        });
     }
 
-    void setExplainVisible(boolean visible) {
-        Platform.runLater(() -> explain_result_stackpane.setVisible(visible));
+    void hidePrimaryResultSet() {
+        runOnFx(() -> {
+            primaryResultShown = false;
+            if (resultsetTabPane != null && primaryResultTab != null) {
+                resultsetTabPane.getTabs().remove(primaryResultTab);
+            }
+        });
+    }
+
+    void hideExplainTab() {
+        runOnFx(() -> {
+            if (resultsetTabPane != null && explainTab != null) {
+                resultsetTabPane.getTabs().remove(explainTab);
+            }
+        });
     }
 
     void showExplainText(String text) {
-        Platform.runLater(() -> {
-            resultSetVBox.setVisible(false);
-            explain_result_stackpane.setVisible(true);
-            explain_result_stackpane.codeArea.replaceText(text);
+        runOnFx(() -> {
+            if (explain_result_stackpane == null || explainTab == null || resultsetTabPane == null) {
+                return;
+            }
+            explain_result_stackpane.codeArea.replaceText(text == null ? "" : text);
+            if (!resultsetTabPane.getTabs().contains(explainTab)) {
+                int summaryIndex = resultsetTabPane.getTabs().indexOf(resultsetSummaryTab);
+                resultsetTabPane.getTabs().add(Math.max(0, summaryIndex + 1), explainTab);
+            }
+            resultsetTabPane.getSelectionModel().select(explainTab);
         });
+    }
+
+    void resetResultTabsForNewRun() {
+        runOnFx(() -> {
+            closeResultSet();
+            disposeAdditionalResultSetTabs();
+            primaryResultShown = false;
+            if (resultsetTabPane != null) {
+                if (primaryResultTab != null) {
+                    resultsetTabPane.getTabs().remove(primaryResultTab);
+                }
+                if (explainTab != null) {
+                    resultsetTabPane.getTabs().remove(explainTab);
+                }
+            }
+            if (currentResultSetTabController != null) {
+                currentResultSetTabController.init();
+            }
+            if (resultsetTabPane != null && resultsetSummaryTab != null) {
+                resultsetTabPane.getSelectionModel().select(resultsetSummaryTab);
+            }
+            activeResultSetController = null;
+        });
+    }
+
+    void linkSummaryToResultTab(UpdateResult result, Tab tab) {
+        runOnFx(() -> {
+            if (result != null && tab != null) {
+                summaryTabLinks.put(result, tab);
+            }
+        });
+    }
+
+    void openSummaryResult(UpdateResult item) {
+        if (item == null) {
+            return;
+        }
+        Tab linkedTab = summaryTabLinks.get(item);
+        if (linkedTab != null && resultsetTabPane.getTabs().contains(linkedTab)) {
+            resultsetTabPane.getSelectionModel().select(linkedTab);
+        }
+        int start = item.getEditorStartOffset();
+        int end = item.getEditorEndOffset();
+        if (start >= 0 && end > start && end <= sqlEditCodeArea.getLength()) {
+            sqlEditCodeArea.selectRange(start, end);
+            sqlEditCodeArea.requestFollowCaret();
+        }
     }
 
     void selectRangeAndFollow(int start, int end) {
@@ -355,8 +450,8 @@ public class SqlTabController {
 
     private boolean isSuccessResult(UpdateResult item) {
         return item != null
-                && item.getResult() != null
-                && item.getResult().startsWith(I18n.t("sql.exec.success"));
+                && (item.isSuccess()
+                    || (item.getResult() != null && item.getResult().startsWith(I18n.t("sql.exec.success"))));
     }
 
     private void applyResultFilterButtonState(Button button, String background, boolean active) {
@@ -596,9 +691,8 @@ public class SqlTabController {
                     if (currentResultSetTabController != null) {
                         currentResultSetTabController.cancel();
                     }
+                    resetResultTabsForNewRun();
                     sqlTask = executionHelper.createExecuteSqlTask();
-                    closeResultSet();
-                    disposeAdditionalResultSetTabs();
                     AppExecutor.runTask(sqlTask);
                     if (sqlSplitPane.getDividers().get(0).getPosition() > AppState.getSplit2Pos()) {
                         sqlSplitPane.getDividers().get(0).setPosition(AppState.getSplit2Pos());
@@ -623,12 +717,7 @@ public class SqlTabController {
                         executionHelper.cancelCurrentExecution();
                     }
                     sqlExecuteProcessStackPane.setVisible(true);
-                    if (currentResultSetTabController != null) {
-                        currentResultSetTabController.cancel();
-                    }
                     sqlTask = executionHelper.createExplainTask();
-                    closeResultSet();
-                    disposeAdditionalResultSetTabs();
                     AppExecutor.runTask(sqlTask);
                     if (sqlSplitPane.getDividers().get(0).getPosition() > AppState.getSplit2Pos()) {
                         sqlSplitPane.getDividers().get(0).setPosition(AppState.getSplit2Pos());
@@ -683,36 +772,46 @@ public class SqlTabController {
     }
 
     void disposeAdditionalResultSetTabs() {
-        if (resultsetTabPane == null || resultsetTabPane.getTabs().size() <= 1) {
+        if (resultsetTabPane == null) {
             return;
         }
-        List<Tab> tabsToRemove = new ArrayList<>(resultsetTabPane.getTabs().subList(1, resultsetTabPane.getTabs().size()));
-        for (Tab tab : tabsToRemove) {
+        List<Tab> tabsToRemove = new ArrayList<>();
+        for (Tab tab : resultsetTabPane.getTabs()) {
             if (tab instanceof CustomResultsetTab customTab) {
                 customTab.resultSetTabController.dispose();
+                tabsToRemove.add(tab);
             }
         }
         resultsetTabPane.getTabs().removeAll(tabsToRemove);
+        summaryTabLinks.entrySet().removeIf(entry -> tabsToRemove.contains(entry.getValue()));
     }
 
     public void prepareForDatabaseSwitch() {
-        closeResultSet();
-        if (currentResultSetTabController != null) {
-            currentResultSetTabController.init();
-        }
-        if (resultsetTabPane != null) {
-            disposeAdditionalResultSetTabs();
-            resultsetTabPane.getSelectionModel().select(resultsetSummaryTab);
-        }
-        resultSetVBox.setVisible(true);
-        if (explain_result_stackpane != null) {
-            explain_result_stackpane.setVisible(false);
-        }
-        activeResultSetController = null;
+        resetResultTabsForNewRun();
     }
 
 
     public void closeConn() {
+        if (!resultUiDisposed) {
+            resultUiDisposed = true;
+            if (resultFilterLocaleListener != null) {
+                I18n.localeProperty().removeListener(resultFilterLocaleListener);
+                resultFilterLocaleListener = null;
+            }
+            disposeAdditionalResultSetTabs();
+            if (primaryResultTab != null) {
+                resultsetTabPane.getTabs().remove(primaryResultTab);
+            }
+            if (explainTab != null) {
+                resultsetTabPane.getTabs().remove(explainTab);
+            }
+            if (currentResultSetTabController != null) {
+                currentResultSetTabController.dispose();
+            }
+            if (explain_result_stackpane != null) {
+                explain_result_stackpane.dispose();
+            }
+        }
         try {
             stopSqlPanelKeepAliveCheck();
             if (!sqlStopButton.isDisable()) {

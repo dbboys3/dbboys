@@ -665,10 +665,8 @@ public class SqlConnectionHandler {
                         generalJdbcToolbar
                 ));
 
-        ctrl.resultsetTabPane.prefWidthProperty().bind(ctrl.bottomPane.widthProperty());
-        ctrl.resultsetTabPane.prefHeightProperty().bind(ctrl.bottomPane.heightProperty());
-        ctrl.resultsetTotalTableView.prefWidthProperty().bind(ctrl.bottomPane.widthProperty());
-        ctrl.resultsetTotalTableView.prefHeightProperty().bind(ctrl.bottomPane.heightProperty());
+        ctrl.bottomPaneStackPane.prefWidthProperty().bind(ctrl.bottomPane.widthProperty());
+        ctrl.bottomPaneStackPane.prefHeightProperty().bind(ctrl.bottomPane.heightProperty());
         ctrl.resultsetTotalTableView.getSelectionModel().setSelectionMode(SelectionMode.MULTIPLE);
         ctrl.resultsetTotalTableView.getSelectionModel().setCellSelectionEnabled(true);
         ctrl.resultsetTotalTableView.setColumnResizePolicy(TableView.UNCONSTRAINED_RESIZE_POLICY);

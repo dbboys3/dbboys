@@ -15,6 +15,9 @@ public class UpdateResult {
     private StringProperty updateSql=new SimpleStringProperty();
     private StringProperty database=new SimpleStringProperty();
     private StringProperty mark=new SimpleStringProperty();
+    private boolean success = false;
+    private int editorStartOffset = -1;
+    private int editorEndOffset = -1;
 
     public int getConnectId() {
         return connectId.get();
@@ -122,5 +125,29 @@ public class UpdateResult {
 
     public void setMark(String mark) {
         this.mark.set(mark);
+    }
+
+    public boolean isSuccess() {
+        return success;
+    }
+
+    public void setSuccess(boolean success) {
+        this.success = success;
+    }
+
+    public int getEditorStartOffset() {
+        return editorStartOffset;
+    }
+
+    public void setEditorStartOffset(int editorStartOffset) {
+        this.editorStartOffset = editorStartOffset;
+    }
+
+    public int getEditorEndOffset() {
+        return editorEndOffset;
+    }
+
+    public void setEditorEndOffset(int editorEndOffset) {
+        this.editorEndOffset = editorEndOffset;
     }
 }

@@ -33,6 +33,7 @@ public class CustomResultsetTab extends Tab {
         setContent(resultSetVBox);
         resultSetTabController=loader.getController();
         resultSetTabController.lastSqlRefreshButton.setVisible(false);
+        resultSetTabController.lastSqlRefreshButton.setManaged(false);
         getStyleClass().add("resultset-summary-tab");
         setClosable(true);
         //关闭窗口事件响应

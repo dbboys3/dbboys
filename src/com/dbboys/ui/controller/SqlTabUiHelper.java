@@ -1,6 +1,5 @@
 package com.dbboys.ui.controller;
 
-import com.dbboys.app.AppExecutor;
 import com.dbboys.app.AppState;
 import com.dbboys.ui.component.*;
 import com.dbboys.infra.i18n.I18n;
@@ -15,7 +14,6 @@ import javafx.geometry.Pos;
 import javafx.scene.Group;
 import javafx.scene.control.*;
 import javafx.scene.image.ImageView;
-import javafx.scene.input.MouseEvent;
 import javafx.scene.layout.*;
 import javafx.scene.paint.Color;
 import javafx.scene.shape.SVGPath;
@@ -126,32 +124,43 @@ public class SqlTabUiHelper {
             }
         });
         ctrl.resultSetVBox = loader.load();
+        ctrl.currentResultSetTabController = loader.getController();
+        ctrl.currentResultSetTabController.hiddenDisconnectedButton.setOnAction(event -> ctrl.connectionDisconnected());
+        ctrl.currentResultSetTabController.lastSqlRefreshButton.setOnAction(event -> {
+            ctrl.isSqlRefresh = true;
+            ctrl.sqlRunButton.fire();
+        });
+
+        ctrl.primaryResultTab = new Tab();
+        ctrl.primaryResultTab.getStyleClass().add("resultset-summary-tab");
+        ctrl.primaryResultTab.textProperty().bind(I18n.bind("sql.tab.resultset_prefix"));
+        ctrl.primaryResultTab.setContent(ctrl.resultSetVBox);
+        ctrl.primaryResultTab.setClosable(true);
+        ctrl.primaryResultTab.setOnCloseRequest(event -> {
+            ctrl.primaryResultShown = false;
+            ctrl.currentResultSetTabController.cancel();
+        });
+
         ctrl.resultSuccessFilterButton = createResultFilterButton(SqlTabController.RESULT_SUCCESS_BUTTON_COLOR);
         ctrl.resultFailureFilterButton = createResultFilterButton(SqlTabController.RESULT_FAILURE_BUTTON_COLOR);
         ctrl.resultSuccessFilterButton.setOnAction(event -> ctrl.toggleResultFilterSuccess());
         ctrl.resultFailureFilterButton.setOnAction(event -> ctrl.toggleResultFilterFailure());
         ctrl.resultFilterButtonBox = new HBox(8, ctrl.resultSuccessFilterButton, ctrl.resultFailureFilterButton);
-        ctrl.resultFilterButtonBox.setAlignment(Pos.BOTTOM_RIGHT);
-        ctrl.resultFilterButtonBox.setPickOnBounds(false);
-        ctrl.resultsetStackPane.getChildren().add(ctrl.resultFilterButtonBox);
-        StackPane.setAlignment(ctrl.resultFilterButtonBox, Pos.BOTTOM_RIGHT);
-        StackPane.setMargin(ctrl.resultFilterButtonBox, new Insets(0, 12, 10, 0));
+        ctrl.resultFilterButtonBox.setAlignment(Pos.CENTER_RIGHT);
+        ctrl.resultSummaryToolbar.getChildren().add(ctrl.resultFilterButtonBox);
+        ctrl.resultSummaryToolbar.setPadding(new Insets(4, 10, 6, 10));
         ctrl.refreshResultFilterButtons();
-        I18n.localeProperty().addListener((obs, oldLocale, newLocale) -> ctrl.refreshResultFilterButtons());
-        ctrl.resultsetStackPane.getChildren().add(ctrl.resultSetVBox);
-
-        ctrl.currentResultSetTabController = loader.getController();
-        ctrl.currentResultSetTabController.hiddenDisconnectedButton.setOnAction(event -> ctrl.connectionDisconnected());
+        ctrl.resultFilterLocaleListener = (obs, oldLocale, newLocale) -> ctrl.refreshResultFilterButtons();
+        I18n.localeProperty().addListener(ctrl.resultFilterLocaleListener);
 
         ctrl.explain_result_stackpane = new CustomInfoStackPane(new CustomInfoCodeArea());
         ctrl.explain_result_stackpane.getStyleClass().add("explain-result-pane");
-        ctrl.explain_result_stackpane.setVisible(false);
-        ctrl.resultsetStackPane.getChildren().add(ctrl.explain_result_stackpane);
-
-        ctrl.currentResultSetTabController.lastSqlRefreshButton.setOnAction(event -> {
-            ctrl.isSqlRefresh = true;
-            ctrl.sqlRunButton.fire();
-        });
+        ctrl.explain_result_stackpane.codeArea.setWrapText(false);
+        ctrl.explainTab = new Tab();
+        ctrl.explainTab.getStyleClass().add("resultset-summary-tab");
+        ctrl.explainTab.textProperty().bind(I18n.bind("sql.tab.explain"));
+        ctrl.explainTab.setContent(ctrl.explain_result_stackpane);
+        ctrl.explainTab.setClosable(true);
     }
 
     private Button createResultFilterButton(String backgroundColor) {
@@ -172,27 +181,15 @@ public class SqlTabUiHelper {
     }
 
     public void setupSplitPaneBehavior() {
-        ctrl.sqlSplitPane.setDividerPositions(AppState.getSqlEditCodeAreaIsMax() == 1 ? 1 : ctrl.sqlSplitPaneDividerPosition);
-        ctrl.sqlSplitPane.heightProperty().addListener((obs, oldVal, newVal) -> {
-            if (AppState.getSqlEditCodeAreaIsMax() == 1) {
-                Platform.runLater(() -> ctrl.sqlSplitPane.setDividerPositions(1));
-            } else {
-                Platform.runLater(() -> ctrl.sqlSplitPane.setDividerPositions(ctrl.sqlSplitPaneDividerPosition));
-            }
-        });
-
-        AppExecutor.runAsync(() -> {
-            try {
-                Thread.sleep(100);
-            } catch (InterruptedException e) {
-                throw new RuntimeException(e);
-            }
-            ctrl.sqlSplitPane.lookupAll(".split-pane-divider").forEach(divider -> {
-                divider.addEventFilter(MouseEvent.MOUSE_DRAGGED, event -> {
-                    ctrl.sqlSplitPaneDividerPosition = ctrl.sqlSplitPane.getDividers().get(0).getPosition();
-                });
+        Platform.runLater(() -> ctrl.sqlSplitPane.setDividerPositions(
+                AppState.getSqlEditCodeAreaIsMax() == 1 ? 1 : ctrl.sqlSplitPaneDividerPosition));
+        if (!ctrl.sqlSplitPane.getDividers().isEmpty()) {
+            ctrl.sqlSplitPane.getDividers().get(0).positionProperty().addListener((obs, oldPos, newPos) -> {
+                if (AppState.getSqlEditCodeAreaIsMax() != 1 && newPos.doubleValue() < 1.0) {
+                    ctrl.sqlSplitPaneDividerPosition = newPos.doubleValue();
+                }
             });
-        });
+        }
     }
 
     public void bindEditorSizeToPane() {

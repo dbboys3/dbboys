@@ -26,6 +26,7 @@ import javafx.scene.control.Tab;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 
+import java.io.IOException;
 import java.sql.*;
 import java.text.SimpleDateFormat;
 import java.util.concurrent.CountDownLatch;
@@ -161,6 +162,8 @@ public class SqlExecutionHelper {
                             int[] statementRange = highlightCurrentSegment(segment, currentSql[0]);
 
                             ctrl.updateResult = new UpdateResult();
+                            ctrl.updateResult.setEditorStartOffset(statementRange[0]);
+                            ctrl.updateResult.setEditorEndOffset(statementRange[1]);
                             ctrl.lastSqlException = null;
 
                             if (!ReadOnlyGuard.canExecuteSql(ctrl.sqlConnect, currentSql[0].getSqlstr())) {
@@ -194,10 +197,13 @@ public class SqlExecutionHelper {
             }
         };
 
+        autoSelectedResultTabThisRun = false;
         ctrl.sqlTask.setOnSucceeded(event1 -> {
             ctrl.isSqlRefresh = false;
             ctrl.finishExecution(ctrl.sqlSelectionRange[0], ctrl.sqlSelectionRange[1]);
-            if (ctrl.isSingleSql && ctrl.resultSetVBox.isVisible()) {
+            if (ctrl.isSingleSql && ctrl.primaryResultShown
+                    && ctrl.primaryResultTab != null
+                    && ctrl.resultsetTabPane.getTabs().contains(ctrl.primaryResultTab)) {
                 ctrl.currentResultSetTabController.getPrimaryKeys(ctrl.sqlExe);
             }
         });
@@ -207,14 +213,19 @@ public class SqlExecutionHelper {
         });
         ctrl.sqlTask.setOnFailed(event1 -> {
             ctrl.isSqlRefresh = false;
+            Throwable error = ctrl.sqlTask.getException();
+            log.error("SQL execution task failed", error);
+            ctrl.hideExecuteProcess();
+            String message = error == null ? "" : String.valueOf(error.getMessage() == null ? error : error.getMessage());
+            AlertUtil.CustomAlert(I18n.t("common.error"), message);
         });
 
         return ctrl.sqlTask;
     }
 
     private void blockReadOnlyStatement(SimpleDateFormat sdf) {
-        ctrl.setResultsetVisible(false);
-        ctrl.setExplainVisible(false);
+        ctrl.hidePrimaryResultSet();
+        ctrl.hideExplainTab();
         ctrl.sqlStartTime = System.currentTimeMillis();
         ctrl.sqlEndTime = ctrl.sqlStartTime;
         ctrl.sqlUsedTime = 0;
@@ -417,17 +428,20 @@ public class SqlExecutionHelper {
             ctrl.sqlStartTime = System.currentTimeMillis();
             ctrl.activeResultSetController = ctrl.currentResultSetTabController;
             ctrl.sqlUsedTime = ctrl.currentResultSetTabController.executeSelect(
-                    ctrl.sqlExe, ctrl.sqlTask, true, ctrl.sqlTransactionText, ctrl.sqlCommitModeChoiceBox);
-            ctrl.sqlExecutionSuccess = true;
-            ctrl.sqlExecutionResult = I18n.t("sql.exec.success");
-            ctrl.setResultsetVisible(true);
-            if (task.isCancelled()) {
-                ctrl.setResultsetVisible(false);
+                    ctrl.sqlExe, task, true, ctrl.sqlTransactionText, ctrl.sqlCommitModeChoiceBox);
+            ctrl.sqlExecutionSuccess = !task.isCancelled();
+            ctrl.sqlExecutionResult = ctrl.sqlExecutionSuccess
+                    ? I18n.t("sql.exec.success") : I18n.t("sql.exec.cancelled");
+            if (ctrl.sqlExecutionSuccess) {
+                ctrl.showPrimaryResultSet();
+                ctrl.linkSummaryToResultTab(ctrl.updateResult, ctrl.primaryResultTab);
+            } else {
+                ctrl.hidePrimaryResultSet();
             }
         } catch (SQLException e) {
             log.error(e.getMessage(), e);
             ctrl.lastSqlException = e;
-            ctrl.setResultsetVisible(false);
+            ctrl.hidePrimaryResultSet();
             ctrl.sqlExecutionSuccess = false;
             ctrl.sqlExecutionResult = "[" + e.getErrorCode() + "]" + e.getMessage();
             if (e.getErrorCode() == -254) {
@@ -449,6 +463,10 @@ public class SqlExecutionHelper {
             });
         } catch (Exception e) {
             log.error(e.getMessage(), e);
+            ctrl.hidePrimaryResultSet();
+            ctrl.sqlExecutionSuccess = false;
+            ctrl.sqlExecutionResult = String.valueOf(e.getMessage() == null ? e : e.getMessage());
+            Platform.runLater(() -> AlertUtil.CustomAlert(I18n.t("common.error"), ctrl.sqlExecutionResult));
         } finally {
             ctrl.activeResultSetController = null;
             ctrl.sqlParamList = ctrl.currentResultSetTabController.sqlParamList;
@@ -459,37 +477,40 @@ public class SqlExecutionHelper {
             ctrl.sqlExecutionResult = I18n.t("sql.exec.cancelled");
         }
         ctrl.sqlTotalTime += ctrl.sqlUsedTime;
-        ctrl.updateResult.setResult(ctrl.sqlExecutionResult);
-        ctrl.updateResult.setDatabase(resolveEffectiveDatabase());
-        ctrl.updateResult.setUpdateSql(ctrl.sqlExe.trim());
-        ctrl.updateResult.setStartTime(sdf.format(ctrl.sqlStartTime));
-        ctrl.updateResult.setEndTime(sdf.format(ctrl.sqlEndTime));
-        ctrl.updateResult.setElapsedTime(ctrl.i18nHelper.formatElapsedSeconds(ctrl.sqlUsedTime));
-        ctrl.updateResult.setAffectedRows(0);
-        ctrl.updateResult.setMark(ctrl.i18nHelper.buildExecutionMark());
-        ctrl.addUpdateResult(ctrl.updateResult, true);
+        UpdateResult resultRecord = ctrl.updateResult;
+        resultRecord.setResult(ctrl.sqlExecutionResult);
+        resultRecord.setSuccess(ctrl.sqlExecutionSuccess);
+        resultRecord.setConnectId(ctrl.sqlConnect.getId());
+        resultRecord.setDatabase(resolveEffectiveDatabase());
+        resultRecord.setUpdateSql(ctrl.sqlExe.trim());
+        resultRecord.setStartTime(sdf.format(ctrl.sqlStartTime));
+        resultRecord.setEndTime(sdf.format(ctrl.sqlEndTime));
+        resultRecord.setElapsedTime(ctrl.i18nHelper.formatElapsedSeconds(ctrl.sqlUsedTime));
+        resultRecord.setAffectedRows(0);
+        resultRecord.setMark(ctrl.i18nHelper.buildExecutionMark());
+        ctrl.addUpdateResult(resultRecord, true);
     }
 
+    private boolean autoSelectedResultTabThisRun = false;
+
     private void executeNonSelect(SimpleDateFormat sdf, Sql sql, Task<?> task) throws InterruptedException, java.io.IOException {
-        ctrl.setResultsetVisible(false);
-        ctrl.setExplainVisible(false);
+        ctrl.hidePrimaryResultSet();
         ctrl.sqlStartTime = System.currentTimeMillis();
         ctrl.sqlUsedTime = 0;
         ctrl.sqlAffect = 0;
         ctrl.sqlExecutionSuccess = true;
         ctrl.sqlExecutionResult = I18n.t("sql.exec.success");
         ctrl.updateResult.setDatabase(resolveEffectiveDatabase());
+        Tab producedResultTab = null;
 
         if (sql.getSqlType().equals("SELECT") || sql.getSqlType().equals("CALL")) {
-            executeSelectOrCallInBatch(sdf, sql, task);
+            producedResultTab = executeSelectOrCallInBatch(sdf, sql, task);
         } else {
             executeUpdateStatement(task, isMultiLineSql(sql));
             ctrl.sqlEndTime = System.currentTimeMillis();
         }
 
-        if (sql.getSqlType().equals("SELECT") || sql.getSqlType().equals("CALL")) {
-            // sqlUsedTime already set inside executeSelectOrCallInBatch
-        } else {
+        if (!sql.getSqlType().equals("SELECT") && !sql.getSqlType().equals("CALL")) {
             ctrl.sqlUsedTime = ctrl.sqlEndTime - ctrl.sqlStartTime;
         }
         if (task.isCancelled()) {
@@ -497,49 +518,72 @@ public class SqlExecutionHelper {
             ctrl.sqlExecutionResult = I18n.t("sql.exec.cancelled");
         }
         ctrl.sqlTotalTime += ctrl.sqlUsedTime;
-        ctrl.updateResult.setResult(ctrl.sqlExecutionResult);
-        ctrl.updateResult.setConnectId(ctrl.sqlConnect.getId());
-        ctrl.updateResult.setStartTime(sdf.format(ctrl.sqlStartTime));
-        ctrl.updateResult.setEndTime(sdf.format(ctrl.sqlEndTime));
-        ctrl.updateResult.setElapsedTime(ctrl.i18nHelper.formatElapsedSeconds(ctrl.sqlUsedTime));
-        ctrl.updateResult.setAffectedRows(ctrl.sqlAffect);
-        ctrl.updateResult.setUpdateSql(ctrl.sqlExe.trim());
-        ctrl.updateResult.setMark(ctrl.i18nHelper.buildExecutionMark());
+        UpdateResult resultRecord = ctrl.updateResult;
+        resultRecord.setResult(ctrl.sqlExecutionResult);
+        resultRecord.setSuccess(ctrl.sqlExecutionSuccess);
+        resultRecord.setConnectId(ctrl.sqlConnect.getId());
+        resultRecord.setStartTime(sdf.format(ctrl.sqlStartTime));
+        resultRecord.setEndTime(sdf.format(ctrl.sqlEndTime));
+        resultRecord.setElapsedTime(ctrl.i18nHelper.formatElapsedSeconds(ctrl.sqlUsedTime));
+        resultRecord.setAffectedRows(ctrl.sqlAffect);
+        resultRecord.setUpdateSql(ctrl.sqlExe.trim());
+        resultRecord.setMark(ctrl.i18nHelper.buildExecutionMark());
 
+        final Tab linkedTab = producedResultTab;
         CountDownLatch uiLatch = new CountDownLatch(1);
         Platform.runLater(() -> {
-            ctrl.updateResults.add(ctrl.updateResult);
-            ctrl.refreshResultFilterButtons();
-            uiLatch.countDown();
+            try {
+                ctrl.updateResults.add(resultRecord);
+                if (linkedTab != null) {
+                    ctrl.linkSummaryToResultTab(resultRecord, linkedTab);
+                }
+                ctrl.refreshResultFilterButtons();
+            } finally {
+                uiLatch.countDown();
+            }
         });
         try {
             uiLatch.await();
-        } catch (InterruptedException ignored) {
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw e;
         }
     }
 
-    private void executeSelectOrCallInBatch(SimpleDateFormat sdf, Sql sql, Task<?> task) throws InterruptedException, java.io.IOException {
-        ctrl.customResultsetTab = new CustomResultsetTab(ctrl.sqlConnect, ctrl.sqlExecuteProcessStackPane);
-        ctrl.activeResultSetController = ctrl.customResultsetTab.resultSetTabController;
-        if (ctrl.customResultsetTab.resultSetTabController != null) {
-            ctrl.customResultsetTab.resultSetTabController.setChangeResultSink(ctrl::appendUpdateResults);
-            ctrl.customResultsetTab.resultSetTabController.setSqlTabTaskOwner(ctrl);
+    private Tab executeSelectOrCallInBatch(SimpleDateFormat sdf, Sql sql, Task<?> task)
+            throws InterruptedException, java.io.IOException {
+        final CustomResultsetTab customTab;
+        try {
+            customTab = callOnFxThread(() -> new CustomResultsetTab(
+                    ctrl.sqlConnect, ctrl.sqlExecuteProcessStackPane));
+        } catch (Exception e) {
+            ctrl.sqlExecutionSuccess = false;
+            ctrl.sqlExecutionResult = String.valueOf(e.getMessage());
+            return null;
         }
+        ResultSetTabController rsController = customTab.resultSetTabController;
+        ctrl.activeResultSetController = rsController;
+        rsController.setChangeResultSink(ctrl::appendUpdateResults);
+        rsController.setSqlTabTaskOwner(ctrl);
         ctrl.sqlStartTime = System.currentTimeMillis();
         try {
             if (sql.getSqlType().equals("SELECT")) {
-                ctrl.sqlUsedTime = ctrl.customResultsetTab.resultSetTabController.executeSelect(ctrl.sqlExe, ctrl.sqlTask, false, null, null);
+                ctrl.sqlUsedTime = rsController.executeSelect(ctrl.sqlExe, task, false, null, null);
             } else {
-                ctrl.sqlUsedTime = ctrl.customResultsetTab.resultSetTabController.executeCall(ctrl.sqlExe, ctrl.sqlTask, false);
+                ctrl.sqlUsedTime = rsController.executeCall(ctrl.sqlExe, task, false);
             }
         } catch (SQLException e) {
             log.error(e.getMessage(), e);
             ctrl.lastSqlException = e;
             ctrl.sqlExecutionSuccess = false;
             ctrl.sqlExecutionResult = "[" + e.getErrorCode() + "]" + e.getMessage();
+        } catch (Exception e) {
+            log.error(e.getMessage(), e);
+            ctrl.sqlExecutionSuccess = false;
+            ctrl.sqlExecutionResult = String.valueOf(e.getMessage() == null ? e : e.getMessage());
         } finally {
             ctrl.activeResultSetController = null;
-            ctrl.sqlParamList = ctrl.customResultsetTab.resultSetTabController.sqlParamList;
+            ctrl.sqlParamList = rsController.sqlParamList;
         }
 
         ctrl.sqlEndTime = System.currentTimeMillis();
@@ -547,25 +591,71 @@ public class SqlExecutionHelper {
             ctrl.sqlExecutionSuccess = false;
             ctrl.sqlExecutionResult = I18n.t("sql.exec.cancelled");
         }
-        if (ctrl.sqlExecutionSuccess && (sql.getSqlType().equals("SELECT") || ctrl.customResultsetTab.resultSetTabController.callHasResultSet)) {
-            CountDownLatch latch = new CountDownLatch(1);
-            Platform.runLater(() -> {
-                String baseTitle = I18n.t("sql.tab.resultset_prefix");
-                int nextNumber = 1;
-                while (true) {
-                    ctrl.newResultsetTabName = baseTitle + nextNumber;
-                    boolean exists = ctrl.resultsetTabPane.getTabs().stream()
-                            .anyMatch(tab -> tab.getText().equals(ctrl.newResultsetTabName));
-                    if (!exists) break;
-                    nextNumber++;
-                }
-                ctrl.sqlExecutionResult += (I18n.t("sql.mark.sep") + ctrl.newResultsetTabName);
-                ctrl.customResultsetTab.setText(ctrl.newResultsetTabName);
-                ctrl.resultsetTabPane.getTabs().add(ctrl.customResultsetTab);
-                latch.countDown();
+        boolean keepTab = ctrl.sqlExecutionSuccess
+                && (sql.getSqlType().equals("SELECT") || rsController.callHasResultSet);
+        if (!keepTab) {
+            callOnFxThread(() -> {
+                rsController.dispose();
+                return null;
             });
-            latch.await();
+            return null;
         }
+
+        return callOnFxThread(() -> {
+            String baseTitle = I18n.t("sql.tab.resultset_prefix");
+            int nextNumber = 1;
+            String tabTitle;
+            while (true) {
+                tabTitle = baseTitle + nextNumber;
+                final String candidate = tabTitle;
+                boolean exists = ctrl.resultsetTabPane.getTabs().stream()
+                        .anyMatch(tab -> candidate.equals(tab.getText()));
+                if (!exists) break;
+                nextNumber++;
+            }
+            ctrl.sqlExecutionResult += (I18n.t("sql.mark.sep") + tabTitle);
+            customTab.setText(tabTitle);
+            ctrl.resultsetTabPane.getTabs().add(customTab);
+            if (!autoSelectedResultTabThisRun) {
+                ctrl.resultsetTabPane.getSelectionModel().select(customTab);
+                autoSelectedResultTabThisRun = true;
+            }
+            return (Tab) customTab;
+        });
+    }
+
+    private <T> T callOnFxThread(java.util.concurrent.Callable<T> action) throws IOException, InterruptedException {
+        if (Platform.isFxApplicationThread()) {
+            try {
+                return action.call();
+            } catch (IOException | RuntimeException e) {
+                throw e;
+            } catch (Exception e) {
+                throw new IOException(e);
+            }
+        }
+        final Object[] result = new Object[1];
+        final Exception[] error = new Exception[1];
+        CountDownLatch latch = new CountDownLatch(1);
+        Platform.runLater(() -> {
+            try {
+                result[0] = action.call();
+            } catch (Exception e) {
+                error[0] = e;
+            } finally {
+                latch.countDown();
+            }
+        });
+        latch.await();
+        if (error[0] instanceof IOException ioe) {
+            throw ioe;
+        }
+        if (error[0] != null) {
+            throw new IOException(error[0]);
+        }
+        @SuppressWarnings("unchecked")
+        T cast = (T) result[0];
+        return cast;
     }
 
     private void executeUpdateStatement(Task<?> task, boolean ignoreParameters) {
@@ -735,7 +825,10 @@ public class SqlExecutionHelper {
             protected Void call() throws Exception {
                 String explainValidationError = validateExplainSql(ctrl.sqlText);
                 if (explainValidationError != null) {
-                    Platform.runLater(() -> AlertUtil.CustomAlert(I18n.t("common.error"), I18n.t(explainValidationError)));
+                    Platform.runLater(() -> {
+                        ctrl.hideExplainTab();
+                        AlertUtil.CustomAlert(I18n.t("common.error"), I18n.t(explainValidationError));
+                    });
                 } else {
                     try {
                         String explainText = sqlexeRepository().explain(ctrl.sqlConnect.getConn(), ctrl.sqlText);
@@ -743,13 +836,18 @@ public class SqlExecutionHelper {
                             if (explainText != null && !"Error 0".equals(explainText)) {
                                 ctrl.showExplainText(explainText);
                             } else {
+                                ctrl.hideExplainTab();
                                 AlertUtil.CustomAlert(I18n.t("common.error"), I18n.t("sql.explain.not_supported"));
                             }
                         });
                     } catch (UnsupportedOperationException e) {
                         log.error("Exception caught and handled by fallback (no rethrow)", e);
-                        Platform.runLater(() -> AlertUtil.CustomAlert(I18n.t("common.error"), I18n.t("sql.explain.not_supported")));
+                        Platform.runLater(() -> {
+                            ctrl.hideExplainTab();
+                            AlertUtil.CustomAlert(I18n.t("common.error"), I18n.t("sql.explain.not_supported"));
+                        });
                     } catch (SQLException e) {
+                        Platform.runLater(ctrl::hideExplainTab);
                         if (SqlErrorUtil.isDisconnectError(ctrl.sqlConnect, e)) {
                             ctrl.connectionDisconnected();
                         } else {

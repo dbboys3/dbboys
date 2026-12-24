@@ -11,19 +11,17 @@
 <?import com.dbboys.ui.component.CustomInfoStackPane?>
 <?import com.dbboys.ui.component.CustomTableView?>
 <VBox fx:id="resultSetVBox"  fx:controller="com.dbboys.ui.controller.ResultSetTabController" xmlns="http://javafx.com/javafx/8.0.31" xmlns:fx="http://javafx.com/fxml/1">
-    <HBox fx:id="lastSqlBar" alignment="CENTER_LEFT">
+    <HBox fx:id="lastSqlBar" alignment="CENTER_LEFT" VBox.vgrow="NEVER">
         <Button fx:id="lastSqlCopyButton" styleClass="small" focusTraversable="false" />
         <CustomLabelTextField fx:id="lastSqlTextField" text="" focusTraversable="false" />
         <Region HBox.hgrow="ALWAYS"></Region>
         <Button fx:id="lastSqlRefreshButton" styleClass="small" focusTraversable="false" />
     </HBox>
-    <StackPane>
-        <VBox>
-            <HBox fx:id="resultSetTableBox">
-                <CustomTableView fx:id="resultSetTableView">
-                </CustomTableView>
-            </HBox>
-            <HBox fx:id="resultSetButtonHBox" minHeight="20" alignment="CENTER_LEFT" spacing="4">
+    <HBox fx:id="resultSetTableBox" VBox.vgrow="ALWAYS">
+        <CustomTableView fx:id="resultSetTableView" HBox.hgrow="ALWAYS">
+        </CustomTableView>
+    </HBox>
+            <HBox fx:id="resultSetButtonHBox" minHeight="20" alignment="CENTER_LEFT" spacing="4" VBox.vgrow="NEVER">
                 <Label fx:id="resultSetLabelLeftBracket" visible="false" managed="false" />
                 <Separator orientation="VERTICAL" styleClass="resultset-toolbar-separator" />
                 <Button fx:id="resultSetEditHelpButton" styleClass="small" focusTraversable="false" />
@@ -60,7 +58,5 @@
                 <Separator orientation="VERTICAL" styleClass="resultset-toolbar-separator" />
                 <Label fx:id="resultSetLabelEnd" visible="false" managed="false" />
             </HBox>
-        </VBox>
-    </StackPane>
 </VBox>
 

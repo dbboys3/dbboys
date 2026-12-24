@@ -357,8 +357,6 @@ public class ResultSetTabController {
         sqlExecuteProcessStackPane.visibleProperty().addListener(placeholderVisibilityListener);
         resultSetTableView.getSelectionModel().setSelectionMode(SelectionMode.MULTIPLE);
         resultSetTableView.getSelectionModel().setCellSelectionEnabled(true);
-        resultSetTableView.prefWidthProperty().bind(resultSetVBox.widthProperty());
-        resultSetTableView.prefHeightProperty().bind(resultSetVBox.heightProperty());
         resultSetTableView.setColumnResizePolicy(TableView.UNCONSTRAINED_RESIZE_POLICY);
         resultSetTableView.setSortPolicy(tv -> {
             resultSetTableView.getSelectionModel().clearSelection();
@@ -500,8 +498,11 @@ public class ResultSetTabController {
             AppExecutor.runTask(sqlTask);
         });
         resultSetCountButton.setOnAction(event -> {
-            sqlTask = createGetResultSetCountTask();
-            AppExecutor.runTask(sqlTask);
+            Task<Void> countTask = createGetResultSetCountTask();
+            if (countTask != null) {
+                sqlTask = countTask;
+                AppExecutor.runTask(countTask);
+            }
         });
         resultSetExportButton.setOnAction(event -> {
             if (!hasResultRows()) {
@@ -1274,7 +1275,13 @@ public class ResultSetTabController {
             resultSetEditAllowed.set(false);
             resultSetTableView.setEditable(false);
             resultSetTableView.getSelectionModel().clearSelection();
-            resultSetTableView.getColumns().setAll(resultSetTableView.getColumns().get(0));
+            if (resultSetTableView.getColumns().size() > 1) {
+                resultSetTableView.getColumns().setAll(resultSetTableView.getColumns().get(0));
+            } else {
+                resultSetTableView.getColumns().clear();
+            }
+            resultSetCountButton.setVisible(true);
+            resultSetCountButton.setManaged(true);
             resultSetTableView.getItems().clear();
             syncEmptyResultPlaceholder();
             resultSetFetchedRowsLabel.setText("0");
@@ -1294,30 +1301,46 @@ public class ResultSetTabController {
 
 
     public Task<Void> createGetResultSetCountTask() {
-        //sql_is_count=true;
+        Tooltip tooltip = lastSqlTextField.getTooltip();
+        String lastSql = tooltip != null ? tooltip.getText() : null;
+        if (lastSql == null || lastSql.isBlank()) {
+            AlertUtil.CustomAlert(I18n.t("common.error", "错误"),
+                    I18n.t("resultset.export.empty_sql", "没有可以导出的结果集！"));
+            return null;
+        }
+        String sqlCount = "select count(*) from (" + lastSql.replaceFirst(";\\s*$", "") + ")";
         sqlExecuteProcessStackPane.setVisible(true);
         fetchHelper.setFetchStatus(" " + I18n.t("sql.result.fetching_total"));
-        String sqlCount = "select count(*) from (" + lastSqlTextField.getTooltip().getText().replaceFirst(";\\s*$", "") + ")";
+        final String[] countedRows = {null};
         sqlTask = new Task<>() {
             @Override
             protected Void call() throws Exception {
-                ResultSet rs = null;
-                try {
-                    sqlStatement = sqlConnect.getConn().prepareStatement(sqlCount);
-                    rs = sqlStatement.executeQuery();
-                    rs.next();
-                    sqlResultCount = String.valueOf(rs.getInt(1));
-                    rs.close();
+                try (PreparedStatement ps = sqlConnect.getConn().prepareStatement(sqlCount)) {
+                    sqlStatement = ps;
+                    if (isCancelled()) {
+                        return null;
+                    }
+                    try (ResultSet rs = ps.executeQuery()) {
+                        if (rs.next()) {
+                            countedRows[0] = String.valueOf(rs.getLong(1));
+                        }
+                    } finally {
+                        sqlStatement = null;
+                    }
                 } catch (SQLException e) {
                     log.error(e.getMessage(), e);
-                    if (SqlErrorUtil.isDisconnectError(sqlConnect, e)) {
-                        hiddenDisconnectedButton.fire();
-                    } else {
-                        Platform.runLater(() ->
-                            AlertUtil.CustomAlert("错误", "[" + e.getErrorCode() + "]" + e.getMessage()));
+                    if (isCancelled()) {
+                        return null;
                     }
-                } catch (Exception e) {
-                    log.error(e.getMessage(), e);
+                    Platform.runLater(() -> {
+                        sqlExecuteProcessStackPane.setVisible(false);
+                        if (SqlErrorUtil.isDisconnectError(sqlConnect, e)) {
+                            hiddenDisconnectedButton.fire();
+                        } else {
+                            AlertUtil.CustomAlert(I18n.t("common.error", "错误"),
+                                    "[" + e.getErrorCode() + "]" + e.getMessage());
+                        }
+                    });
                 }
                 return null;
             }
@@ -1325,7 +1348,9 @@ public class ResultSetTabController {
 
         sqlTask.setOnSucceeded(event1 -> {
             sqlExecuteProcessStackPane.setVisible(false);
-            resultSetTotalRowsLabel.setText(sqlResultCount);
+            if (countedRows[0] != null) {
+                resultSetTotalRowsLabel.setText(countedRows[0]);
+            }
         });
         sqlTask.setOnCancelled(event1 -> sqlExecuteProcessStackPane.setVisible(false));
         sqlTask.setOnFailed(event1 -> sqlExecuteProcessStackPane.setVisible(false));
@@ -1490,7 +1515,8 @@ public class ResultSetTabController {
             sqlFetchedTime += sqlEndTime - sqlStartTime;
             Platform.runLater(() -> {
                 if (isFetchGenerationCurrent(generation)) {
-                    resultSetButtonHBox.getChildren().remove(resultSetCountButton);
+                    resultSetCountButton.setVisible(false);
+                    resultSetCountButton.setManaged(false);
                     resultSetFetchedRowsLabel.setText(String.valueOf(dataRowCountOnUi()));
                     sqlUsedTimeLabel.setText(String.valueOf(sqlFetchedTime / 1000.0));
                 }

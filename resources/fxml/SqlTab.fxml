@@ -91,11 +91,15 @@
             <StackPane fx:id="bottomPaneStackPane">
                 <TabPane fx:id="resultsetTabPane" tabClosingPolicy="ALL_TABS">
                     <Tab fx:id="resultsetSummaryTab" closable="false">
-                        <StackPane fx:id="resultsetStackPane">
-                            <CustomTableView fx:id="resultsetTotalTableView">
-                            </CustomTableView>
-                        </StackPane>
-
+                        <BorderPane fx:id="resultsetSummaryPane">
+                            <center>
+                                <CustomTableView fx:id="resultsetTotalTableView">
+                                </CustomTableView>
+                            </center>
+                            <bottom>
+                                <HBox fx:id="resultSummaryToolbar" alignment="CENTER_RIGHT" spacing="6"/>
+                            </bottom>
+                        </BorderPane>
                     </Tab>
                 </TabPane>
                 <!--<HBox>外层需加一层stackpane，防止HBox设置不可见时导致下层tableview列宽拖动会被卡顿-->
