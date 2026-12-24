@@ -95,6 +95,40 @@ public class MarkdownAstSupportTest {
     }
 
     @Test
+    public void referenceMarkdownLinkWithSpacesAndParensParsesAsLink() {
+        String target = "E:/docs/新建文件夹/GBase 8s V8.8 M兼容SQL手册(1).pdf";
+        String title = "GBase 8s V8.8 M兼容SQL手册(1).pdf";
+        Node doc = MarkdownAstSupport.parse("1. [" + title + "](<" + target + ">)\n");
+        org.commonmark.node.Link found = null;
+        for (Node n = doc.getFirstChild(); n != null && found == null; n = n.getNext()) {
+            for (Node c = n.getFirstChild(); c != null && found == null; c = c.getNext()) {
+                if (c instanceof Paragraph p) {
+                    for (Node inline = p.getFirstChild(); inline != null; inline = inline.getNext()) {
+                        if (inline instanceof org.commonmark.node.Link l) {
+                            found = l;
+                            break;
+                        }
+                    }
+                } else {
+                    for (Node gc = c.getFirstChild(); gc != null; gc = gc.getNext()) {
+                        if (gc instanceof Paragraph p) {
+                            for (Node inline = p.getFirstChild(); inline != null; inline = inline.getNext()) {
+                                if (inline instanceof org.commonmark.node.Link l) {
+                                    found = l;
+                                    break;
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        Assert.assertTrue(found != null, "reference markdown link with spaces must parse as Link node");
+        Assert.assertEquals(target, found.getDestination(), "link destination preserved with spaces and parens");
+        Assert.assertEquals(title, MarkdownAstSupport.plainText(found), "link label is filename");
+    }
+
+    @Test
     public void bareUrlTrailingPunctuation() {
         Assert.assertEquals("https://example.com/doc(1).pdf",
                 MarkdownAstSupport.trimTrailingUrlEnd("https://example.com/doc(1).pdf。"), "trim Chinese full stop");

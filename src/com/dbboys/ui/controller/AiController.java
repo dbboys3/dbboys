@@ -517,7 +517,9 @@ public class AiController {
                 }
                 String title = normalized.getFileName() != null
                         ? normalized.getFileName().toString() : target;
-                builder.append(index++).append(". [").append(title).append("](").append(target).append(")\n");
+                String safeTitle = title.replace("\\", "\\\\").replace("[", "\\[").replace("]", "\\]");
+                builder.append(index++).append(". [").append(safeTitle)
+                        .append("](<").append(target).append(">)\n");
             } catch (Exception ignored) {
                 // 无效路径跳过
             }
