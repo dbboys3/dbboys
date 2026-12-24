@@ -393,7 +393,8 @@ public class ResultSetTabController {
         // Ctrl+V 批量粘贴：单元格编辑器打开时放行，让编辑器 TextField 正常粘贴
         resultSetTableView.addEventFilter(KeyEvent.KEY_PRESSED, event -> {
             if (event.isControlDown() && event.getCode() == KeyCode.V) {
-                if (resultSetTableView.getEditingCell() != null) {
+                if (CustomTableView.isEventFromTextInput(event.getTarget())
+                        || resultSetTableView.getEditingCell() != null) {
                     return;
                 }
                 if (resultSetEditAllowed.get()) {

@@ -967,7 +967,7 @@ Text {
 .tree-table-view > .virtual-flow > .clipped-container > .sheet > .tree-table-row-cell .tree-table-cell:selected {
   -fx-background-color: -color-cell-bg-selected;
   -fx-background-insets: 0;
-  -fx-border-width: 1;
+  -fx-border-width: 0.5;
   -fx-border-color: -color-cell-border-selected-focused;
 }
 
@@ -975,7 +975,7 @@ Text {
 .tree-table-view:focused > .virtual-flow > .clipped-container > .sheet > .tree-table-row-cell .tree-table-cell:selected {
   -fx-background-color: -color-cell-bg-selected-focused;
   -fx-background-insets: 0;
-  -fx-border-width: 1;
+  -fx-border-width: 0.5;
   -fx-border-color: -color-cell-border-selected-focused;
 }
 

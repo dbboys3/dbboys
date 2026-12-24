@@ -161,6 +161,9 @@ public class CustomTableView<S> extends TableView<S> {
 
         addEventFilter(KeyEvent.KEY_PRESSED, event -> {
             if (event.isControlDown() && event.getCode() == KeyCode.C) {
+                if (isEventFromTextInput(event.getTarget())) {
+                    return;
+                }
                 copySelectionToClipboard();
                 event.consume();
             }
@@ -171,6 +174,9 @@ public class CustomTableView<S> extends TableView<S> {
             copyMenuItem.setDisable(!hasSelection);
         });
 
+        // 捕获阶段统一处理：点击单元格内嵌的输入框/可编辑下拉框时，让表格选中框与焦点跟随该格（不消费事件）
+        addEventFilter(MouseEvent.MOUSE_PRESSED, this::syncSelectionOnEmbeddedEditorPress);
+
         addEventFilter(MouseEvent.MOUSE_DRAGGED, this::trackCellDrag);
         addEventFilter(MouseDragEvent.MOUSE_DRAG_OVER, this::trackCellDrag);
         addEventFilter(MouseEvent.MOUSE_RELEASED, event -> {
@@ -180,6 +186,67 @@ public class CustomTableView<S> extends TableView<S> {
         });
         addEventFilter(MouseDragEvent.MOUSE_DRAG_RELEASED, event -> finishCellDrag());
         suppressUnscrollableVerticalWheel();
+    }
+
+    @SuppressWarnings({"unchecked", "rawtypes"})
+    private void syncSelectionOnEmbeddedEditorPress(MouseEvent event) {
+        if (event.getButton() != MouseButton.PRIMARY
+                || event.isShiftDown() || event.isShortcutDown()) {
+            return;
+        }
+        Object target = event.getTarget();
+        if (!isEventFromEmbeddedEditor(target)) {
+            return;
+        }
+        javafx.scene.Node node = (javafx.scene.Node) target;
+        while (node != null && node != this && !(node instanceof TableCell)) {
+            node = node.getParent();
+        }
+        if (!(node instanceof TableCell cell) || cell.getTableView() != this
+                || cell.getIndex() < 0 || cell.getTableColumn() == null) {
+            return;
+        }
+        TableColumn column = cell.getTableColumn();
+        getSelectionModel().clearAndSelect(cell.getIndex(), column);
+        if (getFocusModel() != null) {
+            getFocusModel().focus(cell.getIndex(), column);
+        }
+    }
+
+    private static boolean isEventFromEmbeddedEditor(Object target) {
+        if (isEventFromTextInput(target) || target instanceof ComboBoxBase) {
+            return true;
+        }
+        if (target instanceof javafx.scene.Node node) {
+            javafx.scene.Node current = node.getParent();
+            while (current != null) {
+                if (current instanceof ComboBoxBase) {
+                    return true;
+                }
+                if (current instanceof TableCell) {
+                    break;
+                }
+                current = current.getParent();
+            }
+        }
+        return false;
+    }
+
+    /** 按键事件来自内部输入框（TextField 等）时，由输入框自行处理复制/粘贴，表格不拦截。 */
+    public static boolean isEventFromTextInput(Object target) {
+        if (target instanceof TextInputControl) {
+            return true;
+        }
+        if (target instanceof javafx.scene.Node node) {
+            javafx.scene.Node current = node.getParent();
+            while (current != null) {
+                if (current instanceof TextInputControl) {
+                    return true;
+                }
+                current = current.getParent();
+            }
+        }
+        return false;
     }
 
     private void centerRowNumberHeaderIcon() {

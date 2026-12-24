@@ -136,7 +136,12 @@ public class ResultSetColumnBuilder {
                         setGraphic(null);
                         return;
                     }
-                    if (item == null) {
+                    if (isEditing()) {
+                        setText(null);
+                        if (getTextField() != null) {
+                            setGraphic(getTextField());
+                        }
+                    } else if (item == null) {
                         setGraphic(null);
                         setText(ctrl.getNullLabel());
                         setTooltip(null);

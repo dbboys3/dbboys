@@ -8,51 +8,89 @@ import javafx.scene.input.KeyCode;
 import javafx.scene.input.KeyEvent;
 
 public class CustomLostFocusCommitTableCell<S,T> extends CustomTableCell<S, T> {
+    private CustomUserTextField hookedField;
+    private int editRowIndex = -1;
+    private TableColumn<S, T> editColumn;
+    private String editInitialText;
+    private boolean cancelling;
+    private boolean committing;
+
     @Override
     public void commitEdit(T item) {
-        // This block is necessary to support commit on losing focus, because
-        // the baked-in mechanism sets our editing state to false before we can
-        // intercept the loss of focus. The default commitEdit(...) method
-        // simply bails if we are not editing...
-        if (!isEditing() && !item.equals(getItem())) {
-            TableView<S> table = getTableView();
-            if (table != null) {
-                TableColumn<S, T> column = getTableColumn();
-                TableColumn.CellEditEvent<S, T> event = new TableColumn.CellEditEvent<>(
-                        table, new TablePosition<S,T>(table, getIndex(), column),
-                        TableColumn.editCommitEvent(), item
-                );
-                Event.fireEvent(column, event);
-            }
-        }
-
-        super.commitEdit(item);
+        commitOnceFromEditor();
     }
-
 
     @Override
     public void startEdit() {
-        // 先调用父类的startEdit()，确保初始化编辑框（textField）
         super.startEdit();
+        if (!isEditing()) {
+            return;
+        }
+        editRowIndex = getIndex();
+        editColumn = getTableColumn();
+        CustomUserTextField tf = getTextField();
+        editInitialText = tf != null ? tf.getText() : null;
 
-        // 父类中已通过createTextField()初始化textField，这里直接获取并绑定焦点监听
-        if (getTextField() != null) {
-            // 为文本框添加焦点监听（注意：避免重复添加，利用父类textField的唯一性）
-            getTextField().focusedProperty().addListener((obs, oldFocus, newFocus) -> {
-                // 条件：焦点丢失 且 当前处于编辑状态
-                if (!newFocus ) {
-                    commitEdit((T) getTextField().getText());
+        // 每个 textField 实例只挂一次监听器，避免复用单元格时监听器叠加触发多次提交
+        if (tf != null && tf != hookedField) {
+            hookedField = tf;
+            tf.focusedProperty().addListener((obs, oldFocus, newFocus) -> {
+                if (!newFocus) {
+                    commitOnceFromEditor();
                 }
             });
-
-             // 补充：按ESC键取消编辑（可选，提升交互体验）
-            getTextField().addEventFilter(KeyEvent.KEY_PRESSED, event -> {
+            tf.addEventFilter(KeyEvent.KEY_PRESSED, event -> {
                 if (event.getCode() == KeyCode.ESCAPE) {
-                    cancelEdit();
+                    cancelling = true;
+                    try {
+                        cancelEdit();
+                    } finally {
+                        editRowIndex = -1;
+                        editColumn = null;
+                        editInitialText = null;
+                        cancelling = false;
+                    }
                     event.consume();
                 }
             });
         }
     }
 
+    /** 用 startEdit 时固定的行列位置提交一次；随后用取消态收尾编辑状态，避免重复触发提交事件。 */
+    private void commitOnceFromEditor() {
+        if (cancelling || committing) {
+            return;
+        }
+        CustomUserTextField tf = getTextField();
+        String text = tf != null ? tf.getText() : null;
+        TableView<S> table = getTableView();
+        TableColumn<S, T> col = editColumn != null ? editColumn : getTableColumn();
+        int row = editRowIndex >= 0 ? editRowIndex : -1;
+        if (row < 0 && isEditing()) {
+            row = getIndex();
+        }
+        if (row < 0) {
+            return;
+        }
+
+        committing = true;
+        try {
+            if (table != null && col != null && row < table.getItems().size() && text != null
+                    && (editInitialText == null || !text.equals(editInitialText))) {
+                TableColumn.CellEditEvent<S, T> event = new TableColumn.CellEditEvent<>(
+                        table, new TablePosition<S, T>(table, row, col),
+                        TableColumn.editCommitEvent(), (T) text
+                );
+                Event.fireEvent(col, event);
+            }
+            editRowIndex = -1;
+            editColumn = null;
+            editInitialText = null;
+            if (isEditing()) {
+                super.cancelEdit();
+            }
+        } finally {
+            committing = false;
+        }
+    }
 }

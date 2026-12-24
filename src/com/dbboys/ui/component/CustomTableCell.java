@@ -69,22 +69,25 @@ public class CustomTableCell<S, T> extends TableCell<S, T> {
         getStyleClass().remove(STYLE_CLASS_NULL);
         setTooltip(null);
         if (empty) {
-        } else if (item == null) {
-            setText(getNullLabel());
-            getStyleClass().add(STYLE_CLASS_NULL);
+            getStyleClass().remove(STYLE_CLASS_EDITING);
+            setGraphic(null);
         } else if (isEditing()) {
+            getStyleClass().add(STYLE_CLASS_EDITING);
             if (textField != null) {
-                syncTextFieldWhileEditing(formatDisplayValue(item));
-            } else {
                 setText(null);
+                setGraphic(textField);
+            } else {
+                setText(formatDisplayValue(item));
                 setGraphic(null);
             }
-        }
-        else{
-            //text.setText(item.toString()); // 设置带换行符的内容
-            //setGraphic(text);
-            setText(item.toString().replace("\n", NEWLINE_SYMBOL));
-            //setTooltip(new Tooltip(item.toString().replaceAll("\u21B5","\n")));
+        } else {
+            getStyleClass().remove(STYLE_CLASS_EDITING);
+            if (item == null) {
+                setText(getNullLabel());
+                getStyleClass().add(STYLE_CLASS_NULL);
+            } else {
+                setText(item.toString().replace("\n", NEWLINE_SYMBOL));
+            }
             setGraphic(null);
         }
 
@@ -103,18 +106,6 @@ public class CustomTableCell<S, T> extends TableCell<S, T> {
         setGraphic(textField);
         textField.requestFocus();
         selectAllWithCaretAtEndAfterFocus(textField);
-    }
-
-    private void syncTextFieldWhileEditing(String editText) {
-        if (textField == null) {
-            return;
-        }
-        String value = editText == null ? "" : editText;
-        if (!value.equals(textField.getText())) {
-            textField.setText(value);
-        }
-        setText(null);
-        setGraphic(textField);
     }
 
     private static void selectAllWithCaretAtEndAfterFocus(TextField field) {
