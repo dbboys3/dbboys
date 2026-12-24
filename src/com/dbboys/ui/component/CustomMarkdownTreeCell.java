@@ -9,12 +9,16 @@ import com.dbboys.ui.util.TabpaneUtil;
 import com.dbboys.ui.treemodel.Markdown;
 import javafx.application.Platform;
 import javafx.collections.ObservableList;
+import javafx.geometry.Pos;
 import javafx.scene.Group;
 import javafx.scene.SnapshotParameters;
+import javafx.scene.control.Label;
 import javafx.scene.control.TreeCell;
 import javafx.scene.control.TreeItem;
 import javafx.scene.control.TreeView;
 import javafx.scene.input.*;
+import javafx.scene.layout.HBox;
+import javafx.scene.layout.Priority;
 import javafx.scene.paint.Color;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
@@ -47,6 +51,9 @@ public class CustomMarkdownTreeCell extends TreeCell<Markdown> {
     private static final String EXT_TXT = "txt";
     private static final Set<String> IMAGE_EXTENSIONS = Set.of("png", "jpg", "jpeg", "bmp", "gif");
     private final TreeCellHoverSupport hoverSupport = new TreeCellHoverSupport(this);
+    private final HBox graphicHbox = new HBox(6);
+    private final Label nameLabel = new Label();
+    private final Label descripLabel = new Label();
 
 
     // 用于在拖拽开始时记录被拖拽的源 TreeItems（来源于 TreeView 的 selection）
@@ -54,6 +61,17 @@ public class CustomMarkdownTreeCell extends TreeCell<Markdown> {
     // 在 drop 时，我们通过从 TreeView 查找对应文件路径的 TreeItem 来移除源节点（避免跨 cell 直接引用）。
 
     public CustomMarkdownTreeCell() {
+        graphicHbox.setAlignment(Pos.CENTER_LEFT);
+        HBox.setHgrow(nameLabel, Priority.ALWAYS);
+        nameLabel.setMaxWidth(Double.MAX_VALUE);
+        descripLabel.getStyleClass().add("tree-cell-description");
+        descripLabel.setMinWidth(Label.USE_PREF_SIZE);
+        I18n.localeProperty().addListener((obs, oldVal, newVal) -> {
+            Markdown current = getItem();
+            if (current != null && !isEmpty()) {
+                descripLabel.setText(buildDescription(current));
+            }
+        });
         // 事件在构造器注册一次，处理器内部使用 getItem() / getTreeView() 获取当前上下文
         setOnMouseClicked(this::handleMouseClicked);
         setOnDragDetected(this::handleDragDetected);
@@ -75,21 +93,23 @@ public class CustomMarkdownTreeCell extends TreeCell<Markdown> {
             log.warn("Non-fatal exception caught and ignored (fallback behavior unchanged)", ignored);
         }
         setText(null);
+        nameLabel.textProperty().unbind();
         setGraphic(null);
         getStyleClass().remove(TREE_CELL_DRAG_OVER_STYLE);
         // 清除 context-sensitive handlers（在构造器里已绑定持久 handler，updateItem 只需要清理基于 item 的状态）
         // 不要在这里移除事件处理器（已在构造器注册），否则会失去持久行为
 
         if (empty || markdown == null) {
+            descripLabel.setText("");
             // 保证空状态下没有残留
             return;
         }
 
-        // 绑定文本属性（采用绑定可随 markdown name 变化实时更新）
-        textProperty().bind(markdown.nameProperty());
-
-        // 设置图标
-        setGraphic(createNodeIcon(markdown));
+        // 名称与右侧描述都放在 graphic 中，右侧描述不被长文件名挤出可视区
+        nameLabel.textProperty().bind(markdown.nameProperty());
+        descripLabel.setText(buildDescription(markdown));
+        graphicHbox.getChildren().setAll(createNodeIcon(markdown), nameLabel, descripLabel);
+        setGraphic(graphicHbox);
 
         // （可选）设置 context menu：如果你需要，可以恢复 setContextMenu(...) 调用
         // setContextMenu(MarkdownUtil.createContextMenu(markdown));
@@ -425,6 +445,38 @@ public class CustomMarkdownTreeCell extends TreeCell<Markdown> {
         nodeIcon.setStyle("-fx-fill: -color-tree-cell-icon;");
 
         return new Group(nodeIcon);
+    }
+
+    private static String buildDescription(Markdown markdown) {
+        File f = markdown.getFile();
+        if (f == null) {
+            return "";
+        }
+        if (f.isDirectory()) {
+            File[] children = f.listFiles();
+            int count = children == null ? 0 : children.length;
+            return count + I18n.t("treecell.count_unit", "个");
+        }
+        String name = f.getName();
+        int dot = name.lastIndexOf('.');
+        String type = (dot > 0 && dot < name.length() - 1)
+                ? name.substring(dot + 1).toUpperCase(Locale.ROOT) : "FILE";
+        return type + " / " + formatFileSize(f.length());
+    }
+
+    private static String formatFileSize(long bytes) {
+        if (bytes < 1024) {
+            return bytes + " B";
+        }
+        double kb = bytes / 1024.0;
+        if (kb < 1024) {
+            return String.format(Locale.ROOT, "%.1f KB", kb);
+        }
+        double mb = kb / 1024.0;
+        if (mb < 1024) {
+            return String.format(Locale.ROOT, "%.1f MB", mb);
+        }
+        return String.format(Locale.ROOT, "%.1f GB", mb / 1024.0);
     }
 
     private static boolean hasExtension(File file, String extension) {
