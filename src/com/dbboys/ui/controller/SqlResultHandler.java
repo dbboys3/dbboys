@@ -7,6 +7,8 @@ import javafx.collections.FXCollections;
 import javafx.collections.transformation.FilteredList;
 import javafx.scene.control.Label;
 import javafx.scene.control.TableColumn;
+import javafx.scene.control.TableRow;
+import javafx.scene.control.Tooltip;
 import javafx.scene.control.cell.PropertyValueFactory;
 import javafx.scene.input.MouseEvent;
 import javafx.scene.layout.StackPane;
@@ -38,6 +40,20 @@ public class SqlResultHandler {
         TableColumn<UpdateResult, Object> stop = createColumn("sql.table.end_time", "endTime", 180);
         TableColumn<UpdateResult, Object> markcol = createColumn("sql.table.note", "mark", 140);
 
+        ctrl.resultsetTotalTableView.setRowFactory(tv -> new TableRow<UpdateResult>() {
+            private final Tooltip errorTooltip = CustomResultsetTableCell.createErrorTooltip();
+
+            @Override
+            protected void updateItem(UpdateResult item, boolean empty) {
+                super.updateItem(item, empty);
+                if (empty || item == null || ctrl.isSuccessResult(item)) {
+                    setTooltip(null);
+                } else {
+                    errorTooltip.setText(item.getResult() == null ? "" : item.getResult());
+                    setTooltip(errorTooltip);
+                }
+            }
+        });
         ctrl.resultsetTotalTableView.getColumns().addAll(resultcol, databasecol, sqlcol, affect, drution, begin, stop, markcol);
         ctrl.updateResults = FXCollections.observableArrayList();
         ctrl.filteredUpdateResults = new FilteredList<>(ctrl.updateResults, item -> true);

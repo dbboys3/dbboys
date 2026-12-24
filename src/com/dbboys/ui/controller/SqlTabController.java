@@ -448,7 +448,7 @@ public class SqlTabController {
         toggleResultFilter(ResultFilterMode.FAILURE);
     }
 
-    private boolean isSuccessResult(UpdateResult item) {
+    boolean isSuccessResult(UpdateResult item) {
         return item != null
                 && (item.isSuccess()
                     || (item.getResult() != null && item.getResult().startsWith(I18n.t("sql.exec.success"))));
