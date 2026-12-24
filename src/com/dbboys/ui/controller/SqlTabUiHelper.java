@@ -196,8 +196,17 @@ public class SqlTabUiHelper {
     }
 
     public void bindEditorSizeToPane() {
-        ctrl.sqlEditCodeArea.prefWidthProperty().bind(ctrl.topPane.widthProperty());
-        ctrl.sqlEditCodeArea.prefHeightProperty().bind(ctrl.topPane.heightProperty());
+        // 只固定外层容器与滚动容器尺寸，内层 CodeArea 交由 VirtualizedScrollPane 视口自适应，
+        // 避免内层 pref 尺寸叠加上滚动条外框后超出外层容器造成偏移/首行与前列被挤出可视区
+        javafx.scene.layout.StackPane.setAlignment(ctrl.sqlEditScrollPane, javafx.geometry.Pos.TOP_LEFT);
+        ctrl.sqlEditStackPane.prefWidthProperty().unbind();
+        ctrl.sqlEditStackPane.prefHeightProperty().unbind();
+        ctrl.sqlEditCodeArea.prefWidthProperty().unbind();
+        ctrl.sqlEditCodeArea.prefHeightProperty().unbind();
+        ctrl.sqlEditStackPane.prefWidthProperty().bind(ctrl.topPane.widthProperty());
+        ctrl.sqlEditStackPane.prefHeightProperty().bind(ctrl.topPane.heightProperty());
+        ctrl.sqlEditScrollPane.prefWidthProperty().bind(ctrl.topPane.widthProperty());
+        ctrl.sqlEditScrollPane.prefHeightProperty().bind(ctrl.topPane.heightProperty());
     }
 
     public void setupConnectIcons() {

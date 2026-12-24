@@ -387,6 +387,43 @@ public class CustomSqlEditCodeArea extends CodeArea {
                     scheduleIncrementalHighlight(change);
                     onContentDirty.run();
                 });
+
+        sceneProperty().addListener((obs, oldScene, newScene) -> {
+            if (newScene != null) {
+                Platform.runLater(this::refreshFlowLayout);
+            }
+        });
+        visibleProperty().addListener((obs, wasVisible, isVisible) -> {
+            if (isVisible) {
+                Platform.runLater(this::refreshFlowLayout);
+            }
+        });
+    }
+
+    /** 触发 Flowless VirtualFlow 在当前真实宽高下重排单元格，不改动光标或滚动偏移。 */
+    public void refreshFlowLayout() {
+        requestLayout();
+        org.fxmisc.flowless.VirtualFlow<?, ?> flow = findVirtualFlow(this, 0);
+        if (flow != null && flow.getWidth() > 0 && flow.getHeight() > 0) {
+            flow.requestLayout();
+            flow.layout();
+        }
+    }
+
+    private static org.fxmisc.flowless.VirtualFlow<?, ?> findVirtualFlow(Node node, int depth) {
+        if (node instanceof org.fxmisc.flowless.VirtualFlow<?, ?> vf) {
+            return vf;
+        }
+        if (depth >= 6 || !(node instanceof javafx.scene.Parent p)) {
+            return null;
+        }
+        for (Node child : p.getChildrenUnmodifiable()) {
+            org.fxmisc.flowless.VirtualFlow<?, ?> found = findVirtualFlow(child, depth + 1);
+            if (found != null) {
+                return found;
+            }
+        }
+        return null;
     }
 
     /** Line-number gutter factory that renders error-marked paragraphs with a red background. */

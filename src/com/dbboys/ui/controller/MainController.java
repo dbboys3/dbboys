@@ -487,7 +487,9 @@ public class MainController {
             if (newTab != null) {
                 if(newTab instanceof CustomSqlTab){
                     Platform.runLater(() -> {
-                        ((CustomSqlTab)newTab).sqlTabController.sqlEditCodeArea.requestFocus();                        // 可选：将光标移动到文本末尾
+                        CustomSqlEditCodeArea codeArea = ((CustomSqlTab)newTab).sqlTabController.sqlEditCodeArea;
+                        codeArea.requestFocus();
+                        codeArea.refreshFlowLayout();
                     });
                 } else if (newTab instanceof CustomSshTab) {
                     Platform.runLater(() -> {
