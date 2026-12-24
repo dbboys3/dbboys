@@ -70,7 +70,10 @@ jpackage --type app-image \
   --main-class com.dbboys.app.Main \
   --runtime-image "$JRE_MIN" \
   --icon "$PROJECT_DIR/resources/images/logo.png" \
+  --java-options "-Xms64m" \
   --java-options "-Xmx1024m" \
+  --java-options "-XX:MinHeapFreeRatio=10" \
+  --java-options "-XX:MaxHeapFreeRatio=40" \
   --java-options "-Dlog4j2.configurationFile=etc/log4j2.xml"
 echo "  Packaging finished."
 

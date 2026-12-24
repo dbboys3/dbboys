@@ -96,7 +96,6 @@ class LuceneSearcher {
             LuceneIndexer.FIELD_AI_CONTENT_PREVIEW,
             LuceneIndexer.FIELD_AI_HEADING_STORED);
     private final Path indexDir;
-    private final Analyzer analyzer = MarkdownSearchAnalyzers.createAnalyzer();
 
     public LuceneSearcher(Path indexDir) {
         this.indexDir = indexDir;
@@ -537,7 +536,8 @@ class LuceneSearcher {
         if (keyword == null || keyword.isBlank()) {
             return new ArrayList<>();
         }
-        try (TokenStream ts = analyzer.tokenStream(LuceneIndexer.FIELD_CONTENT, keyword)) {
+        try (Analyzer analyzer = MarkdownSearchAnalyzers.createAnalyzer();
+             TokenStream ts = analyzer.tokenStream(LuceneIndexer.FIELD_CONTENT, keyword)) {
             ts.reset();
             while (ts.incrementToken()) {
                 String term = ts.getAttribute(org.apache.lucene.analysis.tokenattributes.CharTermAttribute.class).toString();
