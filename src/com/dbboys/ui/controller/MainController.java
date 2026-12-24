@@ -414,7 +414,7 @@ public class MainController {
         snapshotRootButton.setGraphic(IconFactory.group(IconPaths.MAIN_SNAPSHOT, 0.35));
         if (aiSettingsButton != null) {
             aiSettingsButton.setText("");
-            aiSettingsButton.setGraphic(IconFactory.group(IconPaths.METADATA_ONCONFIG_ITEM, 0.416));
+            aiSettingsButton.setGraphic(IconFactory.group(IconPaths.TREECELL_CONNECT_FOLDER_OPEN, 0.416));
         }
     }
 
@@ -923,7 +923,7 @@ public class MainController {
         bindTooltip(statusBackSqlListButton, "main.tooltip.view_task_list");
         bindTooltip(snapshotRootButton, "main.tooltip.snapshot_to_clipboard");
         bindPrompt(aiInputField, "main.prompt.ai_input");
-        bindTooltip(aiSettingsButton, "ai.button.api_key");
+
         bindText(scriptsTitleLabel, "scripts.title");
         bindTooltip(scriptsRefreshButton, "scripts.tooltip.refresh");
     }

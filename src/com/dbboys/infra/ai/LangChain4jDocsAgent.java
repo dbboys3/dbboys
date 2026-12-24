@@ -9,6 +9,7 @@ import dev.langchain4j.model.openai.OpenAiChatModel;
 import dev.langchain4j.service.AiServices;
 import dev.langchain4j.service.tool.ToolArgumentsErrorHandler;
 import dev.langchain4j.service.tool.ToolExecutionErrorHandler;
+import com.dbboys.infra.config.ConfigManager;
 
 import java.io.InterruptedIOException;
 import java.nio.file.Path;
@@ -34,7 +35,7 @@ public final class LangChain4jDocsAgent {
             "1. 先根据问题提炼 2~4 个相关关键词（包含中文术语、英文参数名或错误码等）一次调用 searchFiles。",
             "2. 如果搜索结果不相关或为空，换更短的核心关键词、英文参数名或同义词重新搜索；必要时用 listFiles 浏览目录结构或按文件名关键词定位文件。",
             "3. 对最相关的 1~3 个文件用 readFile 阅读命中行前后的完整上下文；当返回 hasMore=true 且当前段落未读完时，用 nextStartLine 继续读取，不要只看一行片段就下结论。",
-            "4. 所有文件路径参数使用工具返回的相对路径（不要加盘符或 docs/ 前缀以外的绝对路径）。",
+            "4. searchFiles 和 listFiles 在不传 subdir 时会同时搜索默认 docs 目录和用户配置的附加目录（如有）。工具返回的 path 形如 docs/... 或 extra/...，readFile 的 path 参数直接原样传入即可，不要自己拼盘符或绝对路径。",
             "5. 信息充分后用简洁准确的中文回答，结论必须能在读到的文档中找到依据；文档确实未覆盖时明确说明“文档中未找到相关内容”，再简要给出通用建议。",
             "6. 回答末尾不需要你自己编造链接列表，系统会根据你实际读取过的文件自动附上参考文档链接。");
 
@@ -74,7 +75,11 @@ public final class LangChain4jDocsAgent {
                 .build();
 
         Path docsDir = DEFAULT_DOCS_DIR;
-        DocsAgentFileTools fileTools = new DocsAgentFileTools(docsDir, progressCallback, cancelled);
+        String extraDirCfg = ConfigManager.getProperty("AI_EXTRA_DOCS_DIR", "");
+        Path extraDocsDir = (extraDirCfg == null || extraDirCfg.isBlank())
+                ? null : Paths.get(extraDirCfg.trim());
+        DocsAgentFileTools fileTools = new DocsAgentFileTools(
+                docsDir, extraDocsDir, progressCallback, cancelled);
 
         ChatMemory chatMemory = MessageWindowChatMemory.withMaxMessages(80);
         seedHistory(chatMemory, history);

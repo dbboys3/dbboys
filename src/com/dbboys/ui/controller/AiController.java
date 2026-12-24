@@ -2,6 +2,7 @@ package com.dbboys.ui.controller;
 
 import com.dbboys.app.AppExecutor;
 import com.dbboys.infra.i18n.I18n;
+import com.dbboys.infra.config.ConfigManager;
 import com.dbboys.infra.ai.AiApiClient;
 import com.dbboys.infra.ai.AiAuthClient;
 import com.dbboys.infra.ai.LangChain4jDocsAgent;
@@ -23,6 +24,8 @@ import javafx.scene.control.*;
 import javafx.scene.input.Clipboard;
 import javafx.scene.input.ClipboardContent;
 import javafx.scene.layout.*;
+import javafx.stage.DirectoryChooser;
+import javafx.stage.Window;
 import javafx.stage.WindowEvent;
 import javafx.util.Duration;
 
@@ -227,7 +230,26 @@ public class AiController {
         }
 
         if (aiSettingsButton != null) {
-            aiSettingsButton.setOnAction(event -> showAiApiKeyDialog());
+            aiSettingsButton.setText("");
+            aiSettingsButton.setGraphic(IconFactory.group(IconPaths.TREECELL_CONNECT_FOLDER_OPEN, 0.416));
+            aiSettingsButton.setOnAction(event -> browseExtraDocsDirectory());
+
+            MenuItem chooseItem = new MenuItem(I18n.t("ai.folder.menu.choose", "浏览选择附加检索目录…"));
+            chooseItem.setOnAction(e -> browseExtraDocsDirectory());
+            MenuItem clearItem = new MenuItem(I18n.t("ai.folder.menu.clear", "清除附加目录（仅搜索默认 docs）"));
+            clearItem.setOnAction(e -> {
+                ConfigManager.setProperty("AI_EXTRA_DOCS_DIR", "");
+                updateAiFolderButtonTooltip();
+                NotificationUtil.showMainNotification(
+                        I18n.t("ai.folder.notice.cleared", "已清除附加目录，仅检索默认 docs 目录"));
+            });
+            MenuItem keyItem = new MenuItem(I18n.t("ai.button.api_key", "设置 API Key"));
+            keyItem.setOnAction(e -> showAiApiKeyDialog());
+            aiSettingsButton.setContextMenu(new ContextMenu(
+                    chooseItem, clearItem, new SeparatorMenuItem(), keyItem));
+
+            I18n.localeProperty().addListener((obs, oldVal, newVal) -> updateAiFolderButtonTooltip());
+            updateAiFolderButtonTooltip();
         }
         if (aiMemoryToggleButton != null) {
             aiMemoryToggleButton.setOnAction(event -> {
@@ -242,6 +264,60 @@ public class AiController {
             aiChatScrollPane.setFitToWidth(true);
             aiChatScrollPane.setFitToHeight(false);
         }
+    }
+
+    private void browseExtraDocsDirectory() {
+        DirectoryChooser chooser = new DirectoryChooser();
+        chooser.setTitle(I18n.t("ai.folder.chooser.title", "选择额外文档检索目录"));
+        String savedExtra = ConfigManager.getProperty("AI_EXTRA_DOCS_DIR", "");
+        java.io.File initialDir = null;
+        if (savedExtra != null && !savedExtra.isBlank()) {
+            java.io.File savedFile = new java.io.File(savedExtra.trim());
+            if (savedFile.isDirectory()) {
+                initialDir = savedFile;
+            }
+        }
+        if (initialDir == null) {
+            java.io.File docsDir = Paths.get("docs").toAbsolutePath().normalize().toFile();
+            if (docsDir.isDirectory()) {
+                initialDir = docsDir;
+            }
+        }
+        if (initialDir != null) {
+            chooser.setInitialDirectory(initialDir);
+        }
+        Window owner = aiSettingsButton != null && aiSettingsButton.getScene() != null
+                ? aiSettingsButton.getScene().getWindow() : null;
+        java.io.File selected = chooser.showDialog(owner);
+        if (selected == null || !selected.isDirectory()) {
+            return;
+        }
+        String path = selected.getAbsolutePath();
+        ConfigManager.setProperty("AI_EXTRA_DOCS_DIR", path);
+        updateAiFolderButtonTooltip();
+        NotificationUtil.showMainNotification(
+                I18n.t("ai.folder.notice.saved", "已保存附加检索目录：") + path);
+    }
+
+    private void updateAiFolderButtonTooltip() {
+        if (aiSettingsButton == null) {
+            return;
+        }
+        Tooltip tooltip = aiSettingsButton.getTooltip();
+        if (tooltip == null) {
+            tooltip = new Tooltip();
+            aiSettingsButton.setTooltip(tooltip);
+        }
+        tooltip.textProperty().unbind();
+        String extra = ConfigManager.getProperty("AI_EXTRA_DOCS_DIR", "");
+        String docsPath = Paths.get("docs").toAbsolutePath().normalize().toString();
+        String extraLine = I18n.t("ai.folder.tooltip.extra_label", "附加检索目录：")
+                + (extra == null || extra.isBlank()
+                        ? I18n.t("ai.folder.tooltip.none", "未设置") : extra.trim());
+        String docsLine = I18n.t("ai.folder.tooltip.default_label", "默认检索目录：") + docsPath;
+        String hint = I18n.t("ai.folder.tooltip.hint",
+                "左键浏览选择附加检索目录；右键菜单可清除附加目录或设置 API Key");
+        tooltip.setText(extraLine + "\n" + docsLine + "\n" + hint);
     }
 
     private void showAiApiKeyDialog() {

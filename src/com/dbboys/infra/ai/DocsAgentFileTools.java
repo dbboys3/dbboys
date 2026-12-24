@@ -43,6 +43,7 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Comparator;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.LinkedHashSet;
 import java.util.Map;
 import java.util.List;
@@ -77,17 +78,31 @@ public final class DocsAgentFileTools {
     private static final Pattern HTML_ANY_TAG = Pattern.compile("<[^>]+>");
 
     private final Path docsRoot;
+    private final Path extraRoot;
     private final Consumer<String> progressListener;
     private final BooleanSupplier cancelledSupplier;
     private final Set<String> readPaths = Collections.synchronizedSet(new LinkedHashSet<>());
     private final Set<String> searchPaths = Collections.synchronizedSet(new LinkedHashSet<>());
-    /** 单次问答内缓存已解析的 PDF 行文本：避免多次搜索重复解析大 PDF；不缓存小 md 避免全目录扫描挤掉缓存。 */
+    /** 单次问答内缓存已解析的大文件（PDF/PPT/Excel）行文本；小文本不缓存避免全目录扫描挤掉缓存。 */
     private final Map<String, CachedDoc> binaryDocCache = new HashMap<>();
 
     public DocsAgentFileTools(Path docsRoot,
                               Consumer<String> progressListener,
                               BooleanSupplier cancelledSupplier) {
+        this(docsRoot, null, progressListener, cancelledSupplier);
+    }
+
+    public DocsAgentFileTools(Path docsRoot,
+                              Path extraDocsDir,
+                              Consumer<String> progressListener,
+                              BooleanSupplier cancelledSupplier) {
         this.docsRoot = normalizeRoot(docsRoot);
+        Path extra = (extraDocsDir == null || extraDocsDir.toString().isBlank())
+                ? null : normalizeRoot(extraDocsDir);
+        if (extra != null && (!Files.isDirectory(extra) || extra.equals(this.docsRoot))) {
+            extra = null;
+        }
+        this.extraRoot = extra;
         this.progressListener = progressListener;
         this.cancelledSupplier = cancelledSupplier != null ? cancelledSupplier : () -> false;
     }
@@ -120,13 +135,24 @@ public final class DocsAgentFileTools {
         if (relativePath == null || relativePath.isBlank()) {
             return null;
         }
-        return docsRoot.resolve(relativePath).normalize();
+        try {
+            String p = relativePath.trim().replace('\\', '/');
+            while (p.startsWith("./")) {
+                p = p.substring(2);
+            }
+            Path resolved = resolveForRead(p);
+            return resolved != null && resolved.startsWith(docsRoot)
+                    || resolved != null && extraRoot != null && resolved.startsWith(extraRoot)
+                    ? resolved : null;
+        } catch (Exception e) {
+            return null;
+        }
     }
 
     @Tool("在文档目录中搜索文件正文（支持 Markdown、TXT、Word（doc/docx）、PPT（ppt/pptx）、Excel（xls/xlsx）、HTML 和 PDF 手册/错误码手册），返回命中文件的相对路径、命中行数及带行号的片段。")
     public String searchFiles(
             @P(name = "keywords", value = "搜索关键词，多个关键词用逗号分隔，如 \"锁超时,DEADLOCK_TIMEOUT\"；字面量匹配，不区分大小写") String keywords,
-            @P(name = "subdir", value = "可选的子目录相对路径，不传或传 . 表示整个文档目录", required = false) String subdir,
+            @P(name = "subdir", value = "可选的子目录路径；不传或传 . 表示同时搜索默认 docs 目录和附加目录（如有）。可用 docs/ 或 extra/ 前缀限定某个目录", required = false) String subdir,
             @P(name = "maxFiles", value = "最多返回多少个文件，默认 8，范围 1~20", required = false) Integer maxFiles) {
         try {
             if (isCancelled()) {
@@ -136,87 +162,23 @@ public final class DocsAgentFileTools {
             if (terms.isEmpty()) {
                 return errorJson("关键词不能为空，请传入 1~6 个关键词（用逗号分隔）");
             }
-            Path dir = resolveSafe(subdir);
-            if (dir == null || !Files.isDirectory(dir)) {
-                return errorJson("子目录不存在或超出文档目录范围: " + (subdir == null ? "" : subdir));
+            List<Path> dirs = resolveSearchDirs(subdir);
+            if (dirs.isEmpty()) {
+                return errorJson("子目录不存在或超出检索目录范围: " + (subdir == null ? "" : subdir));
             }
             int limit = maxFiles == null ? 8 : Math.max(1, Math.min(20, maxFiles));
             notifyProgress("正在搜索文档关键词：" + String.join("、", terms));
 
             List<FileHits> hits = new ArrayList<>();
             int[] scanned = {0};
+            Set<String> visitedFileKeys = new HashSet<>();
             List<String> keywordsLower = new ArrayList<>();
             for (String t : terms) {
                 keywordsLower.add(t.toLowerCase(Locale.ROOT));
             }
-
-            Files.walkFileTree(dir, new SimpleFileVisitor<>() {
-                @Override
-                public FileVisitResult preVisitDirectory(Path d, BasicFileAttributes attrs) {
-                    if (isCancelled()) {
-                        return FileVisitResult.TERMINATE;
-                    }
-                    if (!d.equals(dir) && d.getFileName() != null
-                            && d.getFileName().toString().startsWith(".")) {
-                        return FileVisitResult.SKIP_SUBTREE;
-                    }
-                    return FileVisitResult.CONTINUE;
-                }
-
-                @Override
-                public FileVisitResult visitFile(Path file, BasicFileAttributes attrs) {
-                    if (isCancelled()) {
-                        return FileVisitResult.TERMINATE;
-                    }
-                    if (scanned[0] >= MAX_VISITED_FILES) {
-                        return FileVisitResult.TERMINATE;
-                    }
-                    if (!isSupportedTextFile(file)) {
-                        return FileVisitResult.CONTINUE;
-                    }
-                    scanned[0]++;
-                    try {
-                        CachedDoc doc = loadDoc(file);
-                        if (doc.lines().length == 0) {
-                            return FileVisitResult.CONTINUE;
-                        }
-                        String[] lines = doc.lines();
-                        String[] lowerLines = doc.lowerLines();
-                        JSONArray snippets = new JSONArray();
-                        int hitLines = 0;
-                        for (int i = 0; i < lines.length; i++) {
-                            String lower = lowerLines[i];
-                            boolean matched = false;
-                            for (String kw : keywordsLower) {
-                                if (lower.contains(kw)) {
-                                    matched = true;
-                                    break;
-                                }
-                            }
-                            if (matched) {
-                                hitLines++;
-                                if (snippets.length() < 4) {
-                                    snippets.put(new JSONObject()
-                                            .put("line", i + 1)
-                                            .put("text", truncate(lines[i].trim(), MAX_SNIPPET_LINE_CHARS)));
-                                }
-                            }
-                        }
-                        if (hitLines > 0) {
-                            String rel = relativeToRoot(file);
-                            hits.add(new FileHits(rel, hitLines, snippets));
-                        }
-                    } catch (Exception ignored) {
-                        // 单个文件读取失败不影响其他文件
-                    }
-                    return FileVisitResult.CONTINUE;
-                }
-
-                @Override
-                public FileVisitResult visitFileFailed(Path file, IOException exc) {
-                    return FileVisitResult.CONTINUE;
-                }
-            });
+            for (Path dir : dirs) {
+                collectHitsForDir(dir, keywordsLower, hits, visitedFileKeys, scanned);
+            }
 
             hits.sort(Comparator.comparingInt(FileHits::hitCount).reversed()
                     .thenComparing(FileHits::path));
@@ -247,7 +209,7 @@ public final class DocsAgentFileTools {
 
     @Tool("按行读取文档原文（支持 .md/.txt/.doc/.docx/.ppt/.pptx/.xls/.xlsx/.html/.pdf；PDF 带 --- 第 N 页 ---、PPT 带 --- 幻灯片 N ---、Excel 带 --- 工作表: 名称 --- 标记，Excel 每行按单元格用 | 分隔），返回带行号的文本和总行数。若 hasMore=true 可用 nextStartLine 继续读取后续内容。")
     public String readFile(
-            @P(name = "path", value = "文档文件相对路径，必须来自 searchFiles 或 listFiles 的返回结果") String path,
+            @P(name = "path", value = "文件路径，直接原样传入 searchFiles 或 listFiles 返回的 path（形如 docs/... 或 extra/...）") String path,
             @P(name = "startLine", value = "起始行号（从 1 开始），默认 1", required = false) Integer startLine,
             @P(name = "maxLines", value = "最多读取行数，默认 120，最大 200", required = false) Integer maxLines) {
         try {
@@ -257,7 +219,7 @@ public final class DocsAgentFileTools {
             if (path == null || path.isBlank()) {
                 return errorJson("path 参数不能为空");
             }
-            Path file = resolveSafe(path);
+            Path file = resolveForRead(path);
             if (file == null || !Files.isRegularFile(file) || !isSupportedTextFile(file)) {
                 return errorJson("文件不存在或不在支持的文档类型内（支持 .md/.txt/.doc/.docx/.ppt/.pptx/.xls/.xlsx/.html/.pdf）: " + path);
             }
@@ -324,60 +286,64 @@ public final class DocsAgentFileTools {
         }
     }
 
-    @Tool("列出文档目录下的文件相对路径清单，可按子目录和文件名关键词过滤。用于不知道文档确切名称时浏览目录定位文件。")
+    @Tool("列出可检索目录下的文件相对路径清单（默认 docs 目录和附加目录都会列出），可按子目录和文件名关键词过滤。用于不知道文档确切名称时浏览目录定位文件。")
     public String listFiles(
-            @P(name = "subdir", value = "可选的子目录相对路径，默认列出整个文档目录", required = false) String subdir,
+            @P(name = "subdir", value = "可选的子目录路径，不传或传 . 列出全部可检索目录；可加 docs/ 或 extra/ 前缀限定", required = false) String subdir,
             @P(name = "nameFilter", value = "可选的文件名或路径过滤词（不区分大小写），不需要过滤则不传", required = false) String nameFilter) {
         try {
             if (isCancelled()) {
                 return cancelledJson();
             }
-            Path dir = resolveSafe(subdir);
-            if (dir == null || !Files.isDirectory(dir)) {
-                return errorJson("子目录不存在或超出文档目录范围: " + (subdir == null ? "" : subdir));
+            List<Path> dirs = resolveSearchDirs(subdir);
+            if (dirs.isEmpty()) {
+                return errorJson("子目录不存在或超出检索目录范围: " + (subdir == null ? "" : subdir));
             }
             String filterLower = nameFilter == null ? "" : nameFilter.trim().toLowerCase(Locale.ROOT);
             notifyProgress("正在浏览文档目录" + (filterLower.isEmpty() ? "" : "（筛选：" + nameFilter.trim() + "）"));
 
-            List<String> all = new ArrayList<>();
+            java.util.TreeSet<String> allSet = new java.util.TreeSet<>();
             int[] scanned = {0};
-            Files.walkFileTree(dir, new SimpleFileVisitor<>() {
-                @Override
-                public FileVisitResult preVisitDirectory(Path d, BasicFileAttributes attrs) {
-                    if (!d.equals(dir) && d.getFileName() != null
-                            && d.getFileName().toString().startsWith(".")) {
-                        return FileVisitResult.SKIP_SUBTREE;
-                    }
-                    return FileVisitResult.CONTINUE;
-                }
-
-                @Override
-                public FileVisitResult visitFile(Path file, BasicFileAttributes attrs) {
-                    if (scanned[0]++ >= MAX_VISITED_FILES * 2) {
-                        return FileVisitResult.TERMINATE;
-                    }
-                    if (isSupportedTextFile(file)) {
-                        String rel = relativeToRoot(file);
-                        if (filterLower.isEmpty() || rel.toLowerCase(Locale.ROOT).contains(filterLower)) {
-                            all.add(rel);
+            for (Path dir : dirs) {
+                Files.walkFileTree(dir, new SimpleFileVisitor<>() {
+                    @Override
+                    public FileVisitResult preVisitDirectory(Path d, BasicFileAttributes attrs) {
+                        if (!d.equals(dir) && d.getFileName() != null
+                                && d.getFileName().toString().startsWith(".")) {
+                            return FileVisitResult.SKIP_SUBTREE;
                         }
+                        return FileVisitResult.CONTINUE;
                     }
-                    return FileVisitResult.CONTINUE;
-                }
 
-                @Override
-                public FileVisitResult visitFileFailed(Path file, IOException exc) {
-                    return FileVisitResult.CONTINUE;
-                }
-            });
-            all.sort(String::compareTo);
+                    @Override
+                    public FileVisitResult visitFile(Path file, BasicFileAttributes attrs) {
+                        if (scanned[0]++ >= MAX_VISITED_FILES * 2) {
+                            return FileVisitResult.TERMINATE;
+                        }
+                        if (isSupportedTextFile(file)) {
+                            String rel = relativeToRoot(file);
+                            if (filterLower.isEmpty() || rel.toLowerCase(Locale.ROOT).contains(filterLower)) {
+                                allSet.add(rel);
+                            }
+                        }
+                        return FileVisitResult.CONTINUE;
+                    }
+
+                    @Override
+                    public FileVisitResult visitFileFailed(Path file, IOException exc) {
+                        return FileVisitResult.CONTINUE;
+                    }
+                });
+            }
+            List<String> all = new ArrayList<>(allSet);
+            String dirLabel = (subdir == null || subdir.isBlank() || ".".equals(subdir.trim()))
+                    ? (extraRoot != null ? "docs + extra" : "docs") : subdir;
 
             JSONArray files = new JSONArray(all.size() > 250 ? 250 : all.size());
             for (int i = 0; i < all.size() && i < 250; i++) {
                 files.put(all.get(i));
             }
             JSONObject obj = new JSONObject()
-                    .put("directory", relativeDirLabel(dir))
+                    .put("directory", dirLabel)
                     .put("totalMatchedFiles", all.size())
                     .put("truncated", all.size() > files.length())
                     .put("files", files);
@@ -388,34 +354,170 @@ public final class DocsAgentFileTools {
         }
     }
 
-    private Path resolveSafe(String relativePath) throws IOException {
-        String p = relativePath == null ? "" : relativePath.trim();
+    private void collectHitsForDir(Path dir, List<String> keywordsLower, List<FileHits> hits,
+                                   Set<String> visitedFileKeys, int[] scanned) throws IOException {
+        Files.walkFileTree(dir, new SimpleFileVisitor<>() {
+            @Override
+            public FileVisitResult preVisitDirectory(Path d, BasicFileAttributes attrs) {
+                if (isCancelled()) {
+                    return FileVisitResult.TERMINATE;
+                }
+                if (!d.equals(dir) && d.getFileName() != null
+                        && d.getFileName().toString().startsWith(".")) {
+                    return FileVisitResult.SKIP_SUBTREE;
+                }
+                return FileVisitResult.CONTINUE;
+            }
+
+            @Override
+            public FileVisitResult visitFile(Path file, BasicFileAttributes attrs) {
+                if (isCancelled() || scanned[0] >= MAX_VISITED_FILES) {
+                    return FileVisitResult.TERMINATE;
+                }
+                if (!isSupportedTextFile(file)) {
+                    return FileVisitResult.CONTINUE;
+                }
+                String fileKey = file.toAbsolutePath().normalize().toString();
+                if (!visitedFileKeys.add(fileKey)) {
+                    return FileVisitResult.CONTINUE;
+                }
+                scanned[0]++;
+                try {
+                    CachedDoc doc = loadDoc(file);
+                    if (doc.lines().length == 0) {
+                        return FileVisitResult.CONTINUE;
+                    }
+                    String[] lines = doc.lines();
+                    String[] lowerLines = doc.lowerLines();
+                    JSONArray snippets = new JSONArray();
+                    int hitLines = 0;
+                    for (int i = 0; i < lines.length; i++) {
+                        String lower = lowerLines[i];
+                        boolean matched = false;
+                        for (String kw : keywordsLower) {
+                            if (lower.contains(kw)) {
+                                matched = true;
+                                break;
+                            }
+                        }
+                        if (matched) {
+                            hitLines++;
+                            if (snippets.length() < 4) {
+                                snippets.put(new JSONObject()
+                                        .put("line", i + 1)
+                                        .put("text", truncate(lines[i].trim(), MAX_SNIPPET_LINE_CHARS)));
+                            }
+                        }
+                    }
+                    if (hitLines > 0) {
+                        hits.add(new FileHits(relativeToRoot(file), hitLines, snippets));
+                    }
+                } catch (Exception ignored) {
+                    // 单个文件读取失败不影响其他文件
+                }
+                return FileVisitResult.CONTINUE;
+            }
+
+            @Override
+            public FileVisitResult visitFileFailed(Path file, IOException exc) {
+                return FileVisitResult.CONTINUE;
+            }
+        });
+    }
+
+    private List<Path> resolveSearchDirs(String subdir) {
+        Set<Path> result = new LinkedHashSet<>();
+        String p = subdir == null ? "" : subdir.trim().replace('\\', '/');
         if (p.isEmpty() || ".".equals(p)) {
-            return docsRoot;
+            result.add(docsRoot);
+            if (extraRoot != null) {
+                result.add(extraRoot);
+            }
+            return new ArrayList<>(result);
         }
+        if (p.equals("docs")) {
+            addIfDirectory(result, docsRoot);
+            return new ArrayList<>(result);
+        }
+        if (p.startsWith("docs/")) {
+            addIfDirectory(result, resolveUnderRoot(docsRoot, p.substring(5)));
+            return new ArrayList<>(result);
+        }
+        if (p.equals("extra")) {
+            if (extraRoot != null) {
+                addIfDirectory(result, extraRoot);
+            }
+            return new ArrayList<>(result);
+        }
+        if (p.startsWith("extra/")) {
+            if (extraRoot != null) {
+                addIfDirectory(result, resolveUnderRoot(extraRoot, p.substring(6)));
+            }
+            return new ArrayList<>(result);
+        }
+        // 不带根前缀的子目录名：尝试在各根下查找同名子目录
+        addIfDirectory(result, resolveUnderRoot(docsRoot, p));
+        if (extraRoot != null) {
+            addIfDirectory(result, resolveUnderRoot(extraRoot, p));
+        }
+        return new ArrayList<>(result);
+    }
+
+    private static void addIfDirectory(Set<Path> target, Path candidate) {
+        if (candidate != null && Files.isDirectory(candidate)) {
+            target.add(candidate);
+        }
+    }
+
+    private Path resolveForRead(String relativePath) throws IOException {
+        String p = relativePath == null ? "" : relativePath.trim();
+        if (p.startsWith("docs/")) {
+            return resolveUnderRoot(docsRoot, p.substring(5));
+        }
+        if (p.startsWith("extra/")) {
+            return extraRoot != null ? resolveUnderRoot(extraRoot, p.substring(6)) : null;
+        }
+        Path inDocs = resolveUnderRoot(docsRoot, p);
+        if (inDocs != null && Files.isRegularFile(inDocs)) {
+            return inDocs;
+        }
+        Path inExtra = extraRoot != null ? resolveUnderRoot(extraRoot, p) : null;
+        if (inExtra != null && Files.isRegularFile(inExtra)) {
+            return inExtra;
+        }
+        return inDocs != null ? inDocs : inExtra;
+    }
+
+    private Path resolveUnderRoot(Path root, String subPath) {
+        if (root == null) {
+            return null;
+        }
+        String p = subPath == null ? "" : subPath.trim();
         if (p.startsWith("/") || p.startsWith("\\") || p.contains(":") || p.startsWith("~")) {
             return null;
         }
-        Path resolved = docsRoot.resolve(p).normalize().toAbsolutePath();
-        if (!resolved.startsWith(docsRoot)) {
+        Path resolved = root.resolve(p).normalize().toAbsolutePath();
+        if (!resolved.startsWith(root)) {
             return null;
         }
         try {
             Path real = resolved.toRealPath();
-            return real.startsWith(docsRoot) ? real : null;
+            return real.startsWith(root) ? real : null;
         } catch (IOException notExists) {
-            return resolved.startsWith(docsRoot) ? resolved : null;
+            return resolved;
         }
     }
 
+    /** 返回带根前缀的展示路径：默认 docs 目录为 docs/...，附加目录为 extra/...（模型原样回传给 readFile 即可）。 */
     private String relativeToRoot(Path file) {
         Path abs = file.toAbsolutePath().normalize();
-        return docsRoot.relativize(abs).toString().replace('\\', '/');
-    }
-
-    private String relativeDirLabel(Path dir) {
-        String rel = relativeToRoot(dir);
-        return rel.isEmpty() ? "." : rel;
+        if (abs.startsWith(docsRoot)) {
+            return "docs/" + docsRoot.relativize(abs).toString().replace('\\', '/');
+        }
+        if (extraRoot != null && abs.startsWith(extraRoot)) {
+            return "extra/" + extraRoot.relativize(abs).toString().replace('\\', '/');
+        }
+        return abs.toString().replace('\\', '/');
     }
 
     private static List<String> parseKeywords(String keywords) {
