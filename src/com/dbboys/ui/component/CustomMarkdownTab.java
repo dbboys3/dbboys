@@ -25,7 +25,6 @@ import java.awt.*;
 import java.awt.datatransfer.DataFlavor;
 import java.awt.image.BufferedImage;
 import java.io.File;
-import java.io.FileWriter;
 import java.io.IOException;
 import java.net.URI;
 import java.nio.file.Files;
@@ -140,7 +139,7 @@ public class CustomMarkdownTab extends CustomTab{
                 }
             }
             switchToPreviewMode(editButton);
-            renderPreview(readCurrentMarkdownContent());
+            renderPreview(customMarkdownEditCodeArea.getText());
         });
         String content = readCurrentMarkdownContent();
         customMarkdownEditCodeArea.replaceTextWithoutDirty(content);
@@ -170,7 +169,10 @@ public class CustomMarkdownTab extends CustomTab{
             }
 
         });
-        setOnClosed(event -> markdown.dispose());
+        setOnClosed(event -> {
+            customGenericStyledArea.releaseRenderResources();
+            markdown.dispose();
+        });
 
         if(modifiable){
             editButton.fire();
@@ -345,7 +347,7 @@ public class CustomMarkdownTab extends CustomTab{
             return customMarkdownEditCodeArea.getText();
         }
         try {
-            return Files.readString(Paths.get(filePath));
+            return com.dbboys.infra.util.TextFileDecoder.readString(Paths.get(filePath));
         } catch (IOException e) {
             log.error("Exception caught and handled by fallback (no rethrow)", e);
             showErrorAlert(e);
@@ -389,17 +391,16 @@ public class CustomMarkdownTab extends CustomTab{
 
         if (filePath.isBlank()) {
             FileChooser fileChooser = new FileChooser();
-        File desktopDir = new File(System.getProperty("user.home") + File.separator + "Desktop");
-        if (desktopDir.exists()) fileChooser.setInitialDirectory(desktopDir);
             fileChooser.setTitle(I18n.t("markdown.tab.save_dialog_title", "保存文件"));
             fileChooser.setInitialFileName(getTitle().replace("*", ""));
             fileChooser.setInitialDirectory(com.dbboys.ui.util.BrowsePathUtil.defaultDesktopDirectory());
             File filename = fileChooser.showSaveDialog(AppState.getWindow());
             if (filename != null) { //用户选择了确认
-                try (FileWriter writer = new FileWriter(filename)) {
-                    writer.write(codeAreaText);
+                try {
+                    Files.writeString(filename.toPath(), codeAreaText, java.nio.charset.StandardCharsets.UTF_8);
                     setTitle(filename.getName());
                     filePath = filename.getAbsolutePath();
+                    customGenericStyledArea.markdownFile = filename;
                     markSaved();
                     setTooltip(new Tooltip(filePath));
                 } catch (IOException e) {
@@ -409,7 +410,7 @@ public class CustomMarkdownTab extends CustomTab{
             }
         }else{
             try {
-                Files.writeString(Paths.get(filePath), codeAreaText);
+                Files.writeString(Paths.get(filePath), codeAreaText, java.nio.charset.StandardCharsets.UTF_8);
                 markSaved();
             } catch (IOException e) {
                 log.error("Exception caught and handled by fallback (no rethrow)", e);

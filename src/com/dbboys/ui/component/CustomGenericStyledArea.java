@@ -48,39 +48,28 @@ import java.nio.file.Paths;
 import java.nio.file.StandardCopyOption;
 import java.util.*;
 import java.util.List;
-import java.util.concurrent.ConcurrentHashMap;
-import java.util.concurrent.ConcurrentMap;
 import java.util.function.BiConsumer;
 import java.util.function.Function;
-import java.util.regex.Matcher;
-import java.util.regex.Pattern;
 
 public class CustomGenericStyledArea extends GenericStyledArea {
     private static final Logger log = LogManager.getLogger(CustomGenericStyledArea.class);
     private static final String EMBEDDED_CONTEXT_MENU_NODE_KEY = "custom.embeddedContextMenuNode";
-    // 链接目标支持一层平衡括号（如路径里的文件名“(1).pdf”），避免在第一个内部 ')' 提前截断；内部括号用非捕获组保持 group 索引不变
-    private static final String LINK_DEST_BALANCED = "(?:[^()]|\\([^()]*\\))*";
-    public static final Pattern IMG_PATTERN = Pattern.compile("!\\[.*?]\\((" + LINK_DEST_BALANCED + ")\\)");
-    public static final Pattern LINK_PATTERN = Pattern.compile("\\[(.*?)\\]\\((" + LINK_DEST_BALANCED + ")\\)");
-    public static final Pattern INLINE_CODE_PATTERN = Pattern.compile("`(.*?)`");
-    public static final Pattern BOLD_PATTERN = Pattern.compile("\\*\\*([^*]+)\\*\\*");
-    public static final Pattern TABLE_LINE_PATTERN = Pattern.compile("^\\s*\\|.*\\|\\s*$");
-    public static final Pattern TABLE_SEPARATOR_PATTERN = Pattern.compile("^\\s*\\|(\\s*-+\\s*\\|)+\\s*$");
-    // 同时匹配 Markdown 链接、纯 http 链接和粗体
-    public static final Pattern COMBINED_PATTERN = Pattern.compile(
-            "(\\[.*?]\\(" + LINK_DEST_BALANCED + "\\)|https?://[^\\s\\\"]+|\\*\\*[^*]+\\*\\*)"
-    );
-    public static final Pattern HEADING_PATTERN = Pattern.compile("^#{1,6} .*$");
     public static final Set<String> DOC_TYPES = Set.of(
             "zip", "rar", "7z", "exe", "pdf", "doc", "docx", "xls", "xlsx",
             "png", "jpg", "jpeg", "gif", "bmp", "mp3", "mp4", "avi",
             "mkv", "txt", "csv", "json", "xml", "iso", "tar", "gz", "tar.gz",
             "sh", "chm", "jar", "yml"
     );
+    public static final int MAX_TABLE_MEASURE_ROWS = 120;
+    public static final double MAX_MARKDOWN_TABLE_HEIGHT = 420.0;
     public static final String LINK_STYLE = "-fx-fill:-color-accent-3; -fx-underline: true; -fx-cursor: hand;";
-    public static final String INVALID_LINK_STYLE = "-fx-fill: -color-danger-7; -fx-underline: true;-fx-cursor: hand;-fx-strikethrough: true";
-    public static final ConcurrentMap<String, Boolean> LINK_CHECK_CACHE = new ConcurrentHashMap<>();
-    public static final Set<String> LINK_CHECK_IN_FLIGHT = ConcurrentHashMap.newKeySet();
+    public static final String INVALID_LINK_STYLE = "-fx-fill: -color-danger-7; -fx-underline: true;-fx-cursor: hand;-fx-strikethrough: true;";
+    private static final int MAX_LINK_CHECK_CACHE = 512;
+    private static final long VALID_LINK_CACHE_TTL_MS = 30 * 60 * 1000L;
+    private static final long INVALID_LINK_CACHE_TTL_MS = 5 * 60 * 1000L;
+    private static final Map<String, LinkCheckResult> LINK_CHECK_CACHE = new LinkedHashMap<>(64, 0.75f, true);
+    private static final Map<String, List<Text>> LINK_CHECK_PENDING = new HashMap<>();
+    private final List<javafx.beans.value.ChangeListener<Number>> renderWidthListeners = new ArrayList<>();
     public int[] headingCounters = new int[6]; // 索引0对应H1，1对应H2，以此类推
     public Runnable onSearchRequest = () -> {};
     public  CustomShortcutMenuItem codeAreaSearchItem = MenuItemUtil.createMenuItemI18n("genericstyled.menu.search", "Ctrl+F", IconFactory.group(IconPaths.MAIN_SEARCH, 0.6));
@@ -151,30 +140,25 @@ public class CustomGenericStyledArea extends GenericStyledArea {
                 Text t = new Text(e.getLeft());
 
                 // 应用内联样式
-                if (seg.getStyle() != null && !seg.getStyle().isEmpty()) {
-                    if (seg.getStyle().contains("link")) {
-                        String urlInit = extractLinkUrl(seg.getStyle());
-                        String tmpUrl=urlInit;
-                        if(!isHttpUrl(urlInit)){
-                            try {
-                                Path path = getAbsPath(markdownFile, urlInit);
-                                tmpUrl=path.toString();
-                            } catch (Exception ex) {
-                                log.error(ex.getMessage(), ex);
-                            }
-                        }
-                        String url=tmpUrl;
-                        boolean isHttpLink = isHttpUrl(url);
-                        String ext = getFileExtension(url);
+                String segStyle = seg.getStyle();
+                if (segStyle != null && !segStyle.isEmpty()) {
+                    if (segStyle.startsWith("link:")) {
+                        String rawUrl = extractLinkUrl(segStyle);
+                        boolean isHttpLink = isHttpUrl(rawUrl);
+                        boolean isMailto = rawUrl.toLowerCase(Locale.ROOT).startsWith("mailto:");
+                        boolean isAnchor = rawUrl.startsWith("#");
+                        Path localPath = (isHttpLink || isMailto || isAnchor)
+                                ? null : MarkdownAstSupport.resolveLocalPath(markdownFile, rawUrl);
+                        String url = isHttpLink || isMailto ? rawUrl
+                                : (localPath != null ? localPath.toString() : rawUrl);
+                        String ext = getFileExtension(rawUrl);
                         t.setStyle(LINK_STYLE);
-
-
-                        applyLinkValidation(t, url, isHttpLink);
+                        applyLinkValidation(t, rawUrl, localPath, url, isHttpLink, isMailto, isAnchor);
 
                         CustomShortcutMenuItem saveAsItem = MenuItemUtil.createMenuItemI18n("genericstyled.menu.save_as", IconFactory.group(IconPaths.GENERIC_SAVE_AS, 0.6));
                         CustomShortcutMenuItem copyLinkItem = MenuItemUtil.createMenuItemI18n("genericstyled.menu.copy_link", IconFactory.group(IconPaths.COPY, 0.7));
                         ContextMenu linkContextMenu = new CustomContextMenu();
-                        linkContextMenu.getItems().addAll(saveAsItem,copyLinkItem);
+                        linkContextMenu.getItems().addAll(saveAsItem, copyLinkItem);
                         copyLinkItem.setOnAction(ev -> {
                             Clipboard clipboard = Clipboard.getSystemClipboard();
                             ClipboardContent content = new ClipboardContent();
@@ -182,32 +166,38 @@ public class CustomGenericStyledArea extends GenericStyledArea {
                             clipboard.setContent(content);
                             NotificationUtil.showMainNotification(I18n.t("genericstyled.notice.link_copied"));
                         });
-                        if(DOC_TYPES.contains(ext)||ext.equals("md")){
+                        boolean localFileAvailable = localPath != null && Files.isRegularFile(localPath);
+                        boolean canSaveLink = (isHttpLink && (DOC_TYPES.contains(ext) || "md".equals(ext))) || localFileAvailable;
+                        if (canSaveLink) {
                             saveAsItem.setOnAction(ev -> {
                                 FileChooser fileChooser = new FileChooser();
-            File desktopDir = new File(System.getProperty("user.home") + File.separator + "Desktop");
-            if (desktopDir.exists()) fileChooser.setInitialDirectory(desktopDir);
                                 fileChooser.setTitle(I18n.t("genericstyled.filechooser.save_link_content"));
                                 String defaultName;
                                 try {
-                                    defaultName = resolveDownloadFileName(url, isHttpLink);
+                                    defaultName = localFileAvailable
+                                            ? localPath.getFileName().toString()
+                                            : resolveDownloadFileName(url, true);
                                 } catch (Exception ex) {
-                                    log.error(ex.getMessage(),ex);
+                                    log.error(ex.getMessage(), ex);
                                     AlertUtil.CustomAlert(I18n.t("genericstyled.alert.download_error"), ex.getMessage());
                                     return;
                                 }
                                 fileChooser.setInitialFileName(defaultName);
                                 fileChooser.setInitialDirectory(com.dbboys.ui.util.BrowsePathUtil.defaultDesktopDirectory());
                                 File file = fileChooser.showSaveDialog(AppState.getWindow());
-
                                 if (file != null) {
-                                    if(file.exists()){
-                                        file.delete();
+                                    try {
+                                        if (localFileAvailable) {
+                                            Files.copy(localPath, file.toPath(), StandardCopyOption.REPLACE_EXISTING);
+                                        } else {
+                                            SqlExportManager.addDownload(url, file, true, null);
+                                        }
+                                    } catch (Exception ex) {
+                                        log.error("Save link target failed", ex);
+                                        AlertUtil.CustomAlert(I18n.t("common.error"), ex.getMessage());
                                     }
-                                    SqlExportManager.addDownload(url, file, true,null);
                                 }
                             });
-
                         } else {
                             saveAsItem.setDisable(true);
                         }
@@ -217,21 +207,18 @@ public class CustomGenericStyledArea extends GenericStyledArea {
                         });
                         t.setOnMouseClicked(event -> {
                             if (event.getButton() == MouseButton.PRIMARY && event.getClickCount() == 1) {
-                                // 常见文件扩展名集合
                                 if (isHttpLink && DOC_TYPES.contains(ext)) {
                                     File desktopDir = FileSystemView.getFileSystemView().getHomeDirectory();
                                     String defaultName;
                                     try {
-                                        defaultName = resolveDownloadFileName(url, isHttpLink);
+                                        defaultName = resolveDownloadFileName(url, true);
                                     } catch (Exception ex) {
-                                        log.error(ex.getMessage(),ex);
+                                        log.error(ex.getMessage(), ex);
                                         AlertUtil.CustomAlert(I18n.t("genericstyled.alert.download_error"), ex.getMessage());
                                         return;
                                     }
 
-                                    File saveFile = new File(desktopDir, defaultName);  // 自动拼接路径
-
-                                    //这里增加判断是避免弹出通知 “文件将下载到桌面”后又报错！
+                                    File saveFile = new File(desktopDir, defaultName);
                                     File saveFileTemp = new File(desktopDir, defaultName + ".download");
                                     if (saveFile.exists()) {
                                         AlertUtil.CustomAlert(I18n.t("common.error"), I18n.t("genericstyled.error.desktop_file_exists"));
@@ -241,89 +228,69 @@ public class CustomGenericStyledArea extends GenericStyledArea {
                                         NotificationUtil.showMainNotification(I18n.t("genericstyled.notice.download_to_desktop"));
                                         SqlExportManager.addDownload(url, saveFile, true, null);
                                     }
-
-
-                                } else {
+                                } else if (!isAnchor) {
                                     openUrl(url);
                                 }
                                 event.consume();
                             }
                         });
-
-
-                        /*
-
-
-                        t.setOnMouseClicked(evt -> {
-                            try {
-                                Desktop.getDesktop().browse(new URI(url));
-                            } catch (Exception ignored) {
-                            }
-                        });
-
-                         */
-                    } else if (seg.getStyle().contains("code-inline")) {
-                        t.getStyleClass().add("markdown-inline-code"
-                        );
-
-                    }else if (seg.getStyle().contains("bold")) {
-                        t.getStyleClass().add(".markdown-bold");
-                    }else if (seg.getStyle() != null) {
-                        if (seg.getStyle().contains("title")) {
-                            ContextMenu contextMenu = new CustomContextMenu();
-                            CustomShortcutMenuItem copyItem = MenuItemUtil.createMenuItemI18n("genericstyled.menu.copy_simple", IconFactory.group(IconPaths.COPY, 0.7));
-                            contextMenu.getItems().addAll(copyItem);
-                            CustomUserTextField customUserTextField = new CustomUserTextField();
-                            // textArea.setWrapText(true);
-                            customUserTextField.setEditable(false);
-                            customUserTextField.setText(e.getLeft());
-                            customUserTextField.getStyleClass().add("markdown-title-field");
+                    } else if (segStyle.contains("title")) {
+                        ContextMenu contextMenu = new CustomContextMenu();
+                        CustomShortcutMenuItem copyItem = MenuItemUtil.createMenuItemI18n("genericstyled.menu.copy_simple", IconFactory.group(IconPaths.COPY, 0.7));
+                        contextMenu.getItems().addAll(copyItem);
+                        CustomUserTextField customUserTextField = new CustomUserTextField();
+                        customUserTextField.setEditable(false);
+                        customUserTextField.setText(e.getLeft());
+                        customUserTextField.getStyleClass().add("markdown-title-field");
+                        if (AppState.getSqlTabPane() != null) {
                             customUserTextField.prefWidthProperty().bind(
                                     Bindings.subtract(AppState.getSqlTabPane().widthProperty(), 10)
                             );
-                            customUserTextField.focusedProperty().addListener((obs, oldFocus, newFocus) -> {
-                                if (!newFocus) {
-                                    //textAreaContextMenu.hide();
-                                    // TextArea 获取焦点时，取消 GenericStyledArea 的选择
-                                    customUserTextField.deselect();
-                                    //customGenericStyledArea.deselect(); // 清除选区
-                                }else{
-                                    ((CustomGenericStyledArea)customUserTextField.getParent().getParent().getParent().getParent().getParent()).deselect();
-                                }
-                            });
-                            copyItem.setOnAction(event1->{
-                                if(!customUserTextField.getSelectedText().isEmpty()){
-                                    customUserTextField.copy();
-                                }else  {
-                                    Clipboard clipboard = Clipboard.getSystemClipboard();
-                                    ClipboardContent content = new ClipboardContent();
-                                    content.putString(customUserTextField.getText());
-                                    clipboard.setContent(content);
-                                    NotificationUtil.showMainNotification(I18n.t("genericstyled.notice.title_copied"));
-                                }
-                            });
-
-                            customUserTextField.setAlignment(Pos.CENTER);
-                            customUserTextField.setContextMenu(contextMenu);
-
-                            return customUserTextField;
-
                         }
-                        if (seg.getStyle().contains("heading-1")) {
-                            t.getStyleClass().add("markdown-heading-1");
-                        } else if (seg.getStyle().contains("heading-2")) {
-                            t.getStyleClass().add("markdown-heading-2");
-                        } else if (seg.getStyle().contains("heading-3")) {
-                            t.getStyleClass().add("markdown-heading-3");
-                        } else if (seg.getStyle().contains("heading-4")) {
-                            t.getStyleClass().add("markdown-heading-4");
-                        } else if (seg.getStyle().contains("heading-5")) {
-                            t.getStyleClass().add("markdown-heading-5");
-                        } else if (seg.getStyle().contains("heading-6")) {
-                            t.getStyleClass().add("markdown-heading-6");
+                        customUserTextField.focusedProperty().addListener((obs, oldFocus, newFocus) -> {
+                            if (!newFocus) {
+                                customUserTextField.deselect();
+                            } else {
+                                Node p = customUserTextField.getParent();
+                                while (p != null && !(p instanceof CustomGenericStyledArea)) {
+                                    p = p.getParent();
+                                }
+                                if (p instanceof CustomGenericStyledArea area) {
+                                    area.deselect();
+                                }
+                            }
+                        });
+                        copyItem.setOnAction(event1 -> {
+                            if (!customUserTextField.getSelectedText().isEmpty()) {
+                                customUserTextField.copy();
+                            } else {
+                                Clipboard clipboard = Clipboard.getSystemClipboard();
+                                ClipboardContent content = new ClipboardContent();
+                                content.putString(customUserTextField.getText());
+                                clipboard.setContent(content);
+                                NotificationUtil.showMainNotification(I18n.t("genericstyled.notice.title_copied"));
+                            }
+                        });
+
+                        customUserTextField.setAlignment(Pos.CENTER);
+                        customUserTextField.setContextMenu(contextMenu);
+                        return customUserTextField;
+                    } else if (segStyle.startsWith("heading-")) {
+                        t.getStyleClass().add("markdown-" + segStyle);
+                    } else {
+                        if (segStyle.contains("code-inline")) {
+                            t.getStyleClass().add("markdown-inline-code");
+                        }
+                        if (segStyle.contains("bold")) {
+                            t.getStyleClass().add("markdown-bold");
+                        }
+                        if (segStyle.contains("italic")) {
+                            t.getStyleClass().add("markdown-italic");
+                        }
+                        if (segStyle.contains("blockquote")) {
+                            t.getStyleClass().add("markdown-quote");
                         }
                     }
-
                 }
                 return t;
             } else {
@@ -434,27 +401,34 @@ public class CustomGenericStyledArea extends GenericStyledArea {
         });
     }
 
+    private static final double UNIFORM_IMAGE_DISPLAY_WIDTH = 500.0;
+
     protected Node createImageNode(String imgUrl) {
         ImageView imgView = new ImageView(new Image(IconPaths.FAILED_IMAGE));
         imgView.setPreserveRatio(true);
-        imgView.setFitWidth(500);
+        imgView.setFitWidth(64);
+        imgView.setFitHeight(64);
         StackPane pane = new StackPane(imgView);
+        pane.setAlignment(Pos.CENTER);
         markEmbeddedContextMenuNode(pane);
         pane.prefWidthProperty().bind(widthProperty());
         try {
-            if (isHttpUrl(imgUrl)) {
-                Image netImage = new Image(imgUrl, true);
-                imgView.setImage(netImage);
-                bindImageLoadCallback(netImage);
-                installNetworkImageContextMenu(pane, imgUrl);
-            } else {
-                Path path = getAbsPath(markdownFile, imgUrl);
-                if (Files.exists(path)) {
-                    Image localImage = new Image("file:" + path);
+            String cleanUrl = imgUrl == null ? "" : imgUrl.trim();
+            boolean http = isHttpUrl(cleanUrl);
+            Path localPath = http ? null : MarkdownAstSupport.resolveLocalPath(markdownFile, cleanUrl);
+            if (http) {
+                // 网络图片后台加载，加载完成后一次性设定最终尺寸
+                Image netImage = new Image(cleanUrl, true);
+                imageLoadSizeCallback(netImage, imgView, true, () -> onImageLoaded());
+                installNetworkImageContextMenu(pane, cleanUrl);
+            } else if (localPath != null && Files.isRegularFile(localPath)) {
+                // 本地图片同步解码并在插入段落前定好最终尺寸，避免滚动到底部时高度跳变引发布局震荡
+                Image localImage = new Image(localPath.toUri().toString(), false);
+                if (!localImage.isError() && localImage.getWidth() > 0) {
                     imgView.setImage(localImage);
-                    bindImageLoadCallback(localImage);
-                    installLocalImageContextMenu(pane, imgView, path);
+                    applyFixedImageSize(imgView, localImage);
                 }
+                installLocalImageContextMenu(pane, imgView, localPath);
             }
         } catch (Exception e) {
             log.error(e.getMessage(), e);
@@ -462,22 +436,53 @@ public class CustomGenericStyledArea extends GenericStyledArea {
         return pane;
     }
 
+    private void imageLoadSizeCallback(Image image, ImageView imgView, boolean isHttp, Runnable onLoaded) {
+        image.progressProperty().addListener((obs, oldVal, newVal) -> {
+            if (newVal != null && newVal.doubleValue() >= 1.0) {
+                if (image.isError() || image.getWidth() <= 0) {
+                    imgView.setImage(new Image(IconPaths.FAILED_IMAGE));
+                    imgView.setFitWidth(64);
+                    imgView.setFitHeight(64);
+                } else {
+                    imgView.setImage(image);
+                    applyFixedImageSize(imgView, image);
+                    onLoaded.run();
+                }
+            }
+        });
+    }
+
+    private static void applyFixedImageSize(ImageView imgView, Image image) {
+        double iw = image.getWidth();
+        double ih = image.getHeight();
+        double w = UNIFORM_IMAGE_DISPLAY_WIDTH;
+        double h = ih * (w / iw);
+        imgView.setFitWidth(w);
+        imgView.setFitHeight(h);
+    }
+
     protected void onImageLoaded() {
     }
 
-    private void bindImageLoadCallback(Image image) {
-        if (image == null) {
-            return;
+    public void registerRenderWidthListener(javafx.beans.value.ChangeListener<Number> listener) {
+        if (listener != null) {
+            renderWidthListeners.add(listener);
+            widthProperty().addListener(listener);
         }
-        if (image.getProgress() >= 1.0) {
-            onImageLoaded();
-            return;
+    }
+
+    /** 释放本次渲染挂到宿主宽度属性上的监听器，防止重复渲染时旧表格/图片节点被残留引用。 */
+    public void releaseRenderResources() {
+        for (javafx.beans.value.ChangeListener<Number> listener : renderWidthListeners) {
+            widthProperty().removeListener(listener);
         }
-        image.progressProperty().addListener((obs, oldVal, newVal) -> {
-            if (newVal != null && newVal.doubleValue() >= 1.0) {
-                onImageLoaded();
-            }
-        });
+        renderWidthListeners.clear();
+    }
+
+    @Override
+    public void clear() {
+        releaseRenderResources();
+        super.clear();
     }
 
     private void installNetworkImageContextMenu(StackPane pane, String imgUrl) {
@@ -539,10 +544,16 @@ public class CustomGenericStyledArea extends GenericStyledArea {
         fileChooser.setInitialDirectory(com.dbboys.ui.util.BrowsePathUtil.defaultDesktopDirectory());
         File file = fileChooser.showSaveDialog(AppState.getWindow());
         if (file != null) {
-            if (file.exists()) {
-                file.delete();
+            try {
+                if (!isHttpLink) {
+                    Files.copy(Paths.get(source), file.toPath(), StandardCopyOption.REPLACE_EXISTING);
+                } else {
+                    SqlExportManager.addDownload(source, file, true, null);
+                }
+            } catch (Exception ex) {
+                log.error("Save image failed", ex);
+                AlertUtil.CustomAlert(I18n.t("common.error"), ex.getMessage());
             }
-            SqlExportManager.addDownload(source, file, true, null);
         }
     }
 
@@ -551,302 +562,17 @@ public class CustomGenericStyledArea extends GenericStyledArea {
     }
 
     public void parseMarkdownWithStyles(String markdown) {
-        headingCounters=new int[6];
-        String[] lines = markdown.split("\n");
-
-        List<List<String>> tableRows = new ArrayList<>(); // 存储表格行数据
-        boolean inTable = false; // 是否处于表格解析中
-
-        String fileName=markdownFile.getName();
-        int dotIndex = fileName.lastIndexOf('.');
-        String title = dotIndex > 0 ? fileName.substring(0, dotIndex) : fileName;
-        //添加标题
-        if(title!=null&&!title.isEmpty()){
-            append(Either.left(title), "title");
-            appendText("\n");
-        }
-
-        boolean inCodeBlock = false;
-        String codeLanguage = "";
-        StringBuilder codeBlock = new StringBuilder();
-
-        for (String line : lines) {
-            //去掉空行
-            if(line.trim().isEmpty()){
-                continue;
-            }
-            // 处理代码块
-            if (line.trim().startsWith("```")) {
-
-                //结束上一个未完成的table
-                if (inTable) {
-                    // 表格结束，生成TableView并添加到内容中
-                    inTable = false;
-                    if (tableRows.size() >= 1) { // 至少需要表头行
-                        Node tableNode = createTableView(tableRows);
-                        append(Either.right(tableNode), "");
-                        appendText("\n");
-                    }
-                    // 清空表格数据，准备下一个表格
-                    tableRows.clear();
-                }
-                //上一个未完成的table结束
-
-                if (!inCodeBlock) {
-                    // 开始代码块
-                    inCodeBlock = true;
-                    codeLanguage = line.substring(3).trim();
-                    codeBlock.setLength(0);
-
-                    // 添加代码语言提示
-                    if (!codeLanguage.isEmpty()) {
-                        //append(Either.left("// " + codeLanguage.toUpperCase()), "");
-                        //appendText("\n");
-                    }
-                } else {
-                    // 结束代码块
-                    inCodeBlock = false;
-
-                    // 添加代码内容
-                    if (codeBlock.length() > 0) {
-                        CustomInfoCodeArea codeArea = createCodeBlockArea(codeBlock.toString().trim());
-                        append(Either.right(codeArea), "");
-                        appendText("\n");
-                    }
-                    codeBlock.setLength(0);
-                }
-                continue;
-            }
-
-            if (inCodeBlock) {
-                codeBlock.append(line).append("\n");
-                continue;
-            }
-
-            //表格
-            if (inTable && TABLE_SEPARATOR_PATTERN.matcher(line).matches()) {
-                // 识别为表头分隔线，不添加到数据行，仅作为表格结构标识
-                continue;
-            }else if (TABLE_LINE_PATTERN.matcher(line).matches()) {
-                // 识别为表格行
-                inTable = true;
-                // 分割单元格（去除首尾|，再按|分割）
-                String[] cells = line.trim().replaceAll("^\\||\\|$", "").split("\\|");
-                // 处理单元格内容（ trim 空格）
-                List<String> row = new ArrayList<>();
-                for (String cell : cells) {
-                    row.add(cell.trim());
-                }
-                tableRows.add(row);
-                continue;
-            }else if (inTable) {
-                // 表格结束，生成TableView并添加到内容中
-                inTable = false;
-                if (tableRows.size() >= 1) { // 至少需要表头行
-                    Node tableNode = createTableView(tableRows);
-                    append(Either.right(tableNode), "");
-                    appendText("\n");
-                }
-                // 清空表格数据，准备下一个表格
-                tableRows.clear();
-            }
-
-            // 标题计数器
-            if (HEADING_PATTERN.matcher(line).matches()) {
-                int level = 0;
-                // 计算标题级别（#数量，最多6级）
-                while (level < line.length() && line.charAt(level) == '#') {
-                    level++;
-                }
-                level = Math.min(level, 6); // 限制为H1~H6（1~6）
-                if (level == 0) {
-                    level = 1; // 避免0级标题
-                }
-
-                // 关键：更新计数器
-                int index = level - 1; // 转换为数组索引（0~5）
-                headingCounters[index]++; // 当前级别计数器+1
-
-                // 重置所有子级计数器（比当前级别低的级，如H2的子级是H3~H6）
-                for (int i = index + 1; i < headingCounters.length; i++) {
-                    headingCounters[i] = 0;
-                }
-
-                // 生成编号（如1.1.2）
-                StringBuilder number = new StringBuilder();
-                for (int i = 0; i <= index; i++) { // 只拼接当前级别及以上的计数器
-                    if (headingCounters[i] > 0) {
-                        if (number.length() > 0) {
-                            number.append("."); // 各级之间加"."
-                        }
-                        number.append(headingCounters[i]);
-                    }
-                }
-                number.append(".");
-
-
-                // 核心修改：移除标题中的**标记
-                String titleContent = line.substring(level).trim()
-                        .replace("**", ""); // 过滤所有**，不保留加粗
-                String numberedTitle = number + " " + titleContent;
-                String styleClass = "heading-" + level;
-
-                append(Either.left(numberedTitle ), styleClass);
-                appendText("\n");
-                continue;
-
-            }
-
-            // 处理图片（本地文件或网络图片）
-            if (line.contains("![") && line.contains("](")) {
-                Matcher imgMatcher = IMG_PATTERN.matcher(line);
-                if (imgMatcher.find()) {
-                    String imgUrl = imgMatcher.group(1).trim();
-                    append(Either.right(createImageNode(imgUrl)), "");
-                    appendText("\n");
-                }
-                continue;
-            }
-
-            // 处理普通文本行（包含链接、行内代码、粗体等）
-            if (!line.trim().isEmpty()) {
-                processTextLine(line);
-               // append(Either.left("\n"), "");
-                appendText("\n");
-            } else {
-                // 空行
-                //append(Either.left("\n"), "");
-                appendText("\n");
-
-            }
-
-
-        }
-        // 在parseMarkdownWithStyles方法的循环结束后添加
-        //在循环结束后，检查是否还有未处理的表格数据（避免表格结束在文档末尾）：
-        if (inTable && tableRows.size() >= 1) {
-            Node tableNode = createTableView(tableRows);
-            append(Either.right(tableNode), "");
-            appendText("\n");
-            tableRows.clear();
-        }
-
-        // 如果代码块没有正确结束，确保添加剩余内容
-        if (inCodeBlock && codeBlock.length() > 0) {
-            CustomInfoCodeArea codeArea = createCodeBlockArea(codeBlock.toString().trim());
-            append(Either.right(codeArea), "");
-        }
-        for(int i=0;i<getParagraphs().size();i++) {
-            setParagraphStyle(i, "-fx-line-spacing: 10px");
-        }
+        clear();
+        headingCounters = new int[6];
+        MarkdownAstRenderer.render(this, markdown == null ? "" : markdown, markdownRenderOptions());
+        onMarkdownRendered();
     }
 
-    public void processTextLine(String line) {
-        if(!line.startsWith("\t")){
-            line = "\t" + line;
-        }
-        // 首先处理行内代码，因为它们不应该包含其他格式
-        List<TextSegment> segments = new ArrayList<>();
-        int lastIndex = 0;
-
-        // 忽略行内代码解析，比如mysql的反引号，解析后就丢失了
-        /* 
-        Matcher codeMatcher = INLINE_CODE_PATTERN.matcher(line);
-        while (codeMatcher.find()) {
-            // 添加代码前的普通文本
-            if (codeMatcher.start() > lastIndex) {
-                String normalText = line.substring(lastIndex, codeMatcher.start());
-                segments.add(new TextSegment(normalText, ""));
-            }
-
-            // 添加代码文本
-            String codeText = codeMatcher.group(1);
-            segments.add(new TextSegment(codeText, "code-inline"));
-
-            lastIndex = codeMatcher.end();
-        }
-        */
-
-        // 添加剩余文本
-        if (lastIndex < line.length()) {
-            String remainingText = line.substring(lastIndex);
-            segments.add(new TextSegment(remainingText, ""));
-        }
-
-        // 处理每个段落的链接和粗体
-        for (TextSegment segment : segments) {
-            if ("code-inline".equals(segment.style)) {
-                // 代码段不处理链接和粗体
-                append(Either.left(segment.text), segment.style);
-            } else {
-                // 普通文本段处理链接和粗体
-                processFormattedText(segment.text);
-            }
-        }
+    protected MarkdownAstRenderer.Options markdownRenderOptions() {
+        return new MarkdownAstRenderer.Options(true, true, 10);
     }
 
-    public void processFormattedText(String text) {
-
-        int lastIndex = 0;
-        // 同时匹配链接和粗体（优先匹配链接，避免冲突）
-        Matcher matcher = COMBINED_PATTERN.matcher(text);
-
-        while (matcher.find()) {
-            if (matcher.start() > lastIndex) {
-                String normalText = text.substring(lastIndex, matcher.start());
-                append(Either.left(normalText), "");
-            }
-
-            String matched = matcher.group();
-            if (matched.startsWith("[")) {
-                // 链接处理：支持 [text](url "title")，忽略括号内引号里的提示
-                Matcher linkMatcher = LINK_PATTERN.matcher(matched);
-                if (linkMatcher.find()) {
-                    String linkText = linkMatcher.group(1);
-                    String rawTarget = linkMatcher.group(2);
-                    String linkUrl = rawTarget == null ? "" : rawTarget.trim();
-
-                    // 去掉后面的 "提示" 或多余说明，只保留真正的 URL
-                    int quoteIdx = linkUrl.indexOf('"');
-                    if (quoteIdx >= 0) {
-                        linkUrl = linkUrl.substring(0, quoteIdx).trim();
-                    }
-                    if (linkUrl.startsWith("<") && linkUrl.endsWith(">") && linkUrl.length() > 1) {
-                        linkUrl = linkUrl.substring(1, linkUrl.length() - 1).trim();
-                    }
-
-                    append(Either.left(linkText), "link:" + linkUrl + ";");
-                }
-            } else if (matched.startsWith("http://") || matched.startsWith("https://")) {
-                // 纯 http/https 链接，例如：https://markdown.com.cn "点击跳转官方指南"
-                // 这里只匹配 URL 本身，后面的 "提示" 会作为普通文本保留
-                String linkUrl = matched.trim();
-                append(Either.left(linkUrl), "link:" + linkUrl + ";");
-            } else if (matched.startsWith("**")) {
-                // 加粗处理：确保正确提取内容
-                Matcher boldMatcher = BOLD_PATTERN.matcher(matched);
-                if (boldMatcher.find()) {
-                    String boldText = boldMatcher.group(1); // 提取** 之间的内容
-                    append(Either.left(boldText), "bold"); // 应用bold样式
-                }
-            }
-
-            lastIndex = matcher.end();
-        }
-
-        if (lastIndex < text.length()) {
-            append(Either.left(text.substring(lastIndex)), "");
-        }
-    }
-    // 辅助类，用于存储文本段及其样式
-    public static class TextSegment {
-        String text;
-        String style;
-
-        TextSegment(String text, String style) {
-            this.text = text;
-            this.style = style;
-        }
+    protected void onMarkdownRendered() {
     }
 
     public static void openUrl(String url) {
@@ -858,11 +584,10 @@ public class CustomGenericStyledArea extends GenericStyledArea {
             url = url.strip();
             url = url.replaceAll("[\\r\\n\\t]", "");
 
-            if(isHttpUrl(url))
-            {
+            if (isHttpUrl(url) || url.toLowerCase(Locale.ROOT).startsWith("mailto:")) {
                 URI uri = new URI(url);
                 java.awt.Desktop.getDesktop().browse(uri);
-            }else{
+            } else {
                 File file = new File(url).getAbsoluteFile();
                 if(file.exists()){
                     String lowerPath = file.getName().toLowerCase(Locale.ROOT);
@@ -907,12 +632,13 @@ public class CustomGenericStyledArea extends GenericStyledArea {
         final double maxColWidth = 420;
 
         double[] naturalColWidth = new double[headers.size()];
+        int sampleEndRow = Math.min(tableRows.size(), MAX_TABLE_MEASURE_ROWS + 1);
         for (int c = 0; c < headers.size(); c++) {
             String h = headers.get(c) == null ? "" : headers.get(c);
-            measure.setText(h);
+            measure.setText(h.length() > maxMeasureChars ? h.substring(0, maxMeasureChars) : h);
             double w = Math.min(measure.getLayoutBounds().getWidth() + 20, maxColWidth);
             naturalColWidth[c] = Math.max(w, 44);
-            for (int r = 1; r < tableRows.size(); r++) {
+            for (int r = 1; r < sampleEndRow; r++) {
                 List<String> row = tableRows.get(r);
                 String v = (c < row.size() && row.get(c) != null) ? row.get(c) : "";
                 if (v.length() > maxMeasureChars) {
@@ -946,7 +672,7 @@ public class CustomGenericStyledArea extends GenericStyledArea {
         int dataRowCount = tableView.getItems().size();
         double headerBand = 26;
         // 比表头+行高略收 5px，避免视觉/布局上偏高
-        double totalHeight = headerBand + dataRowCount * fixedCellSize +4;
+        double totalHeight = Math.min(headerBand + dataRowCount * fixedCellSize + 4, MAX_MARKDOWN_TABLE_HEIGHT);
         tableView.setPrefHeight(totalHeight);
         tableView.setMaxHeight(totalHeight);
         tableView.setMinHeight(totalHeight);
@@ -956,8 +682,16 @@ public class CustomGenericStyledArea extends GenericStyledArea {
         final int colCount = headers.size();
         Runnable relayout = () -> layoutMarkdownTableView(tableView, naturalColWidth, colCount, this);
         relayout.run();
-        Platform.runLater(relayout);
-        widthProperty().addListener((obs, o, n) -> Platform.runLater(relayout));
+        Platform.runLater(() -> {
+            if (tableView.getParent() != null) {
+                relayout.run();
+            }
+        });
+        registerRenderWidthListener((obs, o, n) -> {
+            if (tableView.getParent() != null) {
+                Platform.runLater(relayout);
+            }
+        });
 
         tableView.focusedProperty().addListener((obs, oldFocus, newFocus) -> {
             if (!newFocus) {
@@ -1033,90 +767,157 @@ public class CustomGenericStyledArea extends GenericStyledArea {
     }
 
     private static String getFileExtension(String url) {
-        int dot = url.lastIndexOf('.');
-        if (dot < 0 || dot == url.length() - 1) {
+        if (url == null) {
             return "";
         }
-        return url.substring(dot + 1).toLowerCase(Locale.ROOT);
+        String clean = url;
+        int queryIdx = clean.indexOf('?');
+        if (queryIdx >= 0) {
+            clean = clean.substring(0, queryIdx);
+        }
+        int hashIdx = clean.indexOf('#');
+        if (hashIdx >= 0) {
+            clean = clean.substring(0, hashIdx);
+        }
+        int slashIdx = Math.max(clean.lastIndexOf('/'), clean.lastIndexOf('\\'));
+        int dot = clean.lastIndexOf('.');
+        if (dot <= slashIdx || dot == clean.length() - 1) {
+            return "";
+        }
+        return clean.substring(dot + 1).toLowerCase(Locale.ROOT);
     }
 
     private static String extractLinkUrl(String style) {
-        if (style == null || style.isEmpty()) {
+        if (style == null || !style.startsWith("link:")) {
             return "";
         }
-        int start = style.indexOf("link:");
-        if (start < 0) {
-            return "";
-        }
-        start += "link:".length();
-        int end = style.indexOf(';', start);
-        return end >= 0 ? style.substring(start, end) : style.substring(start);
+        String value = style.substring("link:".length());
+        return value.endsWith(";") ? value.substring(0, value.length() - 1) : value;
     }
 
     private static boolean isHttpUrl(String url) {
-        return url != null && url.toLowerCase(Locale.ROOT).startsWith("http");
+        return MarkdownAstSupport.isHttpUrl(url);
     }
 
-    private static void applyLinkValidation(Text textNode, String url, boolean isHttpLink) {
+    private record LinkCheckResult(boolean valid, long timeMillis) {}
+
+    private static void applyLinkValidation(Text textNode, String rawUrl, Path localPath,
+                                            String resolvedUrl, boolean isHttpLink, boolean isMailto, boolean isAnchor) {
+        if (isMailto || isAnchor) {
+            return;
+        }
         if (!isHttpLink) {
-            if (!new File(url).exists()) {
+            // 非 http 且不是带协议 scheme 的链接按本地文件处理，检查绝对路径是否存在
+            if (localPath != null && !Files.exists(localPath)) {
+                textNode.setStyle(INVALID_LINK_STYLE);
+            } else if (localPath == null && !hasUriScheme(rawUrl)) {
                 textNode.setStyle(INVALID_LINK_STYLE);
             }
             return;
         }
-
+        String url = resolvedUrl;
         if (shouldSkipStrictHttpValidation(url)) {
-            LINK_CHECK_CACHE.remove(url);
-            LINK_CHECK_IN_FLIGHT.remove(url);
             return;
         }
-
-        Boolean cached = LINK_CHECK_CACHE.get(url);
+        Boolean cached = getCachedLinkCheck(url);
         if (cached != null) {
             if (!cached) {
                 textNode.setStyle(INVALID_LINK_STYLE);
             }
             return;
         }
-
-        if (!LINK_CHECK_IN_FLIGHT.add(url)) {
+        boolean startCheck;
+        synchronized (LINK_CHECK_PENDING) {
+            List<Text> pendingNodes = LINK_CHECK_PENDING.get(url);
+            if (pendingNodes == null) {
+                pendingNodes = new ArrayList<>();
+                pendingNodes.add(textNode);
+                LINK_CHECK_PENDING.put(url, pendingNodes);
+                startCheck = true;
+            } else {
+                pendingNodes.add(textNode);
+                startCheck = false;
+            }
+        }
+        if (!startCheck) {
             return;
         }
 
         AppExecutor.runAsync(() -> {
-            Boolean valid = null;
+            Boolean valid = false;
             try {
                 HttpURLConnection conn = (HttpURLConnection) new URL(url).openConnection();
                 conn.setRequestMethod("HEAD");
                 conn.setInstanceFollowRedirects(false);
-                conn.setConnectTimeout(5000);
-                conn.setReadTimeout(5000);
+                conn.setConnectTimeout(3000);
+                conn.setReadTimeout(3000);
                 int code = conn.getResponseCode();
                 if (isRedirect(code)) {
                     String location = conn.getHeaderField("Location");
-                    if (location == null || location.isEmpty()) {
-                        valid = false;
-                    } else {
-                        String redirectUrl = buildRedirectUrl(url, location);
-                        valid = validateFinalUrl(redirectUrl, 0);
+                    if (location != null && !location.isEmpty()) {
+                        valid = validateFinalUrl(buildRedirectUrl(url, location), 1);
                     }
                 } else {
                     valid = isAcceptableHttpLinkStatus(code);
                 }
+                conn.disconnect();
             } catch (Exception ex) {
-                log.warn("Link validation request failed, marking as invalid: {}", url, ex);
+                log.debug("Link validation request failed for {}", url, ex);
                 valid = false;
-            } finally {
-                LINK_CHECK_IN_FLIGHT.remove(url);
-                if (valid != null) {
-                    LINK_CHECK_CACHE.put(url, valid);
-                }
             }
+            cacheLinkCheckResult(url, valid);
 
-            if (Boolean.FALSE.equals(valid)) {
-                Platform.runLater(() -> textNode.setStyle(INVALID_LINK_STYLE));
+            List<Text> toUpdate;
+            synchronized (LINK_CHECK_PENDING) {
+                toUpdate = LINK_CHECK_PENDING.remove(url);
+            }
+            if (Boolean.FALSE.equals(valid) && toUpdate != null && !toUpdate.isEmpty()) {
+                Platform.runLater(() -> {
+                    for (Text node : toUpdate) {
+                        node.setStyle(INVALID_LINK_STYLE);
+                    }
+                });
             }
         });
+    }
+
+    private static boolean hasUriScheme(String url) {
+        if (url == null) {
+            return false;
+        }
+        // 排除 C: 这类 Windows 盘符（盘符只有一个字母）
+        return url.matches("(?i)^[a-z][a-z0-9+.-]{1,}:.*");
+    }
+
+    private static Boolean getCachedLinkCheck(String url) {
+        LinkCheckResult entry;
+        synchronized (LINK_CHECK_CACHE) {
+            entry = LINK_CHECK_CACHE.get(url);
+        }
+        if (entry == null) {
+            return null;
+        }
+        long ttl = entry.valid() ? VALID_LINK_CACHE_TTL_MS : INVALID_LINK_CACHE_TTL_MS;
+        if (System.currentTimeMillis() - entry.timeMillis() > ttl) {
+            synchronized (LINK_CHECK_CACHE) {
+                LINK_CHECK_CACHE.remove(url);
+            }
+            return null;
+        }
+        return entry.valid();
+    }
+
+    private static void cacheLinkCheckResult(String url, boolean valid) {
+        synchronized (LINK_CHECK_CACHE) {
+            LINK_CHECK_CACHE.put(url, new LinkCheckResult(valid, System.currentTimeMillis()));
+            if (LINK_CHECK_CACHE.size() > MAX_LINK_CHECK_CACHE) {
+                Iterator<String> it = LINK_CHECK_CACHE.keySet().iterator();
+                if (it.hasNext()) {
+                    it.next();
+                    it.remove();
+                }
+            }
+        }
     }
 
     private static boolean isAcceptableHttpLinkStatus(int code) {
@@ -1128,35 +929,36 @@ public class CustomGenericStyledArea extends GenericStyledArea {
         return code == HttpURLConnection.HTTP_MOVED_PERM
                 || code == HttpURLConnection.HTTP_MOVED_TEMP
                 || code == HttpURLConnection.HTTP_SEE_OTHER
-                || code == 307 /* HTTP_TEMP_REDIRECT */
-                || code == 308 /* HTTP_PERMANENT_REDIRECT */;
+                || code == 307
+                || code == 308;
     }
 
-    private static final int MAX_REDIRECTS = 5;
+    private static final int MAX_REDIRECTS = 3;
 
     private static Boolean validateFinalUrl(String url, int depth) {
-        if (depth >= MAX_REDIRECTS) {
+        if (depth > MAX_REDIRECTS) {
             return false;
         }
+        HttpURLConnection conn = null;
         try {
-            HttpURLConnection conn = (HttpURLConnection) new URL(url).openConnection();
+            conn = (HttpURLConnection) new URL(url).openConnection();
             conn.setRequestMethod("HEAD");
             conn.setInstanceFollowRedirects(false);
-            conn.setConnectTimeout(5000);
-            conn.setReadTimeout(5000);
+            conn.setConnectTimeout(3000);
+            conn.setReadTimeout(3000);
             int code = conn.getResponseCode();
             if (isRedirect(code)) {
                 String location = conn.getHeaderField("Location");
-                if (location == null || location.isEmpty()) {
-                    return false;
-                }
-                String redirectUrl = buildRedirectUrl(url, location);
-                return validateFinalUrl(redirectUrl, depth + 1);
+                return location != null && !location.isEmpty()
+                        && validateFinalUrl(buildRedirectUrl(url, location), depth + 1);
             }
             return isAcceptableHttpLinkStatus(code);
         } catch (Exception ex) {
-            log.warn("Redirect target validation failed: {}", url, ex);
             return false;
+        } finally {
+            if (conn != null) {
+                conn.disconnect();
+            }
         }
     }
 
@@ -1165,7 +967,6 @@ public class CustomGenericStyledArea extends GenericStyledArea {
             URL base = new URL(baseUrl);
             return new URL(base, location).toString();
         } catch (Exception ex) {
-            log.error("Exception caught and handled by fallback (no rethrow)", ex);
             return location;
         }
     }
@@ -1175,7 +976,6 @@ public class CustomGenericStyledArea extends GenericStyledArea {
             String host = new URL(url).getHost().toLowerCase(Locale.ROOT);
             return "console.volcengine.com".equals(host);
         } catch (Exception ex) {
-            log.error("Exception caught and handled by fallback (no rethrow)", ex);
             return false;
         }
     }
@@ -1206,22 +1006,9 @@ public class CustomGenericStyledArea extends GenericStyledArea {
         return "downloaded.file";
     }
 
-    public static Path getAbsPath(File file,String url){
-        Path relative  = Paths.get(url);
-        if (relative.isAbsolute()) {
-            return relative.normalize();
-        }
-        Path appDir = Path.of(System.getProperty("user.dir"));
-        Path baseFile = Path.of(file.getPath());
-        Path baseDir = baseFile.getParent();
-        Path absolutePath = (baseDir == null ? relative : baseDir.resolve(relative)).normalize();
-        if (absolutePath.startsWith(appDir) && absolutePath.getNameCount() > appDir.getNameCount()) {
-            return absolutePath.subpath(
-                    appDir.getNameCount(),
-                    absolutePath.getNameCount()
-            );
-        }
-        return absolutePath;
+    public static Path getAbsPath(File file, String url) {
+        Path resolved = MarkdownAstSupport.resolveLocalPath(file, url);
+        return resolved != null ? resolved : Paths.get(url).toAbsolutePath().normalize();
     }
 
 

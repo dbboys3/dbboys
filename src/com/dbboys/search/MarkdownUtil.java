@@ -31,19 +31,11 @@ import java.nio.file.*;
 import java.nio.file.attribute.BasicFileAttributes;
 import java.util.*;
 import java.util.List;
-import java.util.regex.Matcher;
-import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 
 public class MarkdownUtil {
     private static final Logger log = LogManager.getLogger(MarkdownUtil.class);
-    private static Pattern LINK_PATTERN = Pattern.compile("\\[([^]]+)\\]\\(([^)]+)\\)");
-    private Pattern BOLD_PATTERN = Pattern.compile("\\*\\*(.+?)\\*\\*");
-    private Pattern INLINE_CODE_PATTERN = Pattern.compile("`([^`]+)`");
-    private static Pattern CODE_BLOCK_PATTERN = Pattern.compile("```(?:\\w+)?\\s*\\n?(.*?)```", Pattern.DOTALL);
-    private static Pattern HEADING_PATTERN = Pattern.compile("^(#{1,6})\\s*(.+)$", Pattern.MULTILINE);
 
-    public static String markdownText="";
     public static TreeView<Markdown> treeView=new TreeView<>() ;
     private static List<TreeItem<Markdown>> clipboardFiles; // 替换原有的 clipboardFile
     private static boolean cutOperation;

@@ -1,6 +1,8 @@
 package com.dbboys.ui.util;
 
+import com.dbboys.app.AppExecutor;
 import com.dbboys.app.AppState;
+import javafx.application.Platform;
 import com.dbboys.infra.i18n.I18n;
 import javafx.embed.swing.SwingFXUtils;
 import com.dbboys.ui.notification.NotificationUtil;
@@ -69,6 +71,48 @@ public class SnapshotUtil {
                     I18n.t("snapshot.error.write_failed", "截图写入临时文件失败：%s").formatted(e.getMessage())
             );
         }
+    }
+
+    /** 后台编码 PNG 并写入文件剪贴板，避免在 FX 线程编码大图卡界面；完成后在 FX 线程执行 onComplete。 */
+    public static void copyToClipboardAsync(BufferedImage bufferedImage, StackPane noticePane, Runnable onComplete) {
+        AppExecutor.runAsync(() -> {
+            boolean ok = true;
+            String errorMessage = "";
+            try {
+                File tempFile = Files.createTempFile(TEMP_FILE_PREFIX, TEMP_FILE_SUFFIX).toFile();
+                tempFile.deleteOnExit();
+                ImageIO.write(bufferedImage, "png", tempFile);
+
+                Clipboard clipboard = Toolkit.getDefaultToolkit().getSystemClipboard();
+                clipboard.setContents(new FileListTransferable(tempFile), null);
+            } catch (Exception e) {
+                ok = false;
+                errorMessage = e.getMessage() != null ? e.getMessage() : e.getClass().getSimpleName();
+                log.error("Failed to write snapshot image.", e);
+            }
+            boolean success = ok;
+            String msg = errorMessage;
+            Platform.runLater(() -> {
+                try {
+                    if (success) {
+                        StackPane targetPane = noticePane != null ? noticePane : AppState.getNoticePane();
+                        if (targetPane != null) {
+                            NotificationUtil.showNotification(
+                                    targetPane,
+                                    I18n.t("snapshot.notice.copied", "截图已保存到临时文件并复制到剪切板")
+                            );
+                        }
+                    } else {
+                        NotificationUtil.showMainNotification(
+                                I18n.t("snapshot.error.write_failed", "截图写入临时文件失败：%s").formatted(msg));
+                    }
+                } finally {
+                    if (onComplete != null) {
+                        onComplete.run();
+                    }
+                }
+            });
+        });
     }
 
     public static void snapshotRoot() {

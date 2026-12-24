@@ -5934,6 +5934,14 @@ o6XsZown0t5sfo/4K+vj7PuXPn6i9evDgGGKFQyOjp6Qm3t7d/RDcBGmUYEP7jgoKCzYsWLfJYa7quU2
   -fx-cursor: hand;
 }
 
+.markdown-italic {
+  -fx-font-style: italic;
+}
+
+.markdown-quote {
+  -fx-fill: -color-app-subtle-fg;
+}
+
 .markdown-link-invalid {
   -fx-fill: -color-danger-7;
   -fx-underline: true;

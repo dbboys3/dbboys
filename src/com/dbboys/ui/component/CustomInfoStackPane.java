@@ -15,7 +15,6 @@ import javafx.scene.SnapshotParameters;
 import javafx.scene.control.Button;
 import javafx.scene.control.Tooltip;
 import javafx.scene.image.PixelReader;
-import javafx.scene.image.PixelWriter;
 import javafx.scene.image.WritableImage;
 import javafx.scene.layout.StackPane;
 import com.dbboys.ui.notification.NotificationUtil;
@@ -26,8 +25,7 @@ import org.apache.logging.log4j.Logger;
 import org.fxmisc.flowless.VirtualizedScrollPane;
 import org.fxmisc.richtext.GenericStyledArea;
 
-import java.util.ArrayList;
-import java.util.List;
+
 
 public class CustomInfoStackPane extends StackPane {
     private static final Logger log = LogManager.getLogger(CustomInfoStackPane.class);
@@ -39,10 +37,11 @@ public class CustomInfoStackPane extends StackPane {
     private static final int SNAPSHOT_BUTTON_MARGIN_RIGHT = 15;
     private static final int SNAPSHOT_BUTTON_MARGIN_BOTTOM = 20;
     private static final int SNAPSHOT_BUTTON_MARGIN_LEFT = 20;
-    private static final int SCROLL_STEP_PX = 10;
-    private static final int SCROLL_STEP_SLEEP_MS = 10;
+    private static final int SCROLL_PREPASS_SLEEP_MS = 50;
     private static final int SCROLL_SETTLE_DELAY_MS = 150;
     private static final int PAGE_CAPTURE_DELAY_MS = 150;
+    private static final long MAX_SNAPSHOT_PIXELS = 32_000_000L;
+    private static final double MAX_SNAPSHOT_WIDTH_PX = 3200.0;
 
     public final GenericStyledArea codeArea;
     public final VirtualizedScrollPane codeAreaScrollPane;
@@ -125,31 +124,29 @@ public class CustomInfoStackPane extends StackPane {
 
     public Task<Void> createSnapshotTask() {
         final int estimatedTotalHeight = (int) codeArea.getTotalHeightEstimate();
+        final double viewportHeight = codeArea.getHeight();
+        final int prepassStepPx = Math.max(50, (int) (viewportHeight * 0.8));
         Task<Void> scrollTask = new Task<>() {
             @Override
             protected Void call() throws Exception {
                 if (estimatedTotalHeight <= 0) {
                     return null;
                 }
-                for(int y = 0; y < estimatedTotalHeight; y += SCROLL_STEP_PX) {
+                // 按视口高度步进一遍让所有懒加载段落测高，避免原先每次 10px 滚上千次
+                for (int y = 0; y < estimatedTotalHeight; y += prepassStepPx) {
+                    if (isCancelled() || disposed) {
+                        return null;
+                    }
                     int finalY = y;
-                    Platform.runLater(() -> {
-                        codeArea.scrollYToPixel(finalY);
-                    });
-                    Thread.sleep(SCROLL_STEP_SLEEP_MS);
+                    Platform.runLater(() -> codeArea.scrollYToPixel(finalY));
+                    Thread.sleep(SCROLL_PREPASS_SLEEP_MS);
                 }
 
-                Platform.runLater(() -> {
-                    codeArea.scrollYToPixel(Double.MAX_VALUE);
-                });
+                Platform.runLater(() -> codeArea.scrollYToPixel(Double.MAX_VALUE));
                 Thread.sleep(SCROLL_SETTLE_DELAY_MS);
-                Platform.runLater(() -> {
-                    codeArea.scrollYToPixel(Double.MAX_VALUE);
-                });
+                Platform.runLater(() -> codeArea.scrollYToPixel(Double.MAX_VALUE));
                 Thread.sleep(SCROLL_SETTLE_DELAY_MS);
-                Platform.runLater(() -> {  //似乎这一步是关键，需要执行才能正确获取高度
-                    codeArea.scrollYToPixel(0);
-                });
+                Platform.runLater(() -> codeArea.scrollYToPixel(0));
                 Thread.sleep(SCROLL_SETTLE_DELAY_MS);
 
                 return null;
@@ -158,33 +155,13 @@ public class CustomInfoStackPane extends StackPane {
         };
 
         scrollTask.setOnSucceeded(event -> {
-            captureFullCodeArea(codeArea, SNAPSHOT_SCALE, image -> {
-                if (image == null) {
-                    finishSnapshot();
-                    return;
-                }
-                /*复制到剪切板，会占用很大内存，改为复制到文件
-                try {
-                    Clipboard clipboard = Clipboard.getSystemClipboard();
-                    ClipboardContent content = new ClipboardContent();
-                    content.putImage(image);
-                    clipboard.setContent(content);
-                    if(showNoticeInMain){
-                        NotificationUtil.showNotification(Main.mainController.noticePane, "截图成功复制到剪切板！可在微信、word、画图等软件粘贴！");
-                    }else{
-                        NotificationUtil.showNotification(notice_pane, "截图成功复制到剪切板！");
-                    }
-                } catch (Exception ex) {
-                    ex.printStackTrace();
-                }
-
-                */
-                SnapshotUtil.copyToClipboard(image, showNoticeInMain ? AppState.getNoticePane() : noticePane);
+            if (disposed) {
                 finishSnapshot();
-            });
+                return;
+            }
+            captureFullCodeArea(codeArea, SNAPSHOT_SCALE);
         });
         return scrollTask;
-
     }
 
     @Deprecated
@@ -192,117 +169,113 @@ public class CustomInfoStackPane extends StackPane {
         return createSnapshotTask();
     }
 
-    private void captureFullCodeArea(GenericStyledArea codeArea, double scale, java.util.function.Consumer<WritableImage> callback) {
+    /** 逐页截屏并直接写入唯一一张目标 BufferedImage，全程只占一份整图像素缓冲，写盘在后台线程完成。 */
+    private void captureFullCodeArea(GenericStyledArea codeArea, double preferredScale) {
         Platform.runLater(() -> {
-            int totalContentHeight = (int) codeArea.getTotalHeightEstimate();
-            if (totalContentHeight <= 0 || codeArea.getHeight() <= 0) {
-                callback.accept(null);
-                return;
-            }
+            StackPane targetNoticePane = showNoticeInMain && AppState.getNoticePane() != null
+                    ? AppState.getNoticePane() : noticePane;
             double viewportHeight = codeArea.getHeight();
-            int pages = (int) Math.ceil(totalContentHeight / viewportHeight);
-
-            List<WritableImage> images = new ArrayList<>();
-            capturePages(codeArea, pages, totalContentHeight, scale, images, callback);
-        });
-    }
-
-    private void capturePages(GenericStyledArea codeArea,
-                              int totalPages, int totalContentHeight, double scale,
-                              List<WritableImage> images,
-                              java.util.function.Consumer<WritableImage> onFinish) {
-
-        final int[] page = {0};
-        final boolean[] readyToSnapshot = {false};
-        PauseTransition delay = new PauseTransition(Duration.millis(PAGE_CAPTURE_DELAY_MS));
-        delay.setOnFinished(e -> {
-            if (page[0] >= totalPages) {
-                WritableImage finalImage = mergeImagesUsingBottomOfLast(images, (int) (totalContentHeight * scale));
-                onFinish.accept(finalImage);
+            double viewportWidth = codeArea.getWidth();
+            int totalContentHeight = (int) Math.ceil(codeArea.getTotalHeightEstimate());
+            if (disposed || totalContentHeight <= 0 || viewportHeight <= 0 || viewportWidth <= 0) {
+                finishSnapshot();
                 return;
             }
 
-            if (!readyToSnapshot[0]) {
-                double y = page[0] * codeArea.getHeight();
-                codeArea.scrollYToPixel(y);
-                readyToSnapshot[0] = true;
-                delay.playFromStart();
-                return;
-            }
+            double scale = Math.min(preferredScale, MAX_SNAPSHOT_WIDTH_PX / viewportWidth);
+            scale = Math.min(scale, Math.sqrt((double) MAX_SNAPSHOT_PIXELS / (viewportWidth * totalContentHeight)));
+            scale = Math.max(0.5, scale);
 
-            SnapshotParameters params = new SnapshotParameters();
-            params.setTransform(Transform.scale(scale, scale));
-            images.add(codeArea.snapshot(params, null));
-            page[0]++;
-            readyToSnapshot[0] = false;
-            delay.playFromStart();
-        });
-        delay.play();
-    }
+            int targetW = Math.max(1, (int) Math.ceil(viewportWidth * scale));
+            long contentPxHeight = Math.max(1, (int) Math.ceil(totalContentHeight * scale));
+            long maxHeightByBudget = Math.max(1, MAX_SNAPSHOT_PIXELS / targetW);
+            int targetH = (int) Math.min(contentPxHeight, maxHeightByBudget);
 
-    WritableImage mergeImagesUsingBottomOfLast(List<WritableImage> images, int totalContentHeight) {
-        if (images == null || images.isEmpty()) return null;
+            java.awt.image.BufferedImage targetImage =
+                    new java.awt.image.BufferedImage(targetW, targetH, java.awt.image.BufferedImage.TYPE_INT_ARGB_PRE);
+            int[] targetPixels = ((java.awt.image.DataBufferInt) targetImage.getRaster().getDataBuffer()).getData();
 
-        int width = (int) images.get(0).getWidth();
-        int mergedHeight = 0;
-        int imageCount = images.size();
+            int pages = Math.max(1, (int) Math.ceil(totalContentHeight / viewportHeight));
+            final int[] page = {0};
+            final boolean[] readyToSnapshot = {false};
+            final WritableImage[] reuseImage = {null};
+            final double[] capturedScale = {scale};
 
-        for (int i = 0; i < imageCount; i++) {
-            WritableImage img = images.get(i);
-            int height = (int) img.getHeight();
-
-            // 最后一张只保留底部剩余部分，避免重叠
-            if (i == imageCount - 1 && i > 0) {
-                int remaining = totalContentHeight - mergedHeight;
-                height = Math.min(height, remaining);
-            }
-            mergedHeight += Math.max(height, 0);
-        }
-
-        WritableImage result = new WritableImage(width, mergedHeight);
-        PixelWriter writer = result.getPixelWriter();
-
-        int yOffset = 0;
-        for (int i = 0; i < imageCount; i++) {
-            WritableImage img = images.get(i);
-            int copyHeight = (int) img.getHeight();
-            if (i == imageCount - 1 && i > 0) {
-                int remaining = totalContentHeight - yOffset;
-                copyHeight = Math.min(copyHeight, Math.max(remaining, 0));
-                if (copyHeight < (int) img.getHeight()) {
-                    img = cropBottom(img, copyHeight);
+            PauseTransition delay = new PauseTransition(Duration.millis(PAGE_CAPTURE_DELAY_MS));
+            delay.setOnFinished(e -> {
+                if (disposed || page[0] >= pages) {
+                    delay.setOnFinished(null);
+                    reuseImage[0] = null;
+                    if (disposed) {
+                        targetImage.flush();
+                        finishSnapshot();
+                    } else {
+                        SnapshotUtil.copyToClipboardAsync(targetImage, targetNoticePane, () -> {
+                            targetImage.flush();
+                            finishSnapshot();
+                            AppExecutor.runAsync(System::gc);
+                        });
+                    }
+                    return;
                 }
-            }
-            if (copyHeight <= 0) {
-                continue;
-            }
-            writer.setPixels(0, yOffset, (int) img.getWidth(), copyHeight, img.getPixelReader(), 0, 0);
-            yOffset += copyHeight;
+
+                if (!readyToSnapshot[0]) {
+                    codeArea.scrollYToPixel(page[0] * viewportHeight);
+                    readyToSnapshot[0] = true;
+                    delay.playFromStart();
+                    return;
+                }
+
+                try {
+                    SnapshotParameters params = new SnapshotParameters();
+                    params.setTransform(Transform.scale(capturedScale[0], capturedScale[0]));
+                    WritableImage shot = codeArea.snapshot(params, reuseImage[0]);
+                    reuseImage[0] = shot;
+                    copyPageIntoTarget(shot, page[0], viewportHeight, capturedScale[0],
+                            pages, targetW, targetH, targetPixels);
+                } catch (Exception ex) {
+                    log.error("Page snapshot failed at page {}", page[0], ex);
+                }
+                page[0]++;
+                readyToSnapshot[0] = false;
+                delay.playFromStart();
+            });
+            delay.play();
+        });
+    }
+
+    private static void copyPageIntoTarget(WritableImage shot, int pageIndex, double viewportHeight,
+                                           double scale, int totalPages, int targetW, int targetH,
+                                           int[] targetPixels) {
+        if (shot == null) {
+            return;
         }
+        int shotW = (int) shot.getWidth();
+        int shotH = (int) shot.getHeight();
+        if (shotW <= 0 || shotH <= 0) {
+            return;
+        }
+        int copyW = Math.min(shotW, targetW);
+        int destRowStart = (int) Math.round(pageIndex * viewportHeight * scale);
+        int destRowEnd = pageIndex == totalPages - 1
+                ? targetH
+                : (int) Math.round((pageIndex + 1) * viewportHeight * scale);
+        destRowStart = Math.max(0, Math.min(destRowStart, targetH));
+        destRowEnd = Math.max(destRowStart, Math.min(destRowEnd, targetH));
 
-        return result;
-    }
-
-    @Deprecated
-    WritableImage mergeImagesUseBottomOfLast(List<WritableImage> images, int totalContentHeight) {
-        return mergeImagesUsingBottomOfLast(images, totalContentHeight);
-    }
-
-
-    private WritableImage cropBottom(WritableImage src, int cropHeight) {
-        int width = (int) src.getWidth();
-        int srcHeight = (int) src.getHeight();
-        cropHeight = Math.min(srcHeight, cropHeight);
-
-        PixelReader reader = src.getPixelReader();
-        WritableImage cropped = new WritableImage(width, cropHeight);
-        cropped.getPixelWriter().setPixels(
-                0, 0,                           // 目标图起点
-                width, cropHeight,             // 裁剪宽高
-                reader,
-                0, srcHeight - cropHeight      // 从原图底部开始复制
-        );
-        return cropped;
+        int copyHeight = Math.min(shotH, destRowEnd - destRowStart);
+        if (copyHeight <= 0) {
+            return;
+        }
+        // 最后一页只取底部剩余部分，与原合并逻辑一致避免重叠
+        int srcRowStart = pageIndex == totalPages - 1 ? Math.max(0, shotH - copyHeight) : 0;
+        PixelReader reader = shot.getPixelReader();
+        javafx.scene.image.WritablePixelFormat<java.nio.IntBuffer> format =
+                javafx.scene.image.PixelFormat.getIntArgbPreInstance();
+        for (int r = 0; r < copyHeight; r++) {
+            reader.getPixels(0, srcRowStart + r, copyW, 1, format,
+                    targetPixels, (destRowStart + r) * targetW, targetW);
+        }
     }
 
     public void dispose() {
