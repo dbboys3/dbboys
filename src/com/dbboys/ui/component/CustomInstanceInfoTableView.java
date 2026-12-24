@@ -207,6 +207,18 @@ public class CustomInstanceInfoTableView extends CustomTableView {
             copyItem.setDisable(getSelectionModel().getSelectedCells().isEmpty());
         });
 
+        // 未预选行时，右键点击哪一行就选中哪一行，保证菜单动作和选中项一致
+        addEventFilter(javafx.scene.input.ContextMenuEvent.CONTEXT_MENU_REQUESTED, event -> {
+            javafx.scene.Node target = event.getTarget() instanceof javafx.scene.Node n ? n : null;
+            while (target != null && !(target instanceof TableRow) && target != this) {
+                target = target.getParent();
+            }
+            if (target instanceof TableRow<?> row && !row.isEmpty()
+                    && getItems() != null && row.getIndex() >= 0 && row.getIndex() < getItems().size()) {
+                getSelectionModel().clearAndSelect(row.getIndex());
+            }
+        });
+
         setContextMenu(contextMenu);
     }
 

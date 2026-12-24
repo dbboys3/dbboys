@@ -232,6 +232,70 @@ public class CustomTableView<S> extends TableView<S> {
         return false;
     }
 
+    private boolean suppressInitialSelectionAndFocus = false;
+    private boolean initialFocusUserInteracted = false;
+    private boolean initialFocusListenersAttached = false;
+    private ObservableList<S> initialFocusItemsRef;
+    private final ListChangeListener<S> initialFocusItemsListener = change -> {
+        if (suppressInitialSelectionAndFocus && !initialFocusUserInteracted) {
+            clearInitialSelectionAndFocus();
+            javafx.application.Platform.runLater(this::clearInitialSelectionAndFocus);
+        }
+    };
+
+    /** 开启后数据加载/排序/筛选默认不选中任何行或单元格，用户首次点击或按键后恢复正常选中与焦点。 */
+    public void setSuppressInitialSelectionAndFocus(boolean suppress) {
+        suppressInitialSelectionAndFocus = suppress;
+        if (suppress && !initialFocusListenersAttached) {
+            initialFocusListenersAttached = true;
+            itemsProperty().addListener((obs, oldItems, newItems) -> {
+                attachInitialFocusItemsListener(newItems);
+                clearInitialSelectionAndFocus();
+            });
+            addEventFilter(MouseEvent.MOUSE_PRESSED, e -> {
+                if (suppressInitialSelectionAndFocus) {
+                    initialFocusUserInteracted = true;
+                }
+            });
+            addEventFilter(KeyEvent.KEY_PRESSED, e -> {
+                if (suppressInitialSelectionAndFocus) {
+                    initialFocusUserInteracted = true;
+                }
+            });
+            focusedProperty().addListener((obs, wasFocused, isFocused) -> {
+                if (isFocused && suppressInitialSelectionAndFocus && !initialFocusUserInteracted) {
+                    javafx.application.Platform.runLater(this::clearInitialSelectionAndFocus);
+                }
+            });
+        }
+        if (suppress) {
+            initialFocusUserInteracted = false;
+            attachInitialFocusItemsListener(getItems());
+            clearInitialSelectionAndFocus();
+            javafx.application.Platform.runLater(this::clearInitialSelectionAndFocus);
+        }
+    }
+
+    private void attachInitialFocusItemsListener(ObservableList<S> items) {
+        if (initialFocusItemsRef != null && initialFocusItemsListener != null) {
+            initialFocusItemsRef.removeListener(initialFocusItemsListener);
+        }
+        initialFocusItemsRef = items;
+        if (initialFocusItemsRef != null) {
+            initialFocusItemsRef.addListener(initialFocusItemsListener);
+        }
+    }
+
+    private void clearInitialSelectionAndFocus() {
+        if (!suppressInitialSelectionAndFocus || initialFocusUserInteracted) {
+            return;
+        }
+        getSelectionModel().clearSelection();
+        if (getFocusModel() != null) {
+            getFocusModel().focus(-1, null);
+        }
+    }
+
     /** 按键事件来自内部输入框（TextField 等）时，由输入框自行处理复制/粘贴，表格不拦截。 */
     public static boolean isEventFromTextInput(Object target) {
         if (target instanceof TextInputControl) {

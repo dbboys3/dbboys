@@ -665,6 +665,7 @@ public class CustomMigrationTaskTab extends CustomTab {
     private TableView<MigrationRunItem> buildDetailTable() {
         // CustomTableView 自带行号列、多选/单元格选择、复制菜单
         CustomTableView<MigrationRunItem> table = new CustomTableView<>();
+        table.setSuppressInitialSelectionAndFocus(true);
         table.setItems(filteredItems);
         // 迁移明细为空时不显示 JavaFX 默认的“表中无内容”占位文本。
         table.setPlaceholder(new Label());

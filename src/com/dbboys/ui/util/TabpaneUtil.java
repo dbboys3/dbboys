@@ -192,15 +192,14 @@ public class TabpaneUtil {
         tabPane().getSelectionModel().select(newtab);
 
         // 分类实例信息列表
-        TableView<TreeData> instanceInfoTableView = new CustomInstanceInfoTableView();
+        CustomInstanceInfoTableView instanceInfoTableView = new CustomInstanceInfoTableView();
 
         newtab.setContent(instanceInfoTableView);
         //如果分类下有连接，显示所有连接信息
         ObservableList<TreeData> data = FXCollections.observableArrayList(new ArrayList<>(LocalDbRepository.getFolderConnect(connect)));
-        // 设置数据
+        // 设置数据，默认不预选第一行；右键点击哪行由表格菜单保护选中哪行
         instanceInfoTableView.setItems(data);
-        //默认选中第一行，保证右键事件当前行不为null
-        instanceInfoTableView.getSelectionModel().selectFirst();
+        instanceInfoTableView.setSuppressInitialSelectionAndFocus(true);
         //按名称排序
         //name.setSortType(TableColumn.SortType.ASCENDING);
         //instance_info_tableview.getSortOrder().add(name);  // 将列添加到排序列表中
