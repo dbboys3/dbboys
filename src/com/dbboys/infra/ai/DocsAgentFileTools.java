@@ -8,7 +8,6 @@ import org.apache.pdfbox.text.PDFTextStripper;
 import org.apache.poi.hwpf.extractor.WordExtractor;
 import org.apache.poi.ss.usermodel.Cell;
 import org.apache.poi.ss.usermodel.DataFormatter;
-import org.apache.poi.ss.usermodel.FormulaEvaluator;
 import org.apache.poi.ss.usermodel.Row;
 import org.apache.poi.ss.usermodel.Sheet;
 import org.apache.poi.ss.usermodel.Workbook;
@@ -42,13 +41,19 @@ import java.nio.file.attribute.BasicFileAttributes;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Comparator;
-import java.util.HashMap;
 import java.util.HashSet;
+import java.util.Iterator;
+import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.Map;
 import java.util.List;
 import java.util.Locale;
 import java.util.Set;
+import java.util.concurrent.CancellationException;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
 import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
 import java.util.regex.Pattern;
@@ -64,18 +69,38 @@ public final class DocsAgentFileTools {
     private static final long MAX_EXCEL_FILE_BYTES = 50L * 1024 * 1024;
     private static final int MAX_EXCEL_ROWS_PER_SHEET = 50_000;
     private static final int MAX_EXCEL_TOTAL_TEXT_CHARS = 5_000_000;
-    private static final int MAX_CACHED_BINARY_DOCS = 8;
+    private static final int MAX_CACHED_DOCS = 128;
+    private static final long MAX_CACHED_TEXT_CHARS = 48_000_000L;
+    private static final long MIN_TEXT_FILE_SIZE_TO_CACHE = 64L * 1024;
+    private static final int MAX_CACHED_ERRORS = 128;
+    private static final int PARSE_THREADS = Math.max(2, Math.min(4, Runtime.getRuntime().availableProcessors() / 2));
     private static final int MAX_VISITED_FILES = 5000;
     private static final int MAX_TOOL_JSON_CHARS = 7000;
     private static final int MAX_READ_CHARS = 7500;
     private static final int MAX_SNIPPET_LINE_CHARS = 200;
     private static final int MAX_READ_LINE_CHARS = 1000;
+    private static final int PDF_PARSE_BATCH_PAGES = 40;
 
     private static final Pattern HTML_BLOCK_TAGS = Pattern.compile(
             "(?i)</?(p|div|br|li|tr|h[1-6]|section|article|pre|table)[^>]*>", Pattern.DOTALL);
     private static final Pattern HTML_SCRIPT_STYLE = Pattern.compile(
             "(?is)<(script|style)[^>]*>.*?</\\1>");
     private static final Pattern HTML_ANY_TAG = Pattern.compile("<[^>]+>");
+    private static final Pattern LINE_SPLIT_PATTERN = Pattern.compile("\\r?\\n");
+    private static final Pattern WHITESPACE_PATTERN = Pattern.compile("\\s+");
+
+    /** 跨问答共享的解析结果缓存：按路径+大小+修改时间做指纹，文件变动自动失效，LRU 按总字符数限内存。 */
+    private static final Map<String, CachedDoc> SHARED_DOC_CACHE =
+            new LinkedHashMap<>(64, 0.75f, true);
+    private static long sharedCacheChars = 0L;
+    private static final Map<String, String> SHARED_DOC_ERRORS =
+            new LinkedHashMap<>(64, 0.75f, true);
+    private static final Map<String, Object> DOC_PARSE_LOCKS = new java.util.concurrent.ConcurrentHashMap<>();
+    private static final ExecutorService PARSE_EXECUTOR = Executors.newFixedThreadPool(PARSE_THREADS, r -> {
+        Thread t = new Thread(r, "docs-parse-worker");
+        t.setDaemon(true);
+        return t;
+    });
 
     private final Path docsRoot;
     private final Path extraRoot;
@@ -83,8 +108,6 @@ public final class DocsAgentFileTools {
     private final BooleanSupplier cancelledSupplier;
     private final Set<String> readPaths = Collections.synchronizedSet(new LinkedHashSet<>());
     private final Set<String> searchPaths = Collections.synchronizedSet(new LinkedHashSet<>());
-    /** 单次问答内缓存已解析的大文件（PDF/PPT/Excel）行文本；小文本不缓存避免全目录扫描挤掉缓存。 */
-    private final Map<String, CachedDoc> binaryDocCache = new HashMap<>();
 
     public DocsAgentFileTools(Path docsRoot,
                               Consumer<String> progressListener,
@@ -169,15 +192,55 @@ public final class DocsAgentFileTools {
             int limit = maxFiles == null ? 8 : Math.max(1, Math.min(20, maxFiles));
             notifyProgress("正在搜索文档关键词：" + String.join("、", terms));
 
-            List<FileHits> hits = new ArrayList<>();
+            List<Path> candidates = new ArrayList<>();
             int[] scanned = {0};
             Set<String> visitedFileKeys = new HashSet<>();
+            for (Path dir : dirs) {
+                collectCandidateFiles(dir, candidates, visitedFileKeys, scanned);
+                if (isCancelled() || scanned[0] >= MAX_VISITED_FILES) {
+                    break;
+                }
+            }
+            if (isCancelled()) {
+                return cancelledJson();
+            }
+
             List<String> keywordsLower = new ArrayList<>();
             for (String t : terms) {
                 keywordsLower.add(t.toLowerCase(Locale.ROOT));
             }
-            for (Path dir : dirs) {
-                collectHitsForDir(dir, keywordsLower, hits, visitedFileKeys, scanned);
+
+            List<Future<FileHits>> futures = new ArrayList<>(candidates.size());
+            for (Path file : candidates) {
+                futures.add(PARSE_EXECUTOR.submit(() -> searchInFile(file, keywordsLower)));
+            }
+            List<FileHits> hits = new ArrayList<>();
+            try {
+                for (Future<FileHits> future : futures) {
+                    if (isCancelled()) {
+                        return cancelledJson();
+                    }
+                    try {
+                        FileHits h = future.get();
+                        if (h != null) {
+                            hits.add(h);
+                        }
+                    } catch (ExecutionException ignored) {
+                        // 单个文件解析失败不影响其他文件
+                    }
+                }
+            } catch (InterruptedException ie) {
+                Thread.currentThread().interrupt();
+                return cancelledJson();
+            } finally {
+                if (isCancelled()) {
+                    for (Future<FileHits> future : futures) {
+                        future.cancel(true);
+                    }
+                }
+            }
+            if (isCancelled()) {
+                return cancelledJson();
             }
 
             hits.sort(Comparator.comparingInt(FileHits::hitCount).reversed()
@@ -354,12 +417,12 @@ public final class DocsAgentFileTools {
         }
     }
 
-    private void collectHitsForDir(Path dir, List<String> keywordsLower, List<FileHits> hits,
-                                   Set<String> visitedFileKeys, int[] scanned) throws IOException {
+    private void collectCandidateFiles(Path dir, List<Path> candidates,
+                                       Set<String> visitedFileKeys, int[] scanned) throws IOException {
         Files.walkFileTree(dir, new SimpleFileVisitor<>() {
             @Override
             public FileVisitResult preVisitDirectory(Path d, BasicFileAttributes attrs) {
-                if (isCancelled()) {
+                if (isCancelled() || scanned[0] >= MAX_VISITED_FILES) {
                     return FileVisitResult.TERMINATE;
                 }
                 if (!d.equals(dir) && d.getFileName() != null
@@ -382,39 +445,7 @@ public final class DocsAgentFileTools {
                     return FileVisitResult.CONTINUE;
                 }
                 scanned[0]++;
-                try {
-                    CachedDoc doc = loadDoc(file);
-                    if (doc.lines().length == 0) {
-                        return FileVisitResult.CONTINUE;
-                    }
-                    String[] lines = doc.lines();
-                    String[] lowerLines = doc.lowerLines();
-                    JSONArray snippets = new JSONArray();
-                    int hitLines = 0;
-                    for (int i = 0; i < lines.length; i++) {
-                        String lower = lowerLines[i];
-                        boolean matched = false;
-                        for (String kw : keywordsLower) {
-                            if (lower.contains(kw)) {
-                                matched = true;
-                                break;
-                            }
-                        }
-                        if (matched) {
-                            hitLines++;
-                            if (snippets.length() < 4) {
-                                snippets.put(new JSONObject()
-                                        .put("line", i + 1)
-                                        .put("text", truncate(lines[i].trim(), MAX_SNIPPET_LINE_CHARS)));
-                            }
-                        }
-                    }
-                    if (hitLines > 0) {
-                        hits.add(new FileHits(relativeToRoot(file), hitLines, snippets));
-                    }
-                } catch (Exception ignored) {
-                    // 单个文件读取失败不影响其他文件
-                }
+                candidates.add(file);
                 return FileVisitResult.CONTINUE;
             }
 
@@ -423,6 +454,45 @@ public final class DocsAgentFileTools {
                 return FileVisitResult.CONTINUE;
             }
         });
+    }
+
+    private FileHits searchInFile(Path file, List<String> keywordsLower) {
+        try {
+            if (isCancelled()) {
+                return null;
+            }
+            CachedDoc doc = loadDoc(file);
+            String[] lines = doc.lines();
+            if (lines.length == 0) {
+                return null;
+            }
+            JSONArray snippets = new JSONArray();
+            int hitLines = 0;
+            for (int i = 0; i < lines.length; i++) {
+                if ((i & 0x3FFF) == 0 && isCancelled()) {
+                    return null;
+                }
+                String lower = lines[i].toLowerCase(Locale.ROOT);
+                boolean matched = false;
+                for (String kw : keywordsLower) {
+                    if (lower.contains(kw)) {
+                        matched = true;
+                        break;
+                    }
+                }
+                if (matched) {
+                    hitLines++;
+                    if (snippets.length() < 4) {
+                        snippets.put(new JSONObject()
+                                .put("line", i + 1)
+                                .put("text", truncate(lines[i].trim(), MAX_SNIPPET_LINE_CHARS)));
+                    }
+                }
+            }
+            return hitLines > 0 ? new FileHits(relativeToRoot(file), hitLines, snippets) : null;
+        } catch (Exception ignored) {
+            return null;
+        }
     }
 
     private List<Path> resolveSearchDirs(String subdir) {
@@ -548,6 +618,80 @@ public final class DocsAgentFileTools {
     }
 
     private CachedDoc loadDoc(Path file) throws Exception {
+        long size = Files.size(file);
+        String lowerName = file.getFileName() != null ? file.getFileName().toString().toLowerCase(Locale.ROOT) : "";
+        boolean isOfficeOrPdf = lowerName.endsWith(".pdf") || lowerName.endsWith(".doc") || lowerName.endsWith(".docx")
+                || lowerName.endsWith(".xls") || lowerName.endsWith(".xlsx")
+                || lowerName.endsWith(".ppt") || lowerName.endsWith(".pptx");
+        if (!isOfficeOrPdf && size < MIN_TEXT_FILE_SIZE_TO_CACHE) {
+            return parseDocUncached(file);
+        }
+        String absPath = file.toAbsolutePath().normalize().toString();
+        long mtime = Files.getLastModifiedTime(file).toMillis();
+        String key = absPath + "|" + size + "|" + mtime;
+
+        synchronized (SHARED_DOC_CACHE) {
+            CachedDoc cached = SHARED_DOC_CACHE.get(key);
+            if (cached != null) {
+                return cached;
+            }
+        }
+        synchronized (SHARED_DOC_ERRORS) {
+            String err = SHARED_DOC_ERRORS.get(key);
+            if (err != null) {
+                throw new IOException(err);
+            }
+        }
+
+        Object lock = DOC_PARSE_LOCKS.computeIfAbsent(key, k -> new Object());
+        synchronized (lock) {
+            synchronized (SHARED_DOC_CACHE) {
+                CachedDoc cached = SHARED_DOC_CACHE.get(key);
+                if (cached != null) {
+                    return cached;
+                }
+            }
+            synchronized (SHARED_DOC_ERRORS) {
+                String err = SHARED_DOC_ERRORS.get(key);
+                if (err != null) {
+                    throw new IOException(err);
+                }
+            }
+            try {
+                CachedDoc created = parseDocUncached(file);
+                if (created.charCount() <= MAX_CACHED_TEXT_CHARS) {
+                    synchronized (SHARED_DOC_CACHE) {
+                        SHARED_DOC_CACHE.put(key, created);
+                        sharedCacheChars += created.charCount();
+                        Iterator<Map.Entry<String, CachedDoc>> it = SHARED_DOC_CACHE.entrySet().iterator();
+                        while ((SHARED_DOC_CACHE.size() > MAX_CACHED_DOCS
+                                || sharedCacheChars > MAX_CACHED_TEXT_CHARS) && it.hasNext()) {
+                            CachedDoc evicted = it.next().getValue();
+                            sharedCacheChars -= evicted.charCount();
+                            it.remove();
+                        }
+                    }
+                }
+                return created;
+            } catch (Exception e) {
+                if (e instanceof CancellationException || isCancelled()) {
+                    throw e;
+                }
+                String msg = safeMessage(e);
+                synchronized (SHARED_DOC_ERRORS) {
+                    SHARED_DOC_ERRORS.put(key, msg);
+                    if (SHARED_DOC_ERRORS.size() > MAX_CACHED_ERRORS) {
+                        Iterator<String> it = SHARED_DOC_ERRORS.keySet().iterator();
+                        it.next();
+                        it.remove();
+                    }
+                }
+                throw e;
+            }
+        }
+    }
+
+    private CachedDoc parseDocUncached(Path file) throws Exception {
         String lowerName = file.getFileName().toString().toLowerCase(Locale.ROOT);
         boolean isPdf = lowerName.endsWith(".pdf");
         boolean isPpt = lowerName.endsWith(".ppt") || lowerName.endsWith(".pptx");
@@ -555,16 +699,11 @@ public final class DocsAgentFileTools {
         if (!isPdf && !isPpt && !isExcel) {
             return CachedDoc.of(splitLines(readText(file)), 0);
         }
-        String key = file.toAbsolutePath().normalize().toString();
-        synchronized (binaryDocCache) {
-            CachedDoc cached = binaryDocCache.get(key);
-            if (cached != null) {
-                return cached;
-            }
-        }
-        String docName = file.getFileName() != null ? file.getFileName().toString() : key;
-        if (isPdf) {
-            notifyProgress("正在解析 PDF 手册（首次提取文本需数秒）：" + docName);
+        String docName = file.getFileName() != null ? file.getFileName().toString() : file.toString();
+        if (lowerName.endsWith(".doc") || lowerName.endsWith(".docx")) {
+            notifyProgress("正在解析 Word 文档（首次提取后缓存）：" + docName);
+        } else if (isPdf) {
+            notifyProgress("正在解析 PDF 手册（首次提取后缓存）：" + docName);
         } else if (isPpt) {
             notifyProgress("正在解析 PPT 演示文稿：" + docName);
         } else {
@@ -578,13 +717,7 @@ public final class DocsAgentFileTools {
         } else {
             docLines = extractExcelLines(file);
         }
-        CachedDoc created = CachedDoc.of(docLines.lines(), docLines.pageCount());
-        synchronized (binaryDocCache) {
-            if (binaryDocCache.size() < MAX_CACHED_BINARY_DOCS) {
-                binaryDocCache.put(key, created);
-            }
-        }
-        return created;
+        return CachedDoc.of(docLines.lines(), docLines.pageCount());
     }
 
     private static DocumentLines extractExcelLines(Path file) throws Exception {
@@ -600,7 +733,6 @@ public final class DocsAgentFileTools {
         try (InputStream in = Files.newInputStream(file); Workbook workbook = WorkbookFactory.create(in)) {
             sheetCount = workbook.getNumberOfSheets();
             DataFormatter formatter = new DataFormatter();
-            FormulaEvaluator evaluator = workbook.getCreationHelper().createFormulaEvaluator();
 
             outer:
             for (int s = 0; s < sheetCount; s++) {
@@ -631,7 +763,7 @@ public final class DocsAgentFileTools {
                         if (cell == null) {
                             continue;
                         }
-                        String value = formatCellText(cell, formatter, evaluator);
+                        String value = formatCellText(cell, formatter);
                         if (value.isEmpty()) {
                             continue;
                         }
@@ -658,18 +790,15 @@ public final class DocsAgentFileTools {
         return new DocumentLines(lines.toArray(new String[0]), sheetCount);
     }
 
-    private static String formatCellText(Cell cell, DataFormatter formatter, FormulaEvaluator evaluator) {
+    private static String formatCellText(Cell cell, DataFormatter formatter) {
         String raw;
         try {
-            raw = formatter.formatCellValue(cell, evaluator);
-        } catch (Exception evalError) {
-            try {
-                raw = formatter.formatCellValue(cell);
-            } catch (Exception ignored) {
-                raw = cell.toString();
-            }
+            // 直接用文件里缓存的公式结果，不做公式重算，避免大表公式树拖慢解析
+            raw = formatter.formatCellValue(cell);
+        } catch (Exception ignored) {
+            raw = cell.toString();
         }
-        return raw == null ? "" : raw.replaceAll("\\s+", " ").trim();
+        return raw == null ? "" : WHITESPACE_PATTERN.matcher(raw).replaceAll(" ").trim();
     }
 
     private static DocumentLines extractPptLines(Path file) throws Exception {
@@ -722,7 +851,7 @@ public final class DocsAgentFileTools {
                         String cell = "";
                         try {
                             String cellText = table.getCell(r, c).getText();
-                            cell = cellText == null ? "" : cellText.replaceAll("\\s+", " ").trim();
+                            cell = cellText == null ? "" : WHITESPACE_PATTERN.matcher(cellText).replaceAll(" ").trim();
                         } catch (Exception ignored) {
                             // 空单元格
                         }
@@ -738,7 +867,7 @@ public final class DocsAgentFileTools {
             } else if (shape instanceof TextShape<?, ?> textShape) {
                 String text = textShape.getText();
                 if (text != null && !text.isBlank()) {
-                    for (String line : text.split("\\r?\\n")) {
+                    for (String line : LINE_SPLIT_PATTERN.split(text, -1)) {
                         if (!line.isBlank()) {
                             out.add(line.strip());
                         }
@@ -756,27 +885,36 @@ public final class DocsAgentFileTools {
         }
     }
 
-    private static DocumentLines extractPdf(Path file) throws Exception {
+    private DocumentLines extractPdf(Path file) throws Exception {
         long size = Files.size(file);
         if (size > MAX_PDF_FILE_BYTES) {
             throw new IOException("PDF 文件过大（" + (size / 1024 / 1024) + "MB），超出读取上限");
         }
         List<String> lines = new ArrayList<>();
         int pageCount;
-        try (PDDocument doc = Loader.loadPDF(Files.readAllBytes(file))) {
+        try (PDDocument doc = Loader.loadPDF(file.toFile())) {
             pageCount = doc.getNumberOfPages();
             PDFTextStripper stripper = new PDFTextStripper();
             stripper.setSortByPosition(true);
             stripper.setPageEnd("\f");
-            String full = stripper.getText(doc);
-            String[] pages = full.split("\f", -1);
-            for (int p = 1; p <= pageCount; p++) {
-                lines.add("--- 第 " + p + " 页 ---");
-                if (p - 1 < pages.length) {
-                    for (String rawLine : pages[p - 1].split("\\r?\\n")) {
-                        String clean = rawLine.strip();
-                        if (!clean.isEmpty()) {
-                            lines.add(clean);
+            for (int start = 1; start <= pageCount; start += PDF_PARSE_BATCH_PAGES) {
+                if (isCancelled() || Thread.currentThread().isInterrupted()) {
+                    throw new CancellationException("cancelled");
+                }
+                int end = Math.min(pageCount, start + PDF_PARSE_BATCH_PAGES - 1);
+                stripper.setStartPage(start);
+                stripper.setEndPage(end);
+                String chunk = stripper.getText(doc);
+                String[] pages = chunk.split("\f", -1);
+                for (int p = start; p <= end; p++) {
+                    lines.add("--- 第 " + p + " 页 ---");
+                    int idx = p - start;
+                    if (idx < pages.length) {
+                        for (String rawLine : LINE_SPLIT_PATTERN.split(pages[idx], -1)) {
+                            String clean = rawLine.strip();
+                            if (!clean.isEmpty()) {
+                                lines.add(clean);
+                            }
                         }
                     }
                 }
@@ -797,8 +935,7 @@ public final class DocsAgentFileTools {
             }
         }
         if (lower.endsWith(".docx")) {
-            try (InputStream in = Files.newInputStream(file);
-                 OPCPackage pkg = OPCPackage.open(in);
+            try (OPCPackage pkg = OPCPackage.open(file.toFile());
                  XWPFDocument doc = new XWPFDocument(pkg);
                  XWPFWordExtractor extractor = new XWPFWordExtractor(doc)) {
                 return extractor.getText();
@@ -839,7 +976,7 @@ public final class DocsAgentFileTools {
         if (content == null || content.isEmpty()) {
             return new String[0];
         }
-        return content.split("\\r?\\n", -1);
+        return LINE_SPLIT_PATTERN.split(content, -1);
     }
 
     private static void trimJsonArrayToFit(JSONObject obj, JSONArray arr, int maxChars) {
@@ -886,17 +1023,17 @@ public final class DocsAgentFileTools {
 
     private record DocumentLines(String[] lines, int pageCount) {}
 
-    private record CachedDoc(String[] lines, String[] lowerLines, int pageCount, boolean hasContent) {
+    private record CachedDoc(String[] lines, int pageCount, long charCount, boolean hasContent) {
         static CachedDoc of(String[] lines, int pageCount) {
-            String[] lower = new String[lines.length];
+            long chars = 0L;
             boolean content = false;
-            for (int i = 0; i < lines.length; i++) {
-                lower[i] = lines[i].toLowerCase(Locale.ROOT);
-                if (!lines[i].startsWith("--- ") && !lines[i].isBlank()) {
+            for (String line : lines) {
+                chars += line.length() + 1L;
+                if (!line.startsWith("--- ") && !line.isBlank()) {
                     content = true;
                 }
             }
-            return new CachedDoc(lines, lower, pageCount, pageCount == 0 ? lines.length > 0 : content);
+            return new CachedDoc(lines, pageCount, chars, pageCount == 0 ? lines.length > 0 : content);
         }
     }
 }
