@@ -77,15 +77,17 @@ public class CustomTableView<S> extends TableView<S> {
         });
 
         rowNumberColumn.setGraphic(IconFactory.group(IconPaths.RESULTSET_ROW_NUMBER, 0.65));
-        rowNumberColumn.setMaxWidth(Double.MAX_VALUE);
+        rowNumberColumn.setReorderable(false);
 
         setSelectionModel(new CustomTableSelectionModel<>(this));
         getSelectionModel().setSelectionMode(SelectionMode.MULTIPLE);
         getSelectionModel().setCellSelectionEnabled(true);
         setColumnResizePolicy(TableView.UNCONSTRAINED_RESIZE_POLICY);
         rowNumberColumn.setSortable(false);
+        rowNumberColumn.setResizable(false);
         rowNumberColumn.setMinWidth(ROW_NUMBER_MIN_WIDTH);
         rowNumberColumn.setPrefWidth(ROW_NUMBER_MIN_WIDTH);
+        rowNumberColumn.setMaxWidth(ROW_NUMBER_MIN_WIDTH);
         getColumns().add(rowNumberColumn);
 
         itemsProperty().addListener((obs, oldItems, newItems) -> {
@@ -200,13 +202,13 @@ public class CustomTableView<S> extends TableView<S> {
     private void updateRowNumberColumnWidth() {
         double needed = getRowNumberColumnPreferredWidth();
         if (Math.abs(needed - lastAutoRowNumberWidth) < 0.01
-                && rowNumberColumn.getMinWidth() >= needed) {
+                && Math.abs(rowNumberColumn.getMaxWidth() - needed) < 0.01) {
             return;
         }
+        // 固定 min/max 在自适应宽度内：避免 CONSTRAINED_RESIZE_POLICY 把剩余宽度全塞给行号列而挤没数据列
+        rowNumberColumn.setMaxWidth(needed);
         rowNumberColumn.setMinWidth(needed);
-        if (rowNumberColumn.getPrefWidth() <= lastAutoRowNumberWidth || rowNumberColumn.getPrefWidth() < needed) {
-            rowNumberColumn.setPrefWidth(needed);
-        }
+        rowNumberColumn.setPrefWidth(needed);
         lastAutoRowNumberWidth = needed;
     }
 

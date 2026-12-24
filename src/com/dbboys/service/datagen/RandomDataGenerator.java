@@ -115,9 +115,17 @@ public final class RandomDataGenerator {
             {"新疆维吾尔自治区伊犁哈萨克自治州伊宁市", "解放西路"}
     };
 
-    private static final String[] CITY_NAMES = {
+    static final String[] CITY_NAMES = {
             "北京", "上海", "广州", "深圳", "杭州", "南京", "成都", "武汉", "西安", "苏州", "厦门", "长沙"
     };
+
+    private static final String[] EMAIL_DOMAINS = {
+            "example.com", "test.com", "163.com", "qq.com", "126.com"
+    };
+
+    private static final Set<String> INTEGER_TYPES = Set.of(
+            "INT", "INTEGER", "BIGINT", "SMALLINT", "TINYINT", "MEDIUMINT",
+            "INT2", "INT4", "INT8", "SERIAL", "BIGSERIAL", "SMALLSERIAL", "SERIAL8");
 
     private static final String[] TEXT_WORDS = {
             "产品", "订单", "用户", "系统", "测试", "数据", "生成", "备注", "信息", "记录", "任务", "状态",
@@ -125,7 +133,7 @@ public final class RandomDataGenerator {
             "更新", "创建", "内容", "描述", "示例", "临时", "业务", "流程", "模块", "功能", "性能", "稳定"
     };
 
-    private static final char[] ALNUM =
+    static final char[] ALNUM =
             "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789".toCharArray();
 
     private RandomDataGenerator() {
@@ -327,7 +335,7 @@ public final class RandomDataGenerator {
         return "fixed";
     }
 
-    private static String defaultNumericParameter(DataGenRule rule, ColumnsInfo column) {
+    static String defaultNumericParameter(DataGenRule rule, ColumnsInfo column) {
         boolean integerRule = rule == DataGenRule.RANDOM_INT;
         int scale = integerRule ? 0 : decimalRuleScale(column);
         BigDecimal min = BigDecimal.ZERO.setScale(scale);
@@ -354,7 +362,7 @@ public final class RandomDataGenerator {
         return min.toPlainString() + "," + max.toPlainString();
     }
 
-    private static int decimalRuleScale(ColumnsInfo column) {
+    static int decimalRuleScale(ColumnsInfo column) {
         if (column == null) {
             return 2;
         }
@@ -482,7 +490,7 @@ public final class RandomDataGenerator {
         if (rule == null || rule == DataGenRule.NULL || rule == DataGenRule.SKIP) return null;
         Object value = switch (rule) {
             case NAME -> chineseName(r);
-            case ENGLISH_NAME -> EN_FIRST[r.nextInt(EN_FIRST.length)] + " " + EN_LAST[r.nextInt(EN_LAST.length)];
+            case ENGLISH_NAME -> englishName(r);
             case ID_CARD -> idCard(r);
             case BANK_CARD -> bankCardNumber(r);
             case ADDRESS -> address(r);
@@ -636,9 +644,7 @@ public final class RandomDataGenerator {
     }
 
     public static boolean isIntegerType(String type) {
-        String b = baseType(type);
-        return Set.of("INT", "INTEGER", "BIGINT", "SMALLINT", "TINYINT", "MEDIUMINT",
-                "INT2", "INT4", "INT8", "SERIAL", "BIGSERIAL", "SMALLSERIAL", "SERIAL8").contains(b);
+        return INTEGER_TYPES.contains(baseType(type));
     }
 
     private static boolean isFixedDecimalType(String type) {
@@ -690,17 +696,41 @@ public final class RandomDataGenerator {
         return len > 0 && len < 1_000_000 ? len : 0;
     }
 
-    private static int maxBinaryLength(ColumnsInfo column) {
+    static int maxBinaryLength(ColumnsInfo column) {
         if (column == null || !isBinaryType(column.getColType())
                 || isLargeObjectType(column.getColType())) return 0;
         int len = column.getColLength() > 0 ? column.getColLength() : column.getTypeP();
         return len > 0 && len < 1_000_000 ? len : 0;
     }
 
-    private static String baseType(String type) {
-        String t = type == null ? "" : type.trim().toUpperCase(Locale.ROOT).replaceAll("\\s+", " ");
-        int paren = t.indexOf('(');
-        if (paren >= 0) t = t.substring(0, paren).trim();
+    static String baseType(String type) {
+        if (type == null || type.isEmpty()) return "";
+        int end = type.length();
+        for (int i = 0; i < end; i++) {
+            if (type.charAt(i) == '(') {
+                end = i;
+                break;
+            }
+        }
+        String t = type.substring(0, end).trim().toUpperCase(Locale.ROOT);
+        for (int i = 0; i < t.length(); i++) {
+            char c = t.charAt(i);
+            if ((c == ' ' && i > 0 && t.charAt(i - 1) == ' ') || (c != ' ' && Character.isWhitespace(c))) {
+                StringBuilder sb = new StringBuilder(t.length());
+                boolean prevSpace = false;
+                for (int j = 0; j < t.length(); j++) {
+                    char ch = t.charAt(j);
+                    if (ch == ' ' || ch == '\t' || ch == '\n' || ch == '\r' || ch == '\f') {
+                        if (!prevSpace) sb.append(' ');
+                        prevSpace = true;
+                    } else {
+                        sb.append(ch);
+                        prevSpace = false;
+                    }
+                }
+                return sb.toString().trim();
+            }
+        }
         return t;
     }
 
@@ -731,14 +761,18 @@ public final class RandomDataGenerator {
                 || rawName.contains("银行卡");
     }
 
-    private static String chineseName(Random r) {
+    static String chineseName(Random r) {
         String surname = SURNAMES[r.nextInt(SURNAMES.length)];
         String given1 = GIVEN_CHARS[r.nextInt(GIVEN_CHARS.length)];
         String given2 = r.nextBoolean() ? GIVEN_CHARS[r.nextInt(GIVEN_CHARS.length)] : "";
         return surname + given1 + given2;
     }
 
-    private static String idCard(Random r) {
+    static String englishName(Random r) {
+        return EN_FIRST[r.nextInt(EN_FIRST.length)] + " " + EN_LAST[r.nextInt(EN_LAST.length)];
+    }
+
+    static String idCard(Random r) {
         String region = ID_REGION_CODES[r.nextInt(ID_REGION_CODES.length)];
         LocalDate start = LocalDate.of(1950, 1, 1);
         LocalDate end = LocalDate.of(2008, 12, 31);
@@ -757,7 +791,7 @@ public final class RandomDataGenerator {
         return ID_WEIGHTS_CODE[sum % 11];
     }
 
-    private static String bankCardNumber(Random r) {
+    static String bankCardNumber(Random r) {
         int length = 16 + r.nextInt(4);
         StringBuilder card = new StringBuilder(length);
         card.append("62");
@@ -801,39 +835,38 @@ public final class RandomDataGenerator {
         return sum % 10 == 0;
     }
 
-    private static String address(Random r) {
+    static String address(Random r) {
         String[] place = ADDRESS_PLACES[r.nextInt(ADDRESS_PLACES.length)];
         return place[0] + place[1] + (1 + r.nextInt(9999)) + "号";
     }
 
-    private static String phone(Random r) {
+    static String phone(Random r) {
         char second = "3456789".charAt(r.nextInt(7));
         return "1" + second + String.format(Locale.ROOT, "%09d", r.nextInt(1_000_000_000));
     }
 
-    private static String username(Random r) {
+    static String username(Random r) {
         return PINYIN[r.nextInt(PINYIN.length)] + PINYIN[r.nextInt(PINYIN.length)]
                 + String.format(Locale.ROOT, "%03d", r.nextInt(1000));
     }
 
-    private static String email(Random r) {
-        String[] domains = {"example.com", "test.com", "163.com", "qq.com", "126.com"};
-        return username(r) + "@" + domains[r.nextInt(domains.length)];
+    static String email(Random r) {
+        return username(r) + "@" + EMAIL_DOMAINS[r.nextInt(EMAIL_DOMAINS.length)];
     }
 
-    private static String randomChars(char[] pool, int length, Random r) {
+    static String randomChars(char[] pool, int length, Random r) {
         StringBuilder sb = new StringBuilder(length);
         for (int i = 0; i < length; i++) sb.append(pool[r.nextInt(pool.length)]);
         return sb.toString();
     }
 
-    private static String digitString(int length, Random r) {
+    static String digitString(int length, Random r) {
         StringBuilder sb = new StringBuilder(length);
         for (int i = 0; i < length; i++) sb.append(r.nextInt(10));
         return sb.toString();
     }
 
-    private static String chineseText(int targetChars, Random r) {
+    static String chineseText(int targetChars, Random r) {
         StringBuilder sb = new StringBuilder();
         while (sb.length() < targetChars) {
             sb.append(TEXT_WORDS[r.nextInt(TEXT_WORDS.length)]);
@@ -841,7 +874,7 @@ public final class RandomDataGenerator {
         return sb.substring(0, targetChars);
     }
 
-    private static byte[] randomBytes(String parameter, ColumnsInfo column, Random r) {
+    static byte[] randomBytes(String parameter, ColumnsInfo column, Random r) {
         int len = positiveIntOrDefault(parameter, 16);
         len = Math.min(len, MAX_BYTES_PARAM);
         int max = maxBinaryLength(column);
@@ -885,7 +918,7 @@ public final class RandomDataGenerator {
         return randomInRange(range[0], range[1], scale, r);
     }
 
-    private static BigDecimal randomInRange(BigDecimal min, BigDecimal max, int scale, Random r) {
+    static BigDecimal randomInRange(BigDecimal min, BigDecimal max, int scale, Random r) {
         if (min.compareTo(max) == 0) return min.setScale(scale, RoundingMode.DOWN);
         BigDecimal span = max.subtract(min);
         BigDecimal value = min.add(span.multiply(BigDecimal.valueOf(r.nextDouble()))).setScale(scale, RoundingMode.DOWN);
@@ -901,28 +934,28 @@ public final class RandomDataGenerator {
         return LocalDate.ofEpochDay(range[0].toEpochDay() + offset);
     }
 
-    private static LocalDate[] dateRangeOrDefault(String parameter) {
+    static LocalDate[] dateRangeOrDefault(String parameter) {
         LocalDate[] range = parseDateRange(parameter);
         if (range != null) return range;
         LocalDate end = LocalDate.now();
         return new LocalDate[]{end.minusYears(5), end};
     }
 
-    private static String numberText(Number n) {
+    static String numberText(Number n) {
         return n instanceof BigDecimal bd ? bd.toPlainString() : n.toString();
     }
 
-    private static int defaultLen(ColumnsInfo column, int fallback) {
+    static int defaultLen(ColumnsInfo column, int fallback) {
         int max = maxStringLength(column);
         return Math.max(1, max > 0 ? Math.min(fallback, max) : fallback);
     }
 
-    private static int stringLengthParam(String parameter, int defaultLen, int maxAllowed) {
+    static int stringLengthParam(String parameter, int defaultLen, int maxAllowed) {
         int n = positiveIntOrDefault(parameter, defaultLen);
         return Math.max(1, Math.min(n, maxAllowed));
     }
 
-    private static int positiveIntOrDefault(String parameter, int defaultValue) {
+    static int positiveIntOrDefault(String parameter, int defaultValue) {
         if (parameter == null || parameter.isBlank()) return defaultValue;
         try {
             int n = Integer.parseInt(parameter.trim());
@@ -942,7 +975,7 @@ public final class RandomDataGenerator {
         }
     }
 
-    private static BigDecimal[] parseDecimalRange(String parameter) {
+    static BigDecimal[] parseDecimalRange(String parameter) {
         if (parameter == null || parameter.isBlank()) return null;
         String[] parts = splitPair(parameter);
         if (parts == null) return null;
@@ -953,7 +986,7 @@ public final class RandomDataGenerator {
         }
     }
 
-    private static LocalDate[] parseDateRange(String parameter) {
+    static LocalDate[] parseDateRange(String parameter) {
         if (parameter == null || parameter.isBlank()) return null;
         String[] parts = splitPair(parameter);
         if (parts == null) return null;

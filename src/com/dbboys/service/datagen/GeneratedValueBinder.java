@@ -26,6 +26,16 @@ public final class GeneratedValueBinder {
                             Object value,
                             boolean postgresFamily) throws SQLException {
         String type = columnType == null ? "" : columnType.trim().toUpperCase(Locale.ROOT);
+        bindNormalized(ps, parameterIndex, type, value, postgresFamily);
+    }
+
+    /** 与 {@link #bind} 相同，但调用方传入已 trim + 大写的类型名，避免热循环内重复字符串规范化。 */
+    public static void bindNormalized(PreparedStatement ps,
+                                      int parameterIndex,
+                                      String normalizedUpperType,
+                                      Object value,
+                                      boolean postgresFamily) throws SQLException {
+        String type = normalizedUpperType == null ? "" : normalizedUpperType;
         if (value == null) {
             ps.setNull(parameterIndex, sqlTypeForSetNull(type));
             return;

@@ -401,7 +401,8 @@ public class TableDataGeneratorDialog {
             statusLabel.setVisible(columns.isEmpty());
             if (columns.isEmpty()) {
                 statusLabel.textProperty().unbind();
-                statusLabel.setText(I18n.t("metadata.datagen.no_columns", "未获取到可生成的列信息"));
+                statusLabel.setText(I18n.t("metadata.datagen.no_columns", "未获取到可生成的列信息")
+                        + " (" + targetTableDisplay() + ")");
             }
             generateButton.setDisable(rows.isEmpty());
             tableView.setItems(FXCollections.observableArrayList(rows));

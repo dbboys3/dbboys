@@ -14,6 +14,7 @@ import com.dbboys.infra.i18n.I18n;
 import com.dbboys.infra.util.SqlIdentifierUtil;
 import com.dbboys.service.BackgroundSqlService;
 import com.dbboys.service.datagen.ColumnGenerationSpec;
+import com.dbboys.service.datagen.DataGenColumnPlan;
 import com.dbboys.service.datagen.DataGenerationLoadResult;
 import com.dbboys.service.datagen.DataGenRule;
 import com.dbboys.service.datagen.GeneratedValueBinder;
@@ -482,6 +483,12 @@ public class TableService extends AbstractMetaObjectService {
             }
             ArrayList<ColumnsInfo> columns = new ArrayList<>(
                     platformResolver.metadata(connect).getColumns(conn, qualified));
+            if (columns.isEmpty() && qualified != null && qualified.contains(".")
+                    && tableName != null && !tableName.contains(".")) {
+                // schema 前缀未命中（如节点 schema 与表实际所在 schema 不一致）时，按当前会话默认 schema 再查一次
+                columns = new ArrayList<>(
+                        platformResolver.metadata(connect).getColumns(conn, tableName));
+            }
             applyDataGenIdentityFlags(conn, connect, tableName, columns);
             // getConnectionWithSessionInit 已在本次列加载会话中完成 SQLMODE 探测，
             // 直接复用结果，避免界面为了展示再建立一次探测连接。
@@ -660,6 +667,10 @@ public class TableService extends AbstractMetaObjectService {
         final Set<Statement> activeStatements = ConcurrentHashMap.newKeySet();
         final Object progressLock = new Object();
         int completedRows;
+        long lastProgressReportMillis;
+        final List<DataGenColumnPlan> columnPlans;
+        final String[] normalizedColumnTypes;
+        final int batchSize;
 
         DataGenWriteContext(Connect connect,
                             String tableName,
@@ -684,6 +695,18 @@ public class TableService extends AbstractMetaObjectService {
             this.sliceExtra = rowCount % workerCount;
             this.task = task;
             this.progressCallback = progressCallback;
+            List<DataGenColumnPlan> plans = new ArrayList<>(targetColumns.size());
+            String[] types = new String[targetColumns.size()];
+            long estimatedRowBytes = 0;
+            for (int i = 0; i < targetColumns.size(); i++) {
+                DataGenColumnPlan plan = new DataGenColumnPlan(targetColumns.get(i), targetSpecs.get(i));
+                plans.add(plan);
+                types[i] = plan.normalizedType();
+                estimatedRowBytes += plan.estimatedHeapBytesPerRow();
+            }
+            this.columnPlans = plans;
+            this.normalizedColumnTypes = types;
+            this.batchSize = DataGenColumnPlan.batchSizeForPayload(estimatedRowBytes, IMPORT_BATCH_SIZE);
         }
 
         boolean isStopped() {
@@ -738,8 +761,8 @@ public class TableService extends AbstractMetaObjectService {
                         int startRow = workerIndex * sliceBase + Math.min(workerIndex, sliceExtra) + 1;
                         int endRow = startRow + sliceBase + (workerIndex < sliceExtra ? 1 : 0) - 1;
                         for (int batchStart = startRow; batchStart <= endRow && !isStopped();
-                             batchStart += IMPORT_BATCH_SIZE) {
-                            int batchEnd = Math.min(endRow, batchStart + IMPORT_BATCH_SIZE - 1);
+                             batchStart += batchSize) {
+                            int batchEnd = Math.min(endRow, batchStart + batchSize - 1);
                             runWorkerBatch(conn, ps, batchStart, batchEnd, random);
                         }
                     } finally {
@@ -764,51 +787,48 @@ public class TableService extends AbstractMetaObjectService {
                                     int startRow,
                                     int endRow,
                                     Random random) throws Exception {
-            int batchSize = endRow - startRow + 1;
-            List<Object[]> batchValues = new ArrayList<>(batchSize);
-            for (int row = startRow; row <= endRow; row++) {
-                throwIfStopped();
-                Object[] values = new Object[targetColumns.size()];
-                for (int i = 0; i < targetColumns.size(); i++) {
-                    ColumnGenerationSpec spec = targetSpecs.get(i);
-                    values[i] = RandomDataGenerator.generate(
-                            spec.rule(), targetColumns.get(i), row, spec.parameter(), random);
-                }
-                batchValues.add(values);
-            }
-            throwIfStopped();
+            int actualBatchRows = endRow - startRow + 1;
+            int columnCount = targetColumns.size();
             try {
-                for (int r = 0; r < batchValues.size(); r++) {
-                    Object[] values = batchValues.get(r);
+                // 边生成边绑定，不额外驻留整批 List<Object[]>，降低多线程峰值堆占用
+                for (int row = startRow; row <= endRow; row++) {
+                    throwIfStopped();
                     try {
-                        for (int i = 0; i < targetColumns.size(); i++) {
-                            GeneratedValueBinder.bind(
-                                    ps, i + 1, targetColumns.get(i).getColType(), values[i], postgresFamily);
+                        for (int i = 0; i < columnCount; i++) {
+                            Object value = columnPlans.get(i).generate(random, row);
+                            GeneratedValueBinder.bindNormalized(
+                                    ps, i + 1, normalizedColumnTypes[i], value, postgresFamily);
                         }
                         ps.addBatch();
                     } catch (SQLException e) {
                         throwIfStopped();
                         throw new TableImportException(I18n.t("metadata.datagen.error.bind",
                                 "表\"%s\"第 %d 行数据绑定失败：%s")
-                                .formatted(tableName, startRow + r, buildImportErrorMessage(e)), e);
+                                .formatted(tableName, row, buildImportErrorMessage(e)), e);
                     }
                 }
+                throwIfStopped();
                 executeImportBatch(ps, tableName, startRow, task);
                 if (!noLogDatabase) {
                     conn.commit();
                 }
             } catch (Exception e) {
                 rollbackQuietly(conn);
+                throw e;
+            } finally {
+                // 部分驱动 executeBatch 后仍保留批次参数引用，显式清理防止跨批次累积
                 try {
                     ps.clearBatch();
                 } catch (Exception ignored) {
-                    log.warn("Non-fatal exception caught and ignored (fallback behavior unchanged)", ignored);
+                    log.debug("clearBatch failed: {}", ignored.getMessage());
                 }
-                throw e;
             }
             synchronized (progressLock) {
-                completedRows += batchSize;
-                if (progressCallback != null) {
+                completedRows += actualBatchRows;
+                long now = System.currentTimeMillis();
+                if (progressCallback != null
+                        && (completedRows >= rowCount || now - lastProgressReportMillis >= 200)) {
+                    lastProgressReportMillis = now;
                     progressCallback.accept(completedRows);
                 }
             }
