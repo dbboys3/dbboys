@@ -124,6 +124,39 @@ public final class OracleRemoteProvider implements RemoteDatabaseProvider {
         return new int[]{major, format};
     }
 
+    public static List<String> expandCompanionPackageNames(String selectedName, List<String> siblingNames) {
+        List<String> result = new ArrayList<>();
+        if (selectedName == null || selectedName.isBlank()) {
+            return result;
+        }
+        result.add(selectedName);
+        if (siblingNames == null || siblingNames.isEmpty()) {
+            return result;
+        }
+        String lowerSelected = selectedName.toLowerCase(java.util.Locale.ROOT);
+        boolean rpm = lowerSelected.endsWith(".rpm");
+        boolean zip = !rpm && lowerSelected.endsWith(".zip");
+        if (!rpm && !zip) {
+            return result;
+        }
+        List<String> extras = new ArrayList<>();
+        for (String name : siblingNames) {
+            if (name == null || name.equals(selectedName) || result.contains(name)) {
+                continue;
+            }
+            String lower = name.toLowerCase(java.util.Locale.ROOT);
+            boolean match = rpm
+                    ? lower.startsWith("oracle-database") && lower.endsWith(".rpm")
+                    : lower.contains("database") && lower.endsWith(".zip");
+            if (match) {
+                extras.add(name);
+            }
+        }
+        extras.sort(String.CASE_INSENSITIVE_ORDER);
+        result.addAll(extras);
+        return result;
+    }
+
     static String inferOracleHome(String packagePath, String currentValue) {
         String home = currentValue == null ? "" : currentValue.trim();
         if (home.isEmpty()
@@ -168,9 +201,13 @@ public final class OracleRemoteProvider implements RemoteDatabaseProvider {
                 "ORACLE_HOME", "/opt/oracle/product/any/dbhome_1",
                 I18n.t("remote.install.oracle.cfg.oracle_home.desc", "Oracle home directory where binaries are installed.")));
         fields.add(new RemoteInstallField(OracleRemoteFields.ORACLE_DATA_DIR,
-                I18n.t("remote.install.oracle.cfg.data_dir.name", "Data Directory"),
+                I18n.t("remote.install.oracle.cfg.data_dir.name", "Data File Directory"),
                 dataDir,
-                I18n.t("remote.install.oracle.cfg.data_dir.desc", "Directory for Oracle data files. Ensure sufficient disk space.")));
+                I18n.t("remote.install.oracle.cfg.data_dir.desc", "Directory for Oracle data files (DBCA datafileDestination). Datafiles are created under this directory. Ensure sufficient disk space.")));
+        fields.add(new RemoteInstallField(OracleRemoteFields.ORACLE_RECOVERY_AREA,
+                I18n.t("remote.install.oracle.cfg.recovery.name", "Recovery Area"),
+                "/opt/oracle/fast_recovery_area",
+                I18n.t("remote.install.oracle.cfg.recovery.desc", "Fast recovery area for archived logs and backups.")));
         fields.add(new RemoteInstallField(OracleRemoteFields.ORACLE_SID,
                 I18n.t("remote.install.oracle.cfg.sid.name", "SID"),
                 "ORCL",
@@ -201,14 +238,6 @@ public final class OracleRemoteProvider implements RemoteDatabaseProvider {
                 I18n.t("remote.install.oracle.cfg.memory.name", "Memory (MB)"),
                 String.valueOf(memoryMb),
                 I18n.t("remote.install.oracle.cfg.memory.desc", "Total memory target in MB for the Oracle instance (SGA + PGA).")));
-        fields.add(new RemoteInstallField(OracleRemoteFields.ORACLE_DEFAULT_TABLESPACE_DATAFILE,
-                I18n.t("remote.install.oracle.cfg.tablespace.name", "Default Tablespace Datafile"),
-                dataDir + "/orcl/system01.dbf",
-                I18n.t("remote.install.oracle.cfg.tablespace.desc", "Datafile path for the default permanent tablespace.")));
-        fields.add(new RemoteInstallField(OracleRemoteFields.ORACLE_RECOVERY_AREA,
-                I18n.t("remote.install.oracle.cfg.recovery.name", "Recovery Area"),
-                "/opt/oracle/fast_recovery_area",
-                I18n.t("remote.install.oracle.cfg.recovery.desc", "Fast recovery area for archived logs and backups.")));
         return fields;
     }
 

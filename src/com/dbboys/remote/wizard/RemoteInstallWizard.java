@@ -1698,8 +1698,7 @@ public class RemoteInstallWizard {
                         loadBrowsePath.run();
                     } else {
                         // Double-click file: fill absolute path and close
-                        String absPath = ("/".equals(browsePath.getText().trim()) ? "" : browsePath.getText().trim()) + "/" + sel.name;
-                        remotePathField.setText(absPath);
+                        remotePathField.setText(buildRemoteSelectedPackagePath(browsePath.getText(), sel, browseItems));
                         browseDialogHolder[0].getStage().close();
                     }
                 }
@@ -1712,8 +1711,7 @@ public class RemoteInstallWizard {
             FileEntry sel = browseTbl.getSelectionModel().getSelectedItem();
             if (sel != null && !sel.isDir) {
                 // File selected: fill absolute file path
-                String absPath = ("/".equals(browsePath.getText().trim()) ? "" : browsePath.getText().trim()) + "/" + sel.name;
-                remotePathField.setText(absPath);
+                remotePathField.setText(buildRemoteSelectedPackagePath(browsePath.getText(), sel, browseItems));
             } else {
                 String np = browsePath.getText().trim();
                 if (!np.isEmpty()) {
@@ -1728,6 +1726,31 @@ public class RemoteInstallWizard {
         Platform.runLater(() -> { browsePath.selectEnd(); browsePath.deselect(); });
         Platform.runLater(loadBrowsePath::run);
         browseDialog.showAndWait();
+    }
+
+    private static String buildRemoteSelectedPackagePath(String rawDir, FileEntry selected, List<FileEntry> entries) {
+        String dir = rawDir == null ? "" : rawDir.trim();
+        String absPath = ("/".equals(dir) || dir.isEmpty() ? "" : dir.replaceAll("/+$", "")) + "/" + selected.name;
+        if (!"oracle".equals(activeProvider.id())) {
+            return absPath;
+        }
+        List<String> siblingNames = new ArrayList<>();
+        if (entries != null) {
+            for (FileEntry entry : entries) {
+                if (entry != null && !entry.isDir) {
+                    siblingNames.add(entry.name);
+                }
+            }
+        }
+        List<String> names = com.dbboys.dialect.oracle.OracleRemoteProvider
+                .expandCompanionPackageNames(selected.name, siblingNames);
+        StringBuilder sb = new StringBuilder();
+        for (String name : names) {
+            String full = ("/".equals(dir) || dir.isEmpty() ? "" : dir.replaceAll("/+$", "")) + "/" + name;
+            if (sb.length() > 0) sb.append(' ');
+            sb.append(full);
+        }
+        return sb.toString();
     }
 
     private static void setBrowsePathText(TextField f, String text) {

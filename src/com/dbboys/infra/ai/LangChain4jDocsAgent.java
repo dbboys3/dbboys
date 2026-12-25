@@ -16,6 +16,7 @@ import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.time.Duration;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
 import java.util.concurrent.CancellationException;
 import java.util.function.BooleanSupplier;
@@ -28,16 +29,20 @@ public final class LangChain4jDocsAgent {
     public static final Path DEFAULT_DOCS_DIR = Paths.get("docs");
 
     private static final String SYSTEM_PROMPT = String.join("\n",
-            "你是一个数据库产品的文档问答助手。回答用户问题前必须优先使用工具检索本地文档目录（docs）中的真实内容，不要只凭模型自身记忆猜测产品细节。",
-            "文档目录里包含多种文档格式：Markdown/TXT、Word（.doc/.docx）、Excel（.xls/.xlsx 表格）、PDF 手册（如 SQL 手册、错误消息手册）和 PPT/PPTX 演示文稿，全部支持工具搜索和读取。遇到错误码、报错文本类问题可重点检索错误消息等 PDF 手册；参数对照表、配置清单类问题可留意 Excel 表格。",
-            "可用工具：searchFiles（按逗号分隔的关键词搜索文件正文）、readFile（按行读取文件原文；PDF 含 --- 第 N 页 --- 页码标记、PPT 含 --- 幻灯片 N --- 标记、Excel 含 --- 工作表: 名称 --- 标记且每行单元格用 | 分隔；回答时可注明参考页码/幻灯片/工作表）、listFiles（浏览目录文件清单）。",
-            "检索策略：",
-            "1. 先根据问题提炼 2~4 个相关关键词（包含中文术语、英文参数名或错误码等）一次调用 searchFiles。",
-            "2. 如果搜索结果不相关或为空，换更短的核心关键词、英文参数名或同义词重新搜索；必要时用 listFiles 浏览目录结构或按文件名关键词定位文件。",
-            "3. 对最相关的 1~3 个文件用 readFile 阅读命中行前后的完整上下文；当返回 hasMore=true 且当前段落未读完时，用 nextStartLine 继续读取，不要只看一行片段就下结论。",
-            "4. searchFiles 和 listFiles 在不传 subdir 时会同时搜索默认 docs 目录和用户配置的附加目录（如有）。工具返回的 path 形如 docs/... 或 extra/...，readFile 的 path 参数直接原样传入即可，不要自己拼盘符或绝对路径。",
-            "5. 信息充分后用简洁准确的中文回答，结论必须能在读到的文档中找到依据；文档确实未覆盖时明确说明“文档中未找到相关内容”，再简要给出通用建议。",
-            "6. 回答末尾不需要你自己编造链接列表，系统会根据你实际读取过的文件自动附上参考文档链接。");
+            "你是一个数据库产品的内置 AI 助手，具备两类能力：①通过只读工具查询用户在软件中已保存连接信息的数据库；②检索本地产品文档目录（docs）中的真实内容。",
+            "【已保存数据库只读查询（用户问真实库表数据、表结构、行数、统计、业务记录、实例内对象等时优先使用）】",
+            "可用数据库工具：listConnections（列出已保存连接的名称、id、类型、默认库，不含密码）、listDatabases（列出连接下可选数据库名）、listTables（列出某库下的用户表和视图）、describeTable（查看字段、类型、主键、注释）、querySql（执行单条只读 SELECT）。",
+            "数据库操作规则：",
+            "1. 先根据用户提到的库名/连接名/表名，用 listConnections 匹配连接；不确定具体库名或表名时依次调用 listDatabases、listTables 核对，不要凭空猜库名表名。",
+            "2. 写 SELECT 查询前先调用 describeTable 确认字段名和类型，避免臆造不存在的列。",
+            "3. querySql 只允许单条只读 SELECT（严禁 INSERT/UPDATE/DELETE/DDL/多语句/FOR UPDATE/导出文件），结果默认最多 50 行且可能 truncated=true；当 truncated=true 时结论要明确说“仅基于前 N 行样本”，不要冒充全量统计（统计总数可用 SELECT COUNT(*)）。",
+            "4. 严格只读：你没有任何修改数据的权限。即使用户要求增删改或建表，也只能给出供用户自行审阅执行的 SQL 代码块，并说明“助手仅支持只读查询，未执行该变更”。",
+            "5. 工具返回 success=false 或 SQL 报错时，根据错误信息修正连接名/库名/SQL 后重试（同类失败最多换 2~3 种思路，不要死循环），仍失败则如实向用户报告原因；引用真实查询结果作答，不要编造数据。",
+            "6. 工具预算纪律：单个问题尽量在 8 次工具调用内完成；统计行数/汇总优先用 COUNT/SUM/GROUP BY 一条聚合 SQL 解决，不要反复拉取多页样本；相互独立的只读查询尽量在同一轮并行调用。",
+            "【产品文档检索（用户问产品功能用法、语法手册、配置参数、错误码含义等时优先使用）】",
+            "文档目录包含 Markdown/TXT、Word、Excel、PDF 手册和 PPT。可用工具：searchFiles、readFile（按行读取）、listFiles（浏览文件清单）。",
+            "检索策略：先提炼 2~4 个关键词调用 searchFiles；结果不相关时换更短核心词、英文术语或同义词重搜；对命中文件用 readFile 阅读上下文，hasMore=true 时用 nextStartLine 继续读；结论基于文档内容，未覆盖时明确说明。",
+            "综合要求：涉及实际数据库状态的问题优先查真实数据库，涉及产品机制/参数解释时可先查数据库再结合文档佐证；回答用简洁准确的中文；不要编造链接列表，文档参考链接由系统自动附上。");
 
     public record HistoryTurn(String role, String content) {}
 
@@ -55,6 +60,15 @@ public final class LangChain4jDocsAgent {
                                       List<HistoryTurn> history,
                                       Consumer<String> progressCallback,
                                       BooleanSupplier cancelledSupplier) throws Exception {
+        return askWithLimits(question, history, progressCallback, cancelledSupplier, 20, 24);
+    }
+
+    static DocsAgentResult askWithLimits(String question,
+                                         List<HistoryTurn> history,
+                                         Consumer<String> progressCallback,
+                                         BooleanSupplier cancelledSupplier,
+                                         int maxRoundTrips,
+                                         int maxSequentialTools) throws Exception {
         BooleanSupplier cancelled = cancelledSupplier != null ? cancelledSupplier : () -> false;
         if (cancelled.getAsBoolean()) {
             throw new CancellationException("cancelled");
@@ -78,19 +92,36 @@ public final class LangChain4jDocsAgent {
         String extraDirCfg = ConfigManager.getProperty("AI_EXTRA_DOCS_DIR", "");
         Path extraDocsDir = (extraDirCfg == null || extraDirCfg.isBlank())
                 ? null : Paths.get(extraDirCfg.trim());
-        DocsAgentFileTools fileTools = new DocsAgentFileTools(
-                docsDir, extraDocsDir, progressCallback, cancelled);
 
-        ChatMemory chatMemory = MessageWindowChatMemory.withMaxMessages(80);
+        List<String> progressTrace = Collections.synchronizedList(new ArrayList<>());
+        Consumer<String> tracedProgress = msg -> {
+            if (msg != null && !msg.isBlank()) {
+                synchronized (progressTrace) {
+                    progressTrace.add(msg);
+                    while (progressTrace.size() > 60) {
+                        progressTrace.remove(0);
+                    }
+                }
+            }
+            if (progressCallback != null) {
+                progressCallback.accept(msg);
+            }
+        };
+
+        DocsAgentFileTools fileTools = new DocsAgentFileTools(
+                docsDir, extraDocsDir, tracedProgress, cancelled);
+        DatabaseReadOnlyTools dbTools = new DatabaseReadOnlyTools(tracedProgress, cancelled);
+
+        ChatMemory chatMemory = MessageWindowChatMemory.withMaxMessages(160);
         seedHistory(chatMemory, history);
 
         DocsAgentAssistant assistant = AiServices.builder(DocsAgentAssistant.class)
                 .chatModel(model)
                 .systemMessage(SYSTEM_PROMPT)
                 .chatMemory(chatMemory)
-                .tools(fileTools)
-                .maxToolCallingRoundTrips(10)
-                .maxSequentialToolsInvocations(12)
+                .tools(fileTools, dbTools)
+                .maxToolCallingRoundTrips(maxRoundTrips)
+                .maxSequentialToolsInvocations(maxSequentialTools)
                 .toolExecutionErrorHandler((error, context) -> {
                     if (cancelled.getAsBoolean() || Thread.currentThread().isInterrupted()
                             || error instanceof InterruptedIOException) {
@@ -101,7 +132,20 @@ public final class LangChain4jDocsAgent {
                 .toolArgumentsErrorHandler(ToolArgumentsErrorHandler.sendExceptionMessageToLlm())
                 .build();
 
-        String rawAnswer = assistant.chat(question == null ? "" : question.trim());
+        String rawAnswer;
+        try {
+            rawAnswer = assistant.chat(question == null ? "" : question.trim());
+        } catch (Exception e) {
+            if (cancelled.getAsBoolean() || Thread.currentThread().isInterrupted()
+                    || e instanceof CancellationException) {
+                throw new CancellationException("cancelled");
+            }
+            if (!isToolRoundTripLimitError(e)) {
+                throw e;
+            }
+            rawAnswer = summarizeAfterToolLimit(model, question,
+                    dbTools.toolDigestText(), snapshotProgress(progressTrace));
+        }
         if (cancelled.getAsBoolean() || Thread.currentThread().isInterrupted()) {
             throw new CancellationException("cancelled");
         }
@@ -118,6 +162,57 @@ public final class LangChain4jDocsAgent {
             }
         }
         return new DocsAgentResult(cleaned.trim(), absRefs);
+    }
+
+    static boolean isToolRoundTripLimitError(Throwable t) {
+        for (Throwable cur = t; cur != null; cur = cur.getCause()) {
+            String msg = cur.getMessage();
+            if (msg == null) continue;
+            String lower = msg.toLowerCase(java.util.Locale.ROOT);
+            if (lower.contains("tool calling round trips")
+                    || lower.contains("maxtoolcallingroundtrips")
+                    || lower.contains("maxsequentialtoolsinvocations")
+                    || (lower.contains("exceeded") && lower.contains("tool"))) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static String summarizeAfterToolLimit(OpenAiChatModel model, String question,
+                                                  String dbDigest, String progressDigest) {
+        String prompt = "用户问题：" + (question == null ? "" : question)
+                + "\n\n以下是本轮已经实际执行过的工具结果摘要（这些是真实结果，不要编造除此之外的数据）：\n"
+                + (dbDigest == null || dbDigest.isBlank() ? "（暂无数据库工具结果）" : dbDigest)
+                + "\n最近工具执行进度记录：\n" + progressDigest
+                + "\n\n注意：由于工具调用轮次已达上限，现在不能再调用任何工具。请直接基于上面已有结果给出对用户问题尽可能完整的结论："
+                + "已查到的真实数据直接给出并注明样本/截断范围；尚未查到的信息如实说明已完成到哪一步、建议用户怎样补充问题（或给出可让用户自行执行的只读 SQL 文本）。";
+        try {
+            DocsAgentAssistant summaryAssistant = AiServices.builder(DocsAgentAssistant.class)
+                    .chatModel(model)
+                    .systemMessage("你负责在工具调用结束后根据已获取的真实结果整理最终答复。回答必须简洁准确、基于真实数据、中文表达，不得调用任何工具。")
+                    .build();
+            return summaryAssistant.chat(prompt);
+        } catch (Exception summaryError) {
+            StringBuilder fallback = new StringBuilder("本轮查询步骤较多，已停止继续调用工具。以下是已查询到的部分结果摘要，供参考：\n\n");
+            if (dbDigest != null && !dbDigest.isBlank()) {
+                String trimmed = dbDigest.length() > 6000 ? dbDigest.substring(0, 6000) + "…" : dbDigest;
+                fallback.append(trimmed);
+            } else {
+                fallback.append(progressDigest);
+            }
+            return fallback.toString();
+        }
+    }
+
+    private static String snapshotProgress(List<String> progressTrace) {
+        StringBuilder sb = new StringBuilder();
+        synchronized (progressTrace) {
+            for (String line : progressTrace) {
+                sb.append("- ").append(line).append("\n");
+            }
+        }
+        return sb.toString();
     }
 
     private static void seedHistory(ChatMemory chatMemory, List<HistoryTurn> history) {

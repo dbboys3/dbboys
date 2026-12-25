@@ -22,8 +22,7 @@ public final class OracleRemoteFields {
     public static final String ORACLE_LISTENER_PORT = "oracle_listener_port";
     public static final String ORACLE_MEMORY_MB = "oracle_memory_mb";
 
-    // Tablespace and recovery
-    public static final String ORACLE_DEFAULT_TABLESPACE_DATAFILE = "oracle_default_tablespace_datafile";
+    // Recovery
     public static final String ORACLE_RECOVERY_AREA = "oracle_recovery_area";
 
     // OS user for login
