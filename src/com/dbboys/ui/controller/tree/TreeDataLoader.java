@@ -169,7 +169,7 @@ public class TreeDataLoader {
                                       resolvePlatformResolver().metadata(connect)
                                               .getMetadataDatabases(connect.getConn())));
                           } catch (Exception e) {
-                              if (e instanceof SQLException se && SqlErrorUtil.isDisconnectError(se)) {
+                              if (e instanceof SQLException se && SqlErrorUtil.isDisconnectError(TreeNavigator.getMetaConnect(treeItem), se)) {
                                   TreeNavigator.connectionDisconnected(treeItem);
                               } else {
                                   AppErrorHandler.handle(e);
@@ -202,7 +202,7 @@ public class TreeDataLoader {
                               users.addAll(withMetadataTimeout(() ->
                                       TreeViewUtil.userService.getUsers(metaConnect, metaConnect.getConn())));
                           } catch (Exception e) {
-                              if (e instanceof SQLException se && SqlErrorUtil.isDisconnectError(se)) {
+                              if (e instanceof SQLException se && SqlErrorUtil.isDisconnectError(TreeNavigator.getMetaConnect(treeItem), se)) {
                                   TreeNavigator.connectionDisconnected(treeItem);
                               } else {
                                   AppErrorHandler.handle(e);
@@ -257,7 +257,7 @@ public class TreeDataLoader {
                                     TreeViewUtil.tableService.loadSystemTableReferences(
                                             metaConnect, database));
                         } catch (Exception e) {
-                            if (e instanceof SQLException se && SqlErrorUtil.isDisconnectError(se)) {
+                            if (e instanceof SQLException se && SqlErrorUtil.isDisconnectError(TreeNavigator.getMetaConnect(treeItem), se)) {
                                 TreeNavigator.connectionDisconnected(treeItem);
                             } else {
                                 AppErrorHandler.handle(e);
@@ -304,7 +304,7 @@ public class TreeDataLoader {
                                             TreeNavigator.getMetaConnect(treeItem),
                                             TreeNavigator.getCurrentDatabase(treeItem)));
                         } catch (Exception e) {
-                            if (e instanceof SQLException se && SqlErrorUtil.isDisconnectError(se)) {
+                            if (e instanceof SQLException se && SqlErrorUtil.isDisconnectError(TreeNavigator.getMetaConnect(treeItem), se)) {
                                 TreeNavigator.connectionDisconnected(treeItem);
                             } else {
                                 AppErrorHandler.handle(e);
@@ -339,7 +339,7 @@ public class TreeDataLoader {
                             packageDDL = TreeViewUtil.packageService.getDDL(TreeNavigator.getMetaConnect(treeItem), TreeNavigator.getCurrentDatabase(treeItem),treeItem.getValue().getName());
                     
                         } catch (Exception e) {
-                            if (e instanceof SQLException se && SqlErrorUtil.isDisconnectError(se)) {
+                            if (e instanceof SQLException se && SqlErrorUtil.isDisconnectError(TreeNavigator.getMetaConnect(treeItem), se)) {
                                 TreeNavigator.connectionDisconnected(treeItem);
                             } else {
                                 AppErrorHandler.handle(e);
@@ -658,7 +658,7 @@ public class TreeDataLoader {
                 schemas.add(s);
             }
         } catch (Exception e) {
-            if (e instanceof SQLException se && SqlErrorUtil.isDisconnectError(se)) {
+            if (e instanceof SQLException se && SqlErrorUtil.isDisconnectError(TreeNavigator.getMetaConnect(treeItem), se)) {
                 TreeNavigator.connectionDisconnected(treeItem);
             } else {
                 AppErrorHandler.handle(e);
@@ -683,7 +683,7 @@ public class TreeDataLoader {
             objectList = withMetadataTimeout(
                     () -> TreeViewUtil.databaseService.loadObjects(metaConnect, database));
         } catch (Exception e) {
-            if (e instanceof SQLException se && SqlErrorUtil.isDisconnectError(se)) {
+            if (e instanceof SQLException se && SqlErrorUtil.isDisconnectError(TreeNavigator.getMetaConnect(treeItem), se)) {
                 TreeNavigator.connectionDisconnected(treeItem);
             } else {
                 AppErrorHandler.handle(e);

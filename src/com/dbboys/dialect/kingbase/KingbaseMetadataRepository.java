@@ -5,6 +5,7 @@ import com.dbboys.infra.db.SqlRunner;
 import com.dbboys.model.DBPackage;
 import com.dbboys.model.Function;
 import com.dbboys.model.MetadataObjectRef;
+import com.dbboys.model.Schema;
 import com.dbboys.model.Trigger;
 import com.dbboys.model.Type;
 import com.dbboys.model.View;
@@ -71,6 +72,11 @@ public final class KingbaseMetadataRepository extends PostgreSqlFamilyMetadataRe
     private static final Set<String> SYSTEM_VIEWS = Set.of(
             "sys_stat_statements",
             "sys_stat_statements_all");
+
+    @Override
+    public List<Schema> getSchemas(Connection conn) throws SQLException {
+        return filterSystemSchemas(super.getSchemas(conn));
+    }
 
     @Override
     public int getViewCount(Connection conn) throws SQLException {
@@ -153,6 +159,19 @@ public final class KingbaseMetadataRepository extends PostgreSqlFamilyMetadataRe
             type.setTypeKind(typeKind(rs.getString("typtype")));
             return type;
         });
+    }
+
+    static List<Schema> filterSystemSchemas(Collection<Schema> schemas) {
+        if (schemas == null || schemas.isEmpty()) {
+            return List.of();
+        }
+        List<Schema> result = new ArrayList<>();
+        for (Schema schema : schemas) {
+            if (schema != null && !KingbaseDialect.isSystemSchemaName(schema.getName())) {
+                result.add(schema);
+            }
+        }
+        return result;
     }
 
     static List<View> filterSystemViews(List<View> views) {

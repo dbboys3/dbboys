@@ -164,10 +164,14 @@ public final class KingbaseDialect extends PostgreSqlFamilyDialect {
 
     @Override
     public boolean isSystemDatabase(String databaseName) {
-        if (databaseName == null) {
+        return isSystemSchemaName(databaseName);
+    }
+
+    static boolean isSystemSchemaName(String schemaName) {
+        if (schemaName == null) {
             return false;
         }
-        String lower = databaseName.toLowerCase();
+        String lower = schemaName.trim().toLowerCase(java.util.Locale.ROOT);
         return SYS_DBS.contains(lower)
                 || lower.startsWith("pg_")
                 || lower.startsWith("sys_")

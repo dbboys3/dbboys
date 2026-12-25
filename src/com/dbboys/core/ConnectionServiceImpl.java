@@ -712,6 +712,16 @@ public class ConnectionServiceImpl implements ConnectionService {
         if (connect == null) {
             return null;
         }
+        Connect session = buildDedicatedSessionConnect(connect, database);
+        try (Connection conn = getConnectionWithSessionInit(session)) {
+            MetadataLoadTimeout timeout = MetadataLoadTimeout.current();
+            if (timeout != null) {
+            }
+            return action.apply(conn);
+        }
+    }
+
+    Connect buildDedicatedSessionConnect(Connect connect, CatalogNode database) {
         Connect session = new Connect(connect);
         if (database != null) {
             DatabasePlatform dialect = platformResolver.requirePlatform(session);
@@ -719,19 +729,16 @@ public class ConnectionServiceImpl implements ConnectionService {
                     ? schema.getParentDb() : null;
             if (parentDb != null && !parentDb.isBlank()) {
                 session.setCatalog(parentDb);
+                session.setSessionCatalog(database.getName());
+            } else {
+                dialect.connection().setSessionCatalog(session, database.getName());
             }
-            dialect.connection().setSessionCatalog(session, database.getName());
             applySupportedConnectionProperty(session, PROP_DB_LOCALE, database.getDbLocale());
             if (shouldIgnoreIsolationLevel(database)) {
                 applySupportedConnectionProperty(session, PROP_IFX_ISOLATION_LEVEL, "");
             }
         }
-        try (Connection conn = getConnectionWithSessionInit(session)) {
-            MetadataLoadTimeout timeout = MetadataLoadTimeout.current();
-            if (timeout != null) {
-            }
-            return action.apply(conn);
-        }
+        return session;
     }
 
     private void closeConnectionQuietly(Connection connection) {
