@@ -23,9 +23,20 @@ public class CustomAiStyledArea extends CustomGenericStyledArea {
         getStyleClass().add("ai-styled-area");
         contextMenu.getItems().setAll(copyItem);
         setContextMenu(contextMenu);
+        final javafx.scene.control.IndexRange[] rightClickSelection = {null};
+        addEventFilter(javafx.scene.input.MouseEvent.MOUSE_PRESSED, event -> {
+            if (event.getButton() == javafx.scene.input.MouseButton.SECONDARY) {
+                javafx.scene.control.IndexRange sel = getSelection();
+                rightClickSelection[0] = sel != null && sel.getLength() > 0 ? sel : null;
+            }
+        });
+        contextMenu.setOnHidden(event -> rightClickSelection[0] = null);
         addEventFilter(ContextMenuEvent.CONTEXT_MENU_REQUESTED, event -> {
             if (isEmbeddedContextMenuTarget(event.getTarget(), this)) {
                 return;
+            }
+            if (getSelectedText().isEmpty() && rightClickSelection[0] != null) {
+                selectRange(rightClickSelection[0].getStart(), rightClickSelection[0].getEnd());
             }
             if (getSelectedText().isEmpty()) {
                 contextMenu.hide();

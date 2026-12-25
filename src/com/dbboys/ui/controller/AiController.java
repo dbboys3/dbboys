@@ -11,7 +11,12 @@ import com.dbboys.infra.ai.AiAuthClient;
 import com.dbboys.infra.ai.LangChain4jDocsAgent;
 import com.dbboys.ui.notification.NotificationUtil;
 import com.dbboys.ui.component.CustomAiStyledArea;
+import com.dbboys.ui.component.CustomContextMenu;
+import com.dbboys.ui.component.CustomShortcutMenuItem;
 import com.dbboys.ui.component.CustomUserTextarea;
+import com.dbboys.ui.util.MenuItemUtil;
+import javafx.scene.input.MouseButton;
+import javafx.scene.input.MouseEvent;
 import com.dbboys.ui.dialog.AlertUtil;
 import com.dbboys.ui.icon.IconFactory;
 import com.dbboys.ui.icon.IconPaths;
@@ -761,7 +766,6 @@ public class AiController {
     private void configureAiMessageArea(CustomAiStyledArea area) {
         area.setEditable(false);
         area.getStyleClass().add("ai-message-area");
-        clearSelectionOnFocusLost(area, area::deselect);
     }
 
     private static void clearSelectionOnFocusLost(Node node, Runnable clearSelection) {
@@ -892,7 +896,32 @@ public class AiController {
         area.setWrapText(true);
         area.setFocusTraversable(false);
         area.getStyleClass().add("ai-user-message-area");
-        clearSelectionOnFocusLost(area, area::deselect);
+
+        CustomShortcutMenuItem copyMenuItem = MenuItemUtil.createMenuItemI18n(
+                "menu.copy", "Ctrl+C", IconFactory.group(IconPaths.COPY, 0.7));
+        copyMenuItem.setOnAction(event -> {
+            if (!area.getSelectedText().isEmpty()) {
+                area.copy();
+            }
+        });
+        CustomContextMenu contextMenu = new CustomContextMenu(copyMenuItem);
+        IndexRange[] rightClickSelection = {null};
+        area.addEventFilter(MouseEvent.MOUSE_PRESSED, event -> {
+            if (event.getButton() == MouseButton.SECONDARY) {
+                IndexRange sel = area.getSelection();
+                rightClickSelection[0] = sel != null && sel.getLength() > 0 ? sel : null;
+            }
+        });
+        contextMenu.setOnShowing(event -> {
+            if (area.getSelectedText().isEmpty() && rightClickSelection[0] != null) {
+                IndexRange saved = rightClickSelection[0];
+                area.selectRange(saved.getStart(), saved.getEnd());
+            }
+            copyMenuItem.setDisable(area.getSelectedText().isEmpty());
+        });
+        contextMenu.setOnHidden(event -> rightClickSelection[0] = null);
+        area.setContextMenu(contextMenu);
+
         area.setMinWidth(Region.USE_PREF_SIZE);
         area.setMinHeight(Region.USE_PREF_SIZE);
         area.setMaxHeight(Region.USE_PREF_SIZE);
