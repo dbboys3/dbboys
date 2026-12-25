@@ -274,6 +274,9 @@ public class AiController {
                     AiAuthClient.setModel(newVal);
                 }
             });
+            MenuItem modelApiKeyItem = new MenuItem(I18n.t("ai.button.api_key", "设置 API Key"));
+            modelApiKeyItem.setOnAction(e -> showAiApiKeyDialog());
+            aiModelChoiceBox.setContextMenu(new ContextMenu(modelApiKeyItem));
         }
 
         if (aiSettingsButton != null) {
@@ -290,10 +293,7 @@ public class AiController {
                 NotificationUtil.showMainNotification(
                         I18n.t("ai.folder.notice.cleared", "已清除附加目录，仅检索默认 docs 目录"));
             });
-            MenuItem keyItem = new MenuItem(I18n.t("ai.button.api_key", "设置 API Key"));
-            keyItem.setOnAction(e -> showAiApiKeyDialog());
-            aiSettingsButton.setContextMenu(new ContextMenu(
-                    chooseItem, clearItem, new SeparatorMenuItem(), keyItem));
+            aiSettingsButton.setContextMenu(new ContextMenu(chooseItem, clearItem));
 
             I18n.localeProperty().addListener((obs, oldVal, newVal) -> updateAiFolderButtonTooltip());
             updateAiFolderButtonTooltip();
@@ -385,9 +385,10 @@ public class AiController {
         ButtonType confirmType = new ButtonType(I18n.t("common.confirm"), ButtonBar.ButtonData.OK_DONE);
         ButtonType cancelType = new ButtonType(I18n.t("common.cancel"), ButtonBar.ButtonData.CANCEL_CLOSE);
 
-        Label promptLabel = new Label(I18n.t("ai.dialog.api_key.prompt"));
+        String promptText = I18n.t("ai.dialog.api_key.prompt").formatted(AiAuthClient.getModel());
+        Label promptLabel = new Label(promptText);
         com.dbboys.ui.component.CustomPasswordField keyField = new com.dbboys.ui.component.CustomPasswordField();
-        keyField.setPromptText(I18n.t("ai.dialog.api_key.prompt"));
+        keyField.setPromptText(promptText);
         keyField.setText(AiAuthClient.getApiToken());
 
         Label hintLabel = new Label();
@@ -404,7 +405,7 @@ public class AiController {
         localBox.setManaged(local);
         hintLabel.setText(local
                 ? I18n.t("ai.dialog.local_hint", "默认连接本地 Ollama；LM Studio 填 http://127.0.0.1:1234/v1。本地 API Key 可留空。")
-                : I18n.t("ai.dialog.api_key.hint") + "\n" + AiAuthClient.getApiTokenStoragePath());
+                : I18n.t("ai.dialog.api_key.hint"));
 
         VBox content = new VBox(8, promptLabel, keyField, localBox, hintLabel);
         AlertUtil.ContentDialog dialog = AlertUtil.createContentDialog(
