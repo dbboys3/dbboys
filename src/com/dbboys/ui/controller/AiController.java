@@ -50,6 +50,8 @@ public class AiController {
     private static final int MESSAGE_BUBBLE_RADIUS = 6;
     private static final double AI_INPUT_HEIGHT = 90;
     private static final int AI_HISTORY_TURNS = 3;
+    private static final int MAX_CHAT_MESSAGE_NODES = 60;
+    private static final String AI_NODE_DISPOSER_KEY = "ai.node.disposer";
     private static final String AI_STREAMING_LABEL_STYLE = "ai-streaming-label";
     private static final String AI_THINKING_LABEL_STYLE = "ai-thinking-label";
     private static final String AI_MEMORY_BTN_STYLE_OFF = "ai-memory-toggle-off";
@@ -263,6 +265,9 @@ public class AiController {
         if (aiChatScrollPane != null) {
             aiChatScrollPane.setFitToWidth(true);
             aiChatScrollPane.setFitToHeight(false);
+        }
+        if (aiChatMessages != null) {
+            aiChatMessages.heightProperty().addListener((obs, oldVal, newVal) -> scrollAiChatToBottom());
         }
     }
 
@@ -631,7 +636,7 @@ public class AiController {
     private void addAiMarkdownMessage(String content) {
         AiMessageView view = createAiMessageView(() -> content == null ? "" : content);
         aiChatMessages.getChildren().add(view.messageGroup);
-        keepAiMessageVisible(view.bubble, view.messageGroup);
+        trimAiChatMessagesIfNeeded();
         renderAiMessage(view, content, true);
         scrollAiChatToBottom();
     }
@@ -643,7 +648,6 @@ public class AiController {
         ref[0] = view;
         setAiMessageActionsVisible(view, false);
         aiChatMessages.getChildren().add(view.messageGroup);
-        keepAiMessageVisible(view.bubble, view.messageGroup);
         renderStreamingAiMessage(view, initialContent);
         scrollAiChatToBottom();
         return view;
@@ -666,6 +670,17 @@ public class AiController {
         messageGroup.setSpacing(4);
         messageGroup.setAlignment(Pos.CENTER_LEFT);
         messageGroup.setFillWidth(true);
+        messageGroup.getProperties().put(AI_NODE_DISPOSER_KEY, (Runnable) () -> {
+            view.stopThinkingAnimation();
+            view.area.clear();
+            view.area.releaseRenderResources();
+            view.bubble.prefWidthProperty().unbind();
+            view.bubble.maxWidthProperty().unbind();
+            view.area.prefWidthProperty().unbind();
+            view.area.maxWidthProperty().unbind();
+            view.streamingLabel.maxWidthProperty().unbind();
+            view.streamingLabel.setText("");
+        });
         return view;
     }
 
@@ -781,8 +796,12 @@ public class AiController {
         bubble.maxWidthProperty().bind(aiChatMessages.widthProperty().multiply(USER_BUBBLE_MAX_WIDTH_RATIO));
         messageLabel.maxWidthProperty().bind(bubble.maxWidthProperty().subtract(20));
         HBox messageRow = createMessageRow(bubble, () -> text, Pos.CENTER_RIGHT, Pos.CENTER_RIGHT);
+        messageRow.getProperties().put(AI_NODE_DISPOSER_KEY, (Runnable) () -> {
+            bubble.maxWidthProperty().unbind();
+            messageLabel.maxWidthProperty().unbind();
+        });
         aiChatMessages.getChildren().add(messageRow);
-        keepAiMessageVisible(bubble, messageRow);
+        trimAiChatMessagesIfNeeded();
         scrollAiChatToBottom();
     }
 
@@ -822,14 +841,23 @@ public class AiController {
         NotificationUtil.showMainNotification(I18n.t("resultset.notice.copied"));
     }
 
-    private void keepAiMessageVisible(Region messageRegion, Region containerRegion) {
-        if (messageRegion != null) {
-            messageRegion.heightProperty().addListener((obs, oldVal, newVal) -> scrollAiChatToBottom());
-            messageRegion.layoutBoundsProperty().addListener((obs, oldVal, newVal) -> scrollAiChatToBottom());
+    private void trimAiChatMessagesIfNeeded() {
+        if (aiChatMessages == null) {
+            return;
         }
-        if (containerRegion != null) {
-            containerRegion.heightProperty().addListener((obs, oldVal, newVal) -> scrollAiChatToBottom());
-            containerRegion.layoutBoundsProperty().addListener((obs, oldVal, newVal) -> scrollAiChatToBottom());
+        while (aiChatMessages.getChildren().size() > MAX_CHAT_MESSAGE_NODES) {
+            Node oldest = aiChatMessages.getChildren().remove(0);
+            if (oldest == null) {
+                continue;
+            }
+            Object disposer = oldest.getProperties().remove(AI_NODE_DISPOSER_KEY);
+            if (disposer instanceof Runnable runnable) {
+                try {
+                    runnable.run();
+                } catch (Exception ignored) {
+                }
+            }
+            oldest.getProperties().clear();
         }
     }
 

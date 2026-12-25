@@ -70,8 +70,8 @@ public final class DocsAgentFileTools {
     private static final int MAX_EXCEL_ROWS_PER_SHEET = 50_000;
     private static final int MAX_EXCEL_TOTAL_TEXT_CHARS = 5_000_000;
     private static final int MAX_CACHED_DOCS = 128;
-    private static final long MAX_CACHED_TEXT_CHARS = 48_000_000L;
-    private static final long MIN_TEXT_FILE_SIZE_TO_CACHE = 64L * 1024;
+    private static final long MAX_CACHED_MEMORY_BYTES = 96L * 1024 * 1024;
+    private static final int DOC_PARSE_LOCK_STRIPES = 64;
     private static final int MAX_CACHED_ERRORS = 128;
     private static final int PARSE_THREADS = Math.max(2, Math.min(4, Runtime.getRuntime().availableProcessors() / 2));
     private static final int MAX_VISITED_FILES = 5000;
@@ -89,13 +89,18 @@ public final class DocsAgentFileTools {
     private static final Pattern LINE_SPLIT_PATTERN = Pattern.compile("\\r?\\n");
     private static final Pattern WHITESPACE_PATTERN = Pattern.compile("\\s+");
 
-    /** 跨问答共享的解析结果缓存：按路径+大小+修改时间做指纹，文件变动自动失效，LRU 按总字符数限内存。 */
+    /** 跨问答共享的解析结果缓存：按路径+大小+修改时间做指纹，文件变动自动失效，LRU 按估算内存字节数限内存。 */
     private static final Map<String, CachedDoc> SHARED_DOC_CACHE =
             new LinkedHashMap<>(64, 0.75f, true);
-    private static long sharedCacheChars = 0L;
+    private static long sharedCacheBytes = 0L;
     private static final Map<String, String> SHARED_DOC_ERRORS =
             new LinkedHashMap<>(64, 0.75f, true);
-    private static final Map<String, Object> DOC_PARSE_LOCKS = new java.util.concurrent.ConcurrentHashMap<>();
+    private static final Object[] DOC_PARSE_LOCKS = new Object[DOC_PARSE_LOCK_STRIPES];
+    static {
+        for (int i = 0; i < DOC_PARSE_LOCK_STRIPES; i++) {
+            DOC_PARSE_LOCKS[i] = new Object();
+        }
+    }
     private static final ExecutorService PARSE_EXECUTOR = Executors.newFixedThreadPool(PARSE_THREADS, r -> {
         Thread t = new Thread(r, "docs-parse-worker");
         t.setDaemon(true);
@@ -472,10 +477,10 @@ public final class DocsAgentFileTools {
                 if ((i & 0x3FFF) == 0 && isCancelled()) {
                     return null;
                 }
-                String lower = lines[i].toLowerCase(Locale.ROOT);
+                String line = lines[i];
                 boolean matched = false;
                 for (String kw : keywordsLower) {
-                    if (lower.contains(kw)) {
+                    if (containsIgnoreCase(line, kw)) {
                         matched = true;
                         break;
                     }
@@ -617,15 +622,22 @@ public final class DocsAgentFileTools {
                 || name.endsWith(".ppt") || name.endsWith(".pptx");
     }
 
+    static boolean containsIgnoreCase(String text, String keywordLower) {
+        int klen = keywordLower.length();
+        if (klen == 0) {
+            return true;
+        }
+        int maxStart = text.length() - klen;
+        for (int i = 0; i <= maxStart; i++) {
+            if (text.regionMatches(true, i, keywordLower, 0, klen)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     private CachedDoc loadDoc(Path file) throws Exception {
         long size = Files.size(file);
-        String lowerName = file.getFileName() != null ? file.getFileName().toString().toLowerCase(Locale.ROOT) : "";
-        boolean isOfficeOrPdf = lowerName.endsWith(".pdf") || lowerName.endsWith(".doc") || lowerName.endsWith(".docx")
-                || lowerName.endsWith(".xls") || lowerName.endsWith(".xlsx")
-                || lowerName.endsWith(".ppt") || lowerName.endsWith(".pptx");
-        if (!isOfficeOrPdf && size < MIN_TEXT_FILE_SIZE_TO_CACHE) {
-            return parseDocUncached(file);
-        }
         String absPath = file.toAbsolutePath().normalize().toString();
         long mtime = Files.getLastModifiedTime(file).toMillis();
         String key = absPath + "|" + size + "|" + mtime;
@@ -643,7 +655,7 @@ public final class DocsAgentFileTools {
             }
         }
 
-        Object lock = DOC_PARSE_LOCKS.computeIfAbsent(key, k -> new Object());
+        Object lock = DOC_PARSE_LOCKS[(key.hashCode() & 0x7fffffff) % DOC_PARSE_LOCK_STRIPES];
         synchronized (lock) {
             synchronized (SHARED_DOC_CACHE) {
                 CachedDoc cached = SHARED_DOC_CACHE.get(key);
@@ -659,15 +671,15 @@ public final class DocsAgentFileTools {
             }
             try {
                 CachedDoc created = parseDocUncached(file);
-                if (created.charCount() <= MAX_CACHED_TEXT_CHARS) {
+                if (created.memoryBytes() <= MAX_CACHED_MEMORY_BYTES) {
                     synchronized (SHARED_DOC_CACHE) {
                         SHARED_DOC_CACHE.put(key, created);
-                        sharedCacheChars += created.charCount();
+                        sharedCacheBytes += created.memoryBytes();
                         Iterator<Map.Entry<String, CachedDoc>> it = SHARED_DOC_CACHE.entrySet().iterator();
                         while ((SHARED_DOC_CACHE.size() > MAX_CACHED_DOCS
-                                || sharedCacheChars > MAX_CACHED_TEXT_CHARS) && it.hasNext()) {
+                                || sharedCacheBytes > MAX_CACHED_MEMORY_BYTES) && it.hasNext()) {
                             CachedDoc evicted = it.next().getValue();
-                            sharedCacheChars -= evicted.charCount();
+                            sharedCacheBytes -= evicted.memoryBytes();
                             it.remove();
                         }
                     }
@@ -1023,17 +1035,18 @@ public final class DocsAgentFileTools {
 
     private record DocumentLines(String[] lines, int pageCount) {}
 
-    private record CachedDoc(String[] lines, int pageCount, long charCount, boolean hasContent) {
+    private record CachedDoc(String[] lines, int pageCount, long memoryBytes, boolean hasContent) {
         static CachedDoc of(String[] lines, int pageCount) {
-            long chars = 0L;
+            long bytes = 0L;
             boolean content = false;
             for (String line : lines) {
-                chars += line.length() + 1L;
+                // 估算 UTF-16 字符 + String/byte[] 对象头 + 数组引用开销，避免短行文本低估驻留内存
+                bytes += (line.length() + 1L) * 2L + 40L;
                 if (!line.startsWith("--- ") && !line.isBlank()) {
                     content = true;
                 }
             }
-            return new CachedDoc(lines, pageCount, chars, pageCount == 0 ? lines.length > 0 : content);
+            return new CachedDoc(lines, pageCount, bytes, pageCount == 0 ? lines.length > 0 : content);
         }
     }
 }

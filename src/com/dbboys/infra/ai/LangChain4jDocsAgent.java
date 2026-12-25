@@ -17,7 +17,9 @@ import java.nio.file.Paths;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.CancellationException;
 import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
@@ -53,7 +55,35 @@ public final class LangChain4jDocsAgent {
         String chat(String userMessage);
     }
 
+    private static final int MAX_CACHED_MODELS = 4;
+    private static final Map<String, OpenAiChatModel> MODEL_CACHE =
+            new LinkedHashMap<>(4, 0.75f, true) {
+                @Override
+                protected boolean removeEldestEntry(Map.Entry<String, OpenAiChatModel> eldest) {
+                    return size() > MAX_CACHED_MODELS;
+                }
+            };
+
     private LangChain4jDocsAgent() {
+    }
+
+    static OpenAiChatModel resolveSharedModel(String baseUrl, String token, String modelName) {
+        String key = baseUrl + "|" + modelName + "|" + token;
+        synchronized (MODEL_CACHE) {
+            OpenAiChatModel existing = MODEL_CACHE.get(key);
+            if (existing != null) {
+                return existing;
+            }
+            OpenAiChatModel created = OpenAiChatModel.builder()
+                    .baseUrl(baseUrl)
+                    .apiKey(token)
+                    .modelName(modelName)
+                    .timeout(Duration.ofSeconds(180))
+                    .maxRetries(1)
+                    .build();
+            MODEL_CACHE.put(key, created);
+            return created;
+        }
     }
 
     public static DocsAgentResult ask(String question,
@@ -80,13 +110,7 @@ public final class LangChain4jDocsAgent {
         String baseUrl = AiAuthClient.getApiBaseUrl();
         String modelName = AiAuthClient.getModel();
 
-        OpenAiChatModel model = OpenAiChatModel.builder()
-                .baseUrl(baseUrl)
-                .apiKey(token)
-                .modelName(modelName)
-                .timeout(Duration.ofSeconds(180))
-                .maxRetries(1)
-                .build();
+        OpenAiChatModel model = resolveSharedModel(baseUrl, token, modelName);
 
         Path docsDir = DEFAULT_DOCS_DIR;
         String extraDirCfg = ConfigManager.getProperty("AI_EXTRA_DOCS_DIR", "");

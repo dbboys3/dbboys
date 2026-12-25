@@ -402,6 +402,7 @@ public class CustomGenericStyledArea extends GenericStyledArea {
     }
 
     private static final double UNIFORM_IMAGE_DISPLAY_WIDTH = 500.0;
+    private static final double IMAGE_DECODE_MAX_WIDTH = 1200.0;
 
     protected Node createImageNode(String imgUrl) {
         ImageView imgView = new ImageView(new Image(IconPaths.FAILED_IMAGE));
@@ -417,13 +418,13 @@ public class CustomGenericStyledArea extends GenericStyledArea {
             boolean http = isHttpUrl(cleanUrl);
             Path localPath = http ? null : MarkdownAstSupport.resolveLocalPath(markdownFile, cleanUrl);
             if (http) {
-                // 网络图片后台加载，加载完成后一次性设定最终尺寸
-                Image netImage = new Image(cleanUrl, true);
+                // 网络图片后台加载，限制解码宽度避免原图全尺寸像素常驻
+                Image netImage = new Image(cleanUrl, IMAGE_DECODE_MAX_WIDTH, 0, true, true, true);
                 imageLoadSizeCallback(netImage, imgView, true, () -> onImageLoaded());
                 installNetworkImageContextMenu(pane, cleanUrl);
             } else if (localPath != null && Files.isRegularFile(localPath)) {
                 // 本地图片同步解码并在插入段落前定好最终尺寸，避免滚动到底部时高度跳变引发布局震荡
-                Image localImage = new Image(localPath.toUri().toString(), false);
+                Image localImage = new Image(localPath.toUri().toString(), IMAGE_DECODE_MAX_WIDTH, 0, true, true, false);
                 if (!localImage.isError() && localImage.getWidth() > 0) {
                     imgView.setImage(localImage);
                     applyFixedImageSize(imgView, localImage);
@@ -437,19 +438,32 @@ public class CustomGenericStyledArea extends GenericStyledArea {
     }
 
     private void imageLoadSizeCallback(Image image, ImageView imgView, boolean isHttp, Runnable onLoaded) {
-        image.progressProperty().addListener((obs, oldVal, newVal) -> {
-            if (newVal != null && newVal.doubleValue() >= 1.0) {
-                if (image.isError() || image.getWidth() <= 0) {
-                    imgView.setImage(new Image(IconPaths.FAILED_IMAGE));
-                    imgView.setFitWidth(64);
-                    imgView.setFitHeight(64);
-                } else {
-                    imgView.setImage(image);
-                    applyFixedImageSize(imgView, image);
-                    onLoaded.run();
+        if (image.getProgress() >= 1.0 || image.isError()) {
+            applyLoadedImage(image, imgView, onLoaded);
+            return;
+        }
+        javafx.beans.value.ChangeListener<Number> listener = new javafx.beans.value.ChangeListener<>() {
+            @Override
+            public void changed(javafx.beans.value.ObservableValue<? extends Number> obs, Number oldVal, Number newVal) {
+                if (newVal != null && (newVal.doubleValue() >= 1.0 || image.isError())) {
+                    image.progressProperty().removeListener(this);
+                    applyLoadedImage(image, imgView, onLoaded);
                 }
             }
-        });
+        };
+        image.progressProperty().addListener(listener);
+    }
+
+    private void applyLoadedImage(Image image, ImageView imgView, Runnable onLoaded) {
+        if (image.isError() || image.getWidth() <= 0) {
+            imgView.setImage(new Image(IconPaths.FAILED_IMAGE));
+            imgView.setFitWidth(64);
+            imgView.setFitHeight(64);
+        } else {
+            imgView.setImage(image);
+            applyFixedImageSize(imgView, image);
+            onLoaded.run();
+        }
     }
 
     private static void applyFixedImageSize(ImageView imgView, Image image) {
