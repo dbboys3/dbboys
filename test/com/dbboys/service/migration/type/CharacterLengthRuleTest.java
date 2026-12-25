@@ -30,6 +30,22 @@ public class CharacterLengthRuleTest {
                 CharacterLengthDefaults.forTarget("ORACLE", true).varcharMaxLength(),
                 "non-GBase-8s products decide by dbtype regardless of SQLMODE");
 
+        CharacterLengthDefaults.Values dameng = CharacterLengthDefaults.forTarget("DAMENG", false);
+        Assert.assertEquals("16179", dameng.charMaxLength(), "Dameng CHAR max default");
+        Assert.assertEquals("16179", dameng.varcharMaxLength(), "Dameng VARCHAR max default");
+        Assert.assertEquals("CLOB", dameng.charOverflowType(), "Dameng CHAR overflow default");
+        Assert.assertEquals("CLOB", dameng.varcharOverflowType(), "Dameng VARCHAR overflow default");
+        Assert.assertEquals(false, dameng.varcharIncludeLength(), "Dameng CLOB overflow without length");
+        List<ColumnsInfo> damengCols = new ArrayList<>(List.of(
+                col("c20k", "CHAR", 20000), col("v20k", "VARCHAR", 20000), col("v16k", "VARCHAR", 16000)));
+        Map<String, String> damengOverrides = TypeMapper.applyCharacterLengthChange(
+                "ORACLE", damengCols, "N/A",
+                dameng.charMaxLength(), dameng.charOverflowType(), dameng.charIncludeLength(),
+                dameng.varcharMaxLength(), dameng.varcharOverflowType(), dameng.varcharIncludeLength());
+        Assert.assertEquals("CLOB", damengOverrides.get("c20k"), "Dameng CHAR 20000 converts to CLOB");
+        Assert.assertEquals("CLOB", damengOverrides.get("v20k"), "Dameng VARCHAR 20000 converts to CLOB");
+        Assert.assertEquals(null, damengOverrides.get("v16k"), "Dameng VARCHAR 16000 keeps mapped type");
+
         CharacterLengthDefaults.Values mysql = CharacterLengthDefaults.forTarget("MYSQL", false);
         Assert.assertEquals("255", mysql.charMaxLength(), "MySQL CHAR max default");
         Assert.assertEquals("16383", mysql.varcharMaxLength(), "MySQL VARCHAR max default");

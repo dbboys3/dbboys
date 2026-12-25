@@ -42,9 +42,13 @@ public final class CharacterLengthDefaults {
             return new Values("255", "VARCHAR", true,
                     "16383", "TEXT", false);
         }
-        if ("ORACLE".equals(product) || "DAMENG".equals(product)) {
+        if ("ORACLE".equals(product)) {
             return new Values("2000", "CLOB", false,
                     "4000", "CLOB", false);
+        }
+        if ("DAMENG".equals(product)) {
+            return new Values("16179", "CLOB", false,
+                    "16179", "CLOB", false);
         }
         if ("INFORMIX".equals(product)) {
             return new Values("255", "LVARCHAR", true,
