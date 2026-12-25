@@ -189,7 +189,7 @@ public final class MigrationTaskRunner {
                                 + "elapsedSinceRequestMs={}",
                         task.getId(), expanded.size(), elapsedMillis(requestStartedNanos));
                 try {
-                    List<MigrationRunItem> pendingItems = pendingRunItems(expanded);
+                    List<MigrationRunItem> pendingItems = pendingRunItems(expanded, task.getMaskTables());
                     persistPendingRunItems(task, pendingItems, expanded);
                     submit(task, source, target, expanded);
                 } finally {
@@ -240,7 +240,7 @@ public final class MigrationTaskRunner {
             return;
         }
         task.getRunItems().setAll(pendingRunItems(
-                refs == null ? List.of() : refs));
+                refs == null ? List.of() : refs, task.getMaskTables()));
     }
 
     /** 编辑保存后把界面中的预览对象写回 SQLite，供重启后恢复。 */
@@ -249,7 +249,7 @@ public final class MigrationTaskRunner {
         if (task == null || refs == null || refs.isEmpty()) {
             return;
         }
-        List<MigrationRunItem> pendingItems = pendingRunItems(refs);
+        List<MigrationRunItem> pendingItems = pendingRunItems(refs, task.getMaskTables());
         persistPendingRunItems(task, pendingItems, refs);
     }
 
@@ -288,7 +288,7 @@ public final class MigrationTaskRunner {
                     if (task.isRunning() || !task.getRunItems().isEmpty()) {
                         return;
                     }
-                    List<MigrationRunItem> pendingItems = pendingRunItems(expanded);
+                    List<MigrationRunItem> pendingItems = pendingRunItems(expanded, task.getMaskTables());
                     persistPendingRunItems(task, pendingItems, expanded);
                     task.getRunItems().setAll(pendingItems);
                 } finally {
@@ -335,11 +335,16 @@ public final class MigrationTaskRunner {
             }
             MigrationRunItem item = new MigrationRunItem(kind, record.getName());
             StoredObjectInfo storedInfo = decodeObjectInfo(record.getInfo());
+            MigrationObjectRef restoredRef = new MigrationObjectRef(
+                    scope.catalog(), scope.schema(), kind, record.getName(),
+                    storedInfo.where(), storedInfo.parent());
             if (storedInfo.recorded()) {
-                item.setObjectRef(new MigrationObjectRef(
-                        scope.catalog(), scope.schema(), kind, record.getName(),
-                        storedInfo.where(), storedInfo.parent()));
+                item.setObjectRef(restoredRef);
             }
+            boolean masked = storedInfo.mask() != null ? storedInfo.mask()
+                    : (kind == MigrationObjectRef.Kind.TABLE
+                            && TableMigrationService.isMaskTableSelected(task.getMaskTables(), restoredRef));
+            item.setMask(masked);
             item.setStatus(status);
             item.setStartTime(record.getStartTime());
             item.setEndTime(record.getEndTime());
@@ -450,7 +455,7 @@ public final class MigrationTaskRunner {
         return !objects.isEmpty();
     }
 
-    private static String encodeObjectInfo(MigrationObjectRef ref) {
+    static String encodeObjectInfo(MigrationObjectRef ref, boolean mask) {
         org.json.JSONObject obj = new org.json.JSONObject();
         if (ref != null && ref.parent() != null && !ref.parent().isBlank()) {
             obj.put("parent", ref.parent());
@@ -458,28 +463,38 @@ public final class MigrationTaskRunner {
         if (ref != null && ref.where() != null && !ref.where().isBlank()) {
             obj.put("where", ref.where());
         }
+        obj.put("mask", mask);
         return obj.toString();
     }
 
-    private static StoredObjectInfo decodeObjectInfo(String info) {
+    static StoredObjectInfo decodeObjectInfo(String info) {
         if (info == null || info.isBlank()) {
             return StoredObjectInfo.EMPTY;
         }
         try {
             org.json.JSONObject obj = new org.json.JSONObject(info);
             return new StoredObjectInfo(true,
-                    obj.optString("parent", ""), obj.optString("where", ""));
+                    obj.optString("parent", ""), obj.optString("where", ""),
+                    obj.has("mask") ? obj.optBoolean("mask", false) : null);
         } catch (Exception ignored) {
             log.warn("Non-fatal exception caught and ignored (fallback behavior unchanged)", ignored);
             // Legacy c_info was a free-form note. Treat non-JSON text as WHERE.
-            return new StoredObjectInfo(true, "", info);
+            return new StoredObjectInfo(true, "", info, null);
         }
     }
 
-    private static List<MigrationRunItem> pendingRunItems(List<MigrationObjectRef> refs) {
+    private static MigrationRunItem newRunItem(MigrationObjectRef ref, java.util.Set<String> maskTables) {
+        MigrationRunItem item = new MigrationRunItem(ref);
+        item.setMask(ref != null && ref.kind() == MigrationObjectRef.Kind.TABLE
+                && TableMigrationService.isMaskTableSelected(maskTables, ref));
+        return item;
+    }
+
+    private static List<MigrationRunItem> pendingRunItems(List<MigrationObjectRef> refs,
+                                                          java.util.Set<String> maskTables) {
         List<MigrationRunItem> items = new ArrayList<>(refs.size());
         for (MigrationObjectRef ref : refs) {
-            items.add(new MigrationRunItem(ref));
+            items.add(newRunItem(ref, maskTables));
         }
         orderRunItemsByPhase(items);
         return items;
@@ -503,7 +518,7 @@ public final class MigrationTaskRunner {
             record.setSpeed(-1);
             record.setElapsed(-1);
             record.setProgress(-1);
-            record.setInfo(encodeObjectInfo(item.getObjectRef()));
+            record.setInfo(encodeObjectInfo(item.getObjectRef(), item.isMask()));
             records.add(record);
         }
         LocalDbRepository.createMigrationTaskRunItems(records);
@@ -551,9 +566,9 @@ public final class MigrationTaskRunner {
     private record SourceScope(String catalog, String schema) {
     }
 
-    private record StoredObjectInfo(boolean recorded, String parent, String where) {
+    record StoredObjectInfo(boolean recorded, String parent, String where, Boolean mask) {
         private static final StoredObjectInfo EMPTY =
-                new StoredObjectInfo(false, "", "");
+                new StoredObjectInfo(false, "", "", null);
     }
 
     /** 与实际迁移阶段一致：TYPE → TABLE → 其他非视图对象 → VIEW（同阶段内稳定保持原顺序）。 */
@@ -726,7 +741,7 @@ public final class MigrationTaskRunner {
         // 明细行：按展开后对象生成 PENDING 行（明细中央 tab 的 TableView 直接绑定；只显示对象名）
         List<MigrationRunItem> pendingItems = new ArrayList<>(orderedObjects.size());
         for (MigrationObjectRef ref : orderedObjects) {
-            pendingItems.add(new MigrationRunItem(ref));
+            pendingItems.add(newRunItem(ref, task.getMaskTables()));
         }
         orderRunItemsByPhase(pendingItems);
         task.getRunItems().setAll(pendingItems);
@@ -955,7 +970,7 @@ public final class MigrationTaskRunner {
             record.setTaskId(task.getId());
             record.setKind(item.getKind() == null ? "" : item.getKind().name());
             record.setName(item.getName() == null ? "" : item.getName());
-            record.setInfo(encodeObjectInfo(item.getObjectRef()));
+            record.setInfo(encodeObjectInfo(item.getObjectRef(), item.isMask()));
             record.setStatus(item.getStatus() == null ? "" : item.getStatus().name());
             record.setStartTime(item.getStartTime() == null ? "" : item.getStartTime());
             record.setEndTime(item.getEndTime() == null ? "" : item.getEndTime());

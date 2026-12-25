@@ -62,6 +62,11 @@ public class MigrationRunItem {
     public MigrationObjectRef getObjectRef() { return objectRef; }
     public void setObjectRef(MigrationObjectRef objectRef) { this.objectRef = objectRef; }
 
+    /** 本次运行该表是否启用脱敏（快照随运行明细持久化）。 */
+    private boolean mask;
+    public boolean isMask() { return mask; }
+    public void setMask(boolean mask) { this.mask = mask; }
+
     // --- status ---
     public Status getStatus() { return status.get(); }
     public ObjectProperty<Status> statusProperty() { return status; }

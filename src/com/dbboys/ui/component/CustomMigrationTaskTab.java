@@ -138,20 +138,20 @@ public class CustomMigrationTaskTab extends CustomTab {
     }
 
     /** 成功率单元格：上方百分比文字，下方 5px 横向绿/红占比条。 */
-    /** 对象名后附浅灰色、缩小 30% 的 WHERE 条件。 */
+    /** 对象名后附浅灰色、缩小 30% 的 WHERE 条件，脱敏标记紧跟其后。 */
     private static final class ObjectNameWhereCell
             extends CustomTableCell<MigrationRunItem, String> {
         private final Label nameLabel = new Label();
         private final Label whereLabel = new Label();
-        private final HBox content = new HBox(6, nameLabel, whereLabel);
+        private final Label maskLabel = new Label();
+        private final HBox content = new HBox(6, nameLabel, whereLabel, maskLabel);
         private final Tooltip tooltip = new Tooltip();
 
         private ObjectNameWhereCell() {
             nameLabel.getStyleClass().add("migration-detail-object-name");
             whereLabel.getStyleClass().add("migration-detail-where");
+            maskLabel.getStyleClass().add("migration-detail-where");
             content.setAlignment(Pos.CENTER_LEFT);
-            HBox.setHgrow(whereLabel, Priority.SOMETIMES);
-            whereLabel.setMaxWidth(Double.MAX_VALUE);
         }
 
         @Override
@@ -167,18 +167,27 @@ public class CustomMigrationTaskTab extends CustomTab {
             MigrationRunItem row = getTableView().getItems().get(getIndex());
             String where = row == null || row.getObjectRef() == null
                     ? "" : row.getObjectRef().where();
-            if (where == null || where.isBlank()) {
+            String condition = where == null ? "" : where.trim();
+            boolean masked = row != null && row.isMask();
+            if (condition.isEmpty() && !masked) {
                 setText(item);
                 return;
             }
-            String condition = where.trim();
-            if (!condition.regionMatches(true, 0, "WHERE", 0, "WHERE".length())) {
-                condition = "WHERE " + condition;
+            if (!condition.isEmpty()) {
+                if (!condition.regionMatches(true, 0, "WHERE", 0, "WHERE".length())) {
+                    condition = "WHERE " + condition;
+                }
+                condition = "(" + condition + ")";
             }
-            condition = "(" + condition + ")";
+            String maskText = masked
+                    ? "(" + I18n.t("migration.editor.mask_checkbox", "脱敏") + ")" : "";
             nameLabel.setText(item);
             whereLabel.setText(condition);
-            tooltip.setText(item + "  " + condition);
+            maskLabel.setText(maskText);
+            StringBuilder tip = new StringBuilder(item);
+            if (!condition.isEmpty()) tip.append("  ").append(condition);
+            if (!maskText.isEmpty()) tip.append("  ").append(maskText);
+            tooltip.setText(tip.toString());
             setText(null);
             setGraphic(content);
             setTooltip(tooltip);

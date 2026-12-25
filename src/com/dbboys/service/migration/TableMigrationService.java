@@ -2729,7 +2729,7 @@ public class TableMigrationService {
                 && isMaskTableSelected(ctx.request.maskTables(), pipe.table);
     }
 
-    private static boolean isMaskTableSelected(java.util.Set<String> maskTables, MigrationObjectRef table) {
+    static boolean isMaskTableSelected(java.util.Set<String> maskTables, MigrationObjectRef table) {
         if (maskTables == null || maskTables.isEmpty() || table == null) return false;
         String bare = unqualifyTableName(table.name());
         String disp = table.displayName();
