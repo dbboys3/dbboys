@@ -120,7 +120,13 @@ public final class SystemMetadataFilter {
         addExact(specs, "GBASE 8C", KIND_SCHEMA,
                 "blockchain", "coverage", "cstore", "db4ai", "dbe_perf",
                 "dbe_pldebugger", "dbe_pldeveloper", "dbe_sql_util", "pkg_service",
-                "snapshot", "sqladvisor", "xmltype");
+                "snapshot", "sqladvisor", "xmltype",
+                "compat_tools", "dbms_alert", "dbms_application_info", "dbms_assert", "dbms_debug",
+                "dbms_job", "dbms_lob", "dbms_lock", "dbms_metadata", "dbms_obfuscation_toolkit",
+                "dbms_output", "dbms_pipe", "dbms_random", "dbms_rls", "dbms_rowid", "dbms_snapshot",
+                "dbms_sql", "dbms_stats", "dbms_utility", "dbms_xmldom", "dbms_xmlparser", "plunit",
+                "plvchr", "plvdate", "plvlex", "plvstr", "plvsubst", "utl_encode", "utl_file",
+                "utl_i18n", "utl_match", "utl_raw", "utl_smtp", "utl_tcp", "utl_url", "wmsys");
 
         addExact(specs, "DB2", KIND_SCHEMA,
                 "NULLID", "SQLJ", "SYSCAT", "SYSFUN", "SYSIBM", "SYSIBMADM",

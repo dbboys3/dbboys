@@ -119,6 +119,7 @@ public  class LocalDbRepository {
             try (Statement stmt = conn.createStatement()) {
                 stmt.executeUpdate("ALTER TABLE t_connect ADD COLUMN " + col[0] + " " + col[1]);
             } catch (Exception ignored) {
+                log.debug("Skip adding t_connect column {}: {}", col[0], ignored.getMessage());
             }
         }
 
@@ -173,6 +174,7 @@ public  class LocalDbRepository {
         try (Statement stmt = conn.createStatement()) {
             stmt.executeUpdate(sql);
         } catch (Exception ignored) {
+            log.debug("Skip startup migration SQL [{}]: {}", sql, ignored.getMessage());
         }
     }
 

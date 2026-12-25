@@ -642,7 +642,7 @@ public class ConnectionServiceImpl implements ConnectionService {
             repo.setDatabase(conn, database.getName());
             return new ConnectionLease(conn, false);
         } catch (SQLException e) {
-            log.error("Exception caught and handled by fallback (no rethrow)", e);
+            log.debug("Cross-database switch fallback to reconnect: {}", e.getMessage());
             DatabasePlatform dialect = platformResolver.getPlatform(connect.getDbtype());
             String fallback = resolveReconnectFallbackDatabase(dialect, connect);
             if (dialect != null

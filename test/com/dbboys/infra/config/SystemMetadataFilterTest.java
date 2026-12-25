@@ -27,6 +27,23 @@ public class SystemMetadataFilterTest {
     }
 
     @Test
+    public void gbase8cExcludesAdditionalSystemSchemasButOpenGaussDoesNot() {
+        String[] extra = {
+                "compat_tools", "dbms_alert", "dbms_application_info", "dbms_assert", "dbms_debug",
+                "dbms_job", "dbms_lob", "dbms_lock", "dbms_metadata", "dbms_obfuscation_toolkit",
+                "dbms_output", "dbms_pipe", "dbms_random", "dbms_rls", "dbms_rowid", "dbms_snapshot",
+                "dbms_sql", "dbms_stats", "dbms_utility", "dbms_xmldom", "dbms_xmlparser", "plunit",
+                "plvchr", "plvdate", "plvlex", "plvstr", "plvsubst", "utl_encode", "utl_file",
+                "utl_i18n", "utl_match", "utl_raw", "utl_smtp", "utl_tcp", "utl_url", "wmsys"};
+        for (String name : extra) {
+            Assert.assertTrue(SystemMetadataFilter.isExcludedByDefault("GBASE 8C", name),
+                    "GBase 8c should exclude " + name);
+            Assert.assertFalse(SystemMetadataFilter.isExcludedByDefault("OPENGAUSS", name),
+                    "openGauss should not be affected by GBase 8c-only exclusion " + name);
+        }
+    }
+
+    @Test
     public void kingbaseAndOracleRulesMatchKnownDefaultLists() {
         Assert.assertTrue(SystemMetadataFilter.isExcludedByDefault("KINGBASE", "sys_catalog"), "kingbase sys_catalog excluded");
         Assert.assertTrue(SystemMetadataFilter.isExcludedByDefault("KINGBASE", "pg_temp_2"), "kingbase pg_ prefix excluded");
