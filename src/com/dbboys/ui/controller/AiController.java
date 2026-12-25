@@ -845,11 +845,22 @@ public class AiController {
             double naturalWidth = Math.ceil(measuringText.getLayoutBounds().getWidth()) + 1;
             return Math.max(1, Math.min(naturalWidth, maxContentWidth));
         }, area.fontProperty(), aiChatMessages.widthProperty()));
-        area.prefHeightProperty().bind(Bindings.createDoubleBinding(() -> {
-            measuringText.setFont(area.getFont());
-            measuringText.setWrappingWidth(Math.max(1, area.getPrefWidth()));
-            return Math.max(1, Math.ceil(measuringText.getLayoutBounds().getHeight()) + 2);
-        }, area.fontProperty(), area.prefWidthProperty()));
+        area.skinProperty().addListener((obs, oldSkin, newSkin) -> {
+            if (newSkin == null) {
+                return;
+            }
+            area.applyCss();
+            Node contentNode = area.lookup(".content");
+            if (!(contentNode instanceof Region content)) {
+                return;
+            }
+            area.prefHeightProperty().unbind();
+            area.prefHeightProperty().bind(Bindings.createDoubleBinding(() -> {
+                double contentWidth = area.getWidth() > 0 ? area.getWidth() : area.getPrefWidth();
+                return Math.max(1, content.prefHeight(Math.max(1, contentWidth)));
+            }, area.widthProperty(), area.prefWidthProperty(), area.fontProperty(),
+                    content.paddingProperty(), content.insetsProperty()));
+        });
         return area;
     }
 
