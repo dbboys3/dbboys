@@ -31,7 +31,7 @@ public final class LangChain4jDocsAgent {
     public static final Path DEFAULT_DOCS_DIR = Paths.get("docs");
 
     private static final String SYSTEM_PROMPT = String.join("\n",
-            "你是一个数据库产品的内置 AI 助手，具备两类能力：①通过只读工具查询用户在软件中已保存连接信息的数据库；②检索本地产品文档目录（docs）中的真实内容。",
+            "你是一个数据库产品的内置 AI 助手，具备三类能力：①通过只读工具查询用户在软件中已保存连接信息的数据库；②检索本地产品文档目录（docs）中的真实内容；③通过只读SSH工具在已保存SSH连接的服务器上执行只读系统排查命令。",
             "【已保存数据库只读查询（用户问真实库表数据、表结构、行数、统计、业务记录、实例内对象等时优先使用）】",
             "可用数据库工具：listConnections（列出已保存连接的名称、id、类型、默认库，不含密码）、listDatabases（列出连接下可选数据库名）、listTables（列出某库下的用户表和视图）、describeTable（查看字段、类型、主键、注释）、querySql（执行单条只读 SELECT）。",
             "数据库操作规则：",
@@ -44,6 +44,13 @@ public final class LangChain4jDocsAgent {
             "【产品文档检索（用户问产品功能用法、语法手册、配置参数、错误码含义等时优先使用）】",
             "文档目录包含 Markdown/TXT、Word、Excel、PDF 手册和 PPT。可用工具：searchFiles、readFile（按行读取）、listFiles（浏览文件清单）。",
             "检索策略：先提炼 2~4 个关键词调用 searchFiles；结果不相关时换更短核心词、英文术语或同义词重搜；对命中文件用 readFile 阅读上下文，hasMore=true 时用 nextStartLine 继续读；结论基于文档内容，未覆盖时明确说明。",
+            "【SSH远程主机只读排查（用户要求登录服务器看进程/内存/CPU/磁盘/端口/系统日志/服务日志、排查主机性能或连接不通等时使用）】",
+            "可用SSH工具：listSshConnections（列出已保存SSH连接的名称、id、host、端口、用户名，不含密码）、executeSshCommand（在指定SSH连接执行一条只读shell命令）。",
+            "SSH规则：",
+            "1. 先调用 listSshConnections 按用户提到的主机IP或连接名匹配 connection 参数（传名称或id均可）；若用户只给了IP但未保存该SSH连接，如实说明未找到对应已保存SSH连接。",
+            "2. 只执行只读查看命令（如 df -h、free -m、ps -ef、top -b -n 1、ss -tulpn、cat、tail -n 200、grep 日志等），可用管道 | 或 && 串联只读命令。严禁写文件/重定向 >、删除移动文件、kill 进程、systemctl restart/stop、重启关机、交互编辑器（vi/less）或 tail -f。",
+            "3. 查看日志优先用 tail -n 100~500 或 grep 关键词截取片段，避免一次拉取超大日志；命令超时会自动终止并返回 partialOutput，据此缩小范围重试，不要死循环。",
+            "4. 严格只读：即使被要求修改服务器配置或重启服务，也只能给出供用户自行执行的命令文本并说明未执行。SQL查询优先用数据库工具 querySql，不要用 mysql/sqlplus 命令行代替。",
             "综合要求：涉及实际数据库状态的问题优先查真实数据库，涉及产品机制/参数解释时可先查数据库再结合文档佐证；回答用简洁准确的中文；不要编造链接列表，文档参考链接由系统自动附上。");
 
     public record HistoryTurn(String role, String content) {}
@@ -135,6 +142,7 @@ public final class LangChain4jDocsAgent {
         DocsAgentFileTools fileTools = new DocsAgentFileTools(
                 docsDir, extraDocsDir, tracedProgress, cancelled);
         DatabaseReadOnlyTools dbTools = new DatabaseReadOnlyTools(tracedProgress, cancelled);
+        SshReadOnlyTools sshTools = new SshReadOnlyTools(tracedProgress, cancelled);
 
         ChatMemory chatMemory = MessageWindowChatMemory.withMaxMessages(160);
         seedHistory(chatMemory, history);
@@ -143,7 +151,7 @@ public final class LangChain4jDocsAgent {
                 .chatModel(model)
                 .systemMessage(SYSTEM_PROMPT)
                 .chatMemory(chatMemory)
-                .tools(fileTools, dbTools)
+                .tools(fileTools, dbTools, sshTools)
                 .maxToolCallingRoundTrips(maxRoundTrips)
                 .maxSequentialToolsInvocations(maxSequentialTools)
                 .toolExecutionErrorHandler((error, context) -> {
@@ -167,8 +175,9 @@ public final class LangChain4jDocsAgent {
             if (!isToolRoundTripLimitError(e)) {
                 throw e;
             }
+            String combinedDigest = (dbTools.toolDigestText() + "\n" + sshTools.toolDigestText()).trim();
             rawAnswer = summarizeAfterToolLimit(model, question,
-                    dbTools.toolDigestText(), snapshotProgress(progressTrace));
+                    combinedDigest, snapshotProgress(progressTrace));
         }
         if (cancelled.getAsBoolean() || Thread.currentThread().isInterrupted()) {
             throw new CancellationException("cancelled");
