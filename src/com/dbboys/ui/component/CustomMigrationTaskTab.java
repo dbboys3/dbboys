@@ -557,6 +557,11 @@ public class CustomMigrationTaskTab extends CustomTab {
 
     /** 首次展示时显示通用 loading 图标，历史恢复或对象清单展开结束后隐藏。 */
     private void loadRunItems(boolean forcePreview) {
+        if (!task.isRunning() && task.getRunItems().isEmpty()
+                && task.getSavePreviewObjects() != null
+                && !task.getSavePreviewObjects().isEmpty()) {
+            MigrationTaskRunner.showPendingPreview(task, task.getSavePreviewObjects());
+        }
         if (task.isRunning() || (!forcePreview && !task.getRunItems().isEmpty())) {
             detailLoadingIndicator.setVisible(false);
             detailLoadingIndicator.setManaged(false);

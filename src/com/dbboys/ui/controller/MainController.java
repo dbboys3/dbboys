@@ -2286,9 +2286,16 @@ public class MainController {
                 task.getSavePreviewObjects() == null
                         ? List.of()
                         : List.copyOf(task.getSavePreviewObjects());
+        boolean previewReady = !preview.isEmpty();
         com.dbboys.model.MigrationTask persistTask = task.copyForPersistence();
         com.dbboys.infra.db.LocalDbRepository.submitMigrationWrite(() -> {
             boolean saved = com.dbboys.infra.db.LocalDbRepository.createMigrationTask(persistTask);
+            if (saved && previewReady) {
+                com.dbboys.service.migration.MigrationTaskRunner.persistPendingPreview(
+                        persistTask, preview);
+                com.dbboys.infra.db.LocalDbRepository.updateMigrationTaskRunInfo(
+                        persistTask.getId(), "", "", persistTask.getRunCountsJson());
+            }
             Platform.runLater(() -> {
                 if (!saved) {
                     AlertUtil.CustomAlert(I18n.t("common.error", "Error"),
@@ -2296,6 +2303,9 @@ public class MainController {
                     return;
                 }
                 task.setId(persistTask.getId());
+                if (previewReady) {
+                    com.dbboys.service.migration.MigrationTaskRunner.showPendingPreview(task, preview);
+                }
                 addMigrationTaskToTree(task);
                 if (startAfterSave) {
                     com.dbboys.service.migration.MigrationTaskRunner.start(task);
