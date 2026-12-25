@@ -37,11 +37,13 @@ public final class Gbase8cMetadataRepository extends OpenGaussFamilyMetadataRepo
 
     @Override
     public List<Schema> getSchemas(Connection conn) throws SQLException {
-        return filterSystemSchemas(super.getSchemas(conn));
+        List<Schema> schemas = super.getSchemas(conn);
+        return com.dbboys.infra.config.SystemMetadataFilter.isShowSystemMetadata()
+                ? schemas : filterSystemSchemas(schemas);
     }
 
     static List<Schema> filterSystemSchemas(Collection<Schema> schemas) {
-        return filterExcludedSchemas(schemas);
+        return filterExcludedSchemas("GBASE 8C", schemas);
     }
 
     @Override

@@ -75,7 +75,9 @@ public final class KingbaseMetadataRepository extends PostgreSqlFamilyMetadataRe
 
     @Override
     public List<Schema> getSchemas(Connection conn) throws SQLException {
-        return filterSystemSchemas(super.getSchemas(conn));
+        List<Schema> schemas = super.getSchemas(conn);
+        return com.dbboys.infra.config.SystemMetadataFilter.isShowSystemMetadata()
+                ? schemas : filterSystemSchemas(schemas);
     }
 
     @Override
@@ -167,7 +169,7 @@ public final class KingbaseMetadataRepository extends PostgreSqlFamilyMetadataRe
         }
         List<Schema> result = new ArrayList<>();
         for (Schema schema : schemas) {
-            if (schema != null && !KingbaseDialect.isSystemSchemaName(schema.getName())) {
+            if (schema != null && !com.dbboys.infra.config.SystemMetadataFilter.isExcludedByDefault("KINGBASE", schema.getName())) {
                 result.add(schema);
             }
         }

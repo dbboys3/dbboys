@@ -91,6 +91,24 @@ public final class OracleMetadataRepository extends OracleFamilyMetadataReposito
             order by username
             """;
 
+    private static final String SQL_USERS_WITH_SIZE_ALL = """
+            select u.username, nvl(s.total_bytes, 0) as schema_bytes,
+                   to_char(u.created, 'YYYY-MM-DD') as created_time
+            from all_users u
+            left join (
+                select owner, sum(bytes) as total_bytes
+                from dba_segments
+                group by owner
+            ) s on s.owner = u.username
+            order by u.username
+            """;
+
+    private static final String SQL_USERS_WITH_CREATED_ALL = """
+            select username, to_char(created, 'YYYY-MM-DD') as created_time
+            from all_users
+            order by username
+            """;
+
     private static final String SQL_SCHEMA_INFO = """
             select
                 username as schema_name,
@@ -305,12 +323,14 @@ public final class OracleMetadataRepository extends OracleFamilyMetadataReposito
 
     @Override
     protected String sqlUsersWithSize() {
-        return SQL_USERS_WITH_SIZE;
+        return com.dbboys.infra.config.SystemMetadataFilter.isShowSystemMetadata()
+                ? SQL_USERS_WITH_SIZE_ALL : SQL_USERS_WITH_SIZE;
     }
 
     @Override
     protected String sqlUsersWithCreated() {
-        return SQL_USERS_WITH_CREATED;
+        return com.dbboys.infra.config.SystemMetadataFilter.isShowSystemMetadata()
+                ? SQL_USERS_WITH_CREATED_ALL : SQL_USERS_WITH_CREATED;
     }
 
     @Override

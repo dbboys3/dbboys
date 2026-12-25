@@ -48,7 +48,7 @@ public final class DamengMetadataRepository extends OracleFamilyMetadataReposito
                 'ANONYMOUS','APPQOSSYS','AUDSYS','CTXSYS','DBSNMP','DIP','DMSYS','DVF','DVSYS',
                 'FLOWS_FILES','GGSYS','GSMADMIN_INTERNAL','GSMCATUSER','GSMUSER','LBACSYS','MDDATA',
                 'MDSYS','OJVMSYS','OLAPSYS','DMHSYS','OUTLN','REMOTE_SCHEDULER_AGENT','SI_INFORMTN_SCHEMA',
-                'SPATIAL_CSW_ADMIN_USR','SPATIAL_WFS_ADMIN_USR','SYS','SYS$UMF','SYSBACKUP','SYSDG',
+                'SPATIAL_CSW_ADMIN_USR','SPATIAL_WFS_ADMIN_USR','SYS$UMF','SYSBACKUP','SYSDG',
                 'SYSKM','SYSRAC','SYSTEM','WMSYS','XDB','XS$NULL'
             )
             order by username
@@ -72,27 +72,12 @@ public final class DamengMetadataRepository extends OracleFamilyMetadataReposito
                 from dba_segments
                 group by owner
             ) s on s.owner = u.username
-            where u.username not in (
-                'ANONYMOUS','APPQOSSYS','AUDSYS','CTXSYS','DBSNMP','DIP','DMSYS','DVF','DVSYS',
-                'FLOWS_FILES','GGSYS','GSMADMIN_INTERNAL','GSMCATUSER','GSMUSER','LBACSYS','MDDATA',
-                'MDSYS','OJVMSYS','OLAPSYS','DMHSYS','OUTLN','REMOTE_SCHEDULER_AGENT','SI_INFORMTN_SCHEMA',
-                'SPATIAL_CSW_ADMIN_USR','SPATIAL_WFS_ADMIN_USR','SYS','SYS$UMF','SYSBACKUP','SYSDG',
-                'SYSKM','SYSRAC','SYSTEM','WMSYS','XDB','XS$NULL'
-            )
             order by u.username
             """;
 
-    /** Same filter as {@link #SQL_USERS}, plus schema creation date for tree tooltips. */
     private static final String SQL_USERS_WITH_CREATED = """
             select username, to_char(created, 'YYYY-MM-DD') as created_time
             from all_users
-            where username not in (
-                'ANONYMOUS','APPQOSSYS','AUDSYS','CTXSYS','DBSNMP','DIP','DMSYS','DVF','DVSYS',
-                'FLOWS_FILES','GGSYS','GSMADMIN_INTERNAL','GSMCATUSER','GSMUSER','LBACSYS','MDDATA',
-                'MDSYS','OJVMSYS','OLAPSYS','DMHSYS','OUTLN','REMOTE_SCHEDULER_AGENT','SI_INFORMTN_SCHEMA',
-                'SPATIAL_CSW_ADMIN_USR','SPATIAL_WFS_ADMIN_USR','SYS','SYS$UMF','SYSBACKUP','SYSDG',
-                'SYSKM','SYSRAC','SYSTEM','WMSYS','XDB','XS$NULL'
-            )
             order by username
             """;
 

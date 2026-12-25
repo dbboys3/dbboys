@@ -29,7 +29,8 @@ public class ConfigManager {
         Map.entry("EXPORT_MASK_DEFAULT_NUMERIC", "NONE"),
         Map.entry("EXPORT_MASK_DEFAULT_DATE", "NONE"),
         Map.entry("EXPORT_MASK_DEFAULT_LOB", "NONE"),
-        Map.entry("EXPORT_MASK_STRING_REPLACEMENTS", "[]")
+        Map.entry("EXPORT_MASK_STRING_REPLACEMENTS", "[]"),
+        Map.entry("METADATA_SHOW_SYSTEM_OBJECTS", "false")
     );
 
     public static Map<String, String> getDefaults() {

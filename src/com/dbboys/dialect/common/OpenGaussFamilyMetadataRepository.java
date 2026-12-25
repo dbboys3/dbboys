@@ -9,8 +9,6 @@ import java.sql.SQLException;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.List;
-import java.util.Locale;
-import java.util.Set;
 
 /**
  * Shared metadata implementation for the openGauss family (openGauss, GBase 8c).
@@ -23,19 +21,14 @@ import java.util.Set;
  */
 public abstract class OpenGaussFamilyMetadataRepository extends PostgreSqlFamilyMetadataRepository {
 
-    private static final Set<String> EXCLUDED_SCHEMA_NAMES = Set.of(
-            "blockchain", "coverage", "cstore", "db4ai", "dbe_perf",
-            "dbe_pldebugger", "dbe_pldeveloper", "dbe_sql_util", "pkg_service",
-            "snapshot", "sqladvisor", "xmltype");
-
-    public static List<Schema> filterExcludedSchemas(Collection<Schema> schemas) {
+    public static List<Schema> filterExcludedSchemas(String dbType, Collection<Schema> schemas) {
         if (schemas == null || schemas.isEmpty()) {
             return List.of();
         }
         List<Schema> result = new ArrayList<>();
         for (Schema schema : schemas) {
-            if (schema != null && (schema.getName() == null
-                    || !EXCLUDED_SCHEMA_NAMES.contains(schema.getName().trim().toLowerCase(Locale.ROOT)))) {
+            if (schema != null && !com.dbboys.infra.config.SystemMetadataFilter.isExcludedByDefault(
+                    dbType, schema.getName())) {
                 result.add(schema);
             }
         }
