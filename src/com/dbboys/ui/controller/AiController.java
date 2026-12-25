@@ -3,12 +3,7 @@ package com.dbboys.ui.controller;
 import com.dbboys.app.AppExecutor;
 import com.dbboys.app.AppState;
 import com.dbboys.ui.util.SnapshotUtil;
-import javafx.embed.swing.SwingFXUtils;
-import javafx.scene.SnapshotParameters;
-import javafx.scene.image.WritableImage;
 import javafx.scene.paint.Color;
-import javafx.scene.transform.Transform;
-import java.awt.image.BufferedImage;
 import com.dbboys.infra.i18n.I18n;
 import com.dbboys.infra.config.ConfigManager;
 import com.dbboys.infra.ai.AiApiClient;
@@ -644,24 +639,13 @@ public class AiController {
         }
 
         try {
-            aiChatMessages.applyCss();
             double width = aiChatMessages.getWidth();
             double height = aiChatMessages.getHeight();
             if (width <= 0 || height <= 0) {
                 NotificationUtil.showMainNotification(I18n.t("ai.notice.screenshot.empty", "当前没有可截图的对话内容"));
                 return;
             }
-
-            double scale = Math.min(2.0, Math.min(3200.0 / width,
-                    Math.sqrt(32_000_000.0 / (width * height))));
-            scale = Math.max(0.25, scale);
-
-            SnapshotParameters params = new SnapshotParameters();
-            params.setTransform(Transform.scale(scale, scale));
-            params.setFill(resolveChatBackgroundColor());
-            WritableImage fxImage = aiChatMessages.snapshot(params, null);
-            BufferedImage bufferedImage = SwingFXUtils.fromFXImage(fxImage, null);
-            SnapshotUtil.copyToClipboardAsync(bufferedImage, AppState.getNoticePane(), null);
+            SnapshotUtil.snapshotNode(aiChatMessages, AppState.getNoticePane(), resolveChatBackgroundColor());
         } catch (Exception e) {
             log.error("Failed to capture AI chat snapshot", e);
             NotificationUtil.showMainNotification(

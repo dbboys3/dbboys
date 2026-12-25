@@ -2,33 +2,24 @@ package com.dbboys.ui.util;
 
 import com.dbboys.app.AppExecutor;
 import com.dbboys.app.AppState;
-import javafx.application.Platform;
 import com.dbboys.infra.i18n.I18n;
+import com.dbboys.ui.notification.NotificationUtil;
+import javafx.application.Platform;
 import javafx.embed.swing.SwingFXUtils;
-import com.dbboys.ui.notification.NotificationUtil;
-import javafx.scene.Node;
-import com.dbboys.ui.notification.NotificationUtil;
-import javafx.scene.Parent;
-import com.dbboys.ui.notification.NotificationUtil;
-import javafx.scene.SnapshotParameters;
-import com.dbboys.ui.notification.NotificationUtil;
-import javafx.scene.control.TableView;
-import com.dbboys.ui.notification.NotificationUtil;
-import javafx.scene.image.WritableImage;
-import com.dbboys.ui.notification.NotificationUtil;
-import javafx.scene.layout.StackPane;
-import com.dbboys.ui.notification.NotificationUtil;
-import javafx.scene.paint.Color;
-import com.dbboys.ui.notification.NotificationUtil;
 import javafx.geometry.Rectangle2D;
-import com.dbboys.ui.notification.NotificationUtil;
+import javafx.scene.Node;
+import javafx.scene.Parent;
+import javafx.scene.SnapshotParameters;
+import javafx.scene.control.TableView;
+import javafx.scene.image.WritableImage;
+import javafx.scene.layout.StackPane;
+import javafx.scene.paint.Color;
 import javafx.scene.transform.Transform;
-import com.dbboys.ui.notification.NotificationUtil;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 
 import javax.imageio.ImageIO;
-import java.awt.*;
+import java.awt.Toolkit;
 import java.awt.datatransfer.Clipboard;
 import java.awt.datatransfer.DataFlavor;
 import java.awt.datatransfer.Transferable;
@@ -37,51 +28,56 @@ import java.awt.image.BufferedImage;
 import java.io.File;
 import java.io.IOException;
 import java.nio.file.Files;
+import java.util.ArrayList;
 import java.util.Collections;
+import java.util.Iterator;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Set;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 public class SnapshotUtil {
     private static final Logger log = LogManager.getLogger(SnapshotUtil.class);
     private static final double SNAPSHOT_SCALE = 2.0;
+    private static final long MAX_SNAPSHOT_PIXELS = 16_000_000L;
+    private static final double MAX_SNAPSHOT_WIDTH_PX = 3200.0;
+    private static final int MAX_SESSION_TEMP_FILES = 20;
     private static final double TABLE_HEADER_HEIGHT = 21.0;
     private static final double TABLE_FIXED_CELL_SIZE = 21.0;
     private static final String TEMP_FILE_PREFIX = "dbboys_screenshot_";
     private static final String TEMP_FILE_SUFFIX = ".png";
 
+    /** 截图写剪贴板共用系统剪贴板，全局同一时刻只允许一个截图任务，避免连点叠加内存峰值。 */
+    private static final AtomicBoolean SNAPSHOT_IN_PROGRESS = new AtomicBoolean(false);
+    private static final Set<File> SESSION_TEMP_FILES = new LinkedHashSet<>();
+    private static boolean shutdownHookRegistered = false;
+
     private SnapshotUtil() {
     }
 
     public static void copyToClipboard(WritableImage image, StackPane noticePane) {
-        try {
-            File tempFile = Files.createTempFile(TEMP_FILE_PREFIX, TEMP_FILE_SUFFIX).toFile();
-            tempFile.deleteOnExit();
-
-            BufferedImage bufferedImage = SwingFXUtils.fromFXImage(image, null);
-            ImageIO.write(bufferedImage, "png", tempFile);
-
-            Clipboard clipboard = Toolkit.getDefaultToolkit().getSystemClipboard();
-            clipboard.setContents(new FileListTransferable(tempFile), null);
-
-            NotificationUtil.showNotification(
-                    noticePane,
-                    I18n.t("snapshot.notice.copied", "截图已保存到临时文件并复制到剪切板")
-            );
-        } catch (IOException e) {
-            log.error("Failed to write snapshot image.", e);
-            NotificationUtil.showMainNotification(
-                    I18n.t("snapshot.error.write_failed", "截图写入临时文件失败：%s").formatted(e.getMessage())
-            );
+        if (image == null) {
+            return;
         }
+        BufferedImage bufferedImage = SwingFXUtils.fromFXImage(image, null);
+        copyToClipboardAsync(bufferedImage, noticePane, null);
     }
 
-    /** 后台编码 PNG 并写入文件剪贴板，避免在 FX 线程编码大图卡界面；完成后在 FX 线程执行 onComplete。 */
+    /** 后台编码 PNG 并写入文件剪贴板；完成后释放 BufferedImage 资源并在 FX 线程回调 onComplete。 */
     public static void copyToClipboardAsync(BufferedImage bufferedImage, StackPane noticePane, Runnable onComplete) {
+        if (bufferedImage == null) {
+            if (onComplete != null) {
+                onComplete.run();
+            }
+            return;
+        }
         AppExecutor.runAsync(() -> {
             boolean ok = true;
             String errorMessage = "";
             try {
                 File tempFile = Files.createTempFile(TEMP_FILE_PREFIX, TEMP_FILE_SUFFIX).toFile();
-                tempFile.deleteOnExit();
                 ImageIO.write(bufferedImage, "png", tempFile);
+                trackAndCleanTempFiles(tempFile);
 
                 Clipboard clipboard = Toolkit.getDefaultToolkit().getSystemClipboard();
                 clipboard.setContents(new FileListTransferable(tempFile), null);
@@ -89,6 +85,8 @@ public class SnapshotUtil {
                 ok = false;
                 errorMessage = e.getMessage() != null ? e.getMessage() : e.getClass().getSimpleName();
                 log.error("Failed to write snapshot image.", e);
+            } finally {
+                bufferedImage.flush();
             }
             boolean success = ok;
             String msg = errorMessage;
@@ -101,6 +99,9 @@ public class SnapshotUtil {
                                     targetPane,
                                     I18n.t("snapshot.notice.copied", "截图已保存到临时文件并复制到剪切板")
                             );
+                        } else {
+                            NotificationUtil.showMainNotification(
+                                    I18n.t("snapshot.notice.copied", "截图已保存到临时文件并复制到剪切板"));
                         }
                     } else {
                         NotificationUtil.showMainNotification(
@@ -121,16 +122,22 @@ public class SnapshotUtil {
 
     public static void snapshotSceneRoot() {
         Node sceneRoot = AppState.getSceneRoot();
-        if (sceneRoot == null) {
+        if (sceneRoot == null || !SNAPSHOT_IN_PROGRESS.compareAndSet(false, true)) {
             return;
         }
-        prepareNodeForSnapshot(sceneRoot);
-        WritableImage image = createSnapshot(
-                sceneRoot,
-                sceneRoot.getLayoutBounds().getWidth(),
-                sceneRoot.getLayoutBounds().getHeight()
-        );
-        copyToClipboard(image, AppState.getNoticePane());
+        try {
+            prepareNodeForSnapshot(sceneRoot);
+            double width = sceneRoot.getLayoutBounds().getWidth();
+            double height = sceneRoot.getLayoutBounds().getHeight();
+            WritableImage image = createSnapshot(sceneRoot, width, height, Color.TRANSPARENT);
+            BufferedImage bufferedImage = SwingFXUtils.fromFXImage(image, null);
+            copyToClipboardAsync(bufferedImage, AppState.getNoticePane(), SnapshotUtil::endSnapshot);
+        } catch (Exception e) {
+            endSnapshot();
+            log.error("Scene root snapshot failed.", e);
+            NotificationUtil.showMainNotification(
+                    I18n.t("snapshot.error.write_failed", "截图写入临时文件失败：%s").formatted(e.getMessage()));
+        }
     }
 
     public static void snapshotNode(Node node) {
@@ -138,19 +145,37 @@ public class SnapshotUtil {
     }
 
     public static void snapshotNode(Node node, StackPane noticePane) {
-        if (node == null) {
+        snapshotNode(node, noticePane, Color.TRANSPARENT);
+    }
+
+    public static void snapshotNode(Node node, StackPane noticePane, Color backgroundColor) {
+        if (node == null || !SNAPSHOT_IN_PROGRESS.compareAndSet(false, true)) {
             return;
         }
-        prepareNodeForSnapshot(node);
-        WritableImage image = createSnapshot(
-                node,
-                node.getLayoutBounds().getWidth(),
-                node.getLayoutBounds().getHeight()
-        );
-        copyToClipboard(image, noticePane);
+        try {
+            prepareNodeForSnapshot(node);
+            double width = node.getLayoutBounds().getWidth();
+            double height = node.getLayoutBounds().getHeight();
+            if (width <= 0 || height <= 0) {
+                endSnapshot();
+                return;
+            }
+            WritableImage image = createSnapshot(node, width, height,
+                    backgroundColor != null ? backgroundColor : Color.TRANSPARENT);
+            BufferedImage bufferedImage = SwingFXUtils.fromFXImage(image, null);
+            copyToClipboardAsync(bufferedImage, noticePane, SnapshotUtil::endSnapshot);
+        } catch (Exception e) {
+            endSnapshot();
+            log.error("Node snapshot failed.", e);
+            NotificationUtil.showMainNotification(
+                    I18n.t("snapshot.error.write_failed", "截图写入临时文件失败：%s").formatted(e.getMessage()));
+        }
     }
 
     public static void snapshotTableView(TableView<?> tableView) {
+        if (tableView == null || !SNAPSHOT_IN_PROGRESS.compareAndSet(false, true)) {
+            return;
+        }
         tableView.setFixedCellSize(TABLE_FIXED_CELL_SIZE);
         int rowCount = tableView.getItems().size();
 
@@ -159,36 +184,62 @@ public class SnapshotUtil {
         double originalMaxHeight = tableView.getMaxHeight();
 
         double newHeight = TABLE_HEADER_HEIGHT + rowCount * tableView.getFixedCellSize();
-
+        BufferedImage bufferedImage = null;
+        String errorMessage = "snapshot failed";
         try {
             tableView.setPrefHeight(newHeight);
             tableView.setMinHeight(newHeight);
             tableView.setMaxHeight(newHeight);
-            tableView.applyCss();
-            tableView.layout();
+            prepareNodeForSnapshot(tableView);
 
-            WritableImage image = createSnapshot(tableView, tableView.getWidth(), newHeight);
-            copyToClipboard(image, AppState.getNoticePane());
+            double width = Math.max(1, tableView.getWidth());
+            WritableImage image = createSnapshot(tableView, width, newHeight, Color.TRANSPARENT);
+            bufferedImage = SwingFXUtils.fromFXImage(image, null);
+        } catch (Exception e) {
+            log.error("Table snapshot failed.", e);
+            errorMessage = e.getMessage() != null ? e.getMessage() : e.getClass().getSimpleName();
         } finally {
             tableView.setPrefHeight(originalPrefHeight);
             tableView.setMinHeight(originalMinHeight);
             tableView.setMaxHeight(originalMaxHeight);
+            tableView.applyCss();
+        }
+
+        if (bufferedImage != null) {
+            copyToClipboardAsync(bufferedImage, AppState.getNoticePane(), SnapshotUtil::endSnapshot);
+        } else {
+            endSnapshot();
+            NotificationUtil.showMainNotification(
+                    I18n.t("snapshot.error.write_failed", "截图写入临时文件失败：%s").formatted(errorMessage));
         }
     }
 
-    private static WritableImage createSnapshot(Node node, double width, double height) {
+    private static void endSnapshot() {
+        SNAPSHOT_IN_PROGRESS.set(false);
+    }
+
+    private static double computeSnapshotScale(double width, double height) {
+        double safeWidth = Math.max(1.0, width);
+        double safeHeight = Math.max(1.0, height);
+        double scale = Math.min(SNAPSHOT_SCALE, MAX_SNAPSHOT_WIDTH_PX / safeWidth);
+        scale = Math.min(scale, Math.sqrt((double) MAX_SNAPSHOT_PIXELS / (safeWidth * safeHeight)));
+        return Math.max(0.25, scale);
+    }
+
+    private static WritableImage createSnapshot(Node node, double width, double height, Color fillColor) {
         double safeWidth = Math.max(1, width);
         double safeHeight = Math.max(1, height);
+        double scale = computeSnapshotScale(safeWidth, safeHeight);
 
         WritableImage image = new WritableImage(
-                Math.max(1, (int) Math.ceil(safeWidth * SNAPSHOT_SCALE)),
-                Math.max(1, (int) Math.ceil(safeHeight * SNAPSHOT_SCALE))
+                Math.max(1, (int) Math.ceil(safeWidth * scale)),
+                Math.max(1, (int) Math.ceil(safeHeight * scale))
         );
 
         SnapshotParameters params = new SnapshotParameters();
-        params.setTransform(Transform.scale(SNAPSHOT_SCALE, SNAPSHOT_SCALE));
+        params.setTransform(Transform.scale(scale, scale));
         params.setViewport(new Rectangle2D(0, 0, safeWidth, safeHeight));
-        params.setFill(Color.TRANSPARENT);
+        params.setFill(fillColor != null ? fillColor : Color.TRANSPARENT);
         node.snapshot(params, image);
         return image;
     }
@@ -197,6 +248,39 @@ public class SnapshotUtil {
         node.applyCss();
         if (node instanceof Parent parent) {
             parent.layout();
+        }
+    }
+
+    private static void trackAndCleanTempFiles(File newFile) {
+        List<File> toDelete = new ArrayList<>();
+        synchronized (SESSION_TEMP_FILES) {
+            SESSION_TEMP_FILES.add(newFile);
+            if (!shutdownHookRegistered) {
+                shutdownHookRegistered = true;
+                Runtime.getRuntime().addShutdownHook(new Thread(() -> {
+                    List<File> remaining;
+                    synchronized (SESSION_TEMP_FILES) {
+                        remaining = new ArrayList<>(SESSION_TEMP_FILES);
+                        SESSION_TEMP_FILES.clear();
+                    }
+                    for (File f : remaining) {
+                        f.delete();
+                    }
+                }, "screenshot-temp-cleanup"));
+            }
+            Iterator<File> it = SESSION_TEMP_FILES.iterator();
+            int excess = SESSION_TEMP_FILES.size() - MAX_SESSION_TEMP_FILES;
+            while (excess-- > 0 && it.hasNext()) {
+                toDelete.add(it.next());
+                it.remove();
+            }
+        }
+        for (File oldFile : toDelete) {
+            try {
+                Files.deleteIfExists(oldFile.toPath());
+            } catch (IOException ignored) {
+                // 旧临时文件可能正被外部程序占用，下一轮再清理
+            }
         }
     }
 

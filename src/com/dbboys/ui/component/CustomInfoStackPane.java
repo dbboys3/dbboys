@@ -40,7 +40,7 @@ public class CustomInfoStackPane extends StackPane {
     private static final int PREPASS_DELAY_MS = 110;
     private static final int TOP_SETTLE_DELAY_MS = 180;
     private static final int PAGE_CAPTURE_DELAY_MS = 160;
-    private static final long MAX_SNAPSHOT_PIXELS = 32_000_000L;
+    private static final long MAX_SNAPSHOT_PIXELS = 16_000_000L;
     private static final double MAX_SNAPSHOT_WIDTH_PX = 3200.0;
 
     public final GenericStyledArea codeArea;
