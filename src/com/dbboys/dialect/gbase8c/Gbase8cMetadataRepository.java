@@ -2,12 +2,14 @@ package com.dbboys.dialect.gbase8c;
 
 import com.dbboys.dialect.common.OpenGaussFamilyMetadataRepository;
 import com.dbboys.model.Function;
+import com.dbboys.model.Schema;
 import com.dbboys.model.Table;
 import com.dbboys.model.Type;
 import com.dbboys.model.View;
 
 import java.sql.Connection;
 import java.sql.SQLException;
+import java.util.Collection;
 import java.util.List;
 import java.util.Locale;
 import java.util.Set;
@@ -32,6 +34,15 @@ public final class Gbase8cMetadataRepository extends OpenGaussFamilyMetadataRepo
             "sinh", "tanh", "to_multi_byte", "to_single_byte",
             "varchar2_transform", "varchar2in", "varchar2out", "varchar2recv",
             "varchar2send", "varchar2typmodin", "varchar2typmodout");
+
+    @Override
+    public List<Schema> getSchemas(Connection conn) throws SQLException {
+        return filterSystemSchemas(super.getSchemas(conn));
+    }
+
+    static List<Schema> filterSystemSchemas(Collection<Schema> schemas) {
+        return filterExcludedSchemas(schemas);
+    }
 
     @Override
     public int getFunctionCount(Connection conn, boolean filterType) throws SQLException {

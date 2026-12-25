@@ -2,9 +2,11 @@ package com.dbboys.dialect.opengauss;
 
 import com.dbboys.dialect.common.OpenGaussFamilyMetadataRepository;
 import com.dbboys.model.Function;
+import com.dbboys.model.Schema;
 
 import java.sql.Connection;
 import java.sql.SQLException;
+import java.util.Collection;
 import java.util.List;
 import java.util.Locale;
 
@@ -13,6 +15,15 @@ import java.util.Locale;
  * (including the DBCOMPATIBILITY-aware database listing and {@code getTableSqlMode}).
  */
 public final class OpenGaussMetadataRepository extends OpenGaussFamilyMetadataRepository {
+
+    @Override
+    public List<Schema> getSchemas(Connection conn) throws SQLException {
+        return filterSystemSchemas(super.getSchemas(conn));
+    }
+
+    static List<Schema> filterSystemSchemas(Collection<Schema> schemas) {
+        return filterExcludedSchemas(schemas);
+    }
 
     @Override
     public int getFunctionCount(Connection conn, boolean filterType) throws SQLException {

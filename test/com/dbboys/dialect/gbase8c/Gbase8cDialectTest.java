@@ -253,6 +253,33 @@ public class Gbase8cDialectTest {
         }
     }
 
+    @Test
+    public void schemaListFiltersExcludedOpenGaussFamilySchemas() {
+        List<String> excluded = List.of(
+                "blockchain", "coverage", "cstore", "db4ai", "dbe_perf",
+                "dbe_pldebugger", "dbe_pldeveloper", "dbe_sql_util", "pkg_service",
+                "snapshot", "sqladvisor", "xmltype");
+        List<com.dbboys.model.Schema> input = new java.util.ArrayList<>();
+        for (String name : excluded) {
+            input.add(new com.dbboys.model.Schema(name));
+        }
+        input.add(new com.dbboys.model.Schema("information_schema"));
+        input.add(new com.dbboys.model.Schema("pg_catalog"));
+        input.add(new com.dbboys.model.Schema("pg_toast"));
+        input.add(new com.dbboys.model.Schema("public"));
+        input.add(new com.dbboys.model.Schema("user_schema"));
+
+        List<com.dbboys.model.Schema> result =
+                Gbase8cMetadataRepository.filterSystemSchemas(input);
+
+        Assert.assertEquals(5, result.size(), "only explicitly excluded GBase 8c schemas removed");
+        Assert.assertEquals("information_schema", result.get(0).getName(), "information_schema retained");
+        Assert.assertEquals("pg_catalog", result.get(1).getName(), "pg_catalog retained");
+        Assert.assertEquals("pg_toast", result.get(2).getName(), "pg_toast retained");
+        Assert.assertEquals("public", result.get(3).getName(), "public retained");
+        Assert.assertEquals("user_schema", result.get(4).getName(), "user schema retained");
+    }
+
     // ------------------------------------------------------------------
     // DDL helper SQL builders (shared PostgreSqlFamilyDialectSql)
     // ------------------------------------------------------------------

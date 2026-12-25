@@ -2,10 +2,15 @@ package com.dbboys.dialect.common;
 
 import com.dbboys.infra.db.SqlRunner;
 import com.dbboys.model.Database;
+import com.dbboys.model.Schema;
 
 import java.sql.Connection;
 import java.sql.SQLException;
+import java.util.ArrayList;
+import java.util.Collection;
 import java.util.List;
+import java.util.Locale;
+import java.util.Set;
 
 /**
  * Shared metadata implementation for the openGauss family (openGauss, GBase 8c).
@@ -17,6 +22,25 @@ import java.util.List;
  * 迁移的类型映射以它为准（A→"Oracle"、B/M→"MySQL"，PG/C 返回 null 按 PG 系）。
  */
 public abstract class OpenGaussFamilyMetadataRepository extends PostgreSqlFamilyMetadataRepository {
+
+    private static final Set<String> EXCLUDED_SCHEMA_NAMES = Set.of(
+            "blockchain", "coverage", "cstore", "db4ai", "dbe_perf",
+            "dbe_pldebugger", "dbe_pldeveloper", "dbe_sql_util", "pkg_service",
+            "snapshot", "sqladvisor", "xmltype");
+
+    public static List<Schema> filterExcludedSchemas(Collection<Schema> schemas) {
+        if (schemas == null || schemas.isEmpty()) {
+            return List.of();
+        }
+        List<Schema> result = new ArrayList<>();
+        for (Schema schema : schemas) {
+            if (schema != null && (schema.getName() == null
+                    || !EXCLUDED_SCHEMA_NAMES.contains(schema.getName().trim().toLowerCase(Locale.ROOT)))) {
+                result.add(schema);
+            }
+        }
+        return result;
+    }
 
     private static final String SQL_SEQUENCES = """
             SELECT
