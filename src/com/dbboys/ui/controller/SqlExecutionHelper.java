@@ -9,6 +9,7 @@ import com.dbboys.core.SqlParser;
 import com.dbboys.core.SqlParserSelector;
 import com.dbboys.core.TransactionSqlSupport;
 import com.dbboys.core.SqlexeRepository;
+import com.dbboys.dialect.common.InformixFamilySqlParser;
 import com.dbboys.app.AppContext;
 import com.dbboys.ui.component.CustomResultsetTab;
 import com.dbboys.infra.i18n.I18n;
@@ -132,10 +133,12 @@ public class SqlExecutionHelper {
                 updateMessage(I18n.t("sql.exec.running"));
 
                 final Sql[] currentSql = {new Sql()};
+                final SqlParser[] activeParser = {parser};
+                final String[] activeSqlMode = {null};
                 ctrl.sqlStatementCount = 0;
                 SqlParserUtil.forEachSegment(ctrl.sqlText, segment -> {
                     String sqlChunk = segment.getText();
-                    if (parser.hasMoreThanOneStatement(sqlChunk)) {
+                    if (activeParser[0].hasMoreThanOneStatement(sqlChunk)) {
                         ctrl.isSingleSql = false;
                     }
 
@@ -144,7 +147,7 @@ public class SqlExecutionHelper {
                         if (isCancelled()) {
                             return false;
                         }
-                        currentSql[0] = parser.modifySql(currentSql[0], sqlChunk);
+                        currentSql[0] = activeParser[0].modifySql(currentSql[0], sqlChunk);
                         if (currentSql[0].getSqlEnd() && SqlParserUtil.isExecutableStatement(currentSql[0].getSqlstr())) {
                             ctrl.sqlParamList.clear();
                             // Skip executing the naked custom delimiter (e.g. "$$" left from
@@ -154,7 +157,7 @@ public class SqlExecutionHelper {
                                 currentSql[0].setSqlEnd(false);
                                 currentSql[0].setSqlType("");
                                 sqlChunk = "";
-                                sqlContainsCommit = parser.hasMoreStatements(currentSql[0].getSqlRemainder());
+                                sqlContainsCommit = activeParser[0].hasMoreStatements(currentSql[0].getSqlRemainder());
                                 continue;
                             }
                             ctrl.sqlExe = stripTrailingSemicolon(
@@ -179,6 +182,15 @@ public class SqlExecutionHelper {
 
                             if (ctrl.sqlExecutionSuccess) {
                                 handlePostExecutionSuccess(currentSql[0]);
+                                String switchedSqlMode = InformixFamilySqlParser.detectGbaseSqlmodeChange(ctrl.sqlExe);
+                                if (switchedSqlMode != null
+                                        && !switchedSqlMode.equalsIgnoreCase(activeSqlMode[0])) {
+                                    activeSqlMode[0] = switchedSqlMode;
+                                    activeParser[0] = SqlParserSelector.resolve(
+                                            platformResolver, ctrl.sqlConnect, switchedSqlMode);
+                                    log.info("SQL editor parser switched by sqlmode. connect={}, sqlmode={}",
+                                            ctrl.sqlConnect == null ? "" : ctrl.sqlConnect.getName(), switchedSqlMode);
+                                }
                             } else {
                                 if (!isCancelled()) {
                                     markStatementErrorLines(statementRange);
@@ -190,7 +202,7 @@ public class SqlExecutionHelper {
                             currentSql[0].setSqlType("");
                         }
                         sqlChunk = "";
-                        sqlContainsCommit = parser.hasMoreStatements(currentSql[0].getSqlRemainder());
+                        sqlContainsCommit = activeParser[0].hasMoreStatements(currentSql[0].getSqlRemainder());
                     } while (sqlContainsCommit);
                     return true;
                 });
