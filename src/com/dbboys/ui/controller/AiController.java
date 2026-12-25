@@ -200,6 +200,7 @@ public class AiController {
             aiInputField.setMinHeight(AI_INPUT_HEIGHT);
             aiInputField.setPrefHeight(AI_INPUT_HEIGHT);
             aiInputField.setMaxHeight(AI_INPUT_HEIGHT);
+            clearSelectionOnFocusLost(aiInputField, aiInputField::deselect);
             aiInputField.addEventFilter(KeyEvent.KEY_PRESSED, event -> {
                 if (event.isShiftDown() && event.getCode() == javafx.scene.input.KeyCode.ENTER) {
                     aiInputField.replaceSelection(System.lineSeparator());
@@ -692,6 +693,15 @@ public class AiController {
     private void configureAiMessageArea(CustomAiStyledArea area) {
         area.setEditable(false);
         area.getStyleClass().add("ai-message-area");
+        clearSelectionOnFocusLost(area, area::deselect);
+    }
+
+    private static void clearSelectionOnFocusLost(Node node, Runnable clearSelection) {
+        node.focusedProperty().addListener((obs, wasFocused, isFocused) -> {
+            if (!isFocused) {
+                clearSelection.run();
+            }
+        });
     }
 
     private void configureAiStreamingLabel(Label label, StackPane bubble) {
@@ -814,6 +824,7 @@ public class AiController {
         area.setWrapText(true);
         area.setFocusTraversable(false);
         area.getStyleClass().add("ai-user-message-area");
+        clearSelectionOnFocusLost(area, area::deselect);
         area.setMinWidth(Region.USE_PREF_SIZE);
         area.setMinHeight(Region.USE_PREF_SIZE);
         area.setMaxHeight(Region.USE_PREF_SIZE);
