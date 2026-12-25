@@ -17,13 +17,18 @@ import javafx.animation.FadeTransition;
 import javafx.animation.KeyFrame;
 import javafx.animation.Timeline;
 import javafx.application.Platform;
+import javafx.beans.binding.Bindings;
 import javafx.event.EventHandler;
 import javafx.geometry.Pos;
 import javafx.scene.Node;
+import javafx.scene.Parent;
 import javafx.scene.control.*;
 import javafx.scene.input.Clipboard;
 import javafx.scene.input.ClipboardContent;
+import javafx.scene.input.KeyEvent;
+import javafx.scene.input.ScrollEvent;
 import javafx.scene.layout.*;
+import javafx.scene.text.Text;
 import javafx.stage.DirectoryChooser;
 import javafx.stage.Window;
 import javafx.stage.WindowEvent;
@@ -195,7 +200,7 @@ public class AiController {
             aiInputField.setMinHeight(AI_INPUT_HEIGHT);
             aiInputField.setPrefHeight(AI_INPUT_HEIGHT);
             aiInputField.setMaxHeight(AI_INPUT_HEIGHT);
-            aiInputField.setOnKeyPressed(event -> {
+            aiInputField.addEventFilter(KeyEvent.KEY_PRESSED, event -> {
                 if (event.isShiftDown() && event.getCode() == javafx.scene.input.KeyCode.ENTER) {
                     aiInputField.replaceSelection(System.lineSeparator());
                     event.consume();
@@ -786,23 +791,55 @@ public class AiController {
     private void addUserMarkdownMessage(String content) {
         String text = content == null ? "" : content;
 
-        Label messageLabel = new Label(text);
-        messageLabel.setWrapText(true);
-        messageLabel.setMaxWidth(Double.MAX_VALUE);
-        messageLabel.getStyleClass().add("ai-user-message-label");
-
-        StackPane bubble = new StackPane(messageLabel);
+        TextArea messageArea = createUserMessageArea(text);
+        StackPane bubble = new StackPane(messageArea);
         bubble.getStyleClass().add("ai-user-message-bubble");
         bubble.maxWidthProperty().bind(aiChatMessages.widthProperty().multiply(USER_BUBBLE_MAX_WIDTH_RATIO));
-        messageLabel.maxWidthProperty().bind(bubble.maxWidthProperty().subtract(20));
+        messageArea.maxWidthProperty().bind(bubble.maxWidthProperty().subtract(20));
         HBox messageRow = createMessageRow(bubble, () -> text, Pos.CENTER_RIGHT, Pos.CENTER_RIGHT);
         messageRow.getProperties().put(AI_NODE_DISPOSER_KEY, (Runnable) () -> {
             bubble.maxWidthProperty().unbind();
-            messageLabel.maxWidthProperty().unbind();
+            messageArea.maxWidthProperty().unbind();
+            messageArea.prefWidthProperty().unbind();
+            messageArea.prefHeightProperty().unbind();
         });
         aiChatMessages.getChildren().add(messageRow);
         trimAiChatMessagesIfNeeded();
         scrollAiChatToBottom();
+    }
+
+    private TextArea createUserMessageArea(String text) {
+        TextArea area = new TextArea(text);
+        area.setEditable(false);
+        area.setWrapText(true);
+        area.setFocusTraversable(false);
+        area.getStyleClass().add("ai-user-message-area");
+        area.setMinWidth(Region.USE_PREF_SIZE);
+        area.setMinHeight(Region.USE_PREF_SIZE);
+        area.setMaxHeight(Region.USE_PREF_SIZE);
+
+        area.addEventFilter(ScrollEvent.SCROLL, event -> {
+            Parent parent = area.getParent();
+            if (parent != null) {
+                parent.fireEvent(event.copyFor(parent, parent));
+            }
+            event.consume();
+        });
+
+        Text measuringText = new Text(text);
+        area.prefWidthProperty().bind(Bindings.createDoubleBinding(() -> {
+            double maxContentWidth = Math.max(1, aiChatMessages.getWidth() * USER_BUBBLE_MAX_WIDTH_RATIO - 20);
+            measuringText.setFont(area.getFont());
+            measuringText.setWrappingWidth(0);
+            double naturalWidth = Math.ceil(measuringText.getLayoutBounds().getWidth()) + 1;
+            return Math.max(1, Math.min(naturalWidth, maxContentWidth));
+        }, area.fontProperty(), aiChatMessages.widthProperty()));
+        area.prefHeightProperty().bind(Bindings.createDoubleBinding(() -> {
+            measuringText.setFont(area.getFont());
+            measuringText.setWrappingWidth(Math.max(1, area.getPrefWidth()));
+            return Math.max(1, Math.ceil(measuringText.getLayoutBounds().getHeight()) + 2);
+        }, area.fontProperty(), area.prefWidthProperty()));
+        return area;
     }
 
     private HBox createMessageRow(Node messageNode, Supplier<String> textSupplier, Pos rowAlignment, Pos buttonAlignment) {

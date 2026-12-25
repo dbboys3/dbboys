@@ -6482,9 +6482,42 @@ o6XsZown0t5sfo/4K+vj7PuXPn6i9evDgGGKFQyOjp6Qm3t7d/RDcBGmUYEP7jgoKCzYsWLfJYa7quU2
   -fx-background-radius: 6;
 }
 
-.ai-user-message-label {
-  -fx-text-fill: -color-fg-emphasis;
+.ai-user-message-area,
+.ai-user-message-area:readonly,
+.ai-user-message-area:focused,
+.ai-user-message-area:readonly:focused {
+  -fx-padding: 0;
+  -fx-background-color: transparent;
+  -fx-background-insets: 0;
+  -fx-background-radius: 0;
+  -fx-border-width: 0;
   -fx-font-size: 10px;
+  -fx-text-fill: -color-fg-emphasis;
+  -fx-highlight-fill: rgba(255, 255, 255, 0.35);
+  -fx-highlight-text-fill: -color-fg-emphasis;
+  -fx-focus-color: transparent;
+  -fx-faint-focus-color: transparent;
+}
+
+.ai-user-message-area .content {
+  -fx-padding: 0;
+  -fx-background-color: transparent;
+  -fx-background-insets: 0;
+}
+
+.ai-user-message-area .scroll-pane,
+.ai-user-message-area .viewport {
+  -fx-background-color: transparent;
+}
+
+.ai-user-message-area .scroll-bar {
+  -fx-opacity: 0;
+  -fx-pref-width: 0;
+  -fx-pref-height: 0;
+  -fx-min-width: 0;
+  -fx-min-height: 0;
+  -fx-max-width: 0;
+  -fx-max-height: 0;
 }
 
 .ai-user-message-bubble {
