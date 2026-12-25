@@ -52,7 +52,7 @@ public final class AiApiClient {
     public static String chat(String userMessage) {
         String baseUrl = AiAuthClient.getApiBaseUrl();
         String token = AiAuthClient.getApiToken();
-        if (baseUrl == null || baseUrl.isEmpty() || token == null || token.isEmpty()) {
+        if (baseUrl == null || baseUrl.isEmpty() || ((token == null || token.isEmpty()) && !AiAuthClient.isLocalModel())) {
             log.warn("AI API not configured (baseUrl or token missing)");
             return null;
         }
@@ -71,7 +71,9 @@ public final class AiApiClient {
             conn = (HttpURLConnection) url.openConnection();
             conn.setRequestMethod("POST");
             conn.setRequestProperty("Content-Type", "application/json");
-            conn.setRequestProperty("Authorization", "Bearer " + token);
+            if (token != null && !token.isEmpty()) {
+                conn.setRequestProperty("Authorization", "Bearer " + token);
+            }
             conn.setDoOutput(true);
             conn.setConnectTimeout(150000);
             conn.setReadTimeout(600000);
@@ -113,7 +115,7 @@ public final class AiApiClient {
     public static String chatStream(String userMessage, Consumer<String> deltaConsumer) {
         String baseUrl = AiAuthClient.getApiBaseUrl();
         String token = AiAuthClient.getApiToken();
-        if (baseUrl == null || baseUrl.isEmpty() || token == null || token.isEmpty()) {
+        if (baseUrl == null || baseUrl.isEmpty() || ((token == null || token.isEmpty()) && !AiAuthClient.isLocalModel())) {
             log.warn("AI API not configured (baseUrl or token missing)");
             return null;
         }
@@ -133,7 +135,9 @@ public final class AiApiClient {
             conn.setRequestMethod("POST");
             conn.setRequestProperty("Content-Type", "application/json");
             conn.setRequestProperty("Accept", "text/event-stream");
-            conn.setRequestProperty("Authorization", "Bearer " + token);
+            if (token != null && !token.isEmpty()) {
+                conn.setRequestProperty("Authorization", "Bearer " + token);
+            }
             conn.setDoOutput(true);
             conn.setConnectTimeout(150000);
             conn.setReadTimeout(600000);
@@ -195,7 +199,7 @@ public final class AiApiClient {
     public static String validateKey() {
         String baseUrl = AiAuthClient.getApiBaseUrl();
         String token = AiAuthClient.getApiToken();
-        if (baseUrl == null || baseUrl.isEmpty() || token == null || token.isEmpty()) {
+        if (baseUrl == null || baseUrl.isEmpty() || ((token == null || token.isEmpty()) && !AiAuthClient.isLocalModel())) {
             return "未配置API 地址或密钥";
         }
 
@@ -209,7 +213,9 @@ public final class AiApiClient {
             conn = (HttpURLConnection) url.openConnection();
             conn.setRequestMethod("POST");
             conn.setRequestProperty("Content-Type", "application/json");
-            conn.setRequestProperty("Authorization", "Bearer " + token);
+            if (token != null && !token.isEmpty()) {
+                conn.setRequestProperty("Authorization", "Bearer " + token);
+            }
             conn.setDoOutput(true);
             conn.setConnectTimeout(10000);
             conn.setReadTimeout(15000);
@@ -278,7 +284,9 @@ public final class AiApiClient {
             conn = (HttpURLConnection) url.openConnection();
             conn.setRequestMethod("POST");
             conn.setRequestProperty("Content-Type", "application/json");
-            conn.setRequestProperty("Authorization", "Bearer " + token);
+            if (token != null && !token.isEmpty()) {
+                conn.setRequestProperty("Authorization", "Bearer " + token);
+            }
             conn.setDoOutput(true);
             conn.setConnectTimeout(15000);
             conn.setReadTimeout(30000);
@@ -310,7 +318,9 @@ public final class AiApiClient {
         if (AiAuthClient.isKimiModel()) {
             return buildKimiRequestJson(userMessage, stream);
         }
-        if (AiAuthClient.isDeepSeekModel()) {
+        if (AiAuthClient.isDeepSeekModel() || AiAuthClient.isGptModel()
+                || AiAuthClient.isGeminiModel() || AiAuthClient.isLocalModel()
+                || AiAuthClient.isGlmModel() || AiAuthClient.isHunyuanModel()) {
             return buildOpenAiCompatibleRequestJson(userMessage, stream);
         }
         if (AiAuthClient.isQwenModel()) {
@@ -320,7 +330,9 @@ public final class AiApiClient {
     }
 
     private static String buildChatEndpoint(String baseUrl) {
-        if (AiAuthClient.isKimiModel() || AiAuthClient.isDeepSeekModel()) {
+        if (AiAuthClient.isKimiModel() || AiAuthClient.isDeepSeekModel()
+                || AiAuthClient.isGptModel() || AiAuthClient.isGeminiModel() || AiAuthClient.isLocalModel()
+                || AiAuthClient.isGlmModel() || AiAuthClient.isHunyuanModel()) {
             return appendPath(baseUrl, "chat/completions");
         }
         return appendPath(baseUrl, "responses");

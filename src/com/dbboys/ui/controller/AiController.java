@@ -73,12 +73,30 @@ public class AiController {
     private static final List<String> AI_AVAILABLE_MODELS = List.of(
             "deepseek-v4-flash",
             "deepseek-v4-pro",
-            "doubao-seed-2-0-mini-260215",
-            "qwen3.6-plus"
+            "doubao-seed-2-2-turbo-261215",
+            "doubao-seed-2-1-pro",
+            "qwen4-max",
+            "qwen3.8-flash",
+            "kimi-k3.2-flash",
+            "kimi-k3.1-pro",
+            "gpt-6.3-astra",
+            "gpt-6.2-sol",
+            "gemini-3.8-flash",
+            "gemini-3.1-pro-preview",
+            "glm-5.3",
+            "glm-5.3-flash",
+            "hy4",
+            "hy4-flash",
+            AiAuthClient.LOCAL_MODEL_ID
     );
 
     public static List<String> getAvailableModels() {
         return AI_AVAILABLE_MODELS;
+    }
+
+    public static String modelDisplayLabel(String model) {
+        return AiAuthClient.LOCAL_MODEL_ID.equals(model)
+                ? I18n.t("ai.model.local_label", "本地模型 (local)") : model;
     }
 
     // FXML-injected fields (passed from MainController)
@@ -230,11 +248,22 @@ public class AiController {
 
         if (aiModelChoiceBox != null) {
             var modelOptions = new ArrayList<>(AI_AVAILABLE_MODELS);
-            String currentModel = AiAuthClient.getModel();
+            String currentModel = AiAuthClient.getSelectedModelId();
             if (currentModel != null && !currentModel.isBlank() && !modelOptions.contains(currentModel)) {
                 modelOptions.add(0, currentModel);
             }
             aiModelChoiceBox.getItems().setAll(modelOptions);
+            aiModelChoiceBox.setConverter(new javafx.util.StringConverter<String>() {
+                @Override
+                public String toString(String object) {
+                    return object == null ? "" : modelDisplayLabel(object);
+                }
+
+                @Override
+                public String fromString(String string) {
+                    return string;
+                }
+            });
             if (currentModel != null && !currentModel.isBlank()) {
                 aiModelChoiceBox.getSelectionModel().select(currentModel);
             } else if (!modelOptions.isEmpty()) {
@@ -361,11 +390,23 @@ public class AiController {
         keyField.setPromptText(I18n.t("ai.dialog.api_key.prompt"));
         keyField.setText(AiAuthClient.getApiToken());
 
-        Label hintLabel = new Label(I18n.t("ai.dialog.api_key.hint") + "\n" + AiAuthClient.getApiTokenStoragePath());
+        Label hintLabel = new Label();
         hintLabel.setWrapText(true);
         hintLabel.getStyleClass().add("ai-api-key-hint");
 
-        VBox content = new VBox(8, promptLabel, keyField, hintLabel);
+        Label localModelLabel = new Label(I18n.t("ai.dialog.local_model", "本地模型名（如 qwen2.5:7b）："));
+        javafx.scene.control.TextField localModelField = new javafx.scene.control.TextField(AiAuthClient.getLocalModelName());
+        Label localUrlLabel = new Label(I18n.t("ai.dialog.local_base_url", "本地服务地址（OpenAI 兼容）："));
+        javafx.scene.control.TextField localUrlField = new javafx.scene.control.TextField(AiAuthClient.getLocalBaseUrl());
+        VBox localBox = new VBox(6, localModelLabel, localModelField, localUrlLabel, localUrlField);
+        boolean local = AiAuthClient.isLocalModel();
+        localBox.setVisible(local);
+        localBox.setManaged(local);
+        hintLabel.setText(local
+                ? I18n.t("ai.dialog.local_hint", "默认连接本地 Ollama；LM Studio 填 http://127.0.0.1:1234/v1。本地 API Key 可留空。")
+                : I18n.t("ai.dialog.api_key.hint") + "\n" + AiAuthClient.getApiTokenStoragePath());
+
+        VBox content = new VBox(8, promptLabel, keyField, localBox, hintLabel);
         AlertUtil.ContentDialog dialog = AlertUtil.createContentDialog(
                 I18n.t("ai.dialog.api_key.title"),
                 content,
@@ -385,6 +426,17 @@ public class AiController {
             });
         });
 
+        Button okButton = dialog.getButton(confirmType);
+        if (local) {
+            okButton.addEventFilter(javafx.event.ActionEvent.ACTION, event -> {
+                if (localModelField.getText() == null || localModelField.getText().trim().isEmpty()) {
+                    event.consume();
+                    AlertUtil.CustomAlert(I18n.t("common.error", "错误"),
+                            I18n.t("preferences.error.local_model_empty", "本地模型名不能为空"));
+                }
+            });
+        }
+
         ButtonType result = dialog.showAndWait();
         if (result != confirmType) {
             return;
@@ -393,8 +445,12 @@ public class AiController {
         try {
             String token = keyField.getText() == null ? "" : keyField.getText().trim();
             AiAuthClient.setApiToken(token);
+            if (local) {
+                AiAuthClient.setLocalModelName(localModelField.getText());
+                AiAuthClient.setLocalBaseUrl(localUrlField.getText());
+            }
             NotificationUtil.showMainNotification(
-                    token.isEmpty() ? I18n.t("ai.notice.api_key_cleared") : I18n.t("ai.notice.api_key_saved")
+                    token.isEmpty() && !local ? I18n.t("ai.notice.api_key_cleared") : I18n.t("ai.notice.api_key_saved")
             );
         } catch (Exception e) {
             log.error("Exception caught and handled by fallback (no rethrow)", e);

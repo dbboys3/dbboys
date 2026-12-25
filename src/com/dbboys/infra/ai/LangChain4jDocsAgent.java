@@ -5,7 +5,9 @@ import dev.langchain4j.data.message.ChatMessage;
 import dev.langchain4j.data.message.UserMessage;
 import dev.langchain4j.memory.ChatMemory;
 import dev.langchain4j.memory.chat.MessageWindowChatMemory;
+import dev.langchain4j.model.chat.ChatModel;
 import dev.langchain4j.model.openai.OpenAiChatModel;
+import dev.langchain4j.model.openai.OpenAiResponsesChatModel;
 import dev.langchain4j.service.AiServices;
 import dev.langchain4j.service.tool.ToolArgumentsErrorHandler;
 import dev.langchain4j.service.tool.ToolExecutionErrorHandler;
@@ -62,11 +64,11 @@ public final class LangChain4jDocsAgent {
         String chat(String userMessage);
     }
 
-    private static final int MAX_CACHED_MODELS = 4;
-    private static final Map<String, OpenAiChatModel> MODEL_CACHE =
+    private static final int MAX_CACHED_MODELS = 8;
+    private static final Map<String, ChatModel> MODEL_CACHE =
             new LinkedHashMap<>(4, 0.75f, true) {
                 @Override
-                protected boolean removeEldestEntry(Map.Entry<String, OpenAiChatModel> eldest) {
+                protected boolean removeEldestEntry(Map.Entry<String, ChatModel> eldest) {
                     return size() > MAX_CACHED_MODELS;
                 }
             };
@@ -74,20 +76,30 @@ public final class LangChain4jDocsAgent {
     private LangChain4jDocsAgent() {
     }
 
-    static OpenAiChatModel resolveSharedModel(String baseUrl, String token, String modelName) {
-        String key = baseUrl + "|" + modelName + "|" + token;
+    static ChatModel resolveSharedModel(String baseUrl, String token, String modelName) {
+        boolean responsesApi = AiAuthClient.isGptModel();
+        String key = (responsesApi ? "responses|" : "chat|") + baseUrl + "|" + modelName + "|" + token;
         synchronized (MODEL_CACHE) {
-            OpenAiChatModel existing = MODEL_CACHE.get(key);
+            ChatModel existing = MODEL_CACHE.get(key);
             if (existing != null) {
                 return existing;
             }
-            OpenAiChatModel created = OpenAiChatModel.builder()
-                    .baseUrl(baseUrl)
-                    .apiKey(token)
-                    .modelName(modelName)
-                    .timeout(Duration.ofSeconds(180))
-                    .maxRetries(1)
-                    .build();
+            ChatModel created;
+            if (responsesApi) {
+                created = OpenAiResponsesChatModel.builder()
+                        .baseUrl(baseUrl)
+                        .apiKey(token)
+                        .modelName(modelName)
+                        .build();
+            } else {
+                created = OpenAiChatModel.builder()
+                        .baseUrl(baseUrl)
+                        .apiKey(token)
+                        .modelName(modelName)
+                        .timeout(Duration.ofSeconds(180))
+                        .maxRetries(1)
+                        .build();
+            }
             MODEL_CACHE.put(key, created);
             return created;
         }
@@ -111,13 +123,14 @@ public final class LangChain4jDocsAgent {
             throw new CancellationException("cancelled");
         }
         String token = AiAuthClient.getApiToken();
-        if (token == null || token.isBlank()) {
+        if (!AiAuthClient.isLocalModel() && (token == null || token.isBlank())) {
             throw new IllegalStateException("API Key 未配置");
         }
+        String effectiveToken = (token == null || token.isBlank()) ? "local" : token;
         String baseUrl = AiAuthClient.getApiBaseUrl();
         String modelName = AiAuthClient.getModel();
 
-        OpenAiChatModel model = resolveSharedModel(baseUrl, token, modelName);
+        ChatModel model = resolveSharedModel(baseUrl, effectiveToken, modelName);
 
         Path docsDir = DEFAULT_DOCS_DIR;
         String extraDirCfg = ConfigManager.getProperty("AI_EXTRA_DOCS_DIR", "");
@@ -212,7 +225,7 @@ public final class LangChain4jDocsAgent {
         return false;
     }
 
-    private static String summarizeAfterToolLimit(OpenAiChatModel model, String question,
+    private static String summarizeAfterToolLimit(ChatModel model, String question,
                                                   String dbDigest, String progressDigest) {
         String prompt = "用户问题：" + (question == null ? "" : question)
                 + "\n\n以下是本轮已经实际执行过的工具结果摘要（这些是真实结果，不要编造除此之外的数据）：\n"

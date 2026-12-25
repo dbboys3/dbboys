@@ -88,6 +88,37 @@ public final class PreferencesDialog {
                 aiApiKeyField.setText(AiAuthClient.getApiToken(newModel));
             }
         });
+        aiModelBox.setCellFactory(lv -> new javafx.scene.control.ListCell<String>() {
+            @Override
+            protected void updateItem(String item, boolean empty) {
+                super.updateItem(item, empty);
+                setText(empty || item == null ? null : AiController.modelDisplayLabel(item));
+            }
+        });
+        aiModelBox.setButtonCell(new javafx.scene.control.ListCell<String>() {
+            @Override
+            protected void updateItem(String item, boolean empty) {
+                super.updateItem(item, empty);
+                setText(empty || item == null ? null : AiController.modelDisplayLabel(item));
+            }
+        });
+
+        TextField aiLocalModelField = new TextField(AiAuthClient.getLocalModelName());
+        aiLocalModelField.setMaxWidth(Double.MAX_VALUE);
+        TextField aiLocalBaseUrlField = new TextField(AiAuthClient.getLocalBaseUrl());
+        aiLocalBaseUrlField.setMaxWidth(Double.MAX_VALUE);
+        Label aiLocalModelLabel = new Label();
+        aiLocalModelLabel.textProperty().bind(I18n.bind("preferences.local_model_name", "本地模型名："));
+        Label aiLocalBaseUrlLabel = new Label();
+        aiLocalBaseUrlLabel.textProperty().bind(I18n.bind("preferences.local_base_url", "本地接口地址："));
+        Runnable updateLocalFieldsState = () -> {
+            boolean localSelected = AiAuthClient.LOCAL_MODEL_ID.equals(aiModelBox.getValue());
+            aiLocalModelField.setDisable(!localSelected);
+            aiLocalBaseUrlField.setDisable(!localSelected);
+            aiLocalModelLabel.setDisable(!localSelected);
+            aiLocalBaseUrlLabel.setDisable(!localSelected);
+        };
+        aiModelBox.valueProperty().addListener((obs, oldModel, newModel) -> updateLocalFieldsState.run());
 
         TextField keepAliveField = new TextField(normalizeKeepAliveSeconds(
                 ConfigManager.getProperty("CONNECT_KEEPALIVE_SECONDS", "180")));
@@ -173,24 +204,29 @@ public final class PreferencesDialog {
         grid.add(aiModelBox, 1, 0);
         grid.add(aiApiKeyLabel, 0, 1);
         grid.add(aiApiKeyField, 1, 1);
-        grid.add(keepAliveLabel, 0, 2);
-        grid.add(keepAliveField, 1, 2);
-        grid.add(exportSqlCheckLobBox, 0, 3, 2, 1);
-        grid.add(exportDataPromptMaskBox, 0, 4, 2, 1);
-        grid.add(customReplaceLabel, 0, 5);
-        grid.add(customReplaceBox, 1, 5);
-        grid.add(stringLabel, 0, 6);
-        grid.add(stringRuleBox, 1, 6);
-        grid.add(stringPreview, 2, 6);
-        grid.add(numericLabel, 0, 7);
-        grid.add(numericRuleBox, 1, 7);
-        grid.add(numericPreview, 2, 7);
-        grid.add(dateLabel, 0, 8);
-        grid.add(dateRuleBox, 1, 8);
-        grid.add(datePreview, 2, 8);
-        grid.add(lobLabel, 0, 9);
-        grid.add(lobRuleBox, 1, 9);
-        grid.add(lobPreview, 2, 9);
+        updateLocalFieldsState.run();
+        grid.add(aiLocalModelLabel, 0, 2);
+        grid.add(aiLocalModelField, 1, 2);
+        grid.add(aiLocalBaseUrlLabel, 0, 3);
+        grid.add(aiLocalBaseUrlField, 1, 3);
+        grid.add(keepAliveLabel, 0, 4);
+        grid.add(keepAliveField, 1, 4);
+        grid.add(exportSqlCheckLobBox, 0, 5, 2, 1);
+        grid.add(exportDataPromptMaskBox, 0, 6, 2, 1);
+        grid.add(customReplaceLabel, 0, 7);
+        grid.add(customReplaceBox, 1, 7);
+        grid.add(stringLabel, 0, 8);
+        grid.add(stringRuleBox, 1, 8);
+        grid.add(stringPreview, 2, 8);
+        grid.add(numericLabel, 0, 9);
+        grid.add(numericRuleBox, 1, 9);
+        grid.add(numericPreview, 2, 9);
+        grid.add(dateLabel, 0, 10);
+        grid.add(dateRuleBox, 1, 10);
+        grid.add(datePreview, 2, 10);
+        grid.add(lobLabel, 0, 11);
+        grid.add(lobRuleBox, 1, 11);
+        grid.add(lobPreview, 2, 11);
 
         Label maskHintLabel = new Label();
         maskHintLabel.textProperty().bind(I18n.bind("preferences.mask_default.hint",
@@ -239,6 +275,9 @@ public final class PreferencesDialog {
         resetButton.setTooltip(new Tooltip(I18n.t("preferences.reset.tooltip", "恢复默认值（点击确认后保存）")));
         resetButton.setOnAction(event -> {
             aiModelBox.getSelectionModel().select(normalizeAiModel(defaults.get("AI_MODEL")));
+            aiLocalModelField.setText(AiAuthClient.DEFAULT_LOCAL_MODEL_NAME);
+            aiLocalBaseUrlField.setText(AiAuthClient.DEFAULT_LOCAL_BASE_URL);
+            updateLocalFieldsState.run();
             keepAliveField.setText(normalizeKeepAliveSeconds(defaults.get("CONNECT_KEEPALIVE_SECONDS")));
             exportSqlCheckLobBox.setSelected(Boolean.parseBoolean(defaults.get(ExportPreferences.KEY_EXPORT_SQL_CHECK_LOB)));
             exportDataPromptMaskBox.setSelected(Boolean.parseBoolean(defaults.get(ExportPreferences.KEY_EXPORT_DATA_PROMPT_MASK)));
@@ -277,6 +316,17 @@ public final class PreferencesDialog {
                 return;
             }
 
+            boolean localSelected = AiAuthClient.LOCAL_MODEL_ID.equals(newAiModel);
+            String localModelName = aiLocalModelField.getText() == null ? "" : aiLocalModelField.getText().trim();
+            String localBaseUrl = aiLocalBaseUrlField.getText() == null ? "" : aiLocalBaseUrlField.getText().trim();
+            if (localSelected && localModelName.isEmpty()) {
+                showNotice(stage,
+                        I18n.t("preferences.title", "首选项"),
+                        I18n.t("preferences.error.local_model_empty", "本地模型名不能为空"));
+                aiLocalModelField.requestFocus();
+                return;
+            }
+
             try {
                 String apiKey = aiApiKeyField.getText() == null ? "" : aiApiKeyField.getText().trim();
                 AiAuthClient.setApiToken(newAiModel, apiKey);
@@ -296,6 +346,9 @@ public final class PreferencesDialog {
 
             Map<String, String> updates = new LinkedHashMap<>();
             updates.put("AI_MODEL", newAiModel);
+            updates.put("AI_LOCAL_MODEL_NAME",
+                    localModelName.isEmpty() ? AiAuthClient.DEFAULT_LOCAL_MODEL_NAME : localModelName);
+            updates.put("AI_LOCAL_BASE_URL", localBaseUrl);
             updates.put("CONNECT_KEEPALIVE_SECONDS", newKeepAlive);
             updates.put(ExportPreferences.KEY_EXPORT_SQL_CHECK_LOB,
                     Boolean.toString(exportSqlCheckLobBox.isSelected()));
