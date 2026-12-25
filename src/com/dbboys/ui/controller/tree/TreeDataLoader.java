@@ -681,114 +681,46 @@ public class TreeDataLoader {
     }
 
     private static void loadObjectFolders(Connect metaConnect, TreeItem<TreeData> treeItem) {
-        ObjectList objectList;
-        try {
-            CatalogNode database = TreeNavigator.getCurrentDatabase(treeItem);
-            objectList = withMetadataTimeout(
-                    () -> TreeViewUtil.databaseService.loadObjects(metaConnect, database));
-        } catch (Exception e) {
-            if (e instanceof SQLException se && SqlErrorUtil.isDisconnectError(TreeNavigator.getMetaConnect(treeItem), se)) {
-                TreeNavigator.connectionDisconnected(treeItem);
-            } else {
-                AppErrorHandler.handle(e);
-                Platform.runLater(() -> {
-                    treeItem.getChildren().clear();
-                    treeItem.setExpanded(false);
-                });
+        Platform.runLater(() -> {
+            if (!treeItem.isExpanded()) {
+                return;
             }
+            treeItem.getChildren().clear();
+            DatabasePlatform p = TreeNavigator.resolvePlatform(treeItem);
+            addFolder(treeItem, createObjectFolder(ObjectFolderKind.SYSTEM_TABLE_VIEW, p),
+                    p.has(PlatformCapability.SUPPORTS_SYSTEM_TABLES_FOLDER));
+            addFolder(treeItem, createObjectFolder(ObjectFolderKind.TABLES), true);
+            addFolder(treeItem, createObjectFolder(ObjectFolderKind.VIEWS), true);
+            addFolder(treeItem, createObjectFolder(ObjectFolderKind.INDEXES), true);
+            addFolder(treeItem, createObjectFolder(ObjectFolderKind.SEQUENCES),
+                    p.has(PlatformCapability.SUPPORTS_SEQUENCES_FOLDER));
+            addFolder(treeItem, createObjectFolder(ObjectFolderKind.SYNONYMS),
+                    p.has(PlatformCapability.SUPPORTS_SYNONYMS_FOLDER));
+            addFolder(treeItem, createObjectFolder(ObjectFolderKind.TRIGGERS), true);
+            addFolder(treeItem, createObjectFolder(ObjectFolderKind.FUNCTIONS),
+                    p.has(PlatformCapability.SUPPORTS_FUNCTIONS_FOLDER));
+            addFolder(treeItem, createObjectFolder(ObjectFolderKind.PROCEDURES),
+                    p.has(PlatformCapability.SUPPORTS_PROCEDURES_FOLDER));
+            addFolder(treeItem, createObjectFolder(ObjectFolderKind.PACKAGES),
+                    p.has(PlatformCapability.SUPPORTS_PACKAGES));
+            addFolder(treeItem, createObjectFolder(ObjectFolderKind.TYPES),
+                    p.has(PlatformCapability.SUPPORTS_OBJECT_TYPES_FOLDER));
+            addFolder(treeItem, createObjectFolder(ObjectFolderKind.QUEUES),
+                    p.has(PlatformCapability.SUPPORTS_OBJECT_QUEUES_FOLDER));
+            addFolder(treeItem, createObjectFolder(ObjectFolderKind.JOBS),
+                    p.has(PlatformCapability.SUPPORTS_SCHEDULER_JOBS_FOLDER));
+            addFolder(treeItem, createObjectFolder(ObjectFolderKind.RECYCLE_BIN),
+                    p.has(PlatformCapability.SUPPORTS_RECYCLE_BIN_FOLDER));
+            loadDatabaseFolderDescriptions(metaConnect, treeItem);
+        });
+    }
+
+    private static void addFolder(TreeItem<TreeData> parent, ObjectFolder folder, boolean visible) {
+        if (!visible) {
             return;
         }
-
-        if (objectList.getSuccess()) {
-            if (objectList.getInfo() == null) {
-                Platform.runLater(() -> {
-                    NotificationUtil.showMainNotification(
-                            I18n.t("metadata.notice.database_not_found", "未找到当前数据库，数据库已被删除！"));
-                    treeItem.getParent().getChildren().remove(treeItem);
-                });
-            } else {
-                Platform.runLater(() -> {
-                    CatalogNode refreshedCatalog = (CatalogNode) objectList.getInfo();
-                    if (refreshedCatalog instanceof Schema rs
-                            && treeItem.getValue() instanceof Schema ts) {
-                        rs.setParentDb(ts.getParentDb());
-                    }
-                    treeItem.setValue(refreshedCatalog);
-                    treeItem.getChildren().clear();
-                    DatabasePlatform p = TreeNavigator.resolvePlatform(treeItem);
-                    List<String> items = objectList.getItems();
-                    int i = 0;
-                    if (p.has(PlatformCapability.SUPPORTS_SYSTEM_TABLES_FOLDER)) {
-                        ObjectFolder objectFolder = createObjectFolder(ObjectFolderKind.SYSTEM_TABLE_VIEW, p);
-                        objectFolder.setDescription(items.get(i++).toString());
-                        treeItem.getChildren().add(TreeViewBuilder.createTreeItem(objectFolder));
-                    }
-                    ObjectFolder objectFolder = createObjectFolder(ObjectFolderKind.TABLES);
-                    objectFolder.setDescription(items.get(i++).toString());
-                    treeItem.getChildren().add(TreeViewBuilder.createTreeItem(objectFolder));
-                    objectFolder = createObjectFolder(ObjectFolderKind.VIEWS);
-                    objectFolder.setDescription(items.get(i++).toString());
-                    treeItem.getChildren().add(TreeViewBuilder.createTreeItem(objectFolder));
-                    objectFolder = createObjectFolder(ObjectFolderKind.INDEXES);
-                    objectFolder.setDescription(items.get(i++).toString());
-                    treeItem.getChildren().add(TreeViewBuilder.createTreeItem(objectFolder));
-                    if (p.has(PlatformCapability.SUPPORTS_SEQUENCES_FOLDER)) {
-                        objectFolder = createObjectFolder(ObjectFolderKind.SEQUENCES);
-                        objectFolder.setDescription(items.get(i++).toString());
-                        treeItem.getChildren().add(TreeViewBuilder.createTreeItem(objectFolder));
-                    }
-                    if (p.has(PlatformCapability.SUPPORTS_SYNONYMS_FOLDER)) {
-                        objectFolder = createObjectFolder(ObjectFolderKind.SYNONYMS);
-                        objectFolder.setDescription(items.get(i++).toString());
-                        treeItem.getChildren().add(TreeViewBuilder.createTreeItem(objectFolder));
-                    }
-                    objectFolder = createObjectFolder(ObjectFolderKind.TRIGGERS);
-                    objectFolder.setDescription(items.get(i++).toString());
-                    treeItem.getChildren().add(TreeViewBuilder.createTreeItem(objectFolder));
-                    if (p.has(PlatformCapability.SUPPORTS_FUNCTIONS_FOLDER)) {
-                        objectFolder = createObjectFolder(ObjectFolderKind.FUNCTIONS);
-                        objectFolder.setDescription(items.get(i++).toString());
-                        treeItem.getChildren().add(TreeViewBuilder.createTreeItem(objectFolder));
-                    }
-                    if (p.has(PlatformCapability.SUPPORTS_PROCEDURES_FOLDER)) {
-                        objectFolder = createObjectFolder(ObjectFolderKind.PROCEDURES);
-                        objectFolder.setDescription(items.get(i++).toString());
-                        treeItem.getChildren().add(TreeViewBuilder.createTreeItem(objectFolder));
-                    }
-                    if (p.has(PlatformCapability.SUPPORTS_PACKAGES)) {
-                        objectFolder = createObjectFolder(ObjectFolderKind.PACKAGES);
-                        objectFolder.setDescription(items.get(i++).toString());
-                        treeItem.getChildren().add(TreeViewBuilder.createTreeItem(objectFolder));
-                    }
-                    if (p.has(PlatformCapability.SUPPORTS_OBJECT_TYPES_FOLDER)) {
-                        objectFolder = createObjectFolder(ObjectFolderKind.TYPES);
-                        objectFolder.setDescription(items.get(i++).toString());
-                        treeItem.getChildren().add(TreeViewBuilder.createTreeItem(objectFolder));
-                    }
-                    if (p.has(PlatformCapability.SUPPORTS_OBJECT_QUEUES_FOLDER)) {
-                        objectFolder = createObjectFolder(ObjectFolderKind.QUEUES);
-                        objectFolder.setDescription(items.get(i++).toString());
-                        treeItem.getChildren().add(TreeViewBuilder.createTreeItem(objectFolder));
-                    }
-                    if (p.has(PlatformCapability.SUPPORTS_SCHEDULER_JOBS_FOLDER)) {
-                        objectFolder = createObjectFolder(ObjectFolderKind.JOBS);
-                        objectFolder.setDescription(items.get(i++).toString());
-                        treeItem.getChildren().add(TreeViewBuilder.createTreeItem(objectFolder));
-                    }
-                    if (p.has(PlatformCapability.SUPPORTS_RECYCLE_BIN_FOLDER)) {
-                        objectFolder = createObjectFolder(ObjectFolderKind.RECYCLE_BIN);
-                        objectFolder.setDescription(items.get(i++).toString());
-                        treeItem.getChildren().add(TreeViewBuilder.createTreeItem(objectFolder));
-                    }
-                    loadDatabaseFolderDescriptions(metaConnect, treeItem);
-                });
-            }
-        } else {
-            Platform.runLater(() -> {
-                treeItem.getChildren().clear();
-                treeItem.setExpanded(false);
-            });
-        }
+        folder.setDescription("");
+        parent.getChildren().add(TreeViewBuilder.createTreeItem(folder));
     }
 
     /**
