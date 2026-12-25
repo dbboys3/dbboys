@@ -255,6 +255,7 @@ public class ConnectionServiceImpl implements ConnectionService {
             // database/schema context initialization.
             probeSqlMode(connect, conn);
             initializeSessionIfSupported(connect, conn);
+            ConnectionService.applyJdbcReadOnly(conn, connect);
             connect.setConnectionTester(dialect.connection()::testConnection);
             return conn;
         } catch (Exception e) {

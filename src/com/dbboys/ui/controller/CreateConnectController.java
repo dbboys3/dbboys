@@ -1641,6 +1641,7 @@ public class CreateConnectController {
 
                     try {
                         connect.setConn(connectionService.createConnection(connect));
+                        ConnectionService.applyJdbcReadOnly(connect.getConn(), connect);
 
                         end=System.currentTimeMillis();
                         if(isCancelled()) return  null;

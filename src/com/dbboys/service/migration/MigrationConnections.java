@@ -1,5 +1,6 @@
 package com.dbboys.service.migration;
 
+import com.dbboys.core.ConnectionService;
 import com.dbboys.core.DatabasePlatform;
 import com.dbboys.core.PlatformResolvers;
 import com.dbboys.model.Connect;
@@ -49,6 +50,7 @@ public final class MigrationConnections {
                     && connect.getSessionCatalog() != null && !connect.getSessionCatalog().isBlank()) {
                 platform.connection().sessionInit(conn, connect);
             }
+            ConnectionService.applyJdbcReadOnly(conn, connect);
         } catch (Exception e) {
             try { conn.close(); } catch (Exception ignored) {
                 log.warn("Non-fatal exception caught and ignored (fallback behavior unchanged)", ignored);

@@ -21,6 +21,22 @@ public interface ConnectionService {
         return createConnection(connect);
     }
 
+    /** 对勾选只读的连接设置 JDBC setReadOnly(true)；驱动不支持或拒绝时忽略，不影响连接使用。 */
+    static void applyJdbcReadOnly(Connection conn, Connect connect) {
+        if (conn == null || connect == null || !Boolean.TRUE.equals(connect.getReadonly())) {
+            return;
+        }
+        try {
+            if (!conn.isReadOnly()) {
+                conn.setReadOnly(true);
+            }
+        } catch (Exception e) {
+            org.apache.logging.log4j.LogManager.getLogger(ConnectionService.class)
+                    .debug("JDBC setReadOnly(true) not supported for connection {}: {}",
+                            connect.getName(), e.toString());
+        }
+    }
+
     /**
      * 建连并在方言支持时做会话初始化；与具体数据库品牌无关。
      */

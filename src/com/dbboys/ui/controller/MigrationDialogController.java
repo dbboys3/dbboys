@@ -2725,6 +2725,11 @@ public class MigrationDialogController {
                     "Source and target connections must be different"));
             return false;
         }
+        if (Boolean.TRUE.equals(target.getReadonly())) {
+            showError(I18n.t("migration.error.target_readonly",
+                    "目标连接为只读，禁止执行迁移写入。"));
+            return false;
+        }
         if (collectObjectRefs().isEmpty() || selectedObjectCount() < 1) {
             showError(I18n.t("migration.error.no_objects",
                     "Please select at least one object"));

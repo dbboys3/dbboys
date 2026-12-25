@@ -116,6 +116,14 @@ public final class MigrationTaskRunner {
             notifyStartHandled(onStartHandled);
             return;
         }
+        if (Boolean.TRUE.equals(target.getReadonly())) {
+            log.info("Migration start rejected: target connection readonly, taskId={}", task.getId());
+            AlertUtil.CustomAlert(I18n.t("common.error", "错误"),
+                    I18n.t("migration.error.target_readonly",
+                            "目标连接为只读，禁止执行迁移写入。"));
+            notifyStartHandled(onStartHandled);
+            return;
+        }
         List<MigrationObjectRef> refs = task.getObjectRefs();
         if (refs.isEmpty()) {
             log.info("Migration start rejected: taskId={}, reason=no objects, connectLookupMs={}, elapsedMs={}",

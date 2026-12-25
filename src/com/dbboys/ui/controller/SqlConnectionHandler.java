@@ -99,6 +99,7 @@ public class SqlConnectionHandler {
                 try {
                     conn = connectionService.createConnection(newVal);
                     connectionService.changeCommitMode(conn, ctrl.sqlCommitModeChoiceBox.getSelectionModel().getSelectedIndex());
+                    ConnectionService.applyJdbcReadOnly(conn, newVal);
                 } catch (Exception e) {
                     closeQuietly(conn);
                     conn = null;
