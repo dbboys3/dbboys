@@ -96,7 +96,12 @@ public final class GeneralJdbcMetadataRepository implements MetadataRepository {
 
     @Override
     public int getUserTablesCount(Connection conn) throws SQLException {
-        return 0;
+        return getUserTablesCount(conn, null);
+    }
+
+    @Override
+    public int getUserTablesCount(Connection conn, String databaseName) throws SQLException {
+        return getObjectReferences(conn, databaseName, MetadataObjectKind.TABLE).size();
     }
 
     @Override
@@ -122,17 +127,14 @@ public final class GeneralJdbcMetadataRepository implements MetadataRepository {
     @Override
     public List<Table> getUserTables(Connection conn, String databaseName) throws SQLException {
         ArrayList<Table> tables = new ArrayList<>();
-        DatabaseMetaData metaData = conn.getMetaData();
         Scope scope = resolveScope(conn, databaseName);
-        try (ResultSet rs = metaData.getTables(scope.catalog(), scope.schemaPattern(), "%", new String[]{"TABLE"})) {
-            while (rs.next()) {
-                Table table = new Table(trimToEmpty(rs.getString("TABLE_NAME")));
-                table.setTableCatalog(firstNonBlank(rs.getString("TABLE_CAT"), scope.catalog(), scope.schemaDisplay()));
-                table.setTableOwner(firstNonBlank(rs.getString("TABLE_SCHEM"), scope.schemaDisplay()));
-                table.setTableTypeCode(trimToEmpty(rs.getString("TABLE_TYPE")));
-                table.setTableComm(trimToEmpty(rs.getString("REMARKS")));
-                tables.add(table);
-            }
+        for (Map<String, String> row : queryTableRows(conn.getMetaData(), scope, "TABLE")) {
+            Table table = new Table(row.get("TABLE_NAME"));
+            table.setTableCatalog(firstNonBlank(row.get("TABLE_CAT"), scope.catalog(), scope.schemaDisplay()));
+            table.setTableOwner(firstNonBlank(row.get("TABLE_SCHEM"), scope.schemaDisplay()));
+            table.setTableTypeCode(trimToEmpty(row.get("TABLE_TYPE")));
+            table.setTableComm(trimToEmpty(row.get("REMARKS")));
+            tables.add(table);
         }
         return tables;
     }
@@ -157,16 +159,12 @@ public final class GeneralJdbcMetadataRepository implements MetadataRepository {
 
     private List<MetadataObjectRef> jdbcTableReferences(Connection conn, String databaseName,
                                                          String tableType) throws SQLException {
-        DatabaseMetaData metaData = conn.getMetaData();
         Scope scope = resolveScope(conn, databaseName);
         List<MetadataObjectRef> result = new ArrayList<>();
-        try (ResultSet rs = metaData.getTables(
-                scope.catalog(), scope.schemaPattern(), "%", new String[]{tableType})) {
-            while (rs.next()) {
-                String name = trimToEmpty(rs.getString("TABLE_NAME"));
-                if (!name.isEmpty()) {
-                    result.add(new MetadataObjectRef(name));
-                }
+        for (Map<String, String> row : queryTableRows(conn.getMetaData(), scope, tableType)) {
+            String name = trimToEmpty(row.get("TABLE_NAME"));
+            if (!name.isEmpty()) {
+                result.add(new MetadataObjectRef(name));
             }
         }
         return result;
@@ -174,25 +172,14 @@ public final class GeneralJdbcMetadataRepository implements MetadataRepository {
 
     private List<MetadataObjectRef> jdbcRoutineReferences(Connection conn, String databaseName,
                                                            boolean function) throws SQLException {
-        DatabaseMetaData metaData = conn.getMetaData();
         Scope scope = resolveScope(conn, databaseName);
         LinkedHashSet<MetadataObjectRef> result = new LinkedHashSet<>();
-        try {
-            ResultSet rs = function
-                    ? metaData.getFunctions(scope.catalog(), scope.schemaPattern(), "%")
-                    : metaData.getProcedures(scope.catalog(), scope.schemaPattern(), "%");
-            try (rs) {
-                String column = function ? "FUNCTION_NAME" : "PROCEDURE_NAME";
-                while (rs.next()) {
-                    String name = trimToEmpty(rs.getString(column));
-                    if (!name.isEmpty()) {
-                        result.add(new MetadataObjectRef(name));
-                    }
-                }
+        String column = function ? "FUNCTION_NAME" : "PROCEDURE_NAME";
+        for (Map<String, String> row : queryRoutineRows(conn.getMetaData(), scope, function)) {
+            String name = trimToEmpty(row.get(column));
+            if (!name.isEmpty()) {
+                result.add(new MetadataObjectRef(name));
             }
-        } catch (SQLException ignored) {
-            log.warn("Non-fatal exception caught and ignored (fallback behavior unchanged)", ignored);
-            // Optional JDBC metadata method.
         }
         return new ArrayList<>(result);
     }
@@ -203,17 +190,11 @@ public final class GeneralJdbcMetadataRepository implements MetadataRepository {
         Scope scope = resolveScope(conn, databaseName);
         LinkedHashSet<MetadataObjectRef> result = new LinkedHashSet<>();
         for (MetadataObjectRef table : jdbcTableReferences(conn, databaseName, "TABLE")) {
-            try (ResultSet rs = metaData.getIndexInfo(
-                    scope.catalog(), scope.schemaPattern(), table.name(), false, false)) {
-                while (rs.next()) {
-                    String name = trimToEmpty(rs.getString("INDEX_NAME"));
-                    if (!name.isEmpty()) {
-                        result.add(new MetadataObjectRef(name, table.name()));
-                    }
+            for (Map<String, String> row : queryIndexRows(metaData, scope, table.name())) {
+                String name = trimToEmpty(row.get("INDEX_NAME"));
+                if (!name.isEmpty()) {
+                    result.add(new MetadataObjectRef(name, table.name()));
                 }
-            } catch (SQLException ignored) {
-                log.warn("Non-fatal exception caught and ignored (fallback behavior unchanged)", ignored);
-                // Continue with the remaining tables.
             }
         }
         return new ArrayList<>(result);
@@ -226,22 +207,84 @@ public final class GeneralJdbcMetadataRepository implements MetadataRepository {
         Scope scope = resolveScope(conn, databaseName);
         LinkedHashSet<MetadataObjectRef> result = new LinkedHashSet<>();
         for (MetadataObjectRef table : jdbcTableReferences(conn, databaseName, "TABLE")) {
-            try (ResultSet rs = metaData.getImportedKeys(
-                    scope.catalog(), scope.schemaPattern(), table.name())) {
-                while (rs.next()) {
-                    String name = trimToEmpty(rs.getString("FK_NAME"));
-                    if (!name.isEmpty()) {
-                        String parent = trimToEmpty(rs.getString("FKTABLE_NAME"));
-                        result.add(new MetadataObjectRef(
-                                name, parent.isEmpty() ? table.name() : parent));
-                    }
+            for (Map<String, String> row : queryMetaRows(scope, true,
+                    (cat, sch) -> metaData.getImportedKeys(cat, sch, table.name()))) {
+                String name = trimToEmpty(row.get("FK_NAME"));
+                if (!name.isEmpty()) {
+                    String parent = trimToEmpty(row.get("FKTABLE_NAME"));
+                    result.add(new MetadataObjectRef(
+                            name, parent.isEmpty() ? table.name() : parent));
                 }
-            } catch (SQLException ignored) {
-                log.warn("Non-fatal exception caught and ignored (fallback behavior unchanged)", ignored);
-                // Continue with the remaining tables.
             }
         }
         return new ArrayList<>(result);
+    }
+
+    private List<Map<String, String>> queryTableRows(DatabaseMetaData metaData, Scope scope,
+                                                      String... types) throws SQLException {
+        List<Map<String, String>> rows = queryMetaRows(scope, false,
+                (cat, sch) -> metaData.getTables(cat, sch, "%", types));
+        if (rows.isEmpty() && scope.catalog() != null) {
+            String target = scope.catalog();
+            rows = rows.stream()
+                    .filter(r -> target.equalsIgnoreCase(trimToEmpty(r.get("TABLE_CAT")))
+                            || target.equalsIgnoreCase(trimToEmpty(r.get("TABLE_SCHEM"))))
+                    .toList();
+        }
+        return rows;
+    }
+
+    private List<Map<String, String>> queryRoutineRows(DatabaseMetaData metaData, Scope scope,
+                                                        boolean function) throws SQLException {
+        String nameCol = function ? "FUNCTION_NAME" : "PROCEDURE_NAME";
+        List<Map<String, String>> rows = queryMetaRows(scope, true,
+                (cat, sch) -> function
+                        ? metaData.getFunctions(cat, sch, "%")
+                        : metaData.getProcedures(cat, sch, "%"));
+        rows.removeIf(r -> trimToEmpty(r.get(nameCol)).isEmpty());
+        return rows;
+    }
+
+    private List<Map<String, String>> queryIndexRows(DatabaseMetaData metaData, Scope scope,
+                                                      String tableName) throws SQLException {
+        return queryMetaRows(scope, true,
+                (cat, sch) -> metaData.getIndexInfo(cat, sch, tableName, false, false));
+    }
+
+    @FunctionalInterface
+    private interface MetaDataCall {
+        ResultSet run(String catalog, String schemaPattern) throws SQLException;
+    }
+
+    private List<Map<String, String>> queryMetaRows(Scope scope, boolean tolerateErrors,
+                                                    MetaDataCall call) throws SQLException {
+        List<Map<String, String>> rows = invokeMetaRows(scope.catalog(), scope.schemaPattern(), call, tolerateErrors);
+        if (rows.isEmpty() && scope.catalog() != null) {
+            rows = invokeMetaRows(null, scope.catalog(), call, true);
+        }
+        return rows;
+    }
+
+    private List<Map<String, String>> invokeMetaRows(String catalog, String schemaPattern,
+                                                     MetaDataCall call, boolean tolerateErrors) throws SQLException {
+        List<Map<String, String>> rows = new ArrayList<>();
+        try (ResultSet rs = call.run(catalog, schemaPattern)) {
+            java.sql.ResultSetMetaData md = rs.getMetaData();
+            int cols = md.getColumnCount();
+            while (rs.next()) {
+                Map<String, String> row = new LinkedHashMap<>();
+                for (int i = 1; i <= cols; i++) {
+                    row.put(md.getColumnLabel(i).toUpperCase(Locale.ROOT), rs.getString(i));
+                }
+                rows.add(row);
+            }
+        } catch (SQLException e) {
+            if (!tolerateErrors) {
+                throw e;
+            }
+            log.warn("JDBC metadata query skipped: {}", e.getMessage());
+        }
+        return rows;
     }
 
     @Override
@@ -319,27 +362,25 @@ public final class GeneralJdbcMetadataRepository implements MetadataRepository {
         ArrayList<Index> indexes = new ArrayList<>();
         DatabaseMetaData metaData = conn.getMetaData();
         Scope scope = resolveScope(conn, databaseName);
-        for (Table table : getUserTables(conn, databaseName)) {
+        for (MetadataObjectRef table : jdbcTableReferences(conn, databaseName, "TABLE")) {
             Map<String, List<String>> indexColumns = new LinkedHashMap<>();
             Map<String, Boolean> nonUniqueByIndex = new LinkedHashMap<>();
-            try (ResultSet rs = metaData.getIndexInfo(scope.catalog(), scope.schemaPattern(), table.getName(), false, false)) {
-                while (rs.next()) {
-                    String indexName = trimToEmpty(rs.getString("INDEX_NAME"));
-                    if (indexName.isEmpty()) {
-                        continue;
-                    }
-                    String columnName = trimToEmpty(rs.getString("COLUMN_NAME"));
-                    indexColumns.computeIfAbsent(indexName, key -> new ArrayList<>());
-                    if (!columnName.isEmpty()) {
-                        indexColumns.get(indexName).add(columnName);
-                    }
-                    nonUniqueByIndex.putIfAbsent(indexName, rs.getBoolean("NON_UNIQUE"));
+            for (Map<String, String> row : queryIndexRows(metaData, scope, table.name())) {
+                String indexName = trimToEmpty(row.get("INDEX_NAME"));
+                if (indexName.isEmpty()) {
+                    continue;
                 }
+                String columnName = trimToEmpty(row.get("COLUMN_NAME"));
+                indexColumns.computeIfAbsent(indexName, key -> new ArrayList<>());
+                if (!columnName.isEmpty()) {
+                    indexColumns.get(indexName).add(columnName);
+                }
+                nonUniqueByIndex.putIfAbsent(indexName, "true".equalsIgnoreCase(row.get("NON_UNIQUE")));
             }
             for (Map.Entry<String, List<String>> entry : indexColumns.entrySet()) {
                 Index index = new Index(entry.getKey());
                 index.setDatabase(blankToFallback(databaseName, firstNonBlank(scope.catalog(), scope.schemaDisplay(), "DEFAULT")));
-                index.setTabname(table.getName());
+                index.setTabname(table.name());
                 index.setCols(String.join(", ", entry.getValue()));
                 index.setIdxtype(Boolean.TRUE.equals(nonUniqueByIndex.get(entry.getKey())) ? "NONUNIQUE" : "UNIQUE");
                 indexes.add(index);
@@ -350,7 +391,12 @@ public final class GeneralJdbcMetadataRepository implements MetadataRepository {
 
     @Override
     public int getIndexCount(Connection conn) throws SQLException {
-        return 0;
+        return getIndexCount(conn, null);
+    }
+
+    @Override
+    public int getIndexCount(Connection conn, String databaseName) throws SQLException {
+        return getObjectReferences(conn, databaseName, MetadataObjectKind.INDEX).size();
     }
 
     @Override
@@ -405,22 +451,24 @@ public final class GeneralJdbcMetadataRepository implements MetadataRepository {
 
     @Override
     public int getViewCount(Connection conn) throws SQLException {
-        return 0;
+        return getViewCount(conn, null);
+    }
+
+    @Override
+    public int getViewCount(Connection conn, String databaseName) throws SQLException {
+        return getObjectReferences(conn, databaseName, MetadataObjectKind.VIEW).size();
     }
 
     @Override
     public List<View> getViews(Connection conn, String databaseName) throws SQLException {
         ArrayList<View> views = new ArrayList<>();
-        DatabaseMetaData metaData = conn.getMetaData();
         Scope scope = resolveScope(conn, databaseName);
-        try (ResultSet rs = metaData.getTables(scope.catalog(), scope.schemaPattern(), "%", new String[]{"VIEW"})) {
-            while (rs.next()) {
-                View view = new View(trimToEmpty(rs.getString("TABLE_NAME")));
-                view.setDbname(firstNonBlank(scope.catalog(), scope.schemaDisplay(), databaseName));
-                view.setOwner(trimToEmpty(rs.getString("TABLE_SCHEM")));
-                view.setCreateTime("");
-                views.add(view);
-            }
+        for (Map<String, String> row : queryTableRows(conn.getMetaData(), scope, "VIEW")) {
+            View view = new View(row.get("TABLE_NAME"));
+            view.setDbname(firstNonBlank(row.get("TABLE_CAT"), scope.catalog(), scope.schemaDisplay(), databaseName));
+            view.setOwner(trimToEmpty(row.get("TABLE_SCHEM")));
+            view.setCreateTime("");
+            views.add(view);
         }
         return views;
     }
@@ -437,48 +485,46 @@ public final class GeneralJdbcMetadataRepository implements MetadataRepository {
 
     @Override
     public int getFunctionCount(Connection conn, boolean filterType) throws SQLException {
-        return 0;
+        return getFunctionCount(conn, filterType, null);
+    }
+
+    @Override
+    public int getFunctionCount(Connection conn, boolean filterType, String databaseName) throws SQLException {
+        return getObjectReferences(conn, databaseName, MetadataObjectKind.FUNCTION).size();
     }
 
     @Override
     public List<Function> getFunctions(Connection conn, String databaseName, boolean filterType) throws SQLException {
         ArrayList<Function> functions = new ArrayList<>();
-        DatabaseMetaData metaData = conn.getMetaData();
         Scope scope = resolveScope(conn, databaseName);
-        try (ResultSet rs = metaData.getFunctions(scope.catalog(), scope.schemaPattern(), "%")) {
-            while (rs.next()) {
-                Function function = new Function(trimToEmpty(rs.getString("FUNCTION_NAME")));
-                function.setDatabase(firstNonBlank(scope.catalog(), scope.schemaDisplay(), databaseName));
-                function.setOwner(trimToEmpty(rs.getString("FUNCTION_SCHEM")));
-                functions.add(function);
-            }
-        } catch (SQLException ignored) {
-            log.warn("Non-fatal exception caught and ignored (fallback behavior unchanged)", ignored);
-            // some drivers do not support this metadata
+        for (Map<String, String> row : queryRoutineRows(conn.getMetaData(), scope, true)) {
+            Function function = new Function(trimToEmpty(row.get("FUNCTION_NAME")));
+            function.setDatabase(firstNonBlank(scope.catalog(), scope.schemaDisplay(), databaseName));
+            function.setOwner(trimToEmpty(row.get("FUNCTION_SCHEM")));
+            functions.add(function);
         }
         return functions;
     }
 
     @Override
     public int getProcedureCount(Connection conn, boolean filterType) throws SQLException {
-        return 0;
+        return getProcedureCount(conn, filterType, null);
+    }
+
+    @Override
+    public int getProcedureCount(Connection conn, boolean filterType, String databaseName) throws SQLException {
+        return getObjectReferences(conn, databaseName, MetadataObjectKind.PROCEDURE).size();
     }
 
     @Override
     public List<Procedure> getProcedures(Connection conn, String databaseName, boolean filterType) throws SQLException {
         ArrayList<Procedure> procedures = new ArrayList<>();
-        DatabaseMetaData metaData = conn.getMetaData();
         Scope scope = resolveScope(conn, databaseName);
-        try (ResultSet rs = metaData.getProcedures(scope.catalog(), scope.schemaPattern(), "%")) {
-            while (rs.next()) {
-                Procedure procedure = new Procedure(trimToEmpty(rs.getString("PROCEDURE_NAME")));
-                procedure.setDatabase(firstNonBlank(scope.catalog(), scope.schemaDisplay(), databaseName));
-                procedure.setOwner(trimToEmpty(rs.getString("PROCEDURE_SCHEM")));
-                procedures.add(procedure);
-            }
-        } catch (SQLException ignored) {
-            log.warn("Non-fatal exception caught and ignored (fallback behavior unchanged)", ignored);
-            // some drivers do not support this metadata
+        for (Map<String, String> row : queryRoutineRows(conn.getMetaData(), scope, false)) {
+            Procedure procedure = new Procedure(trimToEmpty(row.get("PROCEDURE_NAME")));
+            procedure.setDatabase(firstNonBlank(scope.catalog(), scope.schemaDisplay(), databaseName));
+            procedure.setOwner(trimToEmpty(row.get("PROCEDURE_SCHEM")));
+            procedures.add(procedure);
         }
         return procedures;
     }
@@ -563,15 +609,16 @@ public final class GeneralJdbcMetadataRepository implements MetadataRepository {
                 currentSchema = "";
             }
         }
+        String schemaPattern = currentSchema.isEmpty() ? null : currentSchema;
         String database = trimToEmpty(databaseName);
         if (database.isEmpty()) {
-            return new Scope(currentCatalog, currentSchema, currentSchema);
+            return new Scope(currentCatalog, schemaPattern, currentSchema);
         }
         if (!currentCatalog.isEmpty() && database.equalsIgnoreCase(currentCatalog)) {
-            return new Scope(currentCatalog, currentSchema, database);
+            return new Scope(currentCatalog, schemaPattern, database);
         }
         if (!currentSchema.isEmpty() && database.equalsIgnoreCase(currentSchema)) {
-            return new Scope(currentCatalog, currentSchema, database);
+            return new Scope(currentCatalog, schemaPattern, database);
         }
         if (currentCatalog.isEmpty()) {
             return new Scope(null, database, database);

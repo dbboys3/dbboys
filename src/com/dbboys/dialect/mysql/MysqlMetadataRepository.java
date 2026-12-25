@@ -61,18 +61,46 @@ public final class MysqlMetadataRepository implements MetadataRepository {
                 where table_schema = ? and index_name <> 'PRIMARY'
                 group by table_schema, table_name, index_name, non_unique
             ) idx
-            left join (
-                select table_schema, table_name, constraint_name,
-                       group_concat(column_name order by ordinal_position separator ', ') as columns
-                from information_schema.key_column_usage k
-                where table_schema = ? and referenced_table_name is not null
-                group by table_schema, table_name, constraint_name
-            ) fk
-              on fk.table_schema = idx.table_schema
-             and fk.table_name = idx.table_name
-             and fk.constraint_name = idx.index_name
-             and fk.columns = idx.columns
-            where fk.constraint_name is null
+            where not exists (
+                select 1 from information_schema.table_constraints tc
+                where tc.constraint_schema = idx.table_schema
+                  and tc.table_name = idx.table_name
+                  and tc.constraint_name = idx.index_name
+                  and tc.constraint_type = 'FOREIGN KEY'
+            )
+            """;
+
+    private static final String INDEX_REFS_SQL = """
+            SELECT s.table_name, s.index_name
+            FROM information_schema.statistics s
+            WHERE s.table_schema = ?
+              AND s.index_name <> 'PRIMARY'
+              AND NOT EXISTS (
+                  SELECT 1 FROM information_schema.table_constraints tc
+                  WHERE tc.constraint_schema = s.table_schema
+                    AND tc.table_name = s.table_name
+                    AND tc.constraint_name = s.index_name
+                    AND tc.constraint_type = 'FOREIGN KEY'
+              )
+            GROUP BY s.table_name, s.index_name
+            ORDER BY s.table_name, s.index_name
+            """;
+
+    private static final String INDEX_COUNT_SQL = """
+            SELECT COUNT(*) FROM (
+                SELECT s.table_name, s.index_name
+                FROM information_schema.statistics s
+                WHERE s.table_schema = ?
+                  AND s.index_name <> 'PRIMARY'
+                  AND NOT EXISTS (
+                      SELECT 1 FROM information_schema.table_constraints tc
+                      WHERE tc.constraint_schema = s.table_schema
+                        AND tc.table_name = s.table_name
+                        AND tc.constraint_name = s.index_name
+                        AND tc.constraint_type = 'FOREIGN KEY'
+                  )
+                GROUP BY s.table_name, s.index_name
+            ) idx_refs
             """;
 
     @Override
@@ -168,7 +196,12 @@ public final class MysqlMetadataRepository implements MetadataRepository {
 
     @Override
     public int getUserTablesCount(Connection conn) throws SQLException {
-        return countObjects(conn, currentDatabase(conn, null), "BASE TABLE");
+        return getUserTablesCount(conn, null);
+    }
+
+    @Override
+    public int getUserTablesCount(Connection conn, String databaseName) throws SQLException {
+        return countObjects(conn, currentDatabase(conn, databaseName), "BASE TABLE");
     }
 
     @Override
@@ -417,7 +450,6 @@ public final class MysqlMetadataRepository implements MetadataRepository {
         List<Index> indexes = new ArrayList<>();
         try (PreparedStatement ps = conn.prepareStatement(sql)) {
             ps.setString(1, db);
-            ps.setString(2, db);
             try (ResultSet rs = ps.executeQuery()) {
                 while (rs.next()) {
                     Index index = new Index(rs.getString("index_name"));
@@ -466,19 +498,7 @@ public final class MysqlMetadataRepository implements MetadataRepository {
                             rs.getString("trigger_name"), rs.getString("table_name")));
             case FUNCTION -> routineReferences(runner, db, "FUNCTION");
             case PROCEDURE -> routineReferences(runner, db, "PROCEDURE");
-            case INDEX -> runner.query("""
-                    SELECT DISTINCT s.index_name, s.table_name
-                    FROM information_schema.statistics s
-                    LEFT JOIN information_schema.table_constraints tc
-                      ON tc.constraint_schema = s.table_schema
-                     AND tc.table_name = s.table_name
-                     AND tc.constraint_name = s.index_name
-                     AND tc.constraint_type = 'FOREIGN KEY'
-                    WHERE s.table_schema = ?
-                      AND s.index_name <> 'PRIMARY'
-                      AND tc.constraint_name IS NULL
-                    ORDER BY s.table_name, s.index_name
-                    """, List.of(db),
+            case INDEX -> runner.query(INDEX_REFS_SQL, List.of(db),
                     rs -> new MetadataObjectRef(
                             rs.getString("index_name"), rs.getString("table_name")));
             case FOREIGN_KEY -> getForeignKeyReferences(conn, db);
@@ -503,11 +523,14 @@ public final class MysqlMetadataRepository implements MetadataRepository {
 
     @Override
     public int getIndexCount(Connection conn) throws SQLException {
-        String sql = "select count(*) from (" + INDEX_ROWS_SQL + ") index_rows";
-        try (PreparedStatement ps = conn.prepareStatement(sql)) {
-            String db = currentDatabase(conn, null);
+        return getIndexCount(conn, null);
+    }
+
+    @Override
+    public int getIndexCount(Connection conn, String databaseName) throws SQLException {
+        String db = currentDatabase(conn, databaseName);
+        try (PreparedStatement ps = conn.prepareStatement(INDEX_COUNT_SQL)) {
             ps.setString(1, db);
-            ps.setString(2, db);
             try (ResultSet rs = ps.executeQuery()) {
                 return rs.next() ? rs.getInt(1) : 0;
             }
@@ -516,9 +539,14 @@ public final class MysqlMetadataRepository implements MetadataRepository {
 
     @Override
     public String getIndexSize(Connection conn) throws SQLException {
+        return getIndexSize(conn, null);
+    }
+
+    @Override
+    public String getIndexSize(Connection conn, String databaseName) throws SQLException {
         String sql = "select coalesce(sum(index_length), 0) from information_schema.tables where table_schema = ?";
         try (PreparedStatement ps = conn.prepareStatement(sql)) {
-            ps.setString(1, currentDatabase(conn, null));
+            ps.setString(1, currentDatabase(conn, databaseName));
             try (ResultSet rs = ps.executeQuery()) {
                 return rs.next() ? formatBytes(rs.getLong(1)) : "";
             }
@@ -542,7 +570,18 @@ public final class MysqlMetadataRepository implements MetadataRepository {
 
     @Override
     public int getTriggerCount(Connection conn) throws SQLException {
-        return countBySchema(conn, "information_schema.triggers", "trigger_schema");
+        return getTriggerCount(conn, null);
+    }
+
+    @Override
+    public int getTriggerCount(Connection conn, String databaseName) throws SQLException {
+        String sql = "select count(*) from information_schema.triggers where trigger_schema = ?";
+        try (PreparedStatement ps = conn.prepareStatement(sql)) {
+            ps.setString(1, currentDatabase(conn, databaseName));
+            try (ResultSet rs = ps.executeQuery()) {
+                return rs.next() ? rs.getInt(1) : 0;
+            }
+        }
     }
 
     @Override
@@ -583,7 +622,12 @@ public final class MysqlMetadataRepository implements MetadataRepository {
 
     @Override
     public int getViewCount(Connection conn) throws SQLException {
-        return countObjects(conn, currentDatabase(conn, null), "VIEW");
+        return getViewCount(conn, null);
+    }
+
+    @Override
+    public int getViewCount(Connection conn, String databaseName) throws SQLException {
+        return countObjects(conn, currentDatabase(conn, databaseName), "VIEW");
     }
 
     @Override
@@ -616,7 +660,19 @@ public final class MysqlMetadataRepository implements MetadataRepository {
 
     @Override
     public int getFunctionCount(Connection conn, boolean filterType) throws SQLException {
-        return countRoutine(conn, "FUNCTION");
+        return getFunctionCount(conn, filterType, null);
+    }
+
+    @Override
+    public int getFunctionCount(Connection conn, boolean filterType, String databaseName) throws SQLException {
+        String sql = "select count(*) from information_schema.routines where routine_schema = ? and routine_type = ?";
+        try (PreparedStatement ps = conn.prepareStatement(sql)) {
+            ps.setString(1, currentDatabase(conn, databaseName));
+            ps.setString(2, "FUNCTION");
+            try (ResultSet rs = ps.executeQuery()) {
+                return rs.next() ? rs.getInt(1) : 0;
+            }
+        }
     }
 
     @Override
@@ -645,7 +701,19 @@ public final class MysqlMetadataRepository implements MetadataRepository {
 
     @Override
     public int getProcedureCount(Connection conn, boolean filterType) throws SQLException {
-        return countRoutine(conn, "PROCEDURE");
+        return getProcedureCount(conn, filterType, null);
+    }
+
+    @Override
+    public int getProcedureCount(Connection conn, boolean filterType, String databaseName) throws SQLException {
+        String sql = "select count(*) from information_schema.routines where routine_schema = ? and routine_type = ?";
+        try (PreparedStatement ps = conn.prepareStatement(sql)) {
+            ps.setString(1, currentDatabase(conn, databaseName));
+            ps.setString(2, "PROCEDURE");
+            try (ResultSet rs = ps.executeQuery()) {
+                return rs.next() ? rs.getInt(1) : 0;
+            }
+        }
     }
 
     @Override
@@ -816,27 +884,6 @@ public final class MysqlMetadataRepository implements MetadataRepository {
             ps.setString(2, tableType);
             try (ResultSet rs = ps.executeQuery()) {
                 return rs.next() ? formatBytes(rs.getLong(1)) : "";
-            }
-        }
-    }
-
-    private int countRoutine(Connection conn, String type) throws SQLException {
-        String sql = "select count(*) from information_schema.routines where routine_schema = ? and routine_type = ?";
-        try (PreparedStatement ps = conn.prepareStatement(sql)) {
-            ps.setString(1, currentDatabase(conn, null));
-            ps.setString(2, type);
-            try (ResultSet rs = ps.executeQuery()) {
-                return rs.next() ? rs.getInt(1) : 0;
-            }
-        }
-    }
-
-    private int countBySchema(Connection conn, String table, String schemaColumn) throws SQLException {
-        String sql = "select count(*) from " + table + " where " + schemaColumn + " = ?";
-        try (PreparedStatement ps = conn.prepareStatement(sql)) {
-            ps.setString(1, currentDatabase(conn, null));
-            try (ResultSet rs = ps.executeQuery()) {
-                return rs.next() ? rs.getInt(1) : 0;
             }
         }
     }

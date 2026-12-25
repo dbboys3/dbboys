@@ -40,6 +40,16 @@ public final class Db2MetadataRepository implements MetadataRepository {
             WHERE SCHEMANAME = ?
             """;
 
+    private static final String SQL_SCHEMA_SIZES = """
+            SELECT t.TABSCHEMA,
+                   SUM(CASE WHEN t.NPAGES < 0 OR ts.PAGESIZE IS NULL THEN 0
+                            ELSE t.NPAGES * ts.PAGESIZE END) AS TOTAL_BYTES
+            FROM SYSCAT.TABLES t
+            LEFT JOIN SYSCAT.TABLESPACES ts ON ts.TBSPACE = t.TBSPACE
+            WHERE t.TYPE IN ('T', 'S', 'N', 'H', 'U')
+            GROUP BY t.TABSCHEMA
+            """;
+
     private static final String SQL_TABLES = """
             SELECT t.TABNAME, t.TABSCHEMA, t.CREATE_TIME,
                    COALESCE(t.REMARKS, '') AS TAB_COMMENT,
@@ -311,6 +321,23 @@ public final class Db2MetadataRepository implements MetadataRepository {
             schema.setDbUseGLU("");
             return schema;
         }));
+        try {
+            java.util.Map<String, String> sizesBySchema = new java.util.HashMap<>();
+            for (Schema row : runner.query(SQL_SCHEMA_SIZES, null, rs -> {
+                Schema s = new Schema(rs.getString("TABSCHEMA").trim());
+                s.setDbSize(formatBytes(rs.getLong("TOTAL_BYTES")));
+                return s;
+            })) {
+                sizesBySchema.put(row.getName(), row.getDbSize());
+            }
+            for (CatalogNode node : schemas) {
+                if (node instanceof Schema schema) {
+                    schema.setDbSize(sizesBySchema.getOrDefault(schema.getName(), formatBytes(0)));
+                }
+            }
+        } catch (SQLException e) {
+            log.warn("DB2 schema sizes load failed: {}", e.getMessage());
+        }
         return schemas;
     }
 
@@ -330,6 +357,8 @@ public final class Db2MetadataRepository implements MetadataRepository {
             return schema;
         });
         if (info != null) {
+            String size = getUserTablesSize(conn, info.getName());
+            info.setDbSize(size != null ? size : formatBytes(0));
             return info;
         }
         Schema fallback = new Schema(databaseName == null ? "" : databaseName.trim());
@@ -339,8 +368,14 @@ public final class Db2MetadataRepository implements MetadataRepository {
 
     @Override
     public int getUserTablesCount(Connection conn) throws SQLException {
+        return getUserTablesCount(conn, null);
+    }
+
+    @Override
+    public int getUserTablesCount(Connection conn, String databaseName) throws SQLException {
         SqlRunner runner = runner(conn);
-        Integer count = runner.queryOne(SQL_TABLES_COUNT, List.of(currentSchema(conn)), rs -> rs.getInt(1));
+        Integer count = runner.queryOne(SQL_TABLES_COUNT,
+                List.of(browsedSchema(conn, databaseName)), rs -> rs.getInt(1));
         return count == null ? 0 : count;
     }
 
@@ -423,7 +458,7 @@ public final class Db2MetadataRepository implements MetadataRepository {
                   AND CONSTTYPE = 'F'
                 ORDER BY TABNAME, CONSTNAME
                 """;
-        return runner(conn).query(sql, List.of(schemaName(databaseName)),
+        return runner(conn).query(sql, List.of(browsedSchema(conn, databaseName)),
                 rs -> new MetadataObjectRef(
                         rs.getString("CONSTNAME").trim(),
                         rs.getString("TABNAME").trim()));
@@ -531,7 +566,7 @@ public final class Db2MetadataRepository implements MetadataRepository {
                                                         MetadataObjectKind kind) throws SQLException {
         if (kind != MetadataObjectKind.INDEX) {
             SqlRunner runner = runner(conn);
-            String schema = schemaName(databaseName);
+            String schema = browsedSchema(conn, databaseName);
             return switch (kind) {
                 case SYSTEM_TABLE -> runner.query("""
                         SELECT TABNAME
@@ -559,6 +594,7 @@ public final class Db2MetadataRepository implements MetadataRepository {
                         SELECT SEQNAME
                         FROM SYSCAT.SEQUENCES
                         WHERE SEQSCHEMA = ?
+                          AND SEQTYPE = 'S'
                         ORDER BY SEQNAME
                         """, List.of(schema),
                         rs -> new MetadataObjectRef(rs.getString("SEQNAME").trim()));
@@ -588,11 +624,8 @@ public final class Db2MetadataRepository implements MetadataRepository {
                         conn, databaseName, kind);
             };
         }
-        if (kind != MetadataObjectKind.INDEX) {
-            return MetadataRepository.super.getObjectReferences(conn, databaseName, kind);
-        }
         // 原 getIndexes 会为每个索引再查一次列顺序；列表只需要索引名和宿主表。
-        return runner(conn).query(SQL_INDEXES, List.of(schemaName(databaseName)),
+        return runner(conn).query(SQL_INDEXES, List.of(browsedSchema(conn, databaseName)),
                 rs -> new MetadataObjectRef(
                         rs.getString("INDNAME").trim(),
                         rs.getString("TABNAME").trim()));
@@ -612,8 +645,14 @@ public final class Db2MetadataRepository implements MetadataRepository {
 
     @Override
     public int getIndexCount(Connection conn) throws SQLException {
+        return getIndexCount(conn, null);
+    }
+
+    @Override
+    public int getIndexCount(Connection conn, String databaseName) throws SQLException {
         SqlRunner runner = runner(conn);
-        Integer count = runner.queryOne(SQL_INDEX_COUNT, List.of(currentSchema(conn)), rs -> rs.getInt(1));
+        Integer count = runner.queryOne(SQL_INDEX_COUNT,
+                List.of(browsedSchema(conn, databaseName)), rs -> rs.getInt(1));
         return count == null ? 0 : count;
     }
 
@@ -660,8 +699,14 @@ public final class Db2MetadataRepository implements MetadataRepository {
 
     @Override
     public int getSequenceCount(Connection conn) throws SQLException {
+        return getSequenceCount(conn, null);
+    }
+
+    @Override
+    public int getSequenceCount(Connection conn, String databaseName) throws SQLException {
         SqlRunner runner = runner(conn);
-        Integer count = runner.queryOne(SQL_SEQUENCE_COUNT, List.of(currentSchema(conn)), rs -> rs.getInt(1));
+        Integer count = runner.queryOne(SQL_SEQUENCE_COUNT,
+                List.of(browsedSchema(conn, databaseName)), rs -> rs.getInt(1));
         return count == null ? 0 : count;
     }
 
@@ -682,8 +727,14 @@ public final class Db2MetadataRepository implements MetadataRepository {
 
     @Override
     public int getSynonymCount(Connection conn) throws SQLException {
+        return getSynonymCount(conn, null);
+    }
+
+    @Override
+    public int getSynonymCount(Connection conn, String databaseName) throws SQLException {
         SqlRunner runner = runner(conn);
-        Integer count = runner.queryOne(SQL_SYNONYM_COUNT, List.of(currentSchema(conn)), rs -> rs.getInt(1));
+        Integer count = runner.queryOne(SQL_SYNONYM_COUNT,
+                List.of(browsedSchema(conn, databaseName)), rs -> rs.getInt(1));
         return count == null ? 0 : count;
     }
 
@@ -703,8 +754,14 @@ public final class Db2MetadataRepository implements MetadataRepository {
 
     @Override
     public int getTriggerCount(Connection conn) throws SQLException {
+        return getTriggerCount(conn, null);
+    }
+
+    @Override
+    public int getTriggerCount(Connection conn, String databaseName) throws SQLException {
         SqlRunner runner = runner(conn);
-        Integer count = runner.queryOne(SQL_TRIGGER_COUNT, List.of(currentSchema(conn)), rs -> rs.getInt(1));
+        Integer count = runner.queryOne(SQL_TRIGGER_COUNT,
+                List.of(browsedSchema(conn, databaseName)), rs -> rs.getInt(1));
         return count == null ? 0 : count;
     }
 
@@ -748,8 +805,14 @@ public final class Db2MetadataRepository implements MetadataRepository {
 
     @Override
     public int getViewCount(Connection conn) throws SQLException {
+        return getViewCount(conn, null);
+    }
+
+    @Override
+    public int getViewCount(Connection conn, String databaseName) throws SQLException {
         SqlRunner runner = runner(conn);
-        Integer count = runner.queryOne(SQL_VIEW_COUNT, List.of(currentSchema(conn)), rs -> rs.getInt(1));
+        Integer count = runner.queryOne(SQL_VIEW_COUNT,
+                List.of(browsedSchema(conn, databaseName)), rs -> rs.getInt(1));
         return count == null ? 0 : count;
     }
 
@@ -783,8 +846,14 @@ public final class Db2MetadataRepository implements MetadataRepository {
 
     @Override
     public int getFunctionCount(Connection conn, boolean filterType) throws SQLException {
+        return getFunctionCount(conn, filterType, null);
+    }
+
+    @Override
+    public int getFunctionCount(Connection conn, boolean filterType, String databaseName) throws SQLException {
         SqlRunner runner = runner(conn);
-        Integer count = runner.queryOne(SQL_ROUTINE_COUNT, List.of(currentSchema(conn), "F"), rs -> rs.getInt(1));
+        Integer count = runner.queryOne(SQL_ROUTINE_COUNT,
+                List.of(browsedSchema(conn, databaseName), "F"), rs -> rs.getInt(1));
         return count == null ? 0 : count;
     }
 
@@ -801,8 +870,14 @@ public final class Db2MetadataRepository implements MetadataRepository {
 
     @Override
     public int getProcedureCount(Connection conn, boolean filterType) throws SQLException {
+        return getProcedureCount(conn, filterType, null);
+    }
+
+    @Override
+    public int getProcedureCount(Connection conn, boolean filterType, String databaseName) throws SQLException {
         SqlRunner runner = runner(conn);
-        Integer count = runner.queryOne(SQL_ROUTINE_COUNT, List.of(currentSchema(conn), "P"), rs -> rs.getInt(1));
+        Integer count = runner.queryOne(SQL_ROUTINE_COUNT,
+                List.of(browsedSchema(conn, databaseName), "P"), rs -> rs.getInt(1));
         return count == null ? 0 : count;
     }
 
@@ -851,6 +926,11 @@ public final class Db2MetadataRepository implements MetadataRepository {
     // ==================================================================
     // Helpers
     // ==================================================================
+
+    private String browsedSchema(Connection conn, String databaseName) throws SQLException {
+        return databaseName != null && !databaseName.isBlank()
+                ? databaseName.trim() : currentSchema(conn);
+    }
 
     String currentSchema(Connection conn) throws SQLException {
         SqlRunner runner = runner(conn);

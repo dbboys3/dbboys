@@ -66,17 +66,21 @@ public final class SqlserverMetadataRepository implements MetadataRepository {
             ORDER BY d.name
             """;
 
-    private static final String SQL_SCHEMAS = """
+    private static final String SQL_SCHEMAS_NAMES = """
             SELECT s.name,
-                   dp.name AS owner,
-                   COALESCE((SELECT SUM(a.total_pages) * 8
-                             FROM sys.tables t
-                             JOIN sys.partitions p ON p.object_id = t.object_id
-                             JOIN sys.allocation_units a ON a.container_id = p.partition_id
-                             WHERE t.schema_id = s.schema_id), 0) AS size_kb
+                   dp.name AS owner
             FROM sys.schemas s
             JOIN sys.database_principals dp ON dp.principal_id = s.principal_id
             ORDER BY s.name
+            """;
+
+    private static final String SQL_SCHEMA_SIZES_GROUPED = """
+            SELECT s.name, COALESCE(SUM(a.total_pages) * 8, 0) AS size_kb
+            FROM sys.schemas s
+            LEFT JOIN sys.tables t ON t.schema_id = s.schema_id
+            LEFT JOIN sys.partitions p ON p.object_id = t.object_id
+            LEFT JOIN sys.allocation_units a ON a.container_id = p.partition_id
+            GROUP BY s.name
             """;
 
     private static final String SQL_SCHEMA_INFO = """
@@ -453,12 +457,17 @@ public final class SqlserverMetadataRepository implements MetadataRepository {
 
     @Override
     public List<Schema> getSchemas(Connection conn) throws SQLException {
+        return getSchemas(conn, true);
+    }
+
+    @Override
+    public List<Schema> getSchemas(Connection conn, boolean includeSizes) throws SQLException {
         SqlRunner runner = runner(conn);
         String parentDb = currentDatabase(conn);
-        return runner.query(SQL_SCHEMAS, null, rs -> {
+        List<Schema> schemas = runner.query(SQL_SCHEMAS_NAMES, null, rs -> {
             Schema schema = new Schema(rs.getString("name"), parentDb);
             schema.setDbOwner(blank(rs.getString("owner")));
-            schema.setDbSize(formatSize(rs.getLong("size_kb")));
+            schema.setDbSize("");
             schema.setDbLog("");
             schema.setDbSpace("");
             schema.setDbLocale("");
@@ -466,6 +475,30 @@ public final class SqlserverMetadataRepository implements MetadataRepository {
             schema.setDbCreated("");
             return schema;
         });
+        if (includeSizes && !schemas.isEmpty()) {
+            java.util.Map<String, Long> sizesBySchema = new java.util.HashMap<>();
+            for (LongRow row : runner.query(SQL_SCHEMA_SIZES_GROUPED, null,
+                    rs -> new LongRow(rs.getString("name"), rs.getLong("size_kb")))) {
+                sizesBySchema.put(row.name(), row.sizeKb());
+            }
+            for (Schema schema : schemas) {
+                Long kb = sizesBySchema.get(schema.getName());
+                schema.setDbSize(formatSize(kb == null ? 0 : kb));
+            }
+        }
+        return schemas;
+    }
+
+    @Override
+    public List<String> getSchemaNames(Connection conn) throws SQLException {
+        List<String> names = new ArrayList<>();
+        for (Schema schema : getSchemas(conn, false)) {
+            names.add(schema.getName());
+        }
+        return names;
+    }
+
+    private record LongRow(String name, long sizeKb) {
     }
 
     @Override
@@ -512,7 +545,7 @@ public final class SqlserverMetadataRepository implements MetadataRepository {
                 JOIN sys.allocation_units a ON a.container_id = p.partition_id
                 WHERE s.name = ?
                   AND t.is_ms_shipped = 0
-                """, List.of(schemaName(databaseName)), rs -> rs.getLong(1));
+                """, List.of(contextSchema(conn, databaseName)), rs -> rs.getLong(1));
         return sizeKb == null || sizeKb <= 0 ? null : formatSize(sizeKb);
     }
 
@@ -540,7 +573,7 @@ public final class SqlserverMetadataRepository implements MetadataRepository {
                 WHERE o.is_ms_shipped = 1
                   AND s.name = ?
                   AND o.type IN ('U', 'V')
-                """, List.of(schemaName(databaseName)), rs -> rs.getLong(1));
+                """, List.of(contextSchema(conn, databaseName)), rs -> rs.getLong(1));
         return sizeKb == null || sizeKb <= 0 ? null : formatSize(sizeKb);
     }
 
@@ -598,7 +631,7 @@ public final class SqlserverMetadataRepository implements MetadataRepository {
                   AND parent_table.is_ms_shipped = 0
                 ORDER BY parent_table.name, fk.name
                 """;
-        return runner(conn).query(sql, List.of(schemaName(databaseName)),
+        return runner(conn).query(sql, List.of(contextSchema(conn, databaseName)),
                 rs -> new MetadataObjectRef(rs.getString(1), rs.getString(2)));
     }
 
@@ -708,7 +741,7 @@ public final class SqlserverMetadataRepository implements MetadataRepository {
                 && kind != MetadataObjectKind.INDEX
                 && kind != MetadataObjectKind.TRIGGER) {
             SqlRunner runner = runner(conn);
-            String schema = schemaName(databaseName);
+            String schema = contextSchema(conn, databaseName);
             return switch (kind) {
                 case SYSTEM_TABLE -> runner.query("""
                         SELECT o.name
@@ -764,12 +797,12 @@ public final class SqlserverMetadataRepository implements MetadataRepository {
                     WHERE schema_info.name = ?
                     ORDER BY seq.name
                     """;
-            return runner(conn).query(sql, List.of(schemaName(databaseName)),
+            return runner(conn).query(sql, List.of(contextSchema(conn, databaseName)),
                     rs -> new MetadataObjectRef(rs.getString(1)));
         }
         if (kind == MetadataObjectKind.INDEX) {
             // 完整 getIndexes 会为每个索引额外查询列清单，列表阶段不需要。
-            return runner(conn).query(SQL_INDEXES, List.of(schemaName(databaseName)),
+            return runner(conn).query(SQL_INDEXES, List.of(contextSchema(conn, databaseName)),
                     rs -> new MetadataObjectRef(rs.getString("name"), rs.getString("table_name")));
         }
         if (kind == MetadataObjectKind.TRIGGER) {
@@ -782,7 +815,7 @@ public final class SqlserverMetadataRepository implements MetadataRepository {
                       AND parent_schema.name = ?
                     ORDER BY tr.name
                     """;
-            return runner(conn).query(sql, List.of(schemaName(databaseName)),
+            return runner(conn).query(sql, List.of(contextSchema(conn, databaseName)),
                     rs -> new MetadataObjectRef(rs.getString("name"), rs.getString("table_name")));
         }
         return MetadataRepository.super.getObjectReferences(conn, databaseName, kind);

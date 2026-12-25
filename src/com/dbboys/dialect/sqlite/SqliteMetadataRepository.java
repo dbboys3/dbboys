@@ -35,6 +35,10 @@ public final class SqliteMetadataRepository implements MetadataRepository {
     }
 
     @Override public int getUserTablesCount(Connection conn) throws SQLException {
+        return getUserTablesCount(conn, null);
+    }
+
+    @Override public int getUserTablesCount(Connection conn, String databaseName) throws SQLException {
         try (Statement stmt = conn.createStatement();
              ResultSet rs = stmt.executeQuery(
                      "SELECT count(*) FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%%'")) {
@@ -45,6 +49,10 @@ public final class SqliteMetadataRepository implements MetadataRepository {
     @Override public String getUserTablesSize(Connection conn, String databaseName) { return null; }
 
     @Override public int getSystemTablesCount(Connection conn) throws SQLException {
+        return getSystemTablesCount(conn, null);
+    }
+
+    @Override public int getSystemTablesCount(Connection conn, String databaseName) throws SQLException {
         try (Statement stmt = conn.createStatement();
              ResultSet rs = stmt.executeQuery(
                      "SELECT count(*) FROM sqlite_master WHERE type='table' AND name LIKE 'sqlite_%%'")) {
@@ -186,6 +194,23 @@ public final class SqliteMetadataRepository implements MetadataRepository {
             log.warn("Non-fatal exception caught and ignored (fallback behavior unchanged)", ignored);
          t.setNrows(-1); }
         return t;
+    }
+
+    @Override
+    public List<Table> getUserTableDetails(Connection conn, String databaseName) throws SQLException {
+        List<Table> tables = new ArrayList<>();
+        try (Statement stmt = conn.createStatement();
+             ResultSet rs = stmt.executeQuery(
+                     "SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%%' ORDER BY name")) {
+            while (rs.next()) {
+                Table t = new Table();
+                t.setName(rs.getString(1));
+                t.setTableTypeCode("TABLE");
+                t.setNrows(-1);
+                tables.add(t);
+            }
+        }
+        return tables;
     }
 
     @Override public String getTableComment(Connection conn, String tableName) { return ""; }
@@ -470,6 +495,10 @@ public final class SqliteMetadataRepository implements MetadataRepository {
     }
 
     @Override public int getIndexCount(Connection conn) throws SQLException {
+        return getIndexCount(conn, null);
+    }
+
+    @Override public int getIndexCount(Connection conn, String databaseName) throws SQLException {
         try (Statement stmt = conn.createStatement();
              ResultSet rs = stmt.executeQuery(
                      "SELECT count(*) FROM sqlite_master WHERE type='index' AND name NOT LIKE 'sqlite_%%'")) {
@@ -497,6 +526,10 @@ public final class SqliteMetadataRepository implements MetadataRepository {
     @Override public List<Synonym> getSynonyms(Connection conn, String databaseName) { return List.of(); }
 
     @Override public int getTriggerCount(Connection conn) throws SQLException {
+        return getTriggerCount(conn, null);
+    }
+
+    @Override public int getTriggerCount(Connection conn, String databaseName) throws SQLException {
         try (Statement stmt = conn.createStatement();
              ResultSet rs = stmt.executeQuery("SELECT count(*) FROM sqlite_master WHERE type='trigger'")) {
             return rs.next() ? rs.getInt(1) : 0;
@@ -523,6 +556,10 @@ public final class SqliteMetadataRepository implements MetadataRepository {
     }
 
     @Override public int getViewCount(Connection conn) throws SQLException {
+        return getViewCount(conn, null);
+    }
+
+    @Override public int getViewCount(Connection conn, String databaseName) throws SQLException {
         try (Statement stmt = conn.createStatement();
              ResultSet rs = stmt.executeQuery("SELECT count(*) FROM sqlite_master WHERE type='view'")) {
             return rs.next() ? rs.getInt(1) : 0;
