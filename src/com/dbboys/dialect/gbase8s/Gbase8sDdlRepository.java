@@ -15,6 +15,7 @@ import java.util.Date;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
+import java.util.Objects;
 import java.util.concurrent.CancellationException;
 import java.util.function.LongConsumer;
 import java.util.regex.Matcher;
@@ -2908,7 +2909,7 @@ public final class Gbase8sDdlRepository implements DdlRepository {
             MetadataObjectKind.FUNCTION, MetadataObjectKind.PROCEDURE, MetadataObjectKind.TABLE,
             MetadataObjectKind.SYNONYM, MetadataObjectKind.SEQUENCE, MetadataObjectKind.VIEW,
             MetadataObjectKind.INDEX, MetadataObjectKind.FOREIGN_KEY, MetadataObjectKind.TRIGGER,
-            MetadataObjectKind.PACKAGE);
+            MetadataObjectKind.PACKAGE, MetadataObjectKind.TYPE);
 
     private long countDatabaseExportItemsInternal(Connection connection, String databasename) throws SQLException {
         String preDatabase = getActiveDbname(connection);
@@ -3853,6 +3854,137 @@ public final class Gbase8sDdlRepository implements DdlRepository {
         return ddl.toString();
     }
 
+    private static final String SQL_TYPE_DDL_BY_NAME =
+            "select s.datakey, s.source from type$ t, source$ s "
+                    + "where t.toid = s.objid and typ_name = ? order by s.datakey, s.seqno";
+
+    private static final String SQL_ALL_TYPE_DDL =
+            "select s.objid, s.datakey, s.source from type$ t, source$ s "
+                    + "where t.toid = s.objid order by s.objid, s.datakey, s.seqno";
+
+    /**
+     * 类型 DDL：source$ 按 (datakey, seqno) 存固定 256 字符分片，datakey='13' 为类型说明、'14' 为类型体。
+     * 同一 datakey 内原始拼接分片，不同 datakey 之间以 ';' 分隔，避免说明结尾无分号直接粘到类型体。
+     */
+    @Override
+    public String printType(Connection connection, String objectName) throws Exception {
+        if (objectName == null || objectName.trim().isEmpty()) {
+            return "";
+        }
+        return Gbase8sSqlexeRepository.executeInGbaseModeEx(connection, () -> {
+            List<String> parts = new ArrayList<>();
+            StringBuilder partBuf = new StringBuilder();
+            String currentDataKey = null;
+            try (PreparedStatement ps = connection.prepareStatement(SQL_TYPE_DDL_BY_NAME)) {
+                ps.setString(1, objectName.trim());
+                try (ResultSet rs = ps.executeQuery()) {
+                    while (rs.next()) {
+                        String dataKey = rs.getString(1);
+                        if (currentDataKey == null) {
+                            currentDataKey = dataKey;
+                        } else if (!Objects.equals(currentDataKey, dataKey)) {
+                            addFinishedTypePart(parts, partBuf);
+                            currentDataKey = dataKey;
+                        }
+                        appendTypeSourceChunk(partBuf, rs.getString(2));
+                    }
+                }
+            }
+            addFinishedTypePart(parts, partBuf);
+            return formatTypeDdl(parts, displaySqlMode(getDataBaseProductVersionNumber(connection)));
+        });
+    }
+
+    private String printDBAll_05_Type(Connection connection, boolean displaysqlmode, long[] completed, LongConsumer progressCallback) throws SQLException {
+        List<String> typeDdls = new ArrayList<>();
+        List<String> parts = new ArrayList<>();
+        StringBuilder partBuf = new StringBuilder();
+        String currentObjId = null;
+        String currentDataKey = null;
+        try (PreparedStatement ps = connection.prepareStatement(SQL_ALL_TYPE_DDL);
+             ResultSet rs = ps.executeQuery()) {
+            while (rs.next()) {
+                String objId = rs.getString(1);
+                String dataKey = rs.getString(2);
+                if (currentObjId == null) {
+                    currentObjId = objId;
+                    currentDataKey = dataKey;
+                } else if (!Objects.equals(currentObjId, objId)) {
+                    addFinishedTypePart(parts, partBuf);
+                    String typeDdl = formatTypeDdl(parts, displaysqlmode);
+                    if (!typeDdl.isEmpty()) {
+                        typeDdls.add(typeDdl);
+                    }
+                    parts.clear();
+                    completed[0] = advanceDatabaseExportProgress(progressCallback, completed);
+                    currentObjId = objId;
+                    currentDataKey = dataKey;
+                } else if (!Objects.equals(currentDataKey, dataKey)) {
+                    addFinishedTypePart(parts, partBuf);
+                    currentDataKey = dataKey;
+                }
+                appendTypeSourceChunk(partBuf, rs.getString(3));
+            }
+        }
+        if (currentObjId != null) {
+            addFinishedTypePart(parts, partBuf);
+            String typeDdl = formatTypeDdl(parts, displaysqlmode);
+            if (!typeDdl.isEmpty()) {
+                typeDdls.add(typeDdl);
+            }
+            completed[0] = advanceDatabaseExportProgress(progressCallback, completed);
+        }
+        if (typeDdls.isEmpty()) {
+            return "";
+        }
+        return DdlRepository.sectionStart(DdlRepository.SECTION_TYPE)
+                + String.join("\n", typeDdls)
+                + DdlRepository.sectionEnd(DdlRepository.SECTION_TYPE);
+    }
+
+    static String finishTypePart(String raw) {
+        if (raw == null) {
+            return "";
+        }
+        String text = raw.trim();
+        while (text.endsWith(";")) {
+            text = text.substring(0, text.length() - 1).trim();
+        }
+        return text.isEmpty() ? "" : text + ";";
+    }
+
+    static String formatTypeDdl(List<String> parts, boolean displaysqlmode) {
+        if (parts == null || parts.isEmpty()) {
+            return "";
+        }
+        StringBuilder ddl = new StringBuilder();
+        if (displaysqlmode) {
+            ddl.append("SET ENVIRONMENT SQLMODE 'Oracle';\n");
+        }
+        for (int i = 0; i < parts.size(); i++) {
+            if (i > 0) {
+                ddl.append("\n/\n");
+            }
+            ddl.append(parts.get(i));
+        }
+        return ddl.append("\n/\n").toString();
+    }
+
+    private static void addFinishedTypePart(List<String> parts, StringBuilder partBuf) {
+        String part = finishTypePart(partBuf.toString());
+        if (!part.isEmpty()) {
+            parts.add(part);
+        }
+        partBuf.setLength(0);
+    }
+
+    private static void appendTypeSourceChunk(StringBuilder partBuf, String chunk) {
+        String clean = rtrimascii0(chunk);
+        if (clean != null) {
+            partBuf.append(clean);
+        }
+    }
+
     /**
      * 输出printDatabase的同义词
      * @param connection
@@ -4329,7 +4461,7 @@ public final class Gbase8sDdlRepository implements DdlRepository {
     private DatabaseDdlParts exportDatabaseDdlPartsInternal(Connection connection,
                                                              String databasename,
                                                              LongConsumer progressCallback) throws SQLException {
-        // 数据前只放建表语句，数据导入后再创建其余对象。
+        // 数据前放 type 和建表语句（type 在建表前），数据导入后再创建其余对象。
         // 这样例程、包、视图和触发器不会进入外键拆分器。
         StringBuilder preDataDdl = new StringBuilder();
         StringBuilder postDataDdl = new StringBuilder();
@@ -4349,6 +4481,9 @@ public final class Gbase8sDdlRepository implements DdlRepository {
             if (switchedDatabase){
                 setActiveDbname(connection,databasename);
             }
+            // 05, 导出类型，表字段可能引用自定义类型，需在建表之前创建
+            preDataDdl.append(printDBAll_05_Type(connection, displaysqlmode, completed, progressCallback));
+
             // 20, 导出表结构（由作用域方法临时切换为 GBase 模式并恢复）
             preDataDdl.append(printDBAll_20_Table(connection, displaysqlmode, completed, progressCallback));
 
