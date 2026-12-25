@@ -80,7 +80,7 @@ public class AiController {
     private Future<?> aiTaskFuture;
     private AiMessageView aiStreamingMessage;
     private volatile boolean aiCancelled = false;
-    private volatile boolean aiMemoryEnabled = false;
+    private volatile boolean aiMemoryEnabled = true;
     private final AtomicBoolean aiScrollScheduled = new AtomicBoolean(false);
     private final List<AiConversationMessage> aiConversationHistory = new ArrayList<>();
 
