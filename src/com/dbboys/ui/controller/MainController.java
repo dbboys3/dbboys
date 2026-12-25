@@ -112,6 +112,8 @@ public class MainController {
     public Button aiSettingsButton;
     @FXML
     public Button aiMemoryToggleButton;
+    @FXML
+    public Button aiScreenshotButton;
 
     @FXML
     private Menu menuFile;
@@ -642,7 +644,7 @@ public class MainController {
 
     private void initAiPanel() {
         aiController = new AiController(aiTabVBox, aiChatScrollPane, aiChatMessages,
-                aiInputField, aiSendButton, aiModelChoiceBox, aiSettingsButton, aiMemoryToggleButton);
+                aiInputField, aiSendButton, aiModelChoiceBox, aiSettingsButton, aiMemoryToggleButton, aiScreenshotButton);
         aiController.init();
     }
 
