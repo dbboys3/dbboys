@@ -3,6 +3,7 @@ package com.dbboys.infra.util;
 import com.dbboys.core.SqlParser;
 import com.dbboys.model.Sql;
 
+import java.io.Reader;
 import java.util.*;
 import java.util.concurrent.CancellationException;
 import java.util.function.BooleanSupplier;
@@ -151,6 +152,264 @@ public class SqlParserUtil {
             });
         } catch (SegmentProcessingRuntimeException e) {
             throw (Exception) e.getCause();
+        }
+    }
+
+    /** 从 Reader 流式增量分段：内存只保留未闭合的当前段与少量前瞻字符，适合大 SQL 导入。 */
+    public static boolean forEachStreamSegment(Reader reader,
+                                               int readBufferChars,
+                                               BooleanSupplier cancellationRequested,
+                                               ThrowingSegmentHandler handler) throws Exception {
+        BooleanSupplier effectiveCancellation = cancellationRequested == null
+                ? () -> false : cancellationRequested;
+        StreamSegmenter streamer = new StreamSegmenter(effectiveCancellation);
+        char[] buf = new char[Math.max(64, readBufferChars)];
+        boolean firstChunk = true;
+        try {
+            while (true) {
+                int n = reader.read(buf);
+                if (n < 0) {
+                    break;
+                }
+                if (n == 0) {
+                    continue;
+                }
+                if (effectiveCancellation.getAsBoolean() || Thread.currentThread().isInterrupted()) {
+                    throw new CancellationException("SQL stream segmentation interrupted");
+                }
+                String chunk = new String(buf, 0, n);
+                if (firstChunk && !chunk.isEmpty() && chunk.charAt(0) == '\uFEFF') {
+                    chunk = chunk.substring(1);
+                    firstChunk = false;
+                } else {
+                    firstChunk = false;
+                }
+                if (!streamer.feed(chunk, false, handler)) {
+                    return false;
+                }
+            }
+            return streamer.feed("", true, handler);
+        } catch (SegmentProcessingRuntimeException e) {
+            throw (Exception) e.getCause();
+        }
+    }
+
+    /** processSegments 的增量状态版本：规则与前瞻辅助函数完全复用。 */
+    private static final class StreamSegmenter {
+        private final BooleanSupplier cancellationRequested;
+        private final StringBuilder text = new StringBuilder();
+        private final StringBuilder buffer = new StringBuilder();
+        private boolean inSingleQuote = false;
+        private boolean inDoubleQuote = false;
+        private boolean inBacktickQuote = false;
+        private boolean inDollarQuote = false;
+        private String dollarQuoteTag = null;
+        private boolean inLineComment = false;
+        private boolean inBlockComment = false;
+        private boolean inBrackets = false;
+        private int parenDepth = 0;
+        private String currentDelimiter = ";";
+        private int segmentStart = 0;
+        private int pos = 0;
+
+        StreamSegmenter(BooleanSupplier cancellationRequested) {
+            this.cancellationRequested = cancellationRequested;
+        }
+
+        boolean feed(String chunk, boolean endOfInput, ThrowingSegmentHandler handler) throws Exception {
+            text.append(chunk);
+            int startPos = pos;
+            int limit;
+            if (endOfInput) {
+                limit = text.length();
+            } else {
+                int provisional = text.length() - 4096;
+                if (provisional <= startPos) {
+                    return true;
+                }
+                int nl = text.lastIndexOf("\n", provisional);
+                if (nl < startPos) {
+                    return true;
+                }
+                limit = nl;
+            }
+
+            String s = text.toString();
+            int iterCount = 0;
+            int i = startPos;
+            boolean keepGoing = true;
+            for (; i < limit && keepGoing; i++) {
+                if ((iterCount++ & 0xFFFF) == 0
+                        && (cancellationRequested.getAsBoolean() || Thread.currentThread().isInterrupted())) {
+                    throw new CancellationException("SQL segmentation interrupted");
+                }
+
+                char current = s.charAt(i);
+                char next = (i + 1 < s.length()) ? s.charAt(i + 1) : '\0';
+
+                if ((current == 'd' || current == 'D')
+                        && !inSingleQuote && !inDoubleQuote && !inBacktickQuote
+                        && !inDollarQuote && !inLineComment && !inBlockComment && !inBrackets
+                        && startsWithIgnoreCase(s, i, "delimiter")) {
+                    String bufferedSql = buffer.toString();
+                    String trimmedBuffer = bufferedSql.trim();
+                    boolean atStatementStart = isSqlTriviaOnly(bufferedSql)
+                            || trimmedBuffer.equals(";")
+                            || trimmedBuffer.equals(currentDelimiter);
+                    if (atStatementStart) {
+                        int dEnd = i + "delimiter".length();
+                        dEnd = skipWhitespace(s, dEnd);
+                        int tokenStart = dEnd;
+                        while (dEnd < s.length() && !Character.isWhitespace(s.charAt(dEnd))) {
+                            dEnd++;
+                        }
+                        currentDelimiter = dEnd > tokenStart ? s.substring(tokenStart, dEnd) : ";";
+                        while (dEnd < s.length() && s.charAt(dEnd) != '\n') {
+                            dEnd++;
+                        }
+                        if (dEnd < s.length() && s.charAt(dEnd) == '\n') {
+                            dEnd++;
+                        }
+                        buffer.setLength(0);
+                        segmentStart = dEnd;
+                        i = dEnd - 1;
+                        continue;
+                    }
+                }
+
+                buffer.append(current);
+
+                if (!inSingleQuote && !inDoubleQuote && !inBacktickQuote && !inDollarQuote
+                        && !inBlockComment && !inBrackets) {
+                    if (!inLineComment && current == '-' && next == '-') {
+                        inLineComment = true;
+                        buffer.append(next);
+                        i++;
+                        continue;
+                    } else if (inLineComment && current == '\n') {
+                        inLineComment = false;
+                    }
+                }
+
+                if (!inSingleQuote && !inDoubleQuote && !inBacktickQuote && !inDollarQuote
+                        && !inLineComment && !inBrackets) {
+                    if (!inBlockComment && current == '/' && next == '*') {
+                        inBlockComment = true;
+                        buffer.append(next);
+                        i++;
+                        continue;
+                    } else if (inBlockComment && current == '*' && next == '/') {
+                        inBlockComment = false;
+                        buffer.append(next);
+                        i++;
+                        continue;
+                    }
+                }
+
+                if (!inDoubleQuote && !inBacktickQuote && !inDollarQuote
+                        && !inLineComment && !inBlockComment && !inBrackets && current == '\'') {
+                    inSingleQuote = !inSingleQuote;
+                }
+
+                if (!inSingleQuote && !inBacktickQuote && !inDollarQuote
+                        && !inLineComment && !inBlockComment && !inBrackets && current == '\"') {
+                    inDoubleQuote = !inDoubleQuote;
+                }
+
+                if (!inSingleQuote && !inDoubleQuote && !inDollarQuote
+                        && !inLineComment && !inBlockComment && !inBrackets && current == '`') {
+                    inBacktickQuote = !inBacktickQuote;
+                }
+
+                if (";".equals(currentDelimiter) && !inSingleQuote && !inDoubleQuote && !inBacktickQuote
+                        && !inLineComment && !inBlockComment && !inBrackets) {
+                    if (!inDollarQuote && current == '$' && canStartDollarQuote(s, i)) {
+                        int tagEnd = scanDollarQuoteEnd(s, i);
+                        if (tagEnd >= 0) {
+                            inDollarQuote = true;
+                            dollarQuoteTag = s.substring(i, tagEnd + 1);
+                            for (int k = i + 1; k <= tagEnd; k++) {
+                                buffer.append(s.charAt(k));
+                            }
+                            i = tagEnd;
+                            continue;
+                        }
+                    } else if (inDollarQuote && current == '$'
+                            && s.regionMatches(i, dollarQuoteTag, 0, dollarQuoteTag.length())) {
+                        for (int k = 1; k < dollarQuoteTag.length(); k++) {
+                            if (i + k < s.length()) {
+                                buffer.append(s.charAt(i + k));
+                            }
+                        }
+                        i += dollarQuoteTag.length() - 1;
+                        inDollarQuote = false;
+                        dollarQuoteTag = null;
+                        continue;
+                    }
+                }
+
+                if (!inSingleQuote && !inDoubleQuote && !inBacktickQuote && !inDollarQuote
+                        && !inLineComment && !inBlockComment) {
+                    if (current == '{') {
+                        inBrackets = true;
+                    } else if (current == '}') {
+                        inBrackets = false;
+                    }
+                }
+
+                if (!inSingleQuote && !inDoubleQuote && !inBacktickQuote && !inDollarQuote
+                        && !inLineComment && !inBlockComment && !inBrackets) {
+                    if (current == '(') {
+                        parenDepth++;
+                    } else if (current == ')' && parenDepth > 0) {
+                        parenDepth--;
+                    }
+                }
+
+                boolean atDelimiter = parenDepth == 0
+                        && !inSingleQuote && !inDoubleQuote && !inBacktickQuote && !inDollarQuote
+                        && !inLineComment && !inBlockComment && !inBrackets
+                        && matchesCurrentDelimiter(s, i, currentDelimiter);
+
+                String segText;
+                int segEndIndex = i;
+                boolean emitSegment = (endOfInput && i == s.length() - 1)
+                        || (atDelimiter
+                            && !shouldKeepRoutineTerminatorWithPreviousSegment(s, i + currentDelimiter.length()));
+                if (emitSegment) {
+                    segText = buffer.toString();
+                    if (atDelimiter && currentDelimiter.length() > 1) {
+                        if (segText.length() >= 1) {
+                            segText = segText.substring(0, segText.length() - 1);
+                        }
+                    }
+                    buffer.setLength(0);
+                    if (atDelimiter && currentDelimiter.length() > 1) {
+                        i += currentDelimiter.length() - 1;
+                    }
+                    if (atDelimiter && !";".equals(currentDelimiter)
+                            && isStandaloneDelimiterLine(s, segEndIndex, currentDelimiter)) {
+                        currentDelimiter = ";";
+                    }
+                    segmentStart = i + 1;
+                    try {
+                        keepGoing = handler.handle(new Segment(segText, 0, segText.length()));
+                    } catch (RuntimeException e) {
+                        throw e;
+                    } catch (Exception e) {
+                        throw new SegmentProcessingRuntimeException(e);
+                    }
+                }
+            }
+
+            pos = i;
+            int cut = segmentStart;
+            if (cut > 0) {
+                text.delete(0, cut);
+                pos -= cut;
+                segmentStart = 0;
+            }
+            return keepGoing;
         }
     }
 

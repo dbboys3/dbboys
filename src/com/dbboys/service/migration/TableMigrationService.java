@@ -97,6 +97,11 @@ import java.util.concurrent.atomic.AtomicReference;
 public class TableMigrationService {
     private static final Logger log = LogManager.getLogger(TableMigrationService.class);
     private static final String GENERAL_JDBC = "GENERAL JDBC";
+    /** 迁移在途批次缓冲字节预算：1 个信号量配额 = 1KB，共 256MB。 */
+    private static final int BYTE_BUDGET_PERMITS = 256 * 1024;
+    /** 单批次物化字节软上限：达到该上限即提前成批（单行本身超大时至少独立成 1 行批次）。 */
+    private static final long MAX_BATCH_BYTES = 16L * 1024 * 1024;
+    private static final int LOB_BATCH_SIZE_ROWS = 50;
 
     public enum ItemStatus { SUCCESS, FAILED }
 
@@ -1710,6 +1715,9 @@ public class TableMigrationService {
                             }
                         }
                     } finally {
+                        if (batch.bytePermits > 0) {
+                            ctx.byteBudget.release(batch.bytePermits);
+                        }
                         queueActiveWriters[queuedBatch.queueLane()].decrementAndGet();
                         activeWriters.decrementAndGet();
                         pipe.pending.decrementAndGet();
@@ -2622,7 +2630,7 @@ public class TableMigrationService {
                                List<BlockingQueue<RowBatch>> dataQueues,
                                List<Integer> writerLanes,
                                AtomicReference<Exception> workerFatal) throws Exception {
-        int batchSize = ctx.request.commitBatchSize();
+        int batchSize = effectiveBatchSizeFor(ctx.request.commitBatchSize(), pipe.types);
         long readStartedNanos = System.nanoTime();
         boolean maskEnabled = isPipeMaskSelected(ctx, pipe);
         long rowsRead = 0;
@@ -2662,7 +2670,8 @@ public class TableMigrationService {
                     logFile(maskLog);
                     if (ctx.listener != null) ctx.listener.onLog(maskLog);
                 }
-                List<Object[]> rows = new ArrayList<>(batchSize);
+                List<Object[]> rows = new ArrayList<>(Math.min(batchSize, 1024));
+                long batchBytes = 0L;
                 int bufferIndex = 0;
                 while (true) {
                     Object[] row;
@@ -2675,21 +2684,23 @@ public class TableMigrationService {
                         row = readRowValues(rs, pipe.types);
                     }
                     if (preparedMasks != null) applyPreparedMasks(row, pipe.types, preparedMasks);
+                    batchBytes += estimateRowBytes(row);
                     rows.add(row);
                     rowsRead++;
-                    if (rows.size() >= batchSize) {
+                    if (rows.size() >= batchSize || batchBytes >= MAX_BATCH_BYTES) {
                         pipe.pending.incrementAndGet();
                         long enqueueStartedNanos = System.nanoTime();
-                        enqueueForTable(ctx, dataQueues, writerLanes, pipe, rows, workerFatal);
+                        enqueueForTable(ctx, dataQueues, writerLanes, pipe, rows, batchBytes, workerFatal);
                         enqueueWaitNanos += System.nanoTime() - enqueueStartedNanos;
                         batchCount++;
-                        rows = new ArrayList<>(batchSize);
+                        rows = new ArrayList<>(Math.min(batchSize, 1024));
+                        batchBytes = 0L;
                     }
                 }
                 if (!rows.isEmpty()) {
                     pipe.pending.incrementAndGet();
                     long enqueueStartedNanos = System.nanoTime();
-                    enqueueForTable(ctx, dataQueues, writerLanes, pipe, rows, workerFatal);
+                    enqueueForTable(ctx, dataQueues, writerLanes, pipe, rows, batchBytes, workerFatal);
                     enqueueWaitNanos += System.nanoTime() - enqueueStartedNanos;
                     batchCount++;
                 }
@@ -2805,26 +2816,72 @@ public class TableMigrationService {
     }
 
     /** 有界队列反压入队：写线程全灭（workerFatal）或任务取消时退出等待，避免死锁。 */
+    static int effectiveBatchSizeFor(int commitBatchSize, TypeMapper.GenericType[] types) {
+        int batchSize = Math.max(1, commitBatchSize);
+        if (types != null) {
+            for (TypeMapper.GenericType type : types) {
+                if (type == TypeMapper.GenericType.BLOB || type == TypeMapper.GenericType.CLOB) {
+                    return Math.min(batchSize, LOB_BATCH_SIZE_ROWS);
+                }
+            }
+        }
+        return batchSize;
+    }
+
+    static long estimateRowBytes(Object[] row) {
+        if (row == null) {
+            return 0L;
+        }
+        long bytes = 16L + (long) row.length * 8L;
+        for (Object value : row) {
+            if (value == null) {
+                bytes += 8L;
+            } else if (value instanceof byte[] b) {
+                bytes += b.length + 16L;
+            } else if (value instanceof String s) {
+                bytes += (long) s.length() * 2L + 24L;
+            } else if (value instanceof java.math.BigDecimal) {
+                bytes += 64L;
+            } else {
+                bytes += 32L;
+            }
+        }
+        return bytes;
+    }
+
     private static void enqueueForTable(MigrationContext ctx,
                                         List<BlockingQueue<RowBatch>> dataQueues,
                                         List<Integer> writerLanes,
                                         TablePipe pipe,
                                         List<Object[]> rows,
+                                        long approxBytes,
                                         AtomicReference<Exception> workerFatal)
             throws InterruptedException {
         int lane = writerLanes == null || writerLanes.isEmpty()
                 ? writerLaneForTable(pipe.index, dataQueues.size())
                 : writerLanes.get(Math.floorMod(
                         pipe.nextWriterLane.getAndIncrement(), writerLanes.size()));
-        enqueue(ctx, dataQueues.get(lane), new RowBatch(pipe, rows), workerFatal);
+        long rawPermits = Math.max(1L, (approxBytes + 1023L) / 1024L);
+        int permits = (int) Math.min((long) BYTE_BUDGET_PERMITS, rawPermits);
+        enqueue(ctx, dataQueues.get(lane), new RowBatch(pipe, rows, permits), workerFatal);
     }
 
     private static void enqueue(MigrationContext ctx, BlockingQueue<RowBatch> dataQueue, RowBatch batch,
                                 AtomicReference<Exception> workerFatal) throws InterruptedException {
-        while (!dataQueue.offer(batch, 100, TimeUnit.MILLISECONDS)) {
-            checkCancelled(ctx.backSqlTask);
-            if (workerFatal.get() != null) {
-                throw new CancellationException("migration writers are gone");
+        boolean acquired = false;
+        try {
+            ctx.byteBudget.acquire(batch.bytePermits);
+            acquired = true;
+            while (!dataQueue.offer(batch, 100, TimeUnit.MILLISECONDS)) {
+                checkCancelled(ctx.backSqlTask);
+                if (workerFatal.get() != null) {
+                    throw new CancellationException("migration writers are gone");
+                }
+            }
+            acquired = false;
+        } finally {
+            if (acquired) {
+                ctx.byteBudget.release(batch.bytePermits);
             }
         }
     }
@@ -3316,10 +3373,12 @@ public class TableMigrationService {
     private static final class RowBatch {
         final TablePipe pipe;
         final List<Object[]> rows;
+        final int bytePermits;
 
-        RowBatch(TablePipe pipe, List<Object[]> rows) {
+        RowBatch(TablePipe pipe, List<Object[]> rows, int bytePermits) {
             this.pipe = pipe;
             this.rows = rows;
+            this.bytePermits = bytePermits;
         }
     }
 
@@ -3379,6 +3438,8 @@ public class TableMigrationService {
         final List<DeferredTableDdl> deferredConstraints = new CopyOnWriteArrayList<>();
         /** 已由表 DDL 延迟创建的外键名，避免独立外键对象重复执行。 */
         final Set<String> deferredForeignKeyNames = ConcurrentHashMap.newKeySet();
+        final java.util.concurrent.Semaphore byteBudget =
+                new java.util.concurrent.Semaphore(BYTE_BUDGET_PERMITS, true);
         /** 表级 DDL 锁：同一张表串行，不同表并行。 */
         final ConcurrentHashMap<String, Object> tableDdlLocks = new ConcurrentHashMap<>();
         /** GBase 8s 各表自身 SQLMODE 对应的源类型映射字面量缓存。 */

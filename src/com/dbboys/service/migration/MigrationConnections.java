@@ -57,26 +57,6 @@ public final class MigrationConnections {
             }
             throw e;
         }
-        EVER.put(conn, new Throwable("connection created"));
         return conn;
-    }
-
-    // ---- TEMP DEBUG（复现取消残留连接用，定位后移除） ----
-    public static final java.util.Map<Connection, Throwable> EVER = new java.util.concurrent.ConcurrentHashMap<>();
-
-    public static void reportLeaks() {
-        final int[] leaked = {0};
-        EVER.forEach((c, st) -> {
-            try {
-                if (!c.isClosed()) {
-                    leaked[0]++;
-                    System.out.println("LEAKED CONNECTION: " + c);
-                    st.printStackTrace(System.out);
-                }
-            } catch (Exception ignored) {
-                log.warn("Non-fatal exception caught and ignored (fallback behavior unchanged)", ignored);
-            }
-        });
-        System.out.println("DEBUG reportLeaks: totalCreated=" + EVER.size() + " leaked=" + leaked[0]);
     }
 }

@@ -10,6 +10,7 @@ import com.dbboys.model.Sql;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 
+import java.io.Reader;
 import java.util.concurrent.CancellationException;
 import java.util.function.BooleanSupplier;
 
@@ -35,52 +36,84 @@ final class SqlImportStatementWalker {
                     String scriptText,
                     BooleanSupplier cancellationRequested,
                     StatementHandler handler) throws Exception {
-        int[] total = {0};
-        Sql[] currentSql = {new Sql()};
-        SqlParser[] activeParser = {initialParser};
-        String[] activeSqlMode = {null};
+        WalkerRunner runner = new WalkerRunner(platformResolver, connect, initialParser, cancellationRequested, handler);
+        SqlParserUtil.forEachSegment(scriptText, cancellationRequested, runner::acceptSegment);
+        return runner.finish();
+    }
 
-        SqlParserUtil.forEachSegment(scriptText, cancellationRequested, segment -> {
+    static int walk(DatabasePlatformResolver platformResolver,
+                    Connect connect,
+                    SqlParser initialParser,
+                    Reader scriptReader,
+                    int readBufferChars,
+                    BooleanSupplier cancellationRequested,
+                    StatementHandler handler) throws Exception {
+        WalkerRunner runner = new WalkerRunner(platformResolver, connect, initialParser, cancellationRequested, handler);
+        SqlParserUtil.forEachStreamSegment(scriptReader, readBufferChars, cancellationRequested, runner::acceptSegment);
+        return runner.finish();
+    }
+
+    private static final class WalkerRunner {
+        private final DatabasePlatformResolver platformResolver;
+        private final Connect connect;
+        private final BooleanSupplier cancellationRequested;
+        private final StatementHandler handler;
+        private int total = 0;
+        private Sql currentSql = new Sql();
+        private SqlParser activeParser;
+        private String activeSqlMode = null;
+
+        WalkerRunner(DatabasePlatformResolver platformResolver, Connect connect, SqlParser initialParser,
+                     BooleanSupplier cancellationRequested, StatementHandler handler) {
+            this.platformResolver = platformResolver;
+            this.connect = connect;
+            this.activeParser = initialParser;
+            this.cancellationRequested = cancellationRequested;
+            this.handler = handler;
+        }
+
+        boolean acceptSegment(SqlParserUtil.Segment segment) throws Exception {
             String remainingChunk = segment.getText();
             while (remainingChunk != null && !remainingChunk.isBlank()) {
                 throwIfCancelled(cancellationRequested);
 
-                currentSql[0] = activeParser[0].modifySql(currentSql[0], remainingChunk);
-                if (!currentSql[0].getSqlEnd()) {
+                currentSql = activeParser.modifySql(currentSql, remainingChunk);
+                if (!currentSql.getSqlEnd()) {
                     break;
                 }
 
-                String statement = currentSql[0].getSqlstr();
+                String statement = currentSql.getSqlstr();
                 if (SqlParserUtil.isExecutableStatement(statement)) {
                     throwIfCancelled(cancellationRequested);
                     String executableSql = statement.trim();
-                    total[0] += handler.handle(
-                            executableSql, currentSql[0].isMultiLineSql());
+                    total += handler.handle(executableSql, currentSql.isMultiLineSql());
                     String switchedSqlMode =
                             InformixFamilySqlParser.detectGbaseSqlmodeChange(executableSql);
                     if (switchedSqlMode != null
-                            && !switchedSqlMode.equalsIgnoreCase(activeSqlMode[0])) {
-                        activeSqlMode[0] = switchedSqlMode;
-                        activeParser[0] = SqlParserSelector.resolve(
+                            && !switchedSqlMode.equalsIgnoreCase(activeSqlMode)) {
+                        activeSqlMode = switchedSqlMode;
+                        activeParser = SqlParserSelector.resolve(
                                 platformResolver, connect, switchedSqlMode);
                         log.info("Import SQL parser switched by sqlmode. connect={}, sqlmode={}",
                                 connect == null ? "" : connect.getName(), switchedSqlMode);
                     }
                 }
 
-                remainingChunk = currentSql[0].getSqlRemainder();
-                currentSql[0] = new Sql();
+                remainingChunk = currentSql.getSqlRemainder();
+                currentSql = new Sql();
             }
             return true;
-        });
-
-        String remainingStatement = currentSql[0].getSqlstr();
-        if (SqlParserUtil.isExecutableStatement(remainingStatement)) {
-            throwIfCancelled(cancellationRequested);
-            total[0] += handler.handle(
-                    remainingStatement.trim(), currentSql[0].isMultiLineSql());
         }
-        return total[0];
+
+        int finish() throws Exception {
+            String remainingStatement = currentSql.getSqlstr();
+            if (SqlParserUtil.isExecutableStatement(remainingStatement)) {
+                throwIfCancelled(cancellationRequested);
+                total += handler.handle(
+                        remainingStatement.trim(), currentSql.isMultiLineSql());
+            }
+            return total;
+        }
     }
 
     private static void throwIfCancelled(BooleanSupplier cancellationRequested) {

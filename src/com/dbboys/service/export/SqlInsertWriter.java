@@ -171,10 +171,11 @@ public final class SqlInsertWriter {
         int columnCount = meta.getColumnCount();
         String prefix = SqlIdentifierUtil.sqlInsertPrefix(insertTableName, insertColumnsSql);
         boolean[] nullColumns = nullValueColumnFlags(meta, lobNullColumnNames);
+        DataMasker.PreparedMask[] masks = DataMasker.compileColumnMasks(maskConfig, meta);
         checkCancelled(cancelChecker);
         long row = 0;
         if (rsPositionedOnFirstRow) {
-            writeCurrentRow(rs, meta, writer, prefix, columnCount, nullColumns, maskConfig, dbType);
+            writeCurrentRow(rs, meta, writer, prefix, columnCount, nullColumns, masks, dbType);
             row++;
             if (progressUpdater != null) {
                 progressUpdater.accept(row, totalRows);
@@ -182,7 +183,7 @@ public final class SqlInsertWriter {
         }
         while (rs.next()) {
             checkCancelled(cancelChecker);
-            writeCurrentRow(rs, meta, writer, prefix, columnCount, nullColumns, maskConfig, dbType);
+            writeCurrentRow(rs, meta, writer, prefix, columnCount, nullColumns, masks, dbType);
             row++;
             if (progressUpdater != null) {
                 progressUpdater.accept(row, totalRows);
@@ -197,7 +198,7 @@ public final class SqlInsertWriter {
                                         String prefix,
                                         int columnCount,
                                         boolean[] nullColumns,
-                                        DataMaskConfig maskConfig,
+                                        DataMasker.PreparedMask[] masks,
                                         String dbType) throws Exception {
         writer.write(prefix);
         writer.write("(");
@@ -205,7 +206,7 @@ public final class SqlInsertWriter {
             if (i > 1) {
                 writer.write(", ");
             }
-            writer.write(nullColumns[i] ? "NULL" : literalAt(rs, meta, i, maskConfig, dbType));
+            writer.write(nullColumns[i] ? "NULL" : literalAt(rs, meta, i, masks[i], dbType));
         }
         writer.write(");\n");
     }
@@ -242,11 +243,10 @@ public final class SqlInsertWriter {
 
     private static String literalAt(ResultSet rs, ResultSetMetaData meta,
                                     int columnIndex,
-                                    DataMaskConfig maskConfig,
+                                    DataMasker.PreparedMask mask,
                                     String dbType) throws Exception {
-        DataMaskSpec maskSpec = DataMasker.activeSpecAt(maskConfig, meta, columnIndex);
-        if (maskSpec != null) {
-            return DataMasker.readMaskedSqlLiteral(rs, columnIndex, maskSpec);
+        if (mask != null) {
+            return DataMasker.readPreparedSqlLiteral(rs, columnIndex, mask);
         }
         Object rawValue = rs.getObject(columnIndex);
         if (rawValue == null && rs.wasNull()) {

@@ -324,6 +324,41 @@ public final class DataMasker {
         return new PreparedMask(spec);
     }
 
+    /** 按列预编译脱敏规则（1-based 数组，下标 1..columnCount 对应 JDBC 列号；无匹配规则的位置为 null）。 */
+    public static PreparedMask[] compileColumnMasks(DataMaskConfig config, ResultSetMetaData meta) throws SQLException {
+        int count = meta == null ? 0 : meta.getColumnCount();
+        PreparedMask[] masks = new PreparedMask[count + 1];
+        if (config == null || !config.hasActiveRules() || meta == null) {
+            return masks;
+        }
+        for (int i = 1; i <= count; i++) {
+            DataMaskSpec spec = activeSpecAt(config, meta, i);
+            if (spec != null) {
+                masks[i] = compile(spec);
+            }
+        }
+        return masks;
+    }
+
+    public static Object readPreparedValue(ResultSet rs, int columnIndex, PreparedMask mask) throws SQLException {
+        if (mask == null) {
+            return null;
+        }
+        return mask.apply(rs.getString(columnIndex));
+    }
+
+    public static String readPreparedText(ResultSet rs, int columnIndex, PreparedMask mask) throws SQLException {
+        Object masked = readPreparedValue(rs, columnIndex, mask);
+        return masked == null ? null : String.valueOf(masked);
+    }
+
+    public static String readPreparedSqlLiteral(ResultSet rs, int columnIndex, PreparedMask mask) throws SQLException {
+        if (mask == null) {
+            return "NULL";
+        }
+        return toSqlLiteralValue(readPreparedValue(rs, columnIndex, mask));
+    }
+
     /** 预编译脱敏规则参数：批量行处理时不重复解析参数串。 */
     public static final class PreparedMask {
         private final DataMaskRule rule;

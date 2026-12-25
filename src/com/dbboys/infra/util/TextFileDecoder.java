@@ -28,6 +28,40 @@ public final class TextFileDecoder {
         return decode(Files.readAllBytes(path));
     }
 
+    /** 仅读取文件前 64KB 探测编码，供大文件流式读取选择 InputStreamReader 编码；BOM 由调用方读取后跳过。 */
+    public static Charset detectCharset(Path path) throws IOException {
+        byte[] sample;
+        try (java.io.InputStream in = Files.newInputStream(path)) {
+            byte[] buffer = new byte[65536];
+            int total = 0;
+            int n;
+            while (total < buffer.length && (n = in.read(buffer, total, buffer.length - total)) > 0) {
+                total += n;
+            }
+            sample = new byte[total];
+            System.arraycopy(buffer, 0, sample, 0, total);
+        }
+        if (sample.length == 0) {
+            return StandardCharsets.UTF_8;
+        }
+        if (startsWith(sample, 0xEF, 0xBB, 0xBF)) {
+            return StandardCharsets.UTF_8;
+        }
+        if (startsWith(sample, 0xFF, 0xFE)) {
+            return StandardCharsets.UTF_16LE;
+        }
+        if (startsWith(sample, 0xFE, 0xFF)) {
+            return StandardCharsets.UTF_16BE;
+        }
+        if (decodeStrict(sample, 0, StandardCharsets.UTF_8) != null) {
+            return StandardCharsets.UTF_8;
+        }
+        if (decodeStrict(sample, 0, GB18030) != null) {
+            return GB18030;
+        }
+        return StandardCharsets.UTF_8;
+    }
+
     /** Counts LF-terminated lines; a trailing partial line without LF counts as one line. */
     public static long countLines(Path path) throws IOException {
         byte[] buffer = new byte[64 * 1024];

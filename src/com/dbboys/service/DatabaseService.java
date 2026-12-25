@@ -27,8 +27,11 @@ import com.dbboys.model.Sql;
 import com.dbboys.model.Table;
 import com.dbboys.model.UpdateResult;
 import javafx.concurrent.Task;
+import java.io.BufferedReader;
 import java.io.File;
 import java.io.IOException;
+import java.io.InputStreamReader;
+import java.nio.charset.Charset;
 import java.sql.Connection;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
@@ -44,6 +47,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import java.util.function.BiConsumer;
+import java.util.function.BooleanSupplier;
 import java.util.function.LongConsumer;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
@@ -60,6 +64,7 @@ public class DatabaseService extends AbstractMetaObjectService {
             "(?im)^\\s*--\\s*DB_LOCALE\\s*=\\s*(\\S+)\\s*$");
     private static final String SCRIPT_IMPORT_SYSTEM_DATABASE = "sysmaster";
     private static final int SCRIPT_BOOTSTRAP_SCAN_LINES = 20;
+    static final long SCRIPT_STREAM_THRESHOLD_BYTES = 32L * 1024 * 1024;
 
     private final DatabasePlatformResolver platformResolver;
 
@@ -774,14 +779,17 @@ public class DatabaseService extends AbstractMetaObjectService {
                 BackgroundSqlService.updateBackSqlUIOnStart();
 
                 try {
-                    String scriptText = readSqlScript(file);
-                    if (scriptText.isBlank()) {
-                        throw new IOException(I18n.t("metadata.import_sql.error.empty_file", "SQL脚本为空：%s")
-                                .formatted(file.getName()));
+                    int affectedRows;
+                    if (file.length() > SCRIPT_STREAM_THRESHOLD_BYTES) {
+                        affectedRows = executeSqlScriptStreaming(connect, file, backSqlTask);
+                    } else {
+                        String scriptText = readSqlScript(file);
+                        if (scriptText.isBlank()) {
+                            throw new IOException(I18n.t("metadata.import_sql.error.empty_file", "SQL脚本为空：%s")
+                                    .formatted(file.getName()));
+                        }
+                        affectedRows = executeSqlScript(connect, scriptText, file.getName(), backSqlTask);
                     }
-
-                    int affectedRows = executeSqlScript(
-                            connect, scriptText, file.getName(), backSqlTask);
                     long endTime = System.currentTimeMillis();
                     updateResult.setAffectedRows(affectedRows);
                     updateResult.setElapsedTime(String.format("%.3f", (endTime - beginTime) / 1000.0) + " sec");
@@ -827,6 +835,9 @@ public class DatabaseService extends AbstractMetaObjectService {
         }
 
         BackgroundSqlTask effectiveTask = backSqlTask == null ? new BackgroundSqlTask() : backSqlTask;
+        if (file.length() > SCRIPT_STREAM_THRESHOLD_BYTES) {
+            return executeSqlScriptStreaming(connect, file, effectiveTask);
+        }
         String scriptText = readSqlScript(file);
         if (scriptText.isBlank()) {
             throw new IOException(I18n.t("metadata.import_sql.error.empty_file", "SQL脚本为空：%s")
@@ -840,33 +851,58 @@ public class DatabaseService extends AbstractMetaObjectService {
                                  String scriptName,
                                  BackgroundSqlTask backSqlTask) throws Exception {
         checkImportSqlCancelled(backSqlTask);
-        AtomicInteger executedCount = new AtomicInteger();
-        AtomicInteger totalStatements = new AtomicInteger(-1);
         SqlParser parser = SqlParserSelector.resolve(platformResolver, connect, null);
         Connect executionConnect = prepareScriptImportConnect(connect, scriptText);
-        Future<Integer> countFuture = startImportSqlCountTask(
+        return executeImportWalk(
                 executionConnect,
-                scriptText,
+                scriptName,
                 backSqlTask,
-                executedCount,
-                totalStatements,
-                parser
-        );
-        try {
-            return executeStatements(
-                    executionConnect,
-                    parser,
-                    scriptText,
-                    scriptName,
-                    backSqlTask,
-                    executedCount,
-                    totalStatements
-            );
-        } finally {
-            if (!countFuture.isDone()) {
-                countFuture.cancel(true);
+                (cancellation, handler) -> SqlImportStatementWalker.walk(
+                        platformResolver, executionConnect, parser, scriptText, cancellation, handler));
+    }
+
+    private int executeSqlScriptStreaming(Connect connect,
+                                          File file,
+                                          BackgroundSqlTask backSqlTask) throws Exception {
+        checkImportSqlCancelled(backSqlTask);
+        Charset charset = TextFileDecoder.detectCharset(file.toPath());
+        try (BufferedReader reader = new BufferedReader(
+                new InputStreamReader(Files.newInputStream(file.toPath()), charset), 65536)) {
+            reader.mark(4);
+            int first = reader.read();
+            if (first != -1 && first != '\uFEFF') {
+                reader.reset();
             }
+
+            reader.mark(1024 * 1024);
+            StringBuilder headerBuilder = new StringBuilder();
+            int lines = 0;
+            int ch;
+            while ((ch = reader.read()) != -1
+                    && lines < SCRIPT_BOOTSTRAP_SCAN_LINES
+                    && headerBuilder.length() < 512 * 1024) {
+                headerBuilder.append((char) ch);
+                if (ch == '\n') {
+                    lines++;
+                }
+            }
+            reader.reset();
+
+            SqlParser parser = SqlParserSelector.resolve(platformResolver, connect, null);
+            String headerText = scriptHeader(headerBuilder.toString(), SCRIPT_BOOTSTRAP_SCAN_LINES);
+            Connect executionConnect = prepareScriptImportConnectByHeader(connect, headerText);
+            return executeImportWalk(
+                    executionConnect,
+                    file.getName(),
+                    backSqlTask,
+                    (cancellation, handler) -> SqlImportStatementWalker.walk(
+                            platformResolver, executionConnect, parser, reader, 65536, cancellation, handler));
         }
+    }
+
+    @FunctionalInterface
+    private interface ImportWalkCall {
+        int walk(BooleanSupplier cancellation, SqlImportStatementWalker.StatementHandler handler) throws Exception;
     }
 
     /**
@@ -875,10 +911,13 @@ public class DatabaseService extends AbstractMetaObjectService {
      * 继续复用这一条 JDBC 连接。没有建库语句时沿用调用方当前库的连接。
      */
     private Connect prepareScriptImportConnect(Connect connect, String scriptText) {
+        return prepareScriptImportConnectByHeader(connect, scriptHeader(scriptText, SCRIPT_BOOTSTRAP_SCAN_LINES));
+    }
+
+    private Connect prepareScriptImportConnectByHeader(Connect connect, String header) {
         if (!supportsScriptDatabaseCommand(connect)) {
             return connect;
         }
-        String header = scriptHeader(scriptText, SCRIPT_BOOTSTRAP_SCAN_LINES);
         String createdDatabase = findScriptCreateDatabaseTarget(header);
         if (createdDatabase == null || createdDatabase.isBlank()) {
             return connect;
@@ -936,64 +975,26 @@ public class DatabaseService extends AbstractMetaObjectService {
         return null;
     }
 
-    private Future<Integer> startImportSqlCountTask(Connect connect,
-                                                    String scriptText,
-                                                    BackgroundSqlTask backSqlTask,
-                                                    AtomicInteger executedCount,
-                                                    AtomicInteger totalStatements,
-                                                    SqlParser parser) {
-        return BackgroundSqlService.backSqlExecutor.submit(() -> {
-            try {
-                int count = SqlImportStatementWalker.walk(
-                        platformResolver,
-                        connect,
-                        parser,
-                        scriptText,
-                        () -> isImportSqlCancelled(backSqlTask),
-                        (statement, multiLineSql) -> 1);
-                int safeTotal = Math.max(0, count);
-                totalStatements.set(safeTotal);
-                if (safeTotal > 0) {
-                    BackgroundSqlService.updateTaskProgress(
-                            backSqlTask,
-                            formatImportSqlProgress(executedCount.get(), safeTotal)
-                    );
-                }
-                return safeTotal;
-            } catch (CancellationException e) {
-                throw e;
-            } catch (Exception e) {
-                log.warn("failed to count import sql statements", e);
-                return -1;
-            }
-        });
-    }
-
-    private int executeStatements(Connect connect,
-                                  SqlParser parser,
-                                  String scriptText,
+    private int executeImportWalk(Connect connect,
                                   String scriptName,
                                   BackgroundSqlTask backSqlTask,
-                                  AtomicInteger executedCount,
-                                  AtomicInteger totalStatements) throws Exception {
+                                  ImportWalkCall walkCall) throws Exception {
         try (Connection conn = connectionService().getConnectionWithSessionInit(connect)) {
             if (conn == null) {
                 throw new IOException(I18n.t("metadata.import_sql.error.unknown", "导入SQL脚本失败，请检查脚本内容或数据库连接"));
             }
             backSqlTask.setConnection(conn);
 
+            AtomicInteger executedCount = new AtomicInteger();
+            int totalStatements = -1;
             java.util.function.IntConsumer progressConsumer = completedCount -> {
                 int done = executedCount.addAndGet(completedCount);
-                updateImportSqlProgress(backSqlTask, done, totalStatements.get());
+                updateImportSqlProgress(backSqlTask, done, totalStatements);
             };
             SqlImportBatchCommitter batchCommitter =
                     new SqlImportBatchCommitter(conn, backSqlTask);
             try {
-                int walkedAffected = SqlImportStatementWalker.walk(
-                        platformResolver,
-                        connect,
-                        parser,
-                        scriptText,
+                int walkedAffected = walkCall.walk(
                         () -> isImportSqlCancelled(backSqlTask),
                         (statement, multiLineSql) -> batchCommitter.execute(
                                 statement,

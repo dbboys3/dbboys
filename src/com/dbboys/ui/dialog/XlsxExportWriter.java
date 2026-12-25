@@ -1,7 +1,6 @@
 package com.dbboys.ui.dialog;
 
 import com.dbboys.service.export.DataMaskConfig;
-import com.dbboys.service.export.DataMaskSpec;
 import com.dbboys.service.export.DataMasker;
 import com.dbboys.service.export.ExportColumnFilter;
 import com.dbboys.service.export.BinaryValueSupport;
@@ -87,6 +86,7 @@ final class XlsxExportWriter {
             headerFont.setBold(true);
             headerStyle.setFont(headerFont);
 
+            DataMasker.PreparedMask[] masks = DataMasker.compileColumnMasks(maskConfig, meta);
             int[] included = ExportColumnFilter.includedColumnIndices(meta, excludedColumnIndices);
             sheet.createFreezePane(0, 1);
             Row headerRow = sheet.createRow(0);
@@ -111,8 +111,7 @@ final class XlsxExportWriter {
                 Row row = sheet.createRow((int) dataRow + 1);
                 for (int k = 0; k < included.length; k++) {
                     int i = included[k];
-                    writeCell(row.createCell(k), rs, meta, i,
-                            DataMasker.activeSpecAt(maskConfig, meta, i));
+                    writeCell(row.createCell(k), rs, meta, i, masks[i]);
                 }
                 dataRow++;
                 if (progressUpdater != null) {
@@ -151,9 +150,9 @@ final class XlsxExportWriter {
     }
 
     private static void writeCell(Cell cell, ResultSet rs, ResultSetMetaData meta,
-                                  int columnIndex, DataMaskSpec maskSpec) throws Exception {
-        if (maskSpec != null) {
-            Object masked = DataMasker.readMaskedValue(rs, columnIndex, maskSpec);
+                                  int columnIndex, DataMasker.PreparedMask mask) throws Exception {
+        if (mask != null) {
+            Object masked = DataMasker.readPreparedValue(rs, columnIndex, mask);
             if (masked instanceof Number number) {
                 BigDecimal decimal = number instanceof BigDecimal bd ? bd : new BigDecimal(number.toString());
                 BigDecimal stripped = decimal.stripTrailingZeros();

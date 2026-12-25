@@ -13,7 +13,6 @@ import com.dbboys.ui.icon.IconPaths;
 import com.dbboys.model.Connect;
 import com.dbboys.infra.util.SqlIdentifierUtil;
 import com.dbboys.service.export.DataMaskConfig;
-import com.dbboys.service.export.DataMaskSpec;
 import com.dbboys.service.export.DataMasker;
 import com.dbboys.service.export.BinaryValueSupport;
 import com.dbboys.service.export.SqlInsertWriter;
@@ -507,6 +506,7 @@ public class SqlExportManager {
         try (BufferedWriter writer = new BufferedWriter(new OutputStreamWriter(new FileOutputStream(file), StandardCharsets.UTF_8))) {
             writer.write('\uFEFF');
             int columnCount = meta.getColumnCount();
+            DataMasker.PreparedMask[] masks = DataMasker.compileColumnMasks(maskConfig, meta);
             long row = 1;
             for (int i = 1; i <= columnCount; i++) {
                 if (i > 1) {
@@ -516,11 +516,11 @@ public class SqlExportManager {
             }
             writer.newLine();
             throwIfExportCancelled(cancelChecker);
-            writeCsvDataRow(writer, rs, meta, columnCount, maskConfig);
+            writeCsvDataRow(writer, rs, meta, columnCount, masks);
             updateExportProgress(progressUpdater, row, totalRows);
             while (rs.next()) {
                 throwIfExportCancelled(cancelChecker);
-                writeCsvDataRow(writer, rs, meta, columnCount, maskConfig);
+                writeCsvDataRow(writer, rs, meta, columnCount, masks);
                 row++;
                 updateExportProgress(progressUpdater, row, totalRows);
             }
@@ -529,22 +529,21 @@ public class SqlExportManager {
     }
 
     private static void writeCsvDataRow(BufferedWriter writer, ResultSet rs, ResultSetMetaData meta,
-                                        int columnCount, DataMaskConfig maskConfig) throws Exception {
+                                        int columnCount, DataMasker.PreparedMask[] masks) throws Exception {
         for (int i = 1; i <= columnCount; i++) {
             if (i > 1) {
                 writer.write(",");
             }
-            String val = readCsvExportValue(rs, meta, i, maskConfig);
+            String val = readCsvExportValue(rs, meta, i, masks[i]);
             writer.write(val == null ? "" : escapeCsvValue(val));
         }
         writer.newLine();
     }
 
     private static String readCsvExportValue(ResultSet rs, ResultSetMetaData meta,
-                                             int columnIndex, DataMaskConfig maskConfig) throws Exception {
-        DataMaskSpec maskSpec = DataMasker.activeSpecAt(maskConfig, meta, columnIndex);
-        if (maskSpec != null) {
-            return DataMasker.readMaskedText(rs, columnIndex, maskSpec);
+                                             int columnIndex, DataMasker.PreparedMask mask) throws Exception {
+        if (mask != null) {
+            return DataMasker.readPreparedText(rs, columnIndex, mask);
         }
         String columnType = normalizeExportColumnType(meta.getColumnTypeName(columnIndex));
         if (BinaryValueSupport.isBinaryTransferType(columnType)) {
@@ -584,6 +583,7 @@ public class SqlExportManager {
                                          BooleanSupplier cancelChecker,
                                          DataMaskConfig maskConfig) throws Exception {
         int columnCount = meta.getColumnCount();
+        DataMasker.PreparedMask[] masks = DataMasker.compileColumnMasks(maskConfig, meta);
         throwIfExportCancelled(cancelChecker);
         if (!rs.next()) {
             return false;
@@ -602,7 +602,7 @@ public class SqlExportManager {
                         writer.write(",");
                     }
                     String key = meta.getColumnLabel(i);
-                    Object value = readJsonExportValue(rs, meta, i, maskConfig);
+                    Object value = readJsonExportValue(rs, meta, i, masks[i]);
                     writer.write("\"");
                     writer.write(escapeJsonValue(key));
                     writer.write("\":");
@@ -651,10 +651,9 @@ public class SqlExportManager {
     }
 
     private static Object readJsonExportValue(ResultSet rs, ResultSetMetaData meta,
-                                               int columnIndex, DataMaskConfig maskConfig) throws Exception {
-        DataMaskSpec maskSpec = DataMasker.activeSpecAt(maskConfig, meta, columnIndex);
-        if (maskSpec != null) {
-            return DataMasker.readMaskedValue(rs, columnIndex, maskSpec);
+                                               int columnIndex, DataMasker.PreparedMask mask) throws Exception {
+        if (mask != null) {
+            return DataMasker.readPreparedValue(rs, columnIndex, mask);
         }
         String columnType = normalizeExportColumnType(meta.getColumnTypeName(columnIndex));
         if (BinaryValueSupport.isBinaryTransferType(columnType)) {
