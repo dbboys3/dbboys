@@ -524,7 +524,7 @@ public class CustomTreeCell extends TreeCell<TreeData> {
         String sysTag = isSystemDatabase(platform, database.getName()) ? "(SYS)" : "";
         warnIcon.setVisible("nolog".equals(database.getDbLog()));
         descripLabel.textProperty().unbind();
-        descripLabel.setText(sysTag + database.getDbSize());
+        descripLabel.textProperty().bind(Bindings.concat(sysTag, database.dbSizeProperty()));
         graphicHbox.getChildren().clear();
         if (isDefaultDatabase(treeItem, database)) {
             graphicHbox.getChildren().addAll(nodeIconStackpane, nameLabel, spacer, defaultDbIconGroup, warnIconGroup, descripLabel);

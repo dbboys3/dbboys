@@ -84,8 +84,12 @@ public class DatabaseService extends AbstractMetaObjectService {
 
     /** 三层目录模型：加载某个库节点下的模式列表（跨库时自动走租约重连）。 */
     public List<Schema> getSchemas(Connect connect, CatalogNode database) throws Exception {
+        return getSchemas(connect, database, true);
+    }
+
+    public List<Schema> getSchemas(Connect connect, CatalogNode database, boolean includeSizes) throws Exception {
         return withMetaSession(connect, database,
-                conn -> platformResolver.metadata(connect).getSchemas(conn));
+                conn -> platformResolver.metadata(connect).getSchemas(conn, includeSizes));
     }
     @Override
     public DdlFetcher ddlFetcher() {

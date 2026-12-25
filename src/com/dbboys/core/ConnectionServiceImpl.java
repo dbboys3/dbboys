@@ -656,7 +656,9 @@ public class ConnectionServiceImpl implements ConnectionService {
                     applySupportedConnectionProperty(connect1, PROP_IFX_ISOLATION_LEVEL, "");
                 }
                 Connection newConn = getConnectionWithSessionInit(connect1);
-                repo.setDatabase(newConn, database.getName());
+                if (!dialect.connection().supportsSessionInit()) {
+                    repo.setDatabase(newConn, database.getName());
+                }
                 return new ConnectionLease(newConn, true);
             }
             throw e;

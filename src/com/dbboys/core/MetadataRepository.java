@@ -55,6 +55,11 @@ public interface MetadataRepository {
         return List.of();
     }
 
+    /** Schema list with optional size aggregation for callers that only need names first. */
+    default List<Schema> getSchemas(Connection conn, boolean includeSizes) throws SQLException {
+        return getSchemas(conn);
+    }
+
     /** Lightweight schema names with the same filtering as getSchemas, without size aggregation. */
     default List<String> getSchemaNames(Connection conn) throws SQLException {
         List<String> names = new ArrayList<>();

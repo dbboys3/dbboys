@@ -657,7 +657,7 @@ public class TreeDataLoader {
         final List<Schema> schemas = new ArrayList<>();
         try {
             for (Schema s : withMetadataTimeout(() ->
-                    TreeViewUtil.databaseService.getSchemas(metaConnect, catalogValue))) {
+                    TreeViewUtil.databaseService.getSchemas(metaConnect, catalogValue, false))) {
                 s.setParentDb(catalogValue.getName());
                 schemas.add(s);
             }
@@ -669,13 +669,56 @@ public class TreeDataLoader {
             }
         }
         Platform.runLater(() -> {
+            java.util.Map<String, String> previousSizes = new java.util.HashMap<>();
+            for (TreeItem<TreeData> child : treeItem.getChildren()) {
+                if (child.getValue() instanceof Schema prev
+                        && prev.getDbSize() != null && !prev.getDbSize().isBlank()) {
+                    previousSizes.put(prev.getName(), prev.getDbSize());
+                }
+            }
             treeItem.getChildren().clear();
             if (schemas.isEmpty()) {
                 treeItem.setExpanded(false);
                 return;
             }
             for (Schema schema : schemas) {
+                schema.setDbSize(previousSizes.getOrDefault(schema.getName(), ""));
                 treeItem.getChildren().add(TreeViewBuilder.createTreeItem(schema));
+            }
+            loadSchemaSizesAsync(metaConnect, treeItem, catalogValue);
+        });
+    }
+
+    private static void loadSchemaSizesAsync(Connect metaConnect, TreeItem<TreeData> treeItem,
+                                             CatalogNode catalogValue) {
+        AppExecutor.runAsync(() -> {
+            try {
+                List<Schema> sized = withMetadataTimeout(() ->
+                        TreeViewUtil.databaseService.getSchemas(metaConnect, catalogValue, true));
+                if (sized == null || sized.isEmpty()) {
+                    return;
+                }
+                java.util.Map<String, String> sizesByName = new java.util.HashMap<>();
+                for (Schema s : sized) {
+                    if (s != null && s.getName() != null) {
+                        sizesByName.put(s.getName(), s.getDbSize());
+                    }
+                }
+                Platform.runLater(() -> {
+                    if (!treeItem.isExpanded()) {
+                        return;
+                    }
+                    for (TreeItem<TreeData> child : treeItem.getChildren()) {
+                        if (child.getValue() instanceof Schema schema) {
+                            String size = sizesByName.get(schema.getName());
+                            if (size != null) {
+                                schema.setDbSize(size);
+                            }
+                        }
+                    }
+                });
+            } catch (Exception ignored) {
+                log.debug("Async schema size load skipped for {}", catalogValue.getName());
             }
         });
     }

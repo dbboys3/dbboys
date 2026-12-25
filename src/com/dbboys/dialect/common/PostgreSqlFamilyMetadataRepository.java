@@ -83,7 +83,7 @@ public abstract class PostgreSqlFamilyMetadataRepository implements MetadataRepo
                 ) AS total_size
             FROM pg_catalog.pg_namespace n
             LEFT JOIN pg_catalog.pg_class c ON c.relnamespace = n.oid
-                AND c.relkind <> 't'
+                AND c.relkind IN ('r', 'p')
             WHERE n.nspname IN (
             """;
 
@@ -98,7 +98,7 @@ public abstract class PostgreSqlFamilyMetadataRepository implements MetadataRepo
             FROM information_schema.schemata s
             JOIN pg_catalog.pg_namespace n ON n.nspname = s.schema_name
             LEFT JOIN pg_catalog.pg_class c ON c.relnamespace = n.oid
-                AND c.relkind <> 't'
+                AND c.relkind IN ('r', 'p')
             WHERE s.schema_name = ?
             GROUP BY s.schema_name, nspowner, n.oid
             """;
@@ -567,8 +567,15 @@ public abstract class PostgreSqlFamilyMetadataRepository implements MetadataRepo
 
     @Override
     public List<Schema> getSchemas(Connection conn) throws SQLException {
+        return getSchemas(conn, true);
+    }
+
+    @Override
+    public List<Schema> getSchemas(Connection conn, boolean includeSizes) throws SQLException {
         List<Schema> schemas = queryFilteredSchemas(conn);
-        populateSchemaSizes(conn, schemas);
+        if (includeSizes) {
+            populateSchemaSizes(conn, schemas);
+        }
         return schemas;
     }
 
@@ -1372,11 +1379,21 @@ public abstract class PostgreSqlFamilyMetadataRepository implements MetadataRepo
         // 抛出 25P01（方言归类为 RETRY_WITH_NEW_CONNECTION），
         // 由 ConnectionServiceImpl 的租约逻辑重连到目标库。
         SqlRunner runner = new SqlRunner(conn, DEFAULT_QUERY_TIMEOUT_SECONDS);
+        String jdbcCatalog = null;
+        try {
+            jdbcCatalog = conn.getCatalog();
+        } catch (Exception ignored) {
+        }
+        if (databaseName.equals(jdbcCatalog)) {
+            return; // 已在目标库，避免重复查询 pg_database / current_database
+        }
         Boolean isDatabase = runner.queryOne(
                 "SELECT EXISTS (SELECT 1 FROM pg_catalog.pg_database WHERE datname = ?)",
                 List.of(databaseName), rs -> rs.getBoolean(1));
         if (Boolean.TRUE.equals(isDatabase)) {
-            String current = runner.queryOne("SELECT current_database()", null, rs -> rs.getString(1));
+            String current = jdbcCatalog != null && !jdbcCatalog.isBlank()
+                    ? jdbcCatalog
+                    : runner.queryOne("SELECT current_database()", null, rs -> rs.getString(1));
             if (databaseName.equals(current)) {
                 return; // 已在目标库
             }
