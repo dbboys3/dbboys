@@ -119,7 +119,6 @@ public  class LocalDbRepository {
             try (Statement stmt = conn.createStatement()) {
                 stmt.executeUpdate("ALTER TABLE t_connect ADD COLUMN " + col[0] + " " + col[1]);
             } catch (Exception ignored) {
-                log.warn("Non-fatal exception caught and ignored (fallback behavior unchanged)", ignored);
             }
         }
 
@@ -174,7 +173,6 @@ public  class LocalDbRepository {
         try (Statement stmt = conn.createStatement()) {
             stmt.executeUpdate(sql);
         } catch (Exception ignored) {
-            log.warn("Non-fatal exception caught and ignored (fallback behavior unchanged)", ignored);
         }
     }
 

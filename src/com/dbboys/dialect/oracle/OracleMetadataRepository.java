@@ -57,6 +57,15 @@ public final class OracleMetadataRepository extends OracleFamilyMetadataReposito
             from dual
             """;
 
+    /** 模式列表需排除的内置系统账号（与 sqlUsers 用户管理列表相互独立）。 */
+    private static final String SCHEMA_LIST_EXCLUDED_USERS = """
+                'ANONYMOUS','APPQOSSYS','AUDSYS','CTXSYS','DBSFWUSER','DBSNMP','DIP','DVF','DVSYS',
+                'GGSYS','GSMADMIN_INTERNAL','GSMCATUSER','GSMROOTUSER','GSMUSER','LBACSYS','MDDATA',
+                'MDSYS','OJVMSYS','OLAPSYS','ORACLE_OCM','ORDDATA','ORDPLUGINS','ORDSYS',
+                'OUTLN','REMOTE_SCHEDULER_AGENT','SI_INFORMTN_SCHEMA','SYS$UMF','SYSBACKUP','SYSDG',
+                'SYSKM','SYSRAC','WMSYS','XDB','XS$NULL'
+            """;
+
     private static final String SQL_USERS_WITH_SIZE = """
             select u.username, nvl(s.total_bytes, 0) as schema_bytes,
                    to_char(u.created, 'YYYY-MM-DD') as created_time
@@ -66,13 +75,19 @@ public final class OracleMetadataRepository extends OracleFamilyMetadataReposito
                 from dba_segments
                 group by owner
             ) s on s.owner = u.username
+            where u.username not in (
+            """ + SCHEMA_LIST_EXCLUDED_USERS + """
+            )
             order by u.username
             """;
 
-    /** All Oracle schemas plus creation date; system classification happens in the platform layer. */
+    /** Schemas (excluding built-in Oracle system accounts) with creation date. */
     private static final String SQL_USERS_WITH_CREATED = """
             select username, to_char(created, 'YYYY-MM-DD') as created_time
             from all_users
+            where username not in (
+            """ + SCHEMA_LIST_EXCLUDED_USERS + """
+            )
             order by username
             """;
 

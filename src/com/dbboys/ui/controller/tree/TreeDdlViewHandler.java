@@ -151,7 +151,7 @@ public class TreeDdlViewHandler {
         });
 
         loadingDialog.getStage().show();
-        ddlFuture.set(TreeNavigator.getMetaConnect(firstItem).executeSqlTask(ddlTask));
+        ddlFuture.set(com.dbboys.app.AppExecutor.runTask(ddlTask));
     }
 
     public static void handleDatabaseDdlAction(TreeView<TreeData> treeView, BiConsumer<TreeData, String> onSuccess) {

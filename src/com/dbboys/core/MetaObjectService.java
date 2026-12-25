@@ -75,7 +75,7 @@ public interface MetaObjectService {
     }
 
     default String getDDL(Connect connect, CatalogNode database, String objectName) throws Exception {
-        return withMetaSession(connect, database,
+        return withDedicatedMetaSession(connect, database,
                 conn -> ddlFetcher().fetch(connect, conn, qualifyDdlObjectName(connect, database, objectName)));
     }
 
