@@ -1169,7 +1169,9 @@ public class DatabaseService extends AbstractMetaObjectService {
                 sql += ";";
             }
             log.info("GBase trigger import SQL:\n{}", sql);
-        } else if (!(upper.startsWith("BEGIN") || upper.startsWith("DECLARE")) && sql.endsWith(";")) {
+        } else if (!(upper.startsWith("BEGIN") || upper.startsWith("DECLARE")
+                || SqlParserUtil.endsWithPlSqlEndSemicolon(sql)) && sql.stripTrailing().endsWith(";")) {
+            sql = sql.stripTrailing();
             sql = sql.substring(0, sql.length() - 1).trim();
         }
         if (backSqlTask != null) {

@@ -493,6 +493,17 @@ public class SqlParserUtilTest {
         Assert.assertTrue(body.contains("RETURN 1"), "body contains implementation");
     }
 
+    @Test
+    public void plSqlEndSemicolonHelpersKeepBlockTerminator() {
+        Assert.assertTrue(SqlParserUtil.endsWithPlSqlEndSemicolon("create type body t is end;"), "type body END;");
+        Assert.assertTrue(SqlParserUtil.endsWithPlSqlEndSemicolon("BEGIN NULL; END;\n"), "anonymous END;");
+        Assert.assertFalse(SqlParserUtil.endsWithPlSqlEndSemicolon("create type t as object (a int);"), "type spec ends with )");
+        Assert.assertFalse(SqlParserUtil.endsWithPlSqlEndSemicolon("select 1;"), "plain select");
+        Assert.assertEquals("create type body t is end;",
+                SqlParserUtil.ensurePlSqlEndTerminator("create type body t is end\n/\n"),
+                "slash stripped and END; kept");
+    }
+
     private static String dialect(String value) {
         Sql sql = new Sql();
         sql.setDialect(value);

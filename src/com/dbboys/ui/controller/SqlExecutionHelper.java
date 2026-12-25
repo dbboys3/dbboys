@@ -157,7 +157,8 @@ public class SqlExecutionHelper {
                                 sqlContainsCommit = parser.hasMoreStatements(currentSql[0].getSqlRemainder());
                                 continue;
                             }
-                            ctrl.sqlExe = stripTrailingSemicolon(currentSql[0].getSqlstr());
+                            ctrl.sqlExe = stripTrailingSemicolon(
+                                    currentSql[0].getSqlstr(), currentSql[0].isMultiLineSql());
                             ctrl.sqlStatementCount++;
                             int[] statementRange = highlightCurrentSegment(segment, currentSql[0]);
 
@@ -971,10 +972,11 @@ public class SqlExecutionHelper {
         return ctrl.sqlConnect.getEffectiveCatalog();
     }
 
-    private static String stripTrailingSemicolon(String sql) {
+    private static String stripTrailingSemicolon(String sql, boolean isMultiLineBlock) {
         if (sql == null) return sql;
         String upper = sql.stripLeading().toUpperCase();
-        if (upper.startsWith("BEGIN") || upper.startsWith("DECLARE")) {
+        if (upper.startsWith("BEGIN") || upper.startsWith("DECLARE")
+                || (isMultiLineBlock && sql.stripTrailing().toUpperCase().endsWith("END;"))) {
             return sql;
         }
         if (sql.endsWith(";")) {

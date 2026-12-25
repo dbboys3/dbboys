@@ -835,11 +835,12 @@ public final class TableCopyPasteHandler {
         }
     }
 
-    /** 执行单条 DDL：去掉末尾分号（Oracle 等驱动拒绝语句尾的分号；BEGIN/DECLARE 块保留）。 */
+    /** 执行单条 DDL：去掉普通语句末尾分号（BEGIN/DECLARE 及 END; 结尾的 PL/SQL 块保留 END 的分号）。 */
     private static void executeStatement(Statement stmt, String statement) throws Exception {
         String execSql = statement == null ? "" : statement.trim();
         String upper = execSql.toUpperCase(java.util.Locale.ROOT);
-        if (!(upper.startsWith("BEGIN") || upper.startsWith("DECLARE")) && execSql.endsWith(";")) {
+        if (!(upper.startsWith("BEGIN") || upper.startsWith("DECLARE")
+                || SqlParserUtil.endsWithPlSqlEndSemicolon(execSql)) && execSql.endsWith(";")) {
             execSql = execSql.substring(0, execSql.length() - 1).trim();
         }
         if (!execSql.isEmpty()) {

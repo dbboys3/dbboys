@@ -3053,15 +3053,18 @@ public class TableMigrationService {
                 isGbaseMysqlTrigger(ctx, upper);
         boolean oracleTarget = ctx.request.target() != null
                 && "ORACLE".equalsIgnoreCase(ctx.request.target().getDbtype());
+        boolean gbaseTarget = ctx.request.target() != null
+                && "GBASE 8S".equalsIgnoreCase(ctx.request.target().getDbtype());
         if (preserveGbaseMysqlTriggerTerminator) {
             execSql = execSql.stripTrailing();
             if (!execSql.endsWith(";")) {
                 execSql += ";";
             }
             log.info("GBase MySQL trigger execution SQL:\n{}", execSql);
-        } else if (oracleTarget && isOraclePlSqlBlockDdl(upper)) {
+        } else if ((oracleTarget || gbaseTarget) && isOraclePlSqlBlockDdl(upper)) {
             execSql = normalizePlSqlBlockTerminator(execSql);
-        } else if (!(upper.startsWith("BEGIN") || upper.startsWith("DECLARE")) && execSql.endsWith(";")) {
+        } else if (!(upper.startsWith("BEGIN") || upper.startsWith("DECLARE")
+                || SqlParserUtil.endsWithPlSqlEndSemicolon(execSql)) && execSql.endsWith(";")) {
             execSql = execSql.substring(0, execSql.length() - 1).trim();
         }
         try (Statement stmt = ws.targetConn.createStatement()) {
@@ -3080,7 +3083,7 @@ public class TableMigrationService {
 
     private static final java.util.regex.Pattern ORACLE_PLSQL_BLOCK_DDL = java.util.regex.Pattern.compile(
             "(?i)^CREATE\\s+(OR\\s+REPLACE\\s+)?((EDITIONABLE|EDITIONING|NONEDITIONABLE)\\s+)*"
-                    + "(FUNCTION|PROCEDURE|TRIGGER|PACKAGE)\\b");
+                    + "(FUNCTION|PROCEDURE|TRIGGER|PACKAGE|TYPE)\\b");
 
     private static boolean isOraclePlSqlBlockDdl(String upperSql) {
         return upperSql != null && ORACLE_PLSQL_BLOCK_DDL.matcher(upperSql).find();
@@ -3088,11 +3091,7 @@ public class TableMigrationService {
 
     /** Oracle PL/SQL 命名块末尾必须保留 END;（否则只存为 INVALID 而不向 JDBC 抛错）。 */
     static String normalizePlSqlBlockTerminator(String sql) {
-        String value = sql == null ? "" : sql.strip();
-        while (value.endsWith("/")) {
-            value = value.substring(0, value.length() - 1).stripTrailing();
-        }
-        return value.endsWith(";") ? value : value + ";";
+        return SqlParserUtil.ensurePlSqlEndTerminator(sql);
     }
 
     /**

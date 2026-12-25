@@ -122,6 +122,22 @@ public class SqlParserUtil {
         return !stripProtectedContent(normalized).trim().isEmpty();
     }
 
+    private static final Pattern PL_SQL_END_SEMICOLON_PATTERN = Pattern.compile("(?is)\\bend\\s*;\\s*$");
+
+    /** 以 PL/SQL "END;" 结尾的块，末尾分号是 END 语法的一部分，JDBC 执行时不能像分隔符一样剥掉。 */
+    public static boolean endsWithPlSqlEndSemicolon(String sql) {
+        return sql != null && PL_SQL_END_SEMICOLON_PATTERN.matcher(sql).find();
+    }
+
+    /** 去掉尾部 SQL*Plus '/' 结束符并保证以 ';' 结尾。 */
+    public static String ensurePlSqlEndTerminator(String sql) {
+        String value = sql == null ? "" : sql.strip();
+        while (value.endsWith("/")) {
+            value = value.substring(0, value.length() - 1).stripTrailing();
+        }
+        return value.endsWith(";") ? value : value + ";";
+    }
+
     public static List<Segment> split(String sql) {
         List<Segment> segments = new ArrayList<>();
         processSegments(sql, () -> false, segment -> {
