@@ -35,6 +35,7 @@ import javafx.scene.control.TableColumn;
 import javafx.scene.control.TableCell;
 import javafx.scene.control.TableView;
 import javafx.scene.control.TextArea;
+import javafx.scene.control.TextField;
 import javafx.scene.control.Tooltip;
 import javafx.scene.image.ImageView;
 import javafx.scene.layout.Region;
@@ -61,7 +62,7 @@ import java.util.Set;
  * 头部：启动/停止按钮（直接调 {@link MigrationTaskRunner}）、源→目标描述
  * （连接名/库·模式，连接名按 sourceId/targetId 从
  * {@link LocalDbRepository#getConnectLeafs()} 解析，解析失败显示 "?"）、
- * 右端编辑按钮（打开任务编辑框，保存后同步路由与明细预览）。
+ * 对象名过滤框（忽略大小写）、右端编辑按钮（打开任务编辑框，保存后同步路由与明细预览）。
  * <p>
  * 主体：明细 TableView，items 直接绑定 {@link MigrationTask#getRunItems()}（瞬时，
  * 由 {@link MigrationTaskRunner} 在 FX 线程维护）；列宽不压缩、超出可横向滚动；
@@ -83,6 +84,7 @@ public class CustomMigrationTaskTab extends CustomTab {
     private final ImageView runningIcon = IconFactory.loadingImageView(0.55);
     private final StackPane runningIconSlot = new StackPane(runningIcon);
     private final Label routeLabel = new Label();
+    private final TextField objectFilterField = new TextField();
     /** 标题行类型标签：源/目标数据库类型（+sqlmode，后台探测补齐）。 */
     private final Label sourceTypeLabel = new Label();
     private final Label targetTypeLabel = new Label();
@@ -327,7 +329,13 @@ public class CustomMigrationTaskTab extends CustomTab {
         targetTypeLabel.setContentDisplay(ContentDisplay.LEFT);
         targetTypeLabel.setGraphicTextGap(6);
         typeBox.setAlignment(Pos.CENTER_LEFT);
-        HBox headerRow = new HBox(10, startButton, stopButton, routeLabel, typeBox, headerSpacer, editButton);
+        objectFilterField.promptTextProperty().bind(
+                I18n.bind("migration.editor.pick_search", "搜索对象名"));
+        objectFilterField.setPrefWidth(180);
+        objectFilterField.setMinWidth(100);
+        objectFilterField.textProperty().addListener((obs, o, n) -> applyFilter());
+        HBox headerRow = new HBox(10, startButton, stopButton, routeLabel, typeBox,
+                objectFilterField, headerSpacer, editButton);
         headerRow.setAlignment(Pos.CENTER_LEFT);
 
         runningIcon.visibleProperty().bind(
@@ -1049,10 +1057,22 @@ public class CustomMigrationTaskTab extends CustomTab {
         if (filteredItems == null) {
             return;
         }
-        filteredItems.setPredicate(item -> switch (filterMode) {
-            case ALL -> true;
-            case SUCCESS -> item != null && item.getStatus() == MigrationRunItem.Status.SUCCESS;
-            case FAILURE -> item != null && item.getStatus() == MigrationRunItem.Status.FAILED;
+        String needle = objectFilterField.getText() == null
+                ? "" : objectFilterField.getText().trim().toLowerCase(java.util.Locale.ROOT);
+        filteredItems.setPredicate(item -> {
+            boolean statusMatch = switch (filterMode) {
+                case ALL -> true;
+                case SUCCESS -> item != null && item.getStatus() == MigrationRunItem.Status.SUCCESS;
+                case FAILURE -> item != null && item.getStatus() == MigrationRunItem.Status.FAILED;
+            };
+            if (!statusMatch) {
+                return false;
+            }
+            if (needle.isEmpty()) {
+                return true;
+            }
+            return item.getName() != null
+                    && item.getName().toLowerCase(java.util.Locale.ROOT).contains(needle);
         });
         if (successFilterButton != null) {
             successFilterButton.getStyleClass().remove("result-filter-active");

@@ -23,7 +23,7 @@ public class CustomTableView<S> extends TableView<S> {
     private static final double DRAG_AUTO_SCROLL_EDGE = 24;
     private static final Duration DRAG_AUTO_SCROLL_INTERVAL = Duration.millis(55);
     private static final double ROW_NUMBER_MIN_WIDTH = 36;
-    private static final double ROW_NUMBER_HORIZONTAL_PADDING = 26;
+    private static final double ROW_NUMBER_HORIZONTAL_PADDING = 24;
 
     public final CustomShortcutMenuItem copyMenuItem;
     /** Created here for consistent i18n/icon, but not added to the context menu by default:
@@ -71,6 +71,9 @@ public class CustomTableView<S> extends TableView<S> {
                     protected void updateItem(Object item, boolean empty) {
                         super.updateItem(item, empty);
                         setText(empty ? null : String.valueOf(getIndex() + 1));
+                        if (!empty) {
+                            updateRowNumberColumnWidth();
+                        }
                     }
                 };
             }
@@ -333,12 +336,16 @@ public class CustomTableView<S> extends TableView<S> {
     private void updateRowNumberColumnWidth() {
         double needed = getRowNumberColumnPreferredWidth();
         if (Math.abs(needed - lastAutoRowNumberWidth) < 0.01
-                && Math.abs(rowNumberColumn.getMaxWidth() - needed) < 0.01) {
+                && Math.abs(rowNumberColumn.getWidth() - needed) < 0.5
+                && Math.abs(rowNumberColumn.getMaxWidth() - needed) < 0.01
+                && Math.abs(rowNumberColumn.getPrefWidth() - needed) < 0.01) {
             return;
         }
-        // 固定 min/max 在自适应宽度内：避免 CONSTRAINED_RESIZE_POLICY 把剩余宽度全塞给行号列而挤没数据列
-        rowNumberColumn.setMaxWidth(needed);
+        // 固定 min/max 在自适应宽度内：避免 CONSTRAINED_RESIZE_POLICY 把剩余宽度全塞给行号列而挤没数据列。
+        // min/max 先设、prefWidth 最后设：OpenJFX prefWidth 变更会把 column.width 直接设为 boundedSize(prefWidth)，
+        // 此时 [min,max] 已等于 needed，width 被精确收敛到 needed。
         rowNumberColumn.setMinWidth(needed);
+        rowNumberColumn.setMaxWidth(needed);
         rowNumberColumn.setPrefWidth(needed);
         lastAutoRowNumberWidth = needed;
     }
