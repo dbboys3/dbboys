@@ -1196,9 +1196,7 @@ public class MigrationDialogController {
                     if (generation != sourceSchemaGeneration) {
                         return;
                     }
-                    for (Schema schema : PlatformResolvers.get().metadata(sessionConnect).getSchemas(conn)) {
-                        names.add(schema.getName());
-                    }
+                    names.addAll(PlatformResolvers.get().metadata(sessionConnect).getSchemaNames(conn));
                 }
             } catch (Exception e) {
                 if (generation == sourceSchemaGeneration) {
@@ -1427,9 +1425,7 @@ public class MigrationDialogController {
                         if (generation != targetSchemaGeneration) {
                             return;
                         }
-                        for (Schema schema : PlatformResolvers.get().metadata(sessionConnect).getSchemas(conn)) {
-                            names.add(schema.getName());
-                        }
+                        names.addAll(PlatformResolvers.get().metadata(sessionConnect).getSchemaNames(conn));
                     }
                 } catch (Exception e) {
                     if (generation == targetSchemaGeneration) {
@@ -2151,12 +2147,19 @@ public class MigrationDialogController {
             Map<MigrationObjectRef.Kind, Map<String, String>> loaded =
                     new EnumMap<>(MigrationObjectRef.Kind.class);
             try {
-                for (MigrationObjectRef.Kind kind : List.of(
-                        MigrationObjectRef.Kind.INDEX,
-                        MigrationObjectRef.Kind.FOREIGN_KEY,
-                        MigrationObjectRef.Kind.TRIGGER)) {
-                    loaded.put(kind, loadObjectParents(
-                            source, catalog, schema, databaseLocale, kind));
+                Connect sessionConnect = buildSessionConnect(source, catalog, schema, databaseLocale);
+                String dbName = schema != null && !schema.isBlank() ? schema : catalog;
+                try (MetadataLoadTimeout timeout = MetadataLoadTimeout.start();
+                     Connection conn = BackgroundSqlService.getConnectionService()
+                             .getConnectionWithSessionInit(sessionConnect)) {
+                    for (MigrationObjectRef.Kind kind : List.of(
+                            MigrationObjectRef.Kind.INDEX,
+                            MigrationObjectRef.Kind.FOREIGN_KEY,
+                            MigrationObjectRef.Kind.TRIGGER)) {
+                        timeout.check();
+                        loaded.put(kind, toParentMap(
+                                fetchObjectReferences(sessionConnect, conn, dbName, kind), kind));
+                    }
                 }
             } catch (Exception e) {
                 log.warn("load parented migration objects failed", e);
@@ -2475,20 +2478,7 @@ public class MigrationDialogController {
 
     /** 可迁移对象类型；是否可读取、生成和执行由实际数据库结果决定。 */
     private static List<MigrationObjectRef.Kind> allKinds() {
-        return List.of(
-                MigrationObjectRef.Kind.TABLE,
-                MigrationObjectRef.Kind.INDEX,
-                MigrationObjectRef.Kind.FOREIGN_KEY,
-                MigrationObjectRef.Kind.TRIGGER,
-                MigrationObjectRef.Kind.VIEW,
-                MigrationObjectRef.Kind.SEQUENCE,
-                MigrationObjectRef.Kind.SYNONYM,
-                MigrationObjectRef.Kind.FUNCTION,
-                MigrationObjectRef.Kind.PROCEDURE,
-                MigrationObjectRef.Kind.PACKAGE,
-                MigrationObjectRef.Kind.TYPE,
-                MigrationObjectRef.Kind.QUEUE,
-                MigrationObjectRef.Kind.JOB);
+        return MigrationObjectRef.allKinds();
     }
 
     /** 源端会话：schema 非空→catalog=库 + sessionCatalog=模式；否则走方言 setSessionCatalog。 */
@@ -2565,20 +2555,26 @@ public class MigrationDialogController {
              Connection conn = BackgroundSqlService.getConnectionService().getConnectionWithSessionInit(sessionConnect)) {
             List<MetadataObjectRef> objects = fetchObjectReferences(
                     sessionConnect, conn, dbName, kind);
-            java.util.Map<String, String> parents = new LinkedHashMap<>();
-            if (objects != null) {
-                for (MetadataObjectRef object : objects) {
-                    if (object == null || object.name() == null || object.name().isBlank()) {
-                        continue;
-                    }
-                    if (isParentedKind(kind)) {
-                        parents.put(object.name(),
-                                object.parent() == null ? "" : object.parent());
-                    }
-                }
-            }
+            return toParentMap(objects, kind);
+        }
+    }
+
+    private static java.util.Map<String, String> toParentMap(List<MetadataObjectRef> objects,
+                                                             MigrationObjectRef.Kind kind) {
+        java.util.Map<String, String> parents = new LinkedHashMap<>();
+        if (objects == null) {
             return parents;
         }
+        for (MetadataObjectRef object : objects) {
+            if (object == null || object.name() == null || object.name().isBlank()) {
+                continue;
+            }
+            if (isParentedKind(kind)) {
+                parents.put(object.name(),
+                        object.parent() == null ? "" : object.parent());
+            }
+        }
+        return parents;
     }
 
     private static String kindKey(MigrationObjectRef.Kind kind) {

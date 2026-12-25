@@ -2,6 +2,8 @@ package com.dbboys.dialect.opengauss;
 
 import com.dbboys.dialect.common.OpenGaussFamilyMetadataRepository;
 import com.dbboys.model.Function;
+import com.dbboys.model.MetadataObjectKind;
+import com.dbboys.model.MetadataObjectRef;
 import com.dbboys.model.Schema;
 
 import java.sql.Connection;
@@ -17,8 +19,7 @@ import java.util.Locale;
 public final class OpenGaussMetadataRepository extends OpenGaussFamilyMetadataRepository {
 
     @Override
-    public List<Schema> getSchemas(Connection conn) throws SQLException {
-        List<Schema> schemas = super.getSchemas(conn);
+    protected List<Schema> filterSchemaList(List<Schema> schemas) {
         return com.dbboys.infra.config.SystemMetadataFilter.isShowSystemMetadata()
                 ? schemas : filterSystemSchemas(schemas);
     }
@@ -29,13 +30,23 @@ public final class OpenGaussMetadataRepository extends OpenGaussFamilyMetadataRe
 
     @Override
     public int getFunctionCount(Connection conn, boolean filterType) throws SQLException {
-        return getFunctions(conn, currentSchema(conn), filterType).size();
+        return getFunctionCount(conn, filterType, null);
     }
 
     @Override
     public int getFunctionCount(Connection conn, boolean filterType,
                                 String databaseName) throws SQLException {
-        return getFunctions(conn, databaseName, filterType).size();
+        return getObjectReferences(conn, databaseName, MetadataObjectKind.FUNCTION).size();
+    }
+
+    @Override
+    public List<MetadataObjectRef> getObjectReferences(Connection conn, String databaseName,
+                                                        MetadataObjectKind kind) throws SQLException {
+        List<MetadataObjectRef> refs = super.getObjectReferences(conn, databaseName, kind);
+        if (kind == MetadataObjectKind.FUNCTION) {
+            return refs.stream().filter(ref -> ref != null && !isSystemFunction(ref.name())).toList();
+        }
+        return refs;
     }
 
     @Override

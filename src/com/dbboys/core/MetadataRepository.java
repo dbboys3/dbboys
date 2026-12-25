@@ -55,6 +55,17 @@ public interface MetadataRepository {
         return List.of();
     }
 
+    /** Lightweight schema names with the same filtering as getSchemas, without size aggregation. */
+    default List<String> getSchemaNames(Connection conn) throws SQLException {
+        List<String> names = new ArrayList<>();
+        for (Schema schema : getSchemas(conn)) {
+            if (schema != null && schema.getName() != null && !schema.getName().isBlank()) {
+                names.add(schema.getName());
+            }
+        }
+        return names;
+    }
+
     CatalogNode getDatabaseInfo(Connection conn, String databaseName) throws SQLException;
 
     int getUserTablesCount(Connection conn) throws SQLException;

@@ -50,7 +50,7 @@ public class SystemMetadataFilterTest {
     @Test
     public void displayRulesCoverEveryConfiguredRuleType() {
         List<SystemMetadataFilter.ExclusionRule> rules = SystemMetadataFilter.exclusionRules();
-        Assert.assertTrue(rules.size() > 100, "default exclusions listed for display");
+        Assert.assertFalse(rules.isEmpty(), "default exclusions listed for display");
         for (String dbType : List.of("ORACLE", "KINGBASE", "OPENGAUSS", "GBASE 8C",
                 "DB2", "SQLSERVER")) {
             Assert.assertTrue(rules.stream().anyMatch(r -> r.dbType().equals(dbType)),

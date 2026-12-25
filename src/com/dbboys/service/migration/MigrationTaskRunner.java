@@ -662,20 +662,7 @@ public final class MigrationTaskRunner {
                 throw new IllegalStateException("MetadataReferenceService not initialized. AppContext.init() must run first.");
             }
             List<MigrationObjectRef.Kind> requested = all
-                    ? List.of(
-                    MigrationObjectRef.Kind.TABLE,
-                    MigrationObjectRef.Kind.VIEW,
-                    MigrationObjectRef.Kind.SEQUENCE,
-                    MigrationObjectRef.Kind.SYNONYM,
-                    MigrationObjectRef.Kind.TRIGGER,
-                    MigrationObjectRef.Kind.FUNCTION,
-                    MigrationObjectRef.Kind.PROCEDURE,
-                    MigrationObjectRef.Kind.PACKAGE,
-                    MigrationObjectRef.Kind.TYPE,
-                    MigrationObjectRef.Kind.INDEX,
-                    MigrationObjectRef.Kind.FOREIGN_KEY,
-                    MigrationObjectRef.Kind.QUEUE,
-                    MigrationObjectRef.Kind.JOB)
+                    ? MigrationObjectRef.allKinds()
                     : List.of(kind);
             for (MigrationObjectRef.Kind requestedKind : requested) {
                 addReferences(result,

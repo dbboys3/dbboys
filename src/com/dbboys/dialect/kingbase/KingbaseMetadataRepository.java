@@ -4,6 +4,7 @@ import com.dbboys.dialect.common.PostgreSqlFamilyMetadataRepository;
 import com.dbboys.infra.db.SqlRunner;
 import com.dbboys.model.DBPackage;
 import com.dbboys.model.Function;
+import com.dbboys.model.MetadataObjectKind;
 import com.dbboys.model.MetadataObjectRef;
 import com.dbboys.model.Schema;
 import com.dbboys.model.Trigger;
@@ -74,15 +75,19 @@ public final class KingbaseMetadataRepository extends PostgreSqlFamilyMetadataRe
             "sys_stat_statements_all");
 
     @Override
-    public List<Schema> getSchemas(Connection conn) throws SQLException {
-        List<Schema> schemas = super.getSchemas(conn);
+    protected List<Schema> filterSchemaList(List<Schema> schemas) {
         return com.dbboys.infra.config.SystemMetadataFilter.isShowSystemMetadata()
                 ? schemas : filterSystemSchemas(schemas);
     }
 
     @Override
     public int getViewCount(Connection conn) throws SQLException {
-        return getViews(conn, currentSchema(conn)).size();
+        return getViewCount(conn, null);
+    }
+
+    @Override
+    public int getViewCount(Connection conn, String databaseName) throws SQLException {
+        return getObjectReferences(conn, databaseName, MetadataObjectKind.VIEW).size();
     }
 
     @Override
@@ -92,29 +97,60 @@ public final class KingbaseMetadataRepository extends PostgreSqlFamilyMetadataRe
 
     @Override
     public int getFunctionCount(Connection conn, boolean filterType) throws SQLException {
-        return getFunctions(conn, currentSchema(conn), filterType).size();
+        return getFunctionCount(conn, filterType, null);
+    }
+
+    @Override
+    public int getFunctionCount(Connection conn, boolean filterType, String databaseName) throws SQLException {
+        return getObjectReferences(conn, databaseName, MetadataObjectKind.FUNCTION).size();
+    }
+
+    @Override
+    public List<MetadataObjectRef> getObjectReferences(Connection conn, String databaseName,
+                                                        MetadataObjectKind kind) throws SQLException {
+        List<MetadataObjectRef> refs = super.getObjectReferences(conn, databaseName, kind);
+        if (kind == MetadataObjectKind.VIEW) {
+            return refs.stream().filter(ref -> ref != null && !isSystemViewName(ref.name())).toList();
+        }
+        if (kind == MetadataObjectKind.FUNCTION) {
+            Collection<String> triggerNames = loadTriggerNames(conn, databaseName);
+            return refs.stream().filter(ref -> ref != null
+                    && !isSystemObjectName(ref.name(), SYSTEM_FUNCTIONS)
+                    && !isTriggerGeneratedFunction(ref.name(), triggerNames)).toList();
+        }
+        return refs;
+    }
+
+    private Collection<String> loadTriggerNames(Connection conn, String databaseName) throws SQLException {
+        try {
+            String schema = resolveSchemaName(conn, databaseName);
+            return super.getTriggers(conn, schema).stream()
+                    .map(Trigger::getName)
+                    .toList();
+        } catch (SQLException e) {
+            log.error("Exception caught and handled by fallback (no rethrow)", e);
+            return List.of();
+        }
     }
 
     @Override
     public List<Function> getFunctions(Connection conn, String databaseName,
                                        boolean filterType) throws SQLException {
-        Collection<String> triggerNames;
-        try {
-            triggerNames = super.getTriggers(conn, databaseName).stream()
-                    .map(Trigger::getName)
-                    .toList();
-        } catch (SQLException e) {
-            log.error("Exception caught and handled by fallback (no rethrow)", e);
-            triggerNames = List.of();
-        }
-        return filterSystemFunctions(super.getFunctions(conn, databaseName, filterType), triggerNames);
+        String schema = resolveSchemaName(conn, databaseName);
+        return filterSystemFunctions(super.getFunctions(conn, schema, filterType),
+                loadTriggerNames(conn, schema));
     }
 
     @Override
     public int getPackageCount(Connection conn) throws SQLException {
+        return getPackageCount(conn, null);
+    }
+
+    @Override
+    public int getPackageCount(Connection conn, String databaseName) throws SQLException {
         SqlRunner runner = new SqlRunner(conn, 30);
         Integer count = runner.queryOne(SQL_PACKAGE_COUNT,
-                List.of(currentSchema(conn)), rs -> rs.getInt(1));
+                List.of(resolveSchemaName(conn, databaseName)), rs -> rs.getInt(1));
         return count == null ? 0 : count;
     }
 
@@ -142,11 +178,6 @@ public final class KingbaseMetadataRepository extends PostgreSqlFamilyMetadataRe
                 ORDER BY p.pkgname
                 """, List.of(schema),
                 rs -> new MetadataObjectRef(rs.getString("pkgname")));
-    }
-
-    @Override
-    public int getObjectTypeCount(Connection conn, String databaseName) throws SQLException {
-        return getObjectTypes(conn, databaseName).size();
     }
 
     @Override

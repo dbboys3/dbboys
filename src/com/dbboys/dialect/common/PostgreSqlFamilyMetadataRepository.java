@@ -69,17 +69,22 @@ public abstract class PostgreSqlFamilyMetadataRepository implements MetadataRepo
     private static final String SQL_SCHEMAS = """
             SELECT
                 s.schema_name,
-                pg_catalog.pg_get_userbyid(nspowner) AS owner,
-                COALESCE(pg_catalog.obj_description(n.oid), '') AS comment,
+                pg_catalog.pg_get_userbyid(n.nspowner) AS owner
+            FROM information_schema.schemata s
+            JOIN pg_catalog.pg_namespace n ON n.nspname = s.schema_name
+            ORDER BY s.schema_name
+            """;
+
+    private static final String SQL_SCHEMA_SIZE_SELECT = """
+            SELECT
+                n.nspname AS schema_name,
                 pg_catalog.pg_size_pretty(
                     COALESCE(SUM(pg_catalog.pg_table_size(c.oid)), 0)
                 ) AS total_size
-            FROM information_schema.schemata s
-            JOIN pg_catalog.pg_namespace n ON n.nspname = s.schema_name
+            FROM pg_catalog.pg_namespace n
             LEFT JOIN pg_catalog.pg_class c ON c.relnamespace = n.oid
                 AND c.relkind <> 't'
-            GROUP BY s.schema_name, nspowner, n.oid
-            ORDER BY s.schema_name
+            WHERE n.nspname IN (
             """;
 
     private static final String SQL_SCHEMA_INFO = """
@@ -299,15 +304,6 @@ public abstract class PostgreSqlFamilyMetadataRepository implements MetadataRepo
             ORDER BY ic.relname
             """;
 
-    private static final String SQL_SEQUENCE_REFERENCES = """
-            SELECT c.relname AS sequencename
-            FROM pg_catalog.pg_class c
-            JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
-            WHERE n.nspname = ?
-              AND c.relkind = 'S'
-            ORDER BY c.relname
-            """;
-
     private static final String SQL_INDEX_COUNT = """
             SELECT COUNT(*)
             FROM pg_catalog.pg_index i
@@ -407,20 +403,16 @@ public abstract class PostgreSqlFamilyMetadataRepository implements MetadataRepo
             SELECT
                 n.nspname AS routine_schema,
                 p.proname AS routine_name,
-                pg_catalog.pg_get_function_result(p.oid) AS return_type,
-                pg_catalog.pg_get_function_identity_arguments(p.oid) AS arguments,
-                pg_catalog.pg_get_userbyid(p.proowner) AS owner,
-                l.lanname AS language
+                pg_catalog.pg_get_userbyid(p.proowner) AS owner
             FROM pg_catalog.pg_proc p
             JOIN pg_catalog.pg_namespace n ON n.oid = p.pronamespace
-            JOIN pg_catalog.pg_language l ON l.oid = p.prolang
             WHERE n.nspname = ?
               AND p.prokind = ?
             ORDER BY p.proname, p.oid
             """;
 
     private static final String SQL_ROUTINE_COUNT = """
-            SELECT COUNT(*)
+            SELECT COUNT(DISTINCT p.proname)
             FROM pg_catalog.pg_proc p
             JOIN pg_catalog.pg_namespace n ON n.oid = p.pronamespace
             WHERE n.nspname = ?
@@ -443,6 +435,34 @@ public abstract class PostgreSqlFamilyMetadataRepository implements MetadataRepo
                     AND c.relkind IN ('r', 'p', 'v', 'm', 'f', 'S', 'z')
               )
             ORDER BY t.typname
+            """;
+
+    private static final String SQL_OBJECT_TYPE_COUNT = """
+            SELECT COUNT(*)
+            FROM pg_catalog.pg_type t
+            JOIN pg_catalog.pg_namespace n ON n.oid = t.typnamespace
+            WHERE n.nspname = ?
+              AND t.typtype IN ('e', 'c', 'd')
+              AND NOT EXISTS (
+                  SELECT 1
+                  FROM pg_catalog.pg_class c
+                  WHERE c.oid = t.typrelid
+                    AND c.relkind IN ('r', 'p', 'v', 'm', 'f', 'S', 'z')
+              )
+            """;
+
+    private static final String SQL_TABLE_FOLDER_SIZES = """
+            SELECT
+                pg_catalog.pg_size_pretty(
+                    COALESCE(SUM(CASE WHEN n.nspname = ? THEN pg_catalog.pg_total_relation_size(c.oid) ELSE 0 END), 0)
+                ) AS user_size,
+                pg_catalog.pg_size_pretty(
+                    COALESCE(SUM(CASE WHEN n.nspname = 'pg_catalog' THEN pg_catalog.pg_total_relation_size(c.oid) ELSE 0 END), 0)
+                ) AS system_size
+            FROM pg_catalog.pg_class c
+            JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
+            WHERE n.nspname IN (?, 'pg_catalog')
+              AND c.relkind IN ('r', 'p')
             """;
 
     // ------------------------------------------------------------------
@@ -547,18 +567,68 @@ public abstract class PostgreSqlFamilyMetadataRepository implements MetadataRepo
 
     @Override
     public List<Schema> getSchemas(Connection conn) throws SQLException {
+        List<Schema> schemas = queryFilteredSchemas(conn);
+        populateSchemaSizes(conn, schemas);
+        return schemas;
+    }
+
+    @Override
+    public List<String> getSchemaNames(Connection conn) throws SQLException {
+        List<Schema> schemas = queryFilteredSchemas(conn);
+        List<String> names = new java.util.ArrayList<>(schemas.size());
+        for (Schema schema : schemas) {
+            if (schema != null && schema.getName() != null && !schema.getName().isBlank()) {
+                names.add(schema.getName());
+            }
+        }
+        return names;
+    }
+
+    private List<Schema> queryFilteredSchemas(Connection conn) throws SQLException {
         SqlRunner runner = new SqlRunner(conn, DEFAULT_QUERY_TIMEOUT_SECONDS);
-        return runner.query(SQL_SCHEMAS, null, rs -> {
+        return filterSchemaList(runner.query(SQL_SCHEMAS, null, rs -> {
             Schema schema = new Schema(rs.getString("schema_name"));
             schema.setDbOwner(blankToEmpty(rs.getString("owner")));
             schema.setDbLog("");
             schema.setDbUseGLU("");
             schema.setDbLocale("");
             schema.setDbSpace("");
-            schema.setDbSize(blankToEmpty(rs.getString("total_size")));
+            schema.setDbSize("");
             schema.setDbCreated("");
             return schema;
-        });
+        }));
+    }
+
+    protected List<Schema> filterSchemaList(List<Schema> schemas) {
+        return schemas;
+    }
+
+    private void populateSchemaSizes(Connection conn, List<Schema> schemas) throws SQLException {
+        if (schemas == null || schemas.isEmpty()) {
+            return;
+        }
+        StringBuilder placeholders = new StringBuilder();
+        List<Object> params = new java.util.ArrayList<>(schemas.size());
+        for (int i = 0; i < schemas.size(); i++) {
+            if (i > 0) {
+                placeholders.append(", ");
+            }
+            placeholders.append('?');
+            params.add(schemas.get(i).getName());
+        }
+        String sql = SQL_SCHEMA_SIZE_SELECT + placeholders + ") GROUP BY n.nspname";
+        java.util.Map<String, String> sizes = new java.util.HashMap<>();
+        for (Schema row : new SqlRunner(conn, DEFAULT_QUERY_TIMEOUT_SECONDS).query(sql, params,
+                rs -> {
+                    Schema s = new Schema(rs.getString("schema_name"));
+                    s.setDbSize(blankToEmpty(rs.getString("total_size")));
+                    return s;
+                })) {
+            sizes.put(row.getName(), row.getDbSize());
+        }
+        for (Schema schema : schemas) {
+            schema.setDbSize(sizes.getOrDefault(schema.getName(), ""));
+        }
     }
 
     @Override
@@ -585,10 +655,26 @@ public abstract class PostgreSqlFamilyMetadataRepository implements MetadataRepo
 
     @Override
     public int getUserTablesCount(Connection conn) throws SQLException {
+        return getUserTablesCount(conn, null);
+    }
+
+    @Override
+    public int getUserTablesCount(Connection conn, String databaseName) throws SQLException {
         SqlRunner runner = new SqlRunner(conn, DEFAULT_QUERY_TIMEOUT_SECONDS);
-        String schema = currentSchema(conn);
+        String schema = resolveSchemaName(conn, databaseName);
         Integer count = runner.queryOne(SQL_USER_TABLES_COUNT, List.of(schema), rs -> rs.getInt(1));
         return count == null ? 0 : count;
+    }
+
+    @Override
+    public TableFolderSizes getTableFolderSizes(Connection conn, String databaseName) throws SQLException {
+        String schema = resolveSchemaName(conn, databaseName);
+        TableFolderSizes sizes = new SqlRunner(conn, DEFAULT_QUERY_TIMEOUT_SECONDS).queryOne(
+                SQL_TABLE_FOLDER_SIZES, List.of(schema, schema),
+                rs -> new TableFolderSizes(
+                        blankToEmpty(rs.getString("user_size")),
+                        blankToEmpty(rs.getString("system_size"))));
+        return sizes == null ? new TableFolderSizes("0 bytes", "0 bytes") : sizes;
     }
 
     @Override
@@ -657,7 +743,7 @@ public abstract class PostgreSqlFamilyMetadataRepository implements MetadataRepo
                 ORDER BY rel.relname, con.conname
                 """;
         return new SqlRunner(conn, DEFAULT_QUERY_TIMEOUT_SECONDS)
-                .query(sql, List.of(databaseName == null ? "" : databaseName.trim()),
+                .query(sql, List.of(resolveSchemaName(conn, databaseName)),
                         rs -> new MetadataObjectRef(
                                 rs.getString("conname"),
                                 rs.getString("relname")))
@@ -898,7 +984,7 @@ public abstract class PostgreSqlFamilyMetadataRepository implements MetadataRepo
     public List<MetadataObjectRef> getObjectReferences(Connection conn, String databaseName,
                                                         MetadataObjectKind kind) throws SQLException {
         SqlRunner runner = new SqlRunner(conn, DEFAULT_QUERY_TIMEOUT_SECONDS);
-        String schema = databaseName == null ? "" : databaseName.trim();
+        String schema = resolveSchemaName(conn, databaseName);
         return switch (kind) {
             case SYSTEM_TABLE -> runner.query("""
                     SELECT relname
@@ -922,14 +1008,19 @@ public abstract class PostgreSqlFamilyMetadataRepository implements MetadataRepo
                     ORDER BY table_name
                     """, List.of(schema),
                     rs -> new MetadataObjectRef(rs.getString(1)));
-            case SEQUENCE -> runner.query(SQL_SEQUENCE_REFERENCES, List.of(schema),
-                    rs -> new MetadataObjectRef(rs.getString("sequencename")));
+            case SEQUENCE -> runner.query("""
+                    SELECT sequence_name
+                    FROM information_schema.sequences
+                    WHERE sequence_schema = ?
+                    ORDER BY sequence_name
+                    """, List.of(schema),
+                    rs -> new MetadataObjectRef(rs.getString("sequence_name")));
             case TRIGGER -> runner.query("""
                     SELECT trigger_name,
                            MAX(event_object_table) AS table_name
                     FROM information_schema.triggers
                     WHERE trigger_schema = ?
-                    GROUP BY trigger_name
+                    GROUP BY trigger_schema, trigger_name
                     ORDER BY trigger_name
                     """, List.of(schema),
                     rs -> new MetadataObjectRef(
@@ -982,16 +1073,26 @@ public abstract class PostgreSqlFamilyMetadataRepository implements MetadataRepo
 
     @Override
     public int getIndexCount(Connection conn) throws SQLException {
+        return getIndexCount(conn, null);
+    }
+
+    @Override
+    public int getIndexCount(Connection conn, String databaseName) throws SQLException {
         SqlRunner runner = new SqlRunner(conn, DEFAULT_QUERY_TIMEOUT_SECONDS);
-        String schema = currentSchema(conn);
+        String schema = resolveSchemaName(conn, databaseName);
         Integer count = runner.queryOne(SQL_INDEX_COUNT, List.of(schema), rs -> rs.getInt(1));
         return count == null ? 0 : count;
     }
 
     @Override
     public String getIndexSize(Connection conn) throws SQLException {
+        return getIndexSize(conn, null);
+    }
+
+    @Override
+    public String getIndexSize(Connection conn, String databaseName) throws SQLException {
         SqlRunner runner = new SqlRunner(conn, DEFAULT_QUERY_TIMEOUT_SECONDS);
-        String schema = currentSchema(conn);
+        String schema = resolveSchemaName(conn, databaseName);
         String size = runner.queryOne(SQL_INDEX_SIZE, List.of(schema), rs -> rs.getString(1));
         return size == null ? "0B" : size;
     }
@@ -1054,8 +1155,13 @@ public abstract class PostgreSqlFamilyMetadataRepository implements MetadataRepo
 
     @Override
     public int getSequenceCount(Connection conn) throws SQLException {
+        return getSequenceCount(conn, null);
+    }
+
+    @Override
+    public int getSequenceCount(Connection conn, String databaseName) throws SQLException {
         SqlRunner runner = new SqlRunner(conn, DEFAULT_QUERY_TIMEOUT_SECONDS);
-        String schema = currentSchema(conn);
+        String schema = resolveSchemaName(conn, databaseName);
         Integer count = runner.queryOne(SQL_SEQUENCE_COUNT, List.of(schema), rs -> rs.getInt(1));
         return count == null ? 0 : count;
     }
@@ -1090,8 +1196,14 @@ public abstract class PostgreSqlFamilyMetadataRepository implements MetadataRepo
 
     @Override
     public int getTriggerCount(Connection conn) throws SQLException {
+        return getTriggerCount(conn, null);
+    }
+
+    @Override
+    public int getTriggerCount(Connection conn, String databaseName) throws SQLException {
         SqlRunner runner = new SqlRunner(conn, DEFAULT_QUERY_TIMEOUT_SECONDS);
-        Integer count = runner.queryOne(SQL_TRIGGER_COUNT, List.of(currentSchema(conn)), rs -> rs.getInt(1));
+        Integer count = runner.queryOne(SQL_TRIGGER_COUNT,
+                List.of(resolveSchemaName(conn, databaseName)), rs -> rs.getInt(1));
         return count == null ? 0 : count;
     }
 
@@ -1121,8 +1233,14 @@ public abstract class PostgreSqlFamilyMetadataRepository implements MetadataRepo
 
     @Override
     public int getViewCount(Connection conn) throws SQLException {
+        return getViewCount(conn, null);
+    }
+
+    @Override
+    public int getViewCount(Connection conn, String databaseName) throws SQLException {
         SqlRunner runner = new SqlRunner(conn, DEFAULT_QUERY_TIMEOUT_SECONDS);
-        Integer count = runner.queryOne(SQL_VIEW_COUNT, List.of(currentSchema(conn)), rs -> rs.getInt(1));
+        Integer count = runner.queryOne(SQL_VIEW_COUNT,
+                List.of(resolveSchemaName(conn, databaseName)), rs -> rs.getInt(1));
         return count == null ? 0 : count;
     }
 
@@ -1149,9 +1267,14 @@ public abstract class PostgreSqlFamilyMetadataRepository implements MetadataRepo
 
     @Override
     public int getFunctionCount(Connection conn, boolean filterType) throws SQLException {
+        return getFunctionCount(conn, filterType, null);
+    }
+
+    @Override
+    public int getFunctionCount(Connection conn, boolean filterType, String databaseName) throws SQLException {
         SqlRunner runner = new SqlRunner(conn, DEFAULT_QUERY_TIMEOUT_SECONDS);
         Integer count = runner.queryOne(SQL_ROUTINE_COUNT,
-                List.of(currentSchema(conn), "f"), rs -> rs.getInt(1));
+                List.of(resolveSchemaName(conn, databaseName), "f"), rs -> rs.getInt(1));
         return count == null ? 0 : count;
     }
 
@@ -1168,7 +1291,9 @@ public abstract class PostgreSqlFamilyMetadataRepository implements MetadataRepo
 
     @Override
     public int getObjectTypeCount(Connection conn, String databaseName) throws SQLException {
-        return getObjectTypes(conn, databaseName).size();
+        Integer count = new SqlRunner(conn, DEFAULT_QUERY_TIMEOUT_SECONDS).queryOne(
+                SQL_OBJECT_TYPE_COUNT, List.of(resolveSchemaName(conn, databaseName)), rs -> rs.getInt(1));
+        return count == null ? 0 : count;
     }
 
     @Override
@@ -1196,9 +1321,14 @@ public abstract class PostgreSqlFamilyMetadataRepository implements MetadataRepo
 
     @Override
     public int getProcedureCount(Connection conn, boolean filterType) throws SQLException {
+        return getProcedureCount(conn, filterType, null);
+    }
+
+    @Override
+    public int getProcedureCount(Connection conn, boolean filterType, String databaseName) throws SQLException {
         SqlRunner runner = new SqlRunner(conn, DEFAULT_QUERY_TIMEOUT_SECONDS);
         Integer count = runner.queryOne(SQL_ROUTINE_COUNT,
-                List.of(currentSchema(conn), "p"), rs -> rs.getInt(1));
+                List.of(resolveSchemaName(conn, databaseName), "p"), rs -> rs.getInt(1));
         return count == null ? 0 : count;
     }
 
@@ -1272,6 +1402,11 @@ public abstract class PostgreSqlFamilyMetadataRepository implements MetadataRepo
     // ==================================================================
     // Helpers
     // ==================================================================
+
+    protected String resolveSchemaName(Connection conn, String databaseName) throws SQLException {
+        return databaseName != null && !databaseName.isBlank()
+                ? databaseName.trim() : currentSchema(conn);
+    }
 
     protected String currentSchema(Connection conn) throws SQLException {
         try {

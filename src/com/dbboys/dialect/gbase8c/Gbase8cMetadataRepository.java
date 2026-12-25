@@ -2,6 +2,8 @@ package com.dbboys.dialect.gbase8c;
 
 import com.dbboys.dialect.common.OpenGaussFamilyMetadataRepository;
 import com.dbboys.model.Function;
+import com.dbboys.model.MetadataObjectKind;
+import com.dbboys.model.MetadataObjectRef;
 import com.dbboys.model.Schema;
 import com.dbboys.model.Table;
 import com.dbboys.model.Type;
@@ -36,8 +38,7 @@ public final class Gbase8cMetadataRepository extends OpenGaussFamilyMetadataRepo
             "varchar2send", "varchar2typmodin", "varchar2typmodout");
 
     @Override
-    public List<Schema> getSchemas(Connection conn) throws SQLException {
-        List<Schema> schemas = super.getSchemas(conn);
+    protected List<Schema> filterSchemaList(List<Schema> schemas) {
         return com.dbboys.infra.config.SystemMetadataFilter.isShowSystemMetadata()
                 ? schemas : filterSystemSchemas(schemas);
     }
@@ -48,13 +49,26 @@ public final class Gbase8cMetadataRepository extends OpenGaussFamilyMetadataRepo
 
     @Override
     public int getFunctionCount(Connection conn, boolean filterType) throws SQLException {
-        return getFunctions(conn, currentSchema(conn), filterType).size();
+        return getFunctionCount(conn, filterType, null);
     }
 
     @Override
     public int getFunctionCount(Connection conn, boolean filterType,
                                 String databaseName) throws SQLException {
-        return getFunctions(conn, databaseName, filterType).size();
+        return getObjectReferences(conn, databaseName, MetadataObjectKind.FUNCTION).size();
+    }
+
+    @Override
+    public List<MetadataObjectRef> getObjectReferences(Connection conn, String databaseName,
+                                                        MetadataObjectKind kind) throws SQLException {
+        List<MetadataObjectRef> refs = super.getObjectReferences(conn, databaseName, kind);
+        return switch (kind) {
+            case TABLE -> refs.stream().filter(ref -> ref != null && !isSystemTable(ref.name())).toList();
+            case VIEW -> refs.stream().filter(ref -> ref != null && !isSystemView(ref.name())).toList();
+            case FUNCTION -> refs.stream().filter(ref -> ref != null && !isSystemFunction(ref.name())).toList();
+            case TYPE -> refs.stream().filter(ref -> ref != null && !isSystemObjectType(ref.name())).toList();
+            default -> refs;
+        };
     }
 
     @Override
@@ -70,7 +84,12 @@ public final class Gbase8cMetadataRepository extends OpenGaussFamilyMetadataRepo
 
     @Override
     public int getUserTablesCount(Connection conn) throws SQLException {
-        return getUserTables(conn, currentSchema(conn)).size();
+        return getUserTablesCount(conn, null);
+    }
+
+    @Override
+    public int getUserTablesCount(Connection conn, String databaseName) throws SQLException {
+        return getObjectReferences(conn, databaseName, MetadataObjectKind.TABLE).size();
     }
 
     @Override
@@ -82,7 +101,17 @@ public final class Gbase8cMetadataRepository extends OpenGaussFamilyMetadataRepo
 
     @Override
     public int getViewCount(Connection conn) throws SQLException {
-        return getViews(conn, currentSchema(conn)).size();
+        return getViewCount(conn, null);
+    }
+
+    @Override
+    public int getViewCount(Connection conn, String databaseName) throws SQLException {
+        return getObjectReferences(conn, databaseName, MetadataObjectKind.VIEW).size();
+    }
+
+    @Override
+    public int getObjectTypeCount(Connection conn, String databaseName) throws SQLException {
+        return getObjectReferences(conn, databaseName, MetadataObjectKind.TYPE).size();
     }
 
     @Override

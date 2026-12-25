@@ -26,6 +26,14 @@ public record MigrationObjectRef(String catalog, String schema, Kind kind, Strin
 
     public enum Kind { TABLE, VIEW, SEQUENCE, SYNONYM, TRIGGER, FUNCTION, PROCEDURE, PACKAGE, TYPE, INDEX, FOREIGN_KEY, QUEUE, JOB, ALL }
 
+    private static final List<Kind> MIGRATION_KINDS = List.of(
+            Kind.TABLE, Kind.INDEX, Kind.FOREIGN_KEY, Kind.TRIGGER, Kind.VIEW, Kind.SEQUENCE,
+            Kind.SYNONYM, Kind.FUNCTION, Kind.PROCEDURE, Kind.PACKAGE, Kind.TYPE, Kind.QUEUE, Kind.JOB);
+
+    public static List<Kind> allKinds() {
+        return MIGRATION_KINDS;
+    }
+
     public MigrationObjectRef {
         catalog = normalize(catalog);
         schema = normalize(schema);
