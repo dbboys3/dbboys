@@ -160,13 +160,29 @@ public final class OracleDdlRepository extends OracleFamilyDdlRepository {
         return new TableDdlParts(pre.toString().strip(), post.toString().strip());
     }
 
+    /** DBMS_METADATA.SESSION_TRANSFORM 是连接级会话状态，迁移用 transform 每个连接只设置一次即可。 */
+    private static final java.util.Set<Connection> MIGRATION_TRANSFORM_READY =
+            java.util.Collections.synchronizedSet(
+                    java.util.Collections.newSetFromMap(new java.util.WeakHashMap<>()));
+
+    void ensureMigrationTableTransform(Connection conn) throws SQLException {
+        if (MIGRATION_TRANSFORM_READY.add(conn)) {
+            try {
+                setEmbeddedTableConstraintsInMetadata(conn, true, false);
+                configureMetadataTransform(conn);
+            } catch (SQLException e) {
+                MIGRATION_TRANSFORM_READY.remove(conn);
+                throw e;
+            }
+        }
+    }
+
     /** 迁移用建表 DDL：PK/UNIQUE/CHECK 内联，外键/索引/触发器由独立迁移对象后置。 */
     @Override
     public String printTableForMigration(Connection conn, String objectName) throws SQLException {
         String schema = currentSchema(conn);
         String table = simpleObjectName(objectName).toUpperCase(java.util.Locale.ROOT);
-        setEmbeddedTableConstraintsInMetadata(conn, true, false);
-        configureMetadataTransform(conn);
+        ensureMigrationTableTransform(conn);
         StringBuilder ddl = new StringBuilder(getDdl(conn, "TABLE", table, schema));
         appendSingleTableComments(conn, ddl, schema, table);
         return ddl.toString().stripTrailing();
