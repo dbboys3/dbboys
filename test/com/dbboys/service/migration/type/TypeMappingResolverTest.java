@@ -110,4 +110,18 @@ public class TypeMappingResolverTest {
         Assert.assertContains(sql, "\"G_COL\" VARCHAR2(64) GENERATED ALWAYS AS",
                 "generated column widened to match VARCHAR2(64) expression");
     }
+
+    @Test
+    public void gbaseOracleModeVarcharAndNvarcharKeepMetadataLengthInPassthrough() {
+        ColumnsInfo nv = column("NVARCHAR", 128, 128, 0);
+        nv.setColName("nv");
+        ColumnsInfo v = column("VARCHAR", 50, 50, 0);
+        v.setColName("v");
+        String sql = TypeMapper.buildCreateTableScript(
+                "ORACLE", "ORACLE", "t_nv", List.of(nv, v), null, null,
+                new ArrayList<>(), null, false, true, List.of(), "GBASE 8S", "ORACLE");
+        Assert.assertContains(sql, "NVARCHAR2(128)", "Oracle target renders NVARCHAR as NVARCHAR2 with length");
+        Assert.assertContains(sql, "VARCHAR2(50)", "Oracle target renders VARCHAR as VARCHAR2 with length");
+        Assert.assertNotContains(sql, "NVARCHAR(", "NVARCHAR keyword is not valid Oracle DDL type");
+    }
 }

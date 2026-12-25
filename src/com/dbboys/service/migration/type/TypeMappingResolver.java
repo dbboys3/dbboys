@@ -172,7 +172,8 @@ public final class TypeMappingResolver {
         boolean physicalSourceType =
                 isPhysicalSourceType(sourceDbType, sourceProductDbType, sourceColumn);
         if (!physicalSourceType && profile.passthroughUnmappedOracleTypes()) {
-            String original = oracleOriginalType(sourceDbType, sourceColumn);
+            String original = oracleOriginalType(sourceDbType, sourceColumn,
+                    targetProductDbType, targetDbType);
             if (original != null) {
                 return original;
             }
@@ -320,13 +321,20 @@ public final class TypeMappingResolver {
      * GBase 8s Oracle mode accepts Oracle source types directly. Build the
      * target declaration from the original type and metadata parameters.
      */
-    private static String oracleOriginalType(String sourceDbType, ColumnType column) {
+    private static String oracleOriginalType(String sourceDbType, ColumnType column,
+                                            String targetProductDbType, String targetDbType) {
         if (column == null || column.isEmpty()
                 || TypeFamily.of(sourceDbType) != TypeFamily.ORACLE) {
             return null;
         }
+        boolean oracleTarget = "ORACLE".equalsIgnoreCase(targetProductDbType)
+                || "ORACLE".equalsIgnoreCase(targetDbType);
         String type = column.raw().toUpperCase(Locale.ROOT);
         if (type.indexOf('(') >= 0) {
+            if (oracleTarget) {
+                return type.replaceFirst("(?i)^NVARCHAR\\s*\\(", "NVARCHAR2(")
+                        .replaceFirst("(?i)^VARCHAR\\s*\\(", "VARCHAR2(");
+            }
             return type;
         }
         int length = column.length();
@@ -339,8 +347,14 @@ public final class TypeMappingResolver {
                 }
                 yield "NUMBER";
             }
-            case "CHAR", "NCHAR", "VARCHAR2", "NVARCHAR2", "RAW" ->
-                    length > 0 ? type + "(" + length + ")" : type;
+            case "NVARCHAR" -> {
+                String name = oracleTarget ? "NVARCHAR2" : type;
+                yield length > 0 ? name + "(" + length + ")" : name;
+            }
+            case "CHAR", "NCHAR", "VARCHAR", "VARCHAR2", "NVARCHAR2", "RAW" -> {
+                String name = oracleTarget && "VARCHAR".equals(type) ? "VARCHAR2" : type;
+                yield length > 0 ? name + "(" + length + ")" : name;
+            }
             case "FLOAT" -> precision > 0 ? "FLOAT(" + precision + ")" : "FLOAT";
             default -> {
                 if (type.startsWith("TIMESTAMP") && scale > 0) {
