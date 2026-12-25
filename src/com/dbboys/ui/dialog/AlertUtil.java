@@ -175,8 +175,11 @@ public final class AlertUtil {
                 resultRef.set(cancelButtonType != null ? cancelButtonType : defaultButtonType);
                 stage.close();
             } else if (event.getCode() == KeyCode.ENTER) {
-                resultRef.set(defaultButtonType);
-                stage.close();
+                Button defaultButton = buttonMap.get(defaultButtonType);
+                if (defaultButton != null && !defaultButton.isDisabled()) {
+                    defaultButton.fire();
+                }
+                event.consume();
             }
         });
         stage.setOnShown(event -> {
