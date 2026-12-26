@@ -461,7 +461,6 @@ public class TableMigrationService {
             throw e;
         } finally {
             logFile("Migration execution finished: elapsedMs=" + elapsedMillis(migrationStartedNanos));
-            ctx.rowCountExecutor.shutdownNow();
             sessions.closeAll();
             backSqlTask.setStmt(null);
             backSqlTask.setConnection(null);
@@ -2209,8 +2208,15 @@ public class TableMigrationService {
         String insertSql = "INSERT INTO " + insertTableName
                 + " (" + insertColumnList + ") VALUES (" + placeholders + ")";
 
-        // 精确 COUNT(*) 异步统计，绝不阻塞首批数据读取
+        // 源表行数（含 WHERE 过滤）：供明细 tab"行数"列展示；统计失败按未知 -1，不影响迁移
         long totalRows = -1;
+        long countStartedNanos = System.nanoTime();
+        try {
+            totalRows = querySourceRowCount(ws.sourceConn, sourceTableName, whereSql);
+        } catch (Exception e) {
+            log.trace("count source rows failed for {}", tableName, e);
+        }
+        long countMillis = elapsedMillis(countStartedNanos);
         TablePipe pipe = new TablePipe(table, index, selectSql, insertSql, types, totalRows);
         pipe.bindings = MigrationRowBinder.createColumnBindings(
                 types, resolveTargetColumnTypes(ctx, columns, tableName));
@@ -2244,10 +2250,9 @@ public class TableMigrationService {
                 + ", columns=" + columnCount
                 + ", totalRows=" + totalRows
                 + ", columnsMs=" + columnsMillis
-                + ", rowCountAsync=true"
+                + ", countMs=" + countMillis
                 + ", totalMs=" + elapsedMillis(prepareStartedNanos));
         ctx.tablePipes.add(pipe);
-        startRowCountAsync(ctx, pipe, sourceTableName, whereSql);
         return pipe;
     }
 
@@ -3015,33 +3020,6 @@ public class TableMigrationService {
     }
 
 
-    /** 后台用独立源连接跑 COUNT(*) 统计行数（不占用读写管道连接），完成后更新实时进度。 */
-    private void startRowCountAsync(MigrationContext ctx, TablePipe pipe,
-                                    String sourceTableName, String whereSql) {
-        ctx.rowCountExecutor.submit(() -> {
-            if (Thread.currentThread().isInterrupted() || pipe.failure != null) return;
-            GroupKey group = new GroupKey(pipe.table.catalog(), pipe.table.schema());
-            Connect sessionConnect = buildSourceSessionConnect(ctx.request.source(), group, ctx.resolver);
-            Connection conn = null;
-            try {
-                conn = openSourceConnection(sessionConnect);
-                ctx.sessions.track(conn);
-                long counted = querySourceRowCount(conn, sourceTableName, whereSql);
-                if (counted >= 0) {
-                    pipe.totalRows = counted;
-                    if (!pipe.completed) emitDataProgress(ctx, pipe.table, counted, pipe.copied.get());
-                }
-            } catch (Exception e) {
-                log.debug("background row count skipped for {}: {}", pipe.table.name(), e.getMessage());
-            } finally {
-                if (conn != null) {
-                    ctx.sessions.untrack(conn);
-                    SessionHolder.closeQuietly(conn);
-                }
-            }
-        });
-    }
-
     /** 源表行数统计（含自定义 WHERE 过滤）；仅供明细展示，驱动不支持超时设置则忽略。 */
     private static long querySourceRowCount(Connection conn, String tableName, String whereSql) throws SQLException {
         try (Statement stmt = conn.createStatement()) {
@@ -3185,7 +3163,6 @@ public class TableMigrationService {
         final Set<String> migratedIndexColumnSets = ConcurrentHashMap.newKeySet();
         final ConcurrentHashMap<String, List<ForeignKey>> tableFkCache = new ConcurrentHashMap<>();
         final ConcurrentHashMap<String, IndexDdlPlanner.TableIndexMeta> tableIndexMetas = new ConcurrentHashMap<>();
-        final java.util.concurrent.ExecutorService rowCountExecutor = java.util.concurrent.Executors.newFixedThreadPool(3, r -> { Thread t = new Thread(r, "migration-row-count"); t.setDaemon(true); return t; });
         final Object foreignKeyDdlLock = new Object();
         final java.util.concurrent.Semaphore byteBudget =
                 new java.util.concurrent.Semaphore(BYTE_BUDGET_PERMITS, true);
