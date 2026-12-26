@@ -254,4 +254,92 @@ final class TablePairComparator {
     private static boolean isBinary(TypeMapper.GenericType t) {
         return t == TypeMapper.GenericType.BLOB || t == TypeMapper.GenericType.BINARY;
     }
+
+    /**
+     * 绑定一条连接的侧执行器：内部只缓存一个 Statement，跨 COUNT / 元数据 / 摘要查询复用，
+     * 出错或取消时关闭重建；close() 仅关闭 Statement（连接由外层管理），只关闭一次。
+     */
+    static final class SideRunner implements AutoCloseable {
+        private final Connection conn;
+        private final java.util.function.Consumer<Statement> onStmtOpen;
+        private final java.util.function.Consumer<Statement> onStmtClose;
+        private final java.util.function.BooleanSupplier cancelled;
+        private Statement stmt;
+        private boolean closed;
+
+        SideRunner(Connection conn,
+                   java.util.function.Consumer<Statement> onStmtOpen,
+                   java.util.function.Consumer<Statement> onStmtClose,
+                   java.util.function.BooleanSupplier cancelled) {
+            this.conn = conn;
+            this.onStmtOpen = onStmtOpen != null ? onStmtOpen : s -> {};
+            this.onStmtClose = onStmtClose != null ? onStmtClose : s -> {};
+            this.cancelled = cancelled != null ? cancelled : () -> false;
+        }
+
+        void checkCancelled() {
+            if (closed || cancelled.getAsBoolean() || Thread.currentThread().isInterrupted()) {
+                throw new java.util.concurrent.CancellationException("side session cancelled or closed");
+            }
+        }
+
+        private Statement stmt() throws SQLException {
+            if (closed) throw new SQLException("side session is closed");
+            if (stmt == null) {
+                Statement s = conn.createStatement();
+                try { s.setFetchSize(FETCH_SIZE); } catch (Exception ignored) {}
+                stmt = s;
+                onStmtOpen.accept(s);
+            }
+            return stmt;
+        }
+
+        long count(String tableSql) throws Exception {
+            checkCancelled();
+            try {
+                long r = countOnStatement(stmt(), tableSql);
+                checkCancelled();
+                return r;
+            } catch (Exception e) {
+                resetStatement();
+                throw e;
+            }
+        }
+
+        ColumnMeta loadMeta(Connect connect, String tableName, String mappingType,
+                            boolean excludeGenerated) throws Exception {
+            checkCancelled();
+            // 列元数据通过驱动内部 Statement 查询，前置缓存 stmt 的 ResultSet 均已关闭
+            return loadColumnMeta(conn, connect, tableName, mappingType, excludeGenerated);
+        }
+
+        Digest digest(String tableSql, String[] columnNames, TypeMapper.GenericType[] types) throws Exception {
+            checkCancelled();
+            try {
+                String sql = "SELECT * FROM " + tableSql;
+                Digest d = digestOnStatement(stmt(), sql, columnNames, types);
+                checkCancelled();
+                return d;
+            } catch (Exception e) {
+                resetStatement();
+                throw e;
+            }
+        }
+
+        private void resetStatement() {
+            Statement s = stmt;
+            stmt = null;
+            if (s != null) {
+                try { onStmtClose.accept(s); } catch (Exception ignored) {}
+                try { s.close(); } catch (Exception ignored) {}
+            }
+        }
+
+        @Override
+        public void close() {
+            if (closed) return;
+            closed = true;
+            resetStatement();
+        }
+    }
 }

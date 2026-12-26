@@ -11,20 +11,22 @@ import java.sql.Connection;
 import java.sql.ResultSet;
 import java.sql.Statement;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
-import java.util.concurrent.Callable;
-import java.util.concurrent.ConcurrentLinkedQueue;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.BooleanSupplier;
-import java.util.function.Consumer;
 
 /**
- * 独立后置校验阶段：在全部迁移任务（含视图）完成、原迁移连接关闭后执行。
- * 行数校验阶段整阶段完成后再进入数据校验阶段；校验 worker 使用独立连接并在 worker 内复用。
+ * 独立后置校验阶段：全部迁移完成后在常驻校验 worker 上执行，worker 的连接与 Statement
+ * 跨行数阶段和数据阶段全程复用；行数结论全部发出并经闸门放行后才开始数据校验。
  */
 final class TablePostVerifier {
     private static final Logger log = LogManager.getLogger(TablePostVerifier.class);
@@ -45,6 +47,7 @@ final class TablePostVerifier {
     }
 
     private record RowOutcome(long sourceCount, long targetCount, boolean matched, String error) {}
+    private record DataOutcome(Digest src, Digest tgt, String error) {}
 
     private TablePostVerifier() {
     }
@@ -76,118 +79,205 @@ final class TablePostVerifier {
             return;
         }
 
-        Map<MigrationObjectRef, RowOutcome> rowOutcomes = new HashMap<>();
-
-        if (verifyRows && !cancelled.getAsBoolean()) {
-            logToListener(listener, I18n.t("migration.verify.after_migration_start", "全部迁移任务完成，开始校验"));
-            logToListener(listener, I18n.t("migration.verify.row_start", "开始行数校验") + ": " + eligible.size());
-            Map<MigrationObjectRef, RowOutcome> outcomes =
-                    runRowCountPhase(eligible, parallelWorkers, connections, cancelled);
-            rowOutcomes.putAll(outcomes);
-            for (TablePlan plan : eligible) {
-                RowOutcome outcome = outcomes.get(plan.table());
-                if (outcome == null) continue;
-                if (outcome.error() != null) {
-                    notifyResult(listener, plan.table(), I18n.t("migration.verify.failed", "校验失败"),
-                            "行数统计失败: " + outcome.error());
-                } else {
-                    notifyResult(listener, plan.table(), outcome.matched()
-                                    ? I18n.t("migration.verify.rows_match", "行数一致")
-                                    : I18n.t("migration.verify.row_mismatch", "行数不符"),
-                            "源行数=" + outcome.sourceCount() + ", 目标行数=" + outcome.targetCount()
-                                    + ", 本次迁移行数=" + plan.copiedRows());
-                }
-            }
-            logToListener(listener, I18n.t("migration.verify.row_done", "行数校验完成"));
-        }
-
-        if (verifyData && !cancelled.getAsBoolean()) {
-            List<TablePlan> dataPlans = new ArrayList<>();
-            for (TablePlan plan : plans) {
-                if (plan == null || plan.skipDefaultPass()) continue;
-                RowOutcome ro = rowOutcomes.get(plan.table());
-                if (verifyRows && (ro == null || !ro.matched())) continue;
-                dataPlans.add(plan);
-            }
-            if (dataPlans.isEmpty()) return;
-            logToListener(listener, I18n.t("migration.verify.data_start", "开始数据校验") + ": " + dataPlans.size());
-            runDataPhase(dataPlans, rowOutcomes, parallelWorkers, connections, listener, cancelled);
-            logToListener(listener, I18n.t("migration.verify.data_done", "数据校验完成"));
-        }
-    }
-
-    private static Map<MigrationObjectRef, RowOutcome> runRowCountPhase(
-            List<TablePlan> eligible, int parallelWorkers,
-            Connections connections, BooleanSupplier cancelled) {
-        ConcurrentLinkedQueue<TablePlan> queue = new ConcurrentLinkedQueue<>(eligible);
-        Map<MigrationObjectRef, RowOutcome> outcomes = java.util.Collections.synchronizedMap(new HashMap<>());
         int workers = Math.max(1, Math.min(parallelWorkers, eligible.size()));
-        List<Callable<Void>> tasks = new ArrayList<>();
-        for (int w = 0; w < workers; w++) {
-            tasks.add(() -> {
-                try (WorkerConns conns = new WorkerConns(connections)) {
-                    TablePlan plan;
-                    while (!cancelled.getAsBoolean() && (plan = queue.poll()) != null) {
-                        try {
-                            long srcCount = plan.initialSourceCount() >= 0
-                                    ? plan.initialSourceCount()
-                                    : queryCount(conns.source(plan.table()), plan.sourceTableSql(), connections);
-                            long tgtCount = queryCount(conns.target(), plan.targetTableSql(), connections);
-                            outcomes.put(plan.table(), new RowOutcome(srcCount, tgtCount, srcCount == tgtCount, null));
-                        } catch (Exception e) {
-                            if (cancelled.getAsBoolean()) break;
-                            outcomes.put(plan.table(), new RowOutcome(-1, -1, false, errorText(e)));
-                        }
-                    }
-                } catch (Exception e) {
-                    log.debug("Row count worker connections closed with error: {}", e.getMessage());
-                }
-                return null;
-            });
+        java.util.concurrent.ConcurrentLinkedQueue<TablePlan> rowQueue =
+                new java.util.concurrent.ConcurrentLinkedQueue<>();
+        rowQueue.addAll(verifyRows ? eligible : List.of());
+        java.util.concurrent.ConcurrentLinkedQueue<TablePlan> dataQueue =
+                new java.util.concurrent.ConcurrentLinkedQueue<>();
+        List<TablePlan> dataPlans = new ArrayList<>();
+        List<MigrationObjectRef> dataOrder = new ArrayList<>();
+        Map<MigrationObjectRef, RowOutcome> rowOutcomes = Collections.synchronizedMap(new HashMap<>());
+        Map<MigrationObjectRef, DataOutcome> dataOutcomes = Collections.synchronizedMap(new HashMap<>());
+        CountDownLatch rowDoneLatch = new CountDownLatch(workers);
+        CountDownLatch rowReleaseLatch = new CountDownLatch(1);
+        AtomicBoolean proceedData = new AtomicBoolean(false);
+
+        ExecutorService pool = Executors.newFixedThreadPool(workers, r -> {
+            Thread t = new Thread(r, "migration-verify");
+            t.setDaemon(true);
+            return t;
+        });
+        List<Future<?>> futures = new ArrayList<>();
+        boolean failed = false;
+        logToListener(listener, I18n.t("migration.verify.after_migration_start", "全部迁移任务完成，开始校验"));
+        if (verifyRows) {
+            logToListener(listener, I18n.t("migration.verify.row_start", "开始行数校验") + ": " + eligible.size());
         }
-        invokeAllQuietly(tasks);
-        return outcomes;
+
+        try {
+            for (int w = 0; w < workers; w++) {
+                futures.add(pool.submit(() -> {
+                    boolean counted = false;
+                    try (WorkerConns conns = new WorkerConns(connections, cancelled)) {
+                        if (verifyRows) {
+                            try {
+                                TablePlan plan;
+                                while (!cancelled.getAsBoolean() && (plan = rowQueue.poll()) != null) {
+                                    try {
+                                        long srcCount = plan.initialSourceCount() >= 0
+                                                ? plan.initialSourceCount()
+                                                : conns.source(plan.table()).count(plan.sourceTableSql());
+                                        long tgtCount = conns.target().count(plan.targetTableSql());
+                                        rowOutcomes.put(plan.table(),
+                                                new RowOutcome(srcCount, tgtCount, srcCount == tgtCount, null));
+                                    } catch (Exception e) {
+                                        if (cancelled.getAsBoolean()) break;
+                                        rowOutcomes.put(plan.table(),
+                                                new RowOutcome(-1, -1, false, TablePairComparator.errorText(e)));
+                                    }
+                                }
+                            } finally {
+                                counted = true;
+                                rowDoneLatch.countDown();
+                            }
+                        } else {
+                            counted = true;
+                            rowDoneLatch.countDown();
+                        }
+
+                        awaitLatch(rowReleaseLatch, cancelled);
+                        if (proceedData.get() && !cancelled.getAsBoolean()) {
+                            TablePlan plan;
+                            while (!cancelled.getAsBoolean() && (plan = dataQueue.poll()) != null) {
+                                try {
+                                    Digest src = conns.source(plan.table())
+                                            .digest(plan.sourceTableSql(), plan.columnNames(), plan.types());
+                                    Digest tgt = conns.target()
+                                            .digest(plan.targetTableSql(), plan.columnNames(), plan.types());
+                                    dataOutcomes.put(plan.table(), new DataOutcome(src, tgt, null));
+                                } catch (Exception e) {
+                                    if (cancelled.getAsBoolean()) break;
+                                    dataOutcomes.put(plan.table(),
+                                            new DataOutcome(null, null, TablePairComparator.errorText(e)));
+                                }
+                            }
+                        }
+                    } catch (Exception outer) {
+                        log.debug("Verify worker ended with outer error: {}", outer.getMessage());
+                    } finally {
+                        if (!counted) rowDoneLatch.countDown();
+                    }
+                    return null;
+                }));
+            }
+
+            awaitLatch(rowDoneLatch, cancelled);
+            if (verifyRows) {
+                emitRowResults(eligible, rowOutcomes, listener);
+                logToListener(listener, I18n.t("migration.verify.row_done", "行数校验完成"));
+            }
+
+            for (TablePlan plan : eligible) {
+                if (!verifyRows) {
+                    dataPlans.add(plan);
+                    continue;
+                }
+                RowOutcome ro = rowOutcomes.get(plan.table());
+                if (ro != null && ro.matched()) dataPlans.add(plan);
+            }
+            dataOrder.clear();
+            if (verifyData && !cancelled.getAsBoolean()) {
+                for (TablePlan plan : dataPlans) {
+                    dataQueue.add(plan);
+                    dataOrder.add(plan.table());
+                }
+            }
+            boolean runData = verifyData && !cancelled.getAsBoolean() && !dataOrder.isEmpty();
+            proceedData.set(runData);
+            if (runData) {
+                logToListener(listener, I18n.t("migration.verify.data_start", "开始数据校验") + ": " + dataOrder.size());
+            }
+            rowReleaseLatch.countDown();
+            awaitFutures(futures, cancelled);
+
+            if (runData) {
+                for (MigrationObjectRef table : dataOrder) {
+                    TablePlan plan = findPlan(dataPlans, table);
+                    DataOutcome out = dataOutcomes.get(table);
+                    if (plan == null || out == null) continue;
+                    if (out.error() != null || out.src() == null || out.tgt() == null) {
+                        notifyResult(listener, table, I18n.t("migration.verify.failed", "校验失败"),
+                                "数据校验失败: " + (out.error() != null ? out.error() : "摘要为空"));
+                    } else {
+                        boolean matched = out.src().sameAs(out.tgt());
+                        notifyResult(listener, table, matched
+                                        ? I18n.t("migration.verify.pass", "通过")
+                                        : I18n.t("migration.verify.data_mismatch", "数据不符"),
+                                formatDataDetail(out.src(), out.tgt(), plan, rowOutcomes.get(table)));
+                    }
+                }
+                if (!cancelled.getAsBoolean()) {
+                    logToListener(listener, I18n.t("migration.verify.data_done", "数据校验完成"));
+                }
+            }
+        } catch (Exception e) {
+            failed = true;
+            throwIfRuntime(e);
+        } finally {
+            rowReleaseLatch.countDown();
+            if (failed) pool.shutdownNow();
+            else pool.shutdown();
+        }
     }
 
-    private static void runDataPhase(
-            List<TablePlan> dataPlans, Map<MigrationObjectRef, RowOutcome> rowOutcomes,
-            int parallelWorkers, Connections connections,
-            TableMigrationService.ProgressListener listener, BooleanSupplier cancelled) {
-        ConcurrentLinkedQueue<TablePlan> queue = new ConcurrentLinkedQueue<>(dataPlans);
-        int workers = Math.max(1, Math.min(parallelWorkers, dataPlans.size()));
-        List<Callable<Void>> tasks = new ArrayList<>();
-        for (int w = 0; w < workers; w++) {
-            tasks.add(() -> {
-                try (WorkerConns conns = new WorkerConns(connections)) {
-                    TablePlan plan;
-                    while (!cancelled.getAsBoolean() && (plan = queue.poll()) != null) {
-                        try {
-                            // 同一 worker 对同一张表连续算完源、目标摘要，不存在单边缺失
-                            String srcSql = "SELECT * FROM " + plan.sourceTableSql();
-                            Digest src = digestQuery(conns.source(plan.table()), srcSql, plan.columnNames(),
-                                    plan.types(), connections);
-                            String tgtSql = "SELECT * FROM " + plan.targetTableSql();
-                            Digest tgt = digestQuery(conns.target(), tgtSql, plan.columnNames(),
-                                    plan.types(), connections);
-                            boolean matched = src.sameAs(tgt);
-                            String summary = matched
-                                    ? I18n.t("migration.verify.pass", "通过")
-                                    : I18n.t("migration.verify.data_mismatch", "数据不符");
-                            String detail = formatDataDetail(src, tgt, plan, rowOutcomes.get(plan.table()));
-                            notifyResult(listener, plan.table(), summary, detail);
-                        } catch (Exception e) {
-                            if (cancelled.getAsBoolean()) break;
-                            String summary = I18n.t("migration.verify.failed", "校验失败");
-                            notifyResult(listener, plan.table(), summary, "数据校验失败: " + errorText(e));
-                        }
-                    }
-                } catch (Exception e) {
-                    log.debug("Data verify worker connections closed with error: {}", e.getMessage());
-                }
-                return null;
-            });
+    private static void throwIfRuntime(Exception e) {
+        // 校验结果异常不阻断已完成的迁移：记录日志即可
+        log.warn("Post-migration verification finished with error: {}", e.getMessage(), e);
+    }
+
+    private static TablePlan findPlan(List<TablePlan> list, MigrationObjectRef table) {
+        for (TablePlan p : list) if (p.table() == table || p.table().equals(table)) return p;
+        return null;
+    }
+
+    private static void emitRowResults(List<TablePlan> eligible,
+                                       Map<MigrationObjectRef, RowOutcome> outcomes,
+                                       TableMigrationService.ProgressListener listener) {
+        for (TablePlan plan : eligible) {
+            RowOutcome outcome = outcomes.get(plan.table());
+            if (outcome == null) continue;
+            if (outcome.error() != null) {
+                notifyResult(listener, plan.table(), I18n.t("migration.verify.failed", "校验失败"),
+                        "行数统计失败: " + outcome.error());
+            } else {
+                notifyResult(listener, plan.table(), outcome.matched()
+                                ? I18n.t("migration.verify.rows_match", "行数一致")
+                                : I18n.t("migration.verify.row_mismatch", "行数不符"),
+                        "源行数=" + outcome.sourceCount() + ", 目标行数=" + outcome.targetCount()
+                                + ", 本次迁移行数=" + plan.copiedRows());
+            }
         }
-        invokeAllQuietly(tasks);
+    }
+
+    private static void awaitLatch(CountDownLatch latch, BooleanSupplier cancelled) {
+        try {
+            while (!latch.await(200, TimeUnit.MILLISECONDS)) {
+                if (cancelled != null && cancelled.getAsBoolean()) return;
+            }
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        }
+    }
+
+    private static void awaitFutures(List<Future<?>> futures, BooleanSupplier cancelled) {
+        for (Future<?> f : futures) {
+            try {
+                while (true) {
+                    try {
+                        f.get(500, TimeUnit.MILLISECONDS);
+                        break;
+                    } catch (java.util.concurrent.TimeoutException timeout) {
+                        if (cancelled != null && cancelled.getAsBoolean()) break;
+                    }
+                }
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                break;
+            } catch (Exception ignored) {
+                // worker 内部已兜底，取消时不向外抛出
+            }
+        }
     }
 
     private static String formatDataDetail(Digest src, Digest tgt, TablePlan plan, RowOutcome rc) {
@@ -204,55 +294,7 @@ final class TablePostVerifier {
         return detail.toString();
     }
 
-    private static void invokeAllQuietly(List<Callable<Void>> tasks) {
-        ExecutorService pool = Executors.newFixedThreadPool(tasks.size(), r -> {
-            Thread t = new Thread(r, "migration-verify");
-            t.setDaemon(true);
-            return t;
-        });
-        try {
-            pool.invokeAll(tasks);
-        } catch (InterruptedException e) {
-            Thread.currentThread().interrupt();
-        } finally {
-            pool.shutdownNow();
-        }
-    }
-
-    private static void commitBeforeVerify(Connection conn) throws Exception {
-        if (!conn.getAutoCommit()) conn.commit();
-    }
-
-    private static long queryCount(Connection conn, String tableSql,
-                                   Connections connections) throws Exception {
-        if (conn == null) throw new java.sql.SQLException("connection is closed");
-        commitBeforeVerify(conn);
-        Statement stmt = conn.createStatement();
-        connections.trackStatement(stmt);
-        try {
-            return TablePairComparator.countOnStatement(stmt, tableSql);
-        } finally {
-            connections.untrackStatement(stmt);
-            try { stmt.close(); } catch (Exception ignored) {}
-        }
-    }
-
-    private static Digest digestQuery(Connection conn, String sql, String[] columnNames,
-                                      TypeMapper.GenericType[] types, Connections connections)
-            throws Exception {
-        if (conn == null) throw new java.sql.SQLException("connection is closed");
-        commitBeforeVerify(conn);
-        Statement stmt = conn.createStatement();
-        connections.trackStatement(stmt);
-        try {
-            return TablePairComparator.digestOnStatement(stmt, sql, columnNames, types);
-        } finally {
-            connections.untrackStatement(stmt);
-            try { stmt.close(); } catch (Exception ignored) {}
-        }
-    }
-
-    // 以下静态方法保留为公共引擎的薄委托，兼容既有单元测试调用点
+    // 保留给既有单元测试调用的薄委托
     static int[] resolveColumnIndexes(java.sql.ResultSetMetaData md, String[] names) throws java.sql.SQLException {
         return TablePairComparator.resolveColumnIndexes(md, names);
     }
@@ -263,11 +305,6 @@ final class TablePostVerifier {
 
     static Digest digestResultSet(ResultSet rs, int[] colIndexes, TypeMapper.GenericType[] types) throws Exception {
         return TablePairComparator.digestResultSet(rs, colIndexes, types);
-    }
-
-    private static String errorText(Exception e) {
-        String msg = e.getMessage();
-        return msg == null || msg.isBlank() ? e.getClass().getSimpleName() : msg;
     }
 
     private static void notifyResult(TableMigrationService.ProgressListener listener,
@@ -282,44 +319,70 @@ final class TablePostVerifier {
         if (listener != null) TableMigrationService.log(listener, line);
     }
 
+    /** 对连接缓存 Statement 的封装：源连接按分组复用、目标连接单条复用，Statement 跨查询与跨阶段复用。 */
     private static final class WorkerConns implements AutoCloseable {
         private final Connections factory;
+        private final BooleanSupplier cancelled;
         private Connection srcConn;
         private String srcKey;
+        private TablePairComparator.SideRunner srcRunner;
         private Connection tgtConn;
+        private TablePairComparator.SideRunner tgtRunner;
 
-        WorkerConns(Connections factory) {
+        WorkerConns(Connections factory, BooleanSupplier cancelled) {
             this.factory = factory;
+            this.cancelled = cancelled;
         }
 
-        Connection source(MigrationObjectRef table) throws Exception {
+        TablePairComparator.SideRunner source(MigrationObjectRef table) throws Exception {
             String key = String.valueOf(table.catalog()) + '\u0000' + String.valueOf(table.schema());
-            if (srcConn != null && !key.equals(srcKey)) {
-                factory.close(srcConn);
-                srcConn = null;
+            if (srcRunner != null && !key.equals(srcKey)) {
+                closeSource();
             }
-            if (srcConn == null) {
+            if (srcRunner == null) {
                 srcConn = factory.openSource(table);
                 srcKey = key;
+                srcRunner = new TablePairComparator.SideRunner(srcConn,
+                        factory::trackStatement, factory::untrackStatement, cancelled);
             }
-            return srcConn;
+            return srcRunner;
         }
 
-        Connection target() throws Exception {
-            if (tgtConn == null) tgtConn = factory.openTarget();
-            return tgtConn;
+        TablePairComparator.SideRunner target() throws Exception {
+            if (tgtRunner == null) {
+                tgtConn = factory.openTarget();
+                tgtRunner = new TablePairComparator.SideRunner(tgtConn,
+                        factory::trackStatement, factory::untrackStatement, cancelled);
+            }
+            return tgtRunner;
         }
 
-        @Override
-        public void close() {
+        private void closeSource() {
+            if (srcRunner != null) {
+                srcRunner.close();
+                srcRunner = null;
+            }
             if (srcConn != null) {
                 factory.close(srcConn);
                 srcConn = null;
+            }
+        }
+
+        private void closeTarget() {
+            if (tgtRunner != null) {
+                tgtRunner.close();
+                tgtRunner = null;
             }
             if (tgtConn != null) {
                 factory.close(tgtConn);
                 tgtConn = null;
             }
+        }
+
+        @Override
+        public void close() {
+            closeSource();
+            closeTarget();
         }
     }
 }

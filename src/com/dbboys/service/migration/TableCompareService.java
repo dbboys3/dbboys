@@ -128,20 +128,23 @@ public final class TableCompareService {
         }
     }
 
-    /** 单个侧任务：独占一条连接、一个 Statement；COUNT 汇合若不等立即终止，相等才继续元数据与摘要。 */
+    /** 单个侧任务：用公共 SideRunner 在同一条连接上复用一个 Statement 顺序执行 COUNT → 元数据 → 摘要。 */
     private static SideOutcome runSide(int slot, Connection conn, TableRef ref,
                                        BackgroundSqlTask monitor, Statement[] slots,
                                        Sync sync) throws Exception {
-        Statement stmt = null;
+        TablePairComparator.SideRunner side = new TablePairComparator.SideRunner(conn,
+                s -> {
+                    slots[slot] = s;
+                    if (monitor != null) monitor.setStmt(s);
+                },
+                s -> {
+                    if (slots[slot] == s) slots[slot] = null;
+                    if (monitor != null && monitor.getStmt() == s) monitor.setStmt(null);
+                },
+                () -> monitor != null && monitor.isCancelled());
         try {
-            checkCancelled(monitor);
-            stmt = conn.createStatement();
-            slots[slot] = stmt;
-            try { stmt.setFetchSize(1000); } catch (Exception ignored) {}
-            if (monitor != null) monitor.setStmt(stmt);
-
-            long rows = TablePairComparator.countOnStatement(
-                    stmt, tableSql(ref.connect(), ref.tableName()));
+            String srcTableSql = tableSql(ref.connect(), ref.tableName());
+            long rows = side.count(srcTableSql);
             sync.counts[slot] = rows;
 
             awaitBarrier(sync.countBarrier, monitor);
@@ -151,16 +154,15 @@ public final class TableCompareService {
                 return new SideOutcome(rows, null);
             }
 
-            sync.metas[slot] = loadColumns(conn, ref.connect(), ref.tableName(), monitor);
+            String mappingType = MigrationConnectInfo.sourceMappingType(ref.connect());
+            sync.metas[slot] = side.loadMeta(ref.connect(), ref.tableName(), mappingType, true);
             awaitBarrier(sync.metaBarrier, monitor);
             checkCancelled(monitor);
             if (sync.plan.error != null) {
                 return new SideOutcome(rows, null);
             }
 
-            String sql = "SELECT * FROM " + tableSql(ref.connect(), ref.tableName());
-            Digest digest = TablePairComparator.digestOnStatement(
-                    stmt, sql, sync.metas[slot].columnNames(), sync.plan.sharedTypes);
+            Digest digest = side.digest(srcTableSql, sync.metas[slot].columnNames(), sync.plan.sharedTypes);
             checkCancelled(monitor);
             return new SideOutcome(rows, digest);
         } catch (Exception e) {
@@ -168,11 +170,7 @@ public final class TableCompareService {
             sync.metaBarrier.reset();
             throw e;
         } finally {
-            slots[slot] = null;
-            if (stmt != null) {
-                try { stmt.close(); } catch (Exception ignored) {}
-            }
-            if (monitor != null) monitor.setStmt(null);
+            side.close();
         }
     }
 
@@ -216,13 +214,6 @@ public final class TableCompareService {
             if (cause instanceof Exception ex) throw ex;
             throw new java.sql.SQLException(cause == null ? "comparison failed" : cause.getMessage(), cause);
         }
-    }
-
-    private static ColumnMeta loadColumns(Connection conn, Connect connect, String tableName,
-                                          BackgroundSqlTask monitor) throws Exception {
-        checkCancelled(monitor);
-        return TablePairComparator.loadColumnMeta(conn, connect, tableName,
-                MigrationConnectInfo.sourceMappingType(connect), true);
     }
 
     private static void cancelStatements(Statement[] slots) {
