@@ -75,11 +75,11 @@ final class MigrationDdlPlanner {
                 || charOverflowConfigured || varcharOverflowConfigured);
         boolean preserveSourceTypes = isTable && !useDefaultTableMapping
                 && ctx.request.skipTypeMapping();
-        boolean useNativeTableDdl = isTable && !useDefaultTableMapping
-                && !applyGlobal && !applyCharacterLengthChange
+        // GBase 8s 表自身 SQLMODE 有效时忽略连接 SQLMODE：源有效类型直接取表映射类型
+        boolean useNativeTableDdl = isTable && !applyGlobal && !applyCharacterLengthChange
                 && MigrationConnectInfo.canReplayNativeTableDdl(
                         ctx.request.source(), ctx.request.target(), ctx.targetMappingType,
-                        ctx.sourceEffectiveType);
+                        sourceMappingType);
         if (object.kind() != MigrationObjectRef.Kind.TABLE || useNativeTableDdl) {
             // 无自定义映射且源库类型等于目标 SQLMODE/库类型时回放原生建表 DDL；否则走 TypeMapper 转换
             DdlRepository ddl = ctx.resolver.ddl(ws.sourceSessionConnect);

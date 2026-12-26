@@ -38,17 +38,21 @@ import com.dbboys.ui.util.ReadOnlyGuard;
 import javafx.application.Platform;
 import javafx.collections.ListChangeListener;
 import javafx.geometry.Pos;
+import javafx.scene.Node;
 import javafx.scene.control.ButtonBar;
 import javafx.scene.control.Button;
 import javafx.scene.control.ButtonType;
 import javafx.scene.control.CheckBox;
 import javafx.scene.control.Label;
+import javafx.scene.control.Tooltip;
 import javafx.scene.control.TreeItem;
 import javafx.scene.image.ImageView;
 import javafx.scene.layout.HBox;
 import javafx.scene.layout.Priority;
+import javafx.scene.layout.Region;
 import javafx.scene.layout.StackPane;
 import javafx.scene.layout.VBox;
+import javafx.scene.paint.Color;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 
@@ -261,6 +265,16 @@ public final class TableCopyPasteHandler {
         Label targetLabel = new Label(targetLocationText(dst, targetDatabase, targetSchema));
         HBox sourceRow = connectionInfoRow(src, sourceLabel);
         HBox targetRow = connectionInfoRow(dst, targetLabel);
+        Region nativeReplaySpacer = new Region();
+        HBox.setHgrow(nativeReplaySpacer, Priority.ALWAYS);
+        Node nativeReplayIcon = IconFactory.groupFixedColor(
+                IconPaths.CHECK_OK, 0.55, Color.valueOf("#2bb740"));
+        Tooltip.install(nativeReplayIcon, new Tooltip(I18n.t("tablecopy.native_replay.tooltip",
+                "原生回放：直接执行源对象原生 DDL")));
+        nativeReplayIcon.setVisible(false);
+        nativeReplayIcon.setManaged(false);
+        targetRow.getChildren().addAll(nativeReplaySpacer, nativeReplayIcon);
+        targetRow.setMaxWidth(Double.MAX_VALUE);
 
         CheckBox migrateDataCheck = new CheckBox(I18n.t("tablecopy.dialog.migrate_data", "迁移数据"));
         // 仅源为表时可迁移数据；其他对象禁用迁移数据及 WHERE 条件
@@ -379,6 +393,8 @@ public final class TableCopyPasteHandler {
                         postDataArea.replaceText(targetPostData);
                         loadingIcon.setVisible(false);
                         loadingIcon.setManaged(false);
+                        nativeReplayIcon.setVisible(convertedDdl.nativeReplay());
+                        nativeReplayIcon.setManaged(convertedDdl.nativeReplay());
                         okButton.setDisable(false);
                     });
                     String refBlock;
@@ -447,6 +463,8 @@ public final class TableCopyPasteHandler {
                     sqlArea.replaceText(commentedBlock + convertedText);
                     loadingIcon.setVisible(false);
                     loadingIcon.setManaged(false);
+                    nativeReplayIcon.setVisible(replayNative);
+                    nativeReplayIcon.setManaged(replayNative);
                     okButton.setDisable(false);
                 });
             } catch (Exception e) {

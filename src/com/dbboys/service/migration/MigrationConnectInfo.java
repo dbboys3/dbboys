@@ -229,7 +229,7 @@ public final class MigrationConnectInfo {
     /**
      * 表 DDL 原生回放必须同时满足：
      * 1. 源/目标实际数据库类型相同；
-     * 2. 源库类型与目标有效 SQLMODE/库类型一致。
+     * 2. 源有效类型与目标有效 SQLMODE/库类型一致（GBase 8s 有表 SQLMODE 时源有效类型取表 SQLMODE，忽略连接 SQLMODE）。
      */
     public static boolean canReplayNativeTableDdl(Connect source, Connect target,
                                                   String targetEffectiveType) {

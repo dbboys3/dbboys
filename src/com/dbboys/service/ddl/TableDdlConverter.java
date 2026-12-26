@@ -32,9 +32,13 @@ public final class TableDdlConverter {
     private TableDdlConverter() {
     }
 
-    /** 建表脚本 + 数据完成后执行的外键/触发器 + 目标表名。 */
+    /** 建表脚本 + 数据完成后执行的外键/触发器 + 目标表名 + 是否原生回放。 */
     public record ConvertedDdl(String script, List<String> deferredStatements,
-                               String targetTableName) {}
+                               String targetTableName, boolean nativeReplay) {
+        public ConvertedDdl(String script, List<String> deferredStatements, String targetTableName) {
+            this(script, deferredStatements, targetTableName, false);
+        }
+    }
 
     /**
      * @param nativeReplay 调用方按 {@code MigrationConnectInfo.canReplayNativeTableDdl} 判定的
@@ -90,7 +94,7 @@ public final class TableDdlConverter {
             if (!ForeignKeyDdlSplitter.supportsSeparatedForeignKeys(targetType)) {
                 return new ConvertedDdl(
                         DdlNormalizer.removeConstraintNames(baseDdl),
-                        prepareDeferredStatements(triggerStatements), dstTable);
+                        prepareDeferredStatements(triggerStatements), dstTable, true);
             }
             ForeignKeyDdlSplitter.Parts parts = ForeignKeyDdlSplitter.split(baseDdl);
             List<String> rawDeferred = new ArrayList<>(
@@ -111,7 +115,7 @@ public final class TableDdlConverter {
             deferred.addAll(triggerStatements);
             return new ConvertedDdl(
                     DdlNormalizer.removeConstraintNames(parts.preDataSql()),
-                    prepareDeferredStatements(deferred), dstTable);
+                    prepareDeferredStatements(deferred), dstTable, true);
         }
         ArrayList<ColumnsInfo> columns = sourcePlatform.metadata().getColumns(sourceConn, srcTable);
         List<String> primaryKeyColumns = sourcePlatform.metadata().getPrimaryKeyColumns(sourceConn, srcTable);
@@ -161,7 +165,7 @@ public final class TableDdlConverter {
                 new HashSet<>(), dstTable);
         deferred.addAll(triggerStatements);
         return new ConvertedDdl(
-                script, prepareDeferredStatements(deferred), dstTable);
+                script, prepareDeferredStatements(deferred), dstTable, false);
     }
 
     /** 表上的触发器 DDL（逐条，未做任何转换）。 */

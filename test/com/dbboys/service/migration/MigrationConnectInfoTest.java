@@ -195,6 +195,15 @@ public class MigrationConnectInfoTest {
         Assert.assertFalse(MigrationConnectInfo.shouldUseDefaultTableMapping(
                 "GBASE 8S", "MYSQL", "mysql"),
                 "same mapping type ignores case");
+
+        Connect oracleConnSource = connect("GBASE 8S", "oracle");
+        Connect mysqlTarget = connect("GBASE 8S", "mysql");
+        Assert.assertTrue(MigrationConnectInfo.canReplayNativeTableDdl(
+                        oracleConnSource, mysqlTarget, "MYSQL", "MYSQL"),
+                "table MySQL SQLMODE ignores Oracle connection SQLMODE and replays natively to MySQL GBase 8s");
+        Assert.assertFalse(MigrationConnectInfo.canReplayNativeTableDdl(
+                        oracleConnSource, mysqlTarget, "ORACLE", "MYSQL"),
+                "table MySQL source must convert instead of native replay to Oracle-mode target");
     }
 
     private static Connect connect(String dbType, String sqlMode) {

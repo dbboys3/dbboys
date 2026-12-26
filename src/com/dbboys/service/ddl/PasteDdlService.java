@@ -52,11 +52,9 @@ public final class PasteDdlService {
         String sourceProductDbType = src == null ? null : src.getDbtype();
         String sourceType = MigrationConnectInfo.resolveTableSourceMappingType(
                 sourcePlatform.metadata(), conn, srcTable, sourceProductDbType, connectionSourceType);
-        boolean defaultTableMapping = MigrationConnectInfo.shouldUseDefaultTableMapping(
-                sourceProductDbType, sourceType, connectionSourceType);
         String targetType = targetMappingType(dst);
         String sourceEffectiveType = sourceType;
-        boolean nativeReplay = !defaultTableMapping && sourceType != null && targetType != null
+        boolean nativeReplay = sourceType != null && targetType != null
                 && MigrationConnectInfo.canReplayNativeTableDdl(
                         src, dst, targetType, sourceEffectiveType);
         try {
@@ -82,10 +80,8 @@ public final class PasteDdlService {
         String sourceProductDbType = src == null ? null : src.getDbtype();
         String sourceMappingType = MigrationConnectInfo.resolveTableSourceMappingType(
                 sourcePlatform.metadata(), conn, srcTable, sourceProductDbType, connectionSourceType);
-        boolean defaultTableMapping = MigrationConnectInfo.shouldUseDefaultTableMapping(
-                sourceProductDbType, sourceMappingType, connectionSourceType);
         String targetType = targetMappingType(dst);
-        boolean nativeDdl = !defaultTableMapping && sourceMappingType != null && targetType != null
+        boolean nativeDdl = sourceMappingType != null && targetType != null
                 && MigrationConnectInfo.canReplayNativeTableDdl(src, dst, targetType, sourceMappingType);
         if (tableDdlAlreadyHasIndexes(convertedDdlScript, targetType, nativeDdl)) {
             return "";
