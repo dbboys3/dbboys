@@ -294,7 +294,7 @@ final class TablePostVerifier {
         return digestResultSet(rs, identity, types);
     }
 
-    private static Digest digestResultSet(ResultSet rs, int[] colIndexes, TypeMapper.GenericType[] types) throws Exception {
+    static Digest digestResultSet(ResultSet rs, int[] colIndexes, TypeMapper.GenericType[] types) throws Exception {
         long count = 0, sum = 0, xor = 0;
         MessageDigest md = MessageDigest.getInstance("MD5");
         while (rs.next()) {

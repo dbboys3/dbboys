@@ -145,6 +145,10 @@ public class TreeContextMenuBuilder {
                 IconFactory.group(IconPaths.METADATA_IMPORT_DATA_ITEM, 0.6, 0.6));
         CustomShortcutMenuItem generateDataItem = MenuItemUtil.createMenuItemI18n("metadata.menu.generate_data",
                 IconFactory.group(IconPaths.RESULTSET_EDITABLE, 0.6, 0.6));
+        SVGPath addToCompareSvg = IconFactory.create(IconPaths.MAIN_ADD_CONNECT, 0.65);
+        addToCompareSvg.getStyleClass().add("sidebar-action-icon");
+        CustomShortcutMenuItem addToCompareItem = MenuItemUtil.createMenuItemI18n("metadata.menu.add_to_compare",
+                new Group(addToCompareSvg));
         CustomShortcutMenuItem exportCsvItem = MenuItemUtil.createMenuItemI18n("metadata.menu.export.csv",null);
         CustomShortcutMenuItem exportJsonItem = MenuItemUtil.createMenuItemI18n("metadata.menu.export.json",null);
         CustomShortcutMenuItem exportSqlItem = MenuItemUtil.createMenuItemI18n("metadata.menu.export.sql",null);
@@ -224,6 +228,7 @@ public class TreeContextMenuBuilder {
         exportXlsxItem.setOnAction(ev -> TableDataTransferHandler.exportTableData(treeView.getSelectionModel().getSelectedItems(), TableDataTransferHandler.ExportFormat.XLSX));
         importDataItem.setOnAction(ev -> TableDataTransferHandler.importTableData(treeView.getSelectionModel().getSelectedItem()));
         generateDataItem.setOnAction(ev -> TableDataGeneratorDialog.show(treeView.getSelectionModel().getSelectedItem()));
+        addToCompareItem.setOnAction(ev -> TableCompareHandler.addTable(treeView.getSelectionModel().getSelectedItem()));
         importSqlScriptItem.setOnAction(event -> {
             TreeItem<TreeData> selectedItem = treeView.getSelectionModel().getSelectedItem();
             if (selectedItem == null || !(selectedItem.getValue() instanceof CatalogNode database)) {
@@ -1789,6 +1794,7 @@ public class TreeContextMenuBuilder {
                     treeview_menu.getItems().add(TreeViewUtil.refreshItem);
                     treeview_menu.getItems().add(renameItem);
                     treeview_menu.getItems().add(generateDataItem);
+                    treeview_menu.getItems().add(addToCompareItem);
                     treeview_menu.getItems().add(importDataItem);
                     treeview_menu.getItems().add(exportMenu);
                     treeview_menu.getItems().add(ddlMenu);
