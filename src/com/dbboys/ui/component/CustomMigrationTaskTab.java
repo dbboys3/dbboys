@@ -351,8 +351,13 @@ public class CustomMigrationTaskTab extends CustomTab {
                 objectFilterField, headerSpacer, editButton);
         headerRow.setAlignment(Pos.CENTER_LEFT);
 
-        runningIcon.visibleProperty().bind(
-                task.runStateProperty().isEqualTo(MigrationTask.RunState.RUNNING));
+        javafx.beans.binding.BooleanBinding showMainRunIcon =
+                task.runStateProperty().isEqualTo(MigrationTask.RunState.RUNNING)
+                        .and(task.verifyRunningProperty().not());
+        runningIcon.visibleProperty().bind(showMainRunIcon);
+        runningIcon.managedProperty().bind(showMainRunIcon);
+        runningIconSlot.visibleProperty().bind(showMainRunIcon);
+        runningIconSlot.managedProperty().bind(showMainRunIcon);
         runningIconSlot.setMinSize(16, 16);
         runningIconSlot.setPrefSize(16, 16);
         runningIconSlot.setMaxSize(16, 16);
@@ -388,7 +393,16 @@ public class CustomMigrationTaskTab extends CustomTab {
         HBox bottomRow = new HBox(10, statisticsButton, progressLabel, runningIconSlot,
                 timeLabel, executionDurationLabel,
                 verifyProgressLabel, verifyRunningIcon, verifyDurationLabel);
+        // 整行子节点统一上下居中（开始/完成时间所在行）
+        bottomRow.setFillHeight(false);
         bottomRow.setAlignment(Pos.CENTER_LEFT);
+        for (javafx.scene.Node child : bottomRow.getChildren()) {
+            if (child instanceof Label lbl) {
+                lbl.setAlignment(Pos.CENTER_LEFT);
+            } else if (child instanceof Button btn) {
+                btn.setAlignment(Pos.CENTER);
+            }
+        }
         // 行高增加约 20%（上下各加 2px）
         bottomRow.setPadding(new Insets(2, 0, 2, 0));
         verifyProgressLabel.getStyleClass().add("migration-detail-verify-footer");
@@ -732,23 +746,43 @@ public class CustomMigrationTaskTab extends CustomTab {
         // 失败行红色文字（CSS 类，运行中状态变化时同步刷新）
         table.setRowFactory(tv -> new javafx.scene.control.TableRow<>() {
             private MigrationRunItem listened;
-            private final javafx.beans.value.ChangeListener<MigrationRunItem.Status> statusListener =
-                    (o, ov, nv) -> refreshStyle();
+            private final Tooltip rowTooltip = new Tooltip();
+            private final javafx.beans.InvalidationListener rowStyleListener = o -> {
+                refreshStyle();
+                refreshRowTooltip();
+            };
             {
+                rowTooltip.setWrapText(true);
+                rowTooltip.setMaxWidth(680);
                 itemProperty().addListener((obs, oldItem, newItem) -> {
                     if (listened != null) {
-                        listened.statusProperty().removeListener(statusListener);
+                        listened.statusProperty().removeListener(rowStyleListener);
+                        listened.verifyStateProperty().removeListener(rowStyleListener);
+                        listened.checksumProperty().removeListener(rowStyleListener);
                     }
                     listened = newItem;
                     if (newItem != null) {
-                        newItem.statusProperty().addListener(statusListener);
+                        newItem.statusProperty().addListener(rowStyleListener);
+                        newItem.verifyStateProperty().addListener(rowStyleListener);
+                        newItem.checksumProperty().addListener(rowStyleListener);
                     }
                     refreshStyle();
+                    refreshRowTooltip();
                 });
             }
+
+            @Override
+            protected void updateItem(MigrationRunItem item, boolean empty) {
+                super.updateItem(item, empty);
+                refreshStyle();
+                refreshRowTooltip();
+            }
+
             private void refreshStyle() {
                 MigrationRunItem it = getItem();
                 boolean failed = it != null && it.getStatus() == MigrationRunItem.Status.FAILED;
+                boolean verifyFailed = it != null
+                        && it.getVerifyState() == MigrationRunItem.VerifyState.FAILED;
                 if (failed) {
                     if (!getStyleClass().contains("migration-row-failed")) {
                         getStyleClass().add("migration-row-failed");
@@ -756,13 +790,69 @@ public class CustomMigrationTaskTab extends CustomTab {
                 } else {
                     getStyleClass().remove("migration-row-failed");
                 }
+                if (verifyFailed) {
+                    if (!getStyleClass().contains("migration-row-verify-failed")) {
+                        getStyleClass().add("migration-row-verify-failed");
+                    }
+                } else {
+                    getStyleClass().remove("migration-row-verify-failed");
+                }
+            }
+
+            private void refreshRowTooltip() {
+                MigrationRunItem row = getItem();
+                if (isEmpty() || row == null) {
+                    setTooltip(null);
+                    return;
+                }
+                if (row.getVerifyState() == MigrationRunItem.VerifyState.FAILED) {
+                    // 校验失败行：悬停展示校验结论与失败明细
+                    String summary = row.getChecksum() == null ? "" : row.getChecksum().trim();
+                    String detail = row.getVerifyDetail() == null ? "" : row.getVerifyDetail().trim();
+                    String text;
+                    if (!detail.isEmpty()) {
+                        text = summary.isEmpty() || detail.contains(summary)
+                                ? detail : summary + "\n" + detail;
+                    } else {
+                        text = summary.isEmpty()
+                                ? I18n.t("migration.verify.failed", "校验失败") : summary;
+                    }
+                    rowTooltip.setText(text);
+                    setTooltip(rowTooltip);
+                } else if (row.getStatus() == MigrationRunItem.Status.FAILED) {
+                    // 迁移错误行：悬停展示错误号、错误信息与出错 SQL
+                    String code = row.getErrorCode() == null ? "" : row.getErrorCode().trim();
+                    String msg = row.getErrorMessage() == null ? "" : row.getErrorMessage().trim();
+                    StringBuilder sb = new StringBuilder();
+                    if (!code.isEmpty()) sb.append(code).append(": ");
+                    sb.append(msg);
+                    String sqlText = row.getErrorSql();
+                    if (sqlText != null && !sqlText.isBlank()) {
+                        String trimmed = sqlText.trim();
+                        sb.append("\nSQL: ").append(
+                                trimmed.length() > 800 ? trimmed.substring(0, 800) + "..." : trimmed);
+                    }
+                    String text = sb.toString().trim();
+                    if (!text.isEmpty()) {
+                        rowTooltip.setText(text);
+                        setTooltip(rowTooltip);
+                    } else {
+                        setTooltip(null);
+                    }
+                } else {
+                    setTooltip(null);
+                }
             }
 
             {
                 setOnMouseClicked(event -> {
                     if (event.getClickCount() == 2) {
                         MigrationRunItem item = getItem();
-                        if (item != null && item.getStatus() == MigrationRunItem.Status.FAILED) {
+                        if (item == null) return;
+                        if (item.getVerifyState() == MigrationRunItem.VerifyState.FAILED) {
+                            showVerifyResultDetail(item);
+                            event.consume();
+                        } else if (item.getStatus() == MigrationRunItem.Status.FAILED) {
                             showErrorDetail(item);
                         }
                     }
@@ -791,20 +881,7 @@ public class CustomMigrationTaskTab extends CustomTab {
                 () -> statusDisplayText(cell.getValue()),
                 cell.getValue().statusProperty(), cell.getValue().verifyStateProperty(),
                 I18n.localeProperty()));
-        statusColumn.setCellFactory(col -> new CustomTableCell<MigrationRunItem, String>() {
-            @Override
-            protected void updateItem(String item, boolean empty) {
-                super.updateItem(item, empty);
-                MigrationRunItem row = null;
-                if (!empty && getIndex() >= 0 && getTableView() != null
-                        && getIndex() < getTableView().getItems().size()) {
-                    row = getTableView().getItems().get(getIndex());
-                }
-                boolean verifyDisplay = row != null && row.getVerifyState() != null
-                        && row.getVerifyState() != MigrationRunItem.VerifyState.NONE;
-                setStyle(verifyDisplay ? "-fx-text-fill: -color-warning-fg;" : "");
-            }
-        });
+        statusColumn.setCellFactory(col -> new CustomTableCell<MigrationRunItem, String>());
         statusColumn.setPrefWidth(90);
 
         TableColumn<MigrationRunItem, String> startColumn = new TableColumn<>();
@@ -899,48 +976,11 @@ public class CustomMigrationTaskTab extends CustomTab {
         // 错误信息列固定初始宽度：列总宽超出表格时允许横向滚动（CustomTableView 为 UNCONSTRAINED 策略）
         errorColumn.setPrefWidth(300);
 
-        TableColumn<MigrationRunItem, String> verifyColumn = new TableColumn<>();
-        verifyColumn.textProperty().bind(I18n.bind("migration.detail.column.verify", "Verify"));
-        // 数据校验列：展示持久化的校验结论（c_checksum），tooltip 展示源/目标行数与摘要明细
-        verifyColumn.setCellValueFactory(cell -> cell.getValue().checksumProperty());
-        verifyColumn.setCellFactory(col -> new TableCell<MigrationRunItem, String>() {
-            private final Tooltip verifyTooltip = new Tooltip();
-
-            @Override
-            protected void updateItem(String item, boolean empty) {
-                super.updateItem(item, empty);
-                if (empty || item == null || item.isBlank() || getIndex() < 0
-                        || getIndex() >= getTableView().getItems().size()) {
-                    setText("");
-                    setTooltip(null);
-                    setStyle("");
-                    return;
-                }
-                setText(item);
-                MigrationRunItem row = getTableView().getItems().get(getIndex());
-                String detail = row == null ? "" : row.getVerifyDetail();
-                if (!detail.isEmpty()) {
-                    verifyTooltip.setText(detail);
-                    setTooltip(verifyTooltip);
-                } else {
-                    setTooltip(null);
-                }
-                if (isPassVerifyText(item)) {
-                    setStyle("-fx-text-fill: -color-success-fg;");
-                } else if (isFailVerifyText(item)) {
-                    setStyle("-fx-text-fill: -color-danger-fg;");
-                } else {
-                    setStyle("");
-                }
-            }
-        });
-        verifyColumn.setPrefWidth(90);
-
         table.getColumns().addAll(java.util.List.<TableColumn<MigrationRunItem, ?>>of(
                 kindColumn, nameColumn, statusColumn,
                 startColumn, endColumn, durationColumn,
                 rowsColumn, migratedColumn, speedColumn, progressColumn,
-                errorColumn, verifyColumn));
+                errorColumn));
         // 详情表不需要排序，也不允许拖动列
         table.setSortPolicy(param -> false);
         table.getColumns().forEach(column -> column.setReorderable(false));
@@ -1040,16 +1080,24 @@ public class CustomMigrationTaskTab extends CustomTab {
         if (startText == null || startText.isBlank()) {
             return "";
         }
-        String endText = task.isRunning()
-                ? LocalDateTime.now().format(MIGRATION_TIME_FORMAT)
-                : task.getLastEndTime();
-        if (endText == null || endText.isBlank()) {
-            return "";
-        }
         try {
-            long millis = Duration.between(
-                    LocalDateTime.parse(startText, MIGRATION_TIME_FORMAT),
-                    LocalDateTime.parse(endText, MIGRATION_TIME_FORMAT)).toMillis();
+            long startMs = LocalDateTime.parse(startText, MIGRATION_TIME_FORMAT)
+                    .atZone(java.time.ZoneId.systemDefault()).toInstant().toEpochMilli();
+            long endMs;
+            if (task.getVerifyStartMillis() > 0) {
+                // 进入校验后执行耗时冻结在迁移完成（校验开始）时刻，只继续计算校验耗时
+                endMs = task.getVerifyStartMillis();
+            } else if (task.isRunning()) {
+                endMs = System.currentTimeMillis();
+            } else {
+                String endText = task.getLastEndTime();
+                if (endText == null || endText.isBlank()) {
+                    return "";
+                }
+                endMs = LocalDateTime.parse(endText, MIGRATION_TIME_FORMAT)
+                        .atZone(java.time.ZoneId.systemDefault()).toInstant().toEpochMilli();
+            }
+            long millis = endMs - startMs;
             return String.format(
                     I18n.t("migration.detail.execution_duration", "执行耗时：%s"),
                     formatDuration(Math.max(0L, millis)));
@@ -1137,18 +1185,6 @@ public class CustomMigrationTaskTab extends CustomTab {
                 item.setSpeed(MigrationTaskRunner.computeSpeed(copiedRows, item.getStartMillis(), now));
             }
         }
-    }
-
-    private static boolean isPassVerifyText(String text) {
-        return text.equals(I18n.t("migration.verify.pass", "通过"))
-                || text.equals(I18n.t("migration.verify.default_pass", "默认通过"))
-                || text.equals(I18n.t("migration.verify.rows_match", "行数一致"));
-    }
-
-    private static boolean isFailVerifyText(String text) {
-        return text.equals(I18n.t("migration.verify.row_mismatch", "行数不符"))
-                || text.equals(I18n.t("migration.verify.data_mismatch", "数据不符"))
-                || text.equals(I18n.t("migration.verify.failed", "校验失败"));
     }
 
     private Button createFilterButton(boolean success) {
@@ -1513,6 +1549,32 @@ public class CustomMigrationTaskTab extends CustomTab {
         String title = String.format(I18n.t("migration.detail.error_title", "Error Details - %s"),
                 item.getName());
         AlertUtil.createContentDialog(title, area, 560, 320, closeButton).showAndWait();
+    }
+
+    /** 双击校验失败行：只读展示校验结论与校验明细（摘要数值、行数或异常原因）。 */
+    private static void showVerifyResultDetail(MigrationRunItem item) {
+        String summary = item.getChecksum() == null ? "" : item.getChecksum().trim();
+        String detail = item.getVerifyDetail() == null ? "" : item.getVerifyDetail().trim();
+        StringBuilder content = new StringBuilder();
+        content.append(I18n.t("migration.verify.failed", "校验失败"));
+        if (!summary.isEmpty()) content.append(": ").append(summary);
+        if (!detail.isEmpty()) content.append("\n\n").append(detail);
+        TextArea area = new TextArea(content.toString());
+        area.setEditable(false);
+        area.setWrapText(true);
+        CustomShortcutMenuItem copyMenuItem = MenuItemUtil.createMenuItemI18n(
+                "menu.copy", "Ctrl+C", IconFactory.group(IconPaths.COPY, 0.7));
+        copyMenuItem.setOnAction(event -> area.copy());
+        javafx.scene.control.ContextMenu contextMenu = new CustomContextMenu(copyMenuItem);
+        contextMenu.setOnShowing(event ->
+                copyMenuItem.setDisable(area.getSelectedText().isEmpty()));
+        area.setContextMenu(contextMenu);
+
+        ButtonType closeButton = new ButtonType(
+                I18n.t("migration.button.close", "Close"), ButtonBar.ButtonData.OK_DONE);
+        String title = String.format(I18n.t("migration.detail.verify_result_title", "校验结果 - %s"),
+                item.getName());
+        AlertUtil.createContentDialog(title, area, 600, 380, closeButton).showAndWait();
     }
 
     // ==================================================================

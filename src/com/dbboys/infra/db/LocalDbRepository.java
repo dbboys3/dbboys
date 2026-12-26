@@ -1270,18 +1270,25 @@ public  class LocalDbRepository {
 
     /** 更新任务最近一次运行结果（起止时间+按类型成功失败计数 JSON），不影响任务配置列。 */
     public static boolean updateMigrationTaskRunInfo(int taskId, String startTime, String endTime, String runCountsJson) {
+        return updateMigrationTaskRunInfo(taskId, startTime, endTime, runCountsJson, null);
+    }
+
+    public static boolean updateMigrationTaskRunInfo(int taskId, String startTime, String endTime,
+                                                     String runCountsJson, String verifySummaryJson) {
         return withSqliteLock(() -> updateMigrationTaskRunInfoLocked(
-                taskId, startTime, endTime, runCountsJson));
+                taskId, startTime, endTime, runCountsJson, verifySummaryJson));
     }
 
     private static boolean updateMigrationTaskRunInfoLocked(int taskId, String startTime,
-                                                             String endTime, String runCountsJson) {
+                                                             String endTime, String runCountsJson,
+                                                             String verifySummaryJson) {
         try (PreparedStatement ps = conn.prepareStatement(
-                "UPDATE t_migration_task SET c_last_start_time=?, c_last_end_time=?, c_run_counts=? WHERE c_id=?")) {
+                "UPDATE t_migration_task SET c_last_start_time=?, c_last_end_time=?, c_run_counts=?, c_info=COALESCE(?, c_info) WHERE c_id=?")) {
             ps.setString(1, startTime);
             ps.setString(2, endTime);
             ps.setString(3, runCountsJson);
-            ps.setInt(4, taskId);
+            ps.setString(4, verifySummaryJson);
+            ps.setInt(5, taskId);
             ps.executeUpdate();
             return true;
         } catch (Exception e) {

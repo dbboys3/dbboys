@@ -307,6 +307,7 @@ public final class MigrationTaskRunner {
         if (task == null || task.isRunning() || !task.getRunItems().isEmpty()) {
             return false;
         }
+        restoreVerifySummaryFromInfo(task);
         List<MigrationTaskRunItem> latestItems =
                 LocalDbRepository.getMigrationTaskRunItems(task.getId());
         if (latestItems.isEmpty()) {
@@ -377,8 +378,9 @@ public final class MigrationTaskRunner {
                 total++;
             }
         }
-        task.setVerifyDone(done);
-        task.setVerifyTotal(total);
+        // 行数中已恢复的逐行状态优先确定进度范围；verifySummary 中的 done 若与行状态不一致以行为准
+        if (task.getVerifyTotal() == 0 && total > 0) task.setVerifyTotal(total);
+        if (task.getVerifyDone() == 0 && done > 0) task.setVerifyDone(done);
         task.setVerifyRunning(false);
         return true;
     }
@@ -730,6 +732,7 @@ public final class MigrationTaskRunner {
         }
         orderRunItemsByPhase(pendingItems);
         task.getRunItems().setAll(pendingItems);
+        resetVerifyStateUi(task);
 
         task.getLastRunLog().clear();
         TableMigrationService.ProgressListener listener = new TableMigrationService.ProgressListener() {
@@ -1033,8 +1036,10 @@ public final class MigrationTaskRunner {
             long started = System.nanoTime();
             log.info("Migration run persistence started: taskId={}, rows={}, thread={}",
                     taskId, runItems.size(), Thread.currentThread().getName());
+            String verifySummaryJson = encodeVerifySummary(task);
+            task.setInfo(verifySummaryJson);
             LocalDbRepository.updateMigrationTaskRunInfo(
-                    taskId, startTime, endTime, countsJson);
+                    taskId, startTime, endTime, countsJson, verifySummaryJson);
             LocalDbRepository.deleteMigrationTaskRunItemsByTask(taskId);
             LocalDbRepository.createMigrationTaskRunItems(runItems);
             log.info("Migration run persistence finished: taskId={}, rows={}, elapsedMs={}",
@@ -1048,8 +1053,9 @@ public final class MigrationTaskRunner {
         if (task == null) {
             return;
         }
+        task.setInfo("");
         LocalDbRepository.updateMigrationTaskRunInfo(
-                task.getId(), "", "", task.getRunCountsJson());
+                task.getId(), "", "", task.getRunCountsJson(), "");
     }
 
     /** 仅更新 FX 可见状态；SQLite 的 run-info 写入可由保存线程单独完成。 */
@@ -1067,6 +1073,7 @@ public final class MigrationTaskRunner {
         task.setLastEndTime("");
         String objectTotals = MigrationTask.objectTotalsOnly(task.getRunCountsJson());
         task.setRunCountsJson(objectTotals);
+        resetVerifyStateUi(task);
         if (clearRunItems) {
             task.getRunItems().clear();
         }
@@ -1171,6 +1178,43 @@ public final class MigrationTaskRunner {
             }
         }
         return MigrationRunItem.VerifyState.NONE;
+    }
+
+    private static void resetVerifyStateUi(MigrationTask task) {
+        task.setVerifyRunning(false);
+        task.setVerifyDone(0);
+        task.setVerifyTotal(0);
+        task.setVerifyStartMillis(0);
+        task.setVerifyElapsedMillis(0);
+    }
+
+    private static String encodeVerifySummary(MigrationTask task) {
+        org.json.JSONObject obj = new org.json.JSONObject();
+        obj.put("verifyElapsed", task.getVerifyElapsedMillis());
+        obj.put("verifyStart", task.getVerifyStartMillis());
+        obj.put("verifyDone", task.getVerifyDone());
+        obj.put("verifyTotal", task.getVerifyTotal());
+        return obj.toString();
+    }
+
+    private static void restoreVerifySummaryFromInfo(MigrationTask task) {
+        String info = task.getInfo();
+        if (info == null || info.isBlank()) return;
+        try {
+            org.json.JSONObject obj = new org.json.JSONObject(info);
+            if (obj.has("verifyElapsed")) {
+                task.setVerifyElapsedMillis(obj.optLong("verifyElapsed", 0L));
+                task.setVerifyStartMillis(obj.optLong("verifyStart", 0L));
+            }
+            if (obj.has("verifyTotal")) {
+                task.setVerifyTotal(obj.optInt("verifyTotal", 0));
+            }
+            if (obj.has("verifyDone")) {
+                task.setVerifyDone(obj.optInt("verifyDone", 0));
+            }
+        } catch (Exception ignored) {
+            // 非 JSON 的旧备注信息忽略
+        }
     }
 
     private static void finishVerifyUi(MigrationTask task, long elapsedMillis, boolean cancelled) {

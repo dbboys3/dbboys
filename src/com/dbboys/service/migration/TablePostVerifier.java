@@ -47,7 +47,6 @@ final class TablePostVerifier {
     }
 
     private record RowOutcome(long sourceCount, long targetCount, boolean matched, String error) {}
-    private record DataOutcome(Digest src, Digest tgt, String error) {}
 
     private TablePostVerifier() {
     }
@@ -93,10 +92,7 @@ final class TablePostVerifier {
         rowQueue.addAll(verifyRows ? eligible : List.of());
         java.util.concurrent.ConcurrentLinkedQueue<TablePlan> dataQueue =
                 new java.util.concurrent.ConcurrentLinkedQueue<>();
-        List<TablePlan> dataPlans = new ArrayList<>();
-        List<MigrationObjectRef> dataOrder = new ArrayList<>();
         Map<MigrationObjectRef, RowOutcome> rowOutcomes = Collections.synchronizedMap(new HashMap<>());
-        Map<MigrationObjectRef, DataOutcome> dataOutcomes = Collections.synchronizedMap(new HashMap<>());
         CountDownLatch rowDoneLatch = new CountDownLatch(workers);
         CountDownLatch rowReleaseLatch = new CountDownLatch(1);
         AtomicBoolean proceedData = new AtomicBoolean(false);
@@ -122,17 +118,35 @@ final class TablePostVerifier {
                             try {
                                 TablePlan plan;
                                 while (!cancelled.getAsBoolean() && (plan = rowQueue.poll()) != null) {
+                                    long srcCount, tgtCount;
                                     try {
-                                        long srcCount = plan.initialSourceCount() >= 0
+                                        srcCount = plan.initialSourceCount() >= 0
                                                 ? plan.initialSourceCount()
                                                 : conns.source(plan.table()).count(plan.sourceTableSql());
-                                        long tgtCount = conns.target().count(plan.targetTableSql());
-                                        rowOutcomes.put(plan.table(),
-                                                new RowOutcome(srcCount, tgtCount, srcCount == tgtCount, null));
+                                        tgtCount = conns.target().count(plan.targetTableSql());
                                     } catch (Exception e) {
                                         if (cancelled.getAsBoolean()) break;
-                                        rowOutcomes.put(plan.table(),
-                                                new RowOutcome(-1, -1, false, TablePairComparator.errorText(e)));
+                                        rowOutcomes.put(plan.table(), new RowOutcome(-1, -1, false,
+                                                TablePairComparator.errorText(e)));
+                                        notifyResult(listener, plan.table(), I18n.t("migration.verify.failed", "校验失败"),
+                                                "行数统计失败: " + TablePairComparator.errorText(e),
+                                                true, false, finalDone.incrementAndGet(), eligible.size());
+                                        continue;
+                                    }
+                                    boolean matched = srcCount == tgtCount;
+                                    rowOutcomes.put(plan.table(), new RowOutcome(srcCount, tgtCount, matched, null));
+                                    String detail = "源行数=" + srcCount + ", 目标行数=" + tgtCount
+                                            + ", 本次迁移行数=" + plan.copiedRows();
+                                    // 每查完一张立即发结果回调：小表/0 行表不再等大表结束才显示
+                                    if (!matched) {
+                                        notifyResult(listener, plan.table(), I18n.t("migration.verify.row_mismatch", "行数不符"),
+                                                detail, true, false, finalDone.incrementAndGet(), eligible.size());
+                                    } else if (!verifyData) {
+                                        notifyResult(listener, plan.table(), I18n.t("migration.verify.rows_match", "行数一致"),
+                                                detail, true, true, finalDone.incrementAndGet(), eligible.size());
+                                    } else {
+                                        notifyResult(listener, plan.table(), I18n.t("migration.verify.rows_match", "行数一致"),
+                                                detail, false, true, finalDone.get(), eligible.size());
                                     }
                                 }
                             } finally {
@@ -153,11 +167,17 @@ final class TablePostVerifier {
                                             .digest(plan.sourceTableSql(), plan.columnNames(), plan.types());
                                     Digest tgt = conns.target()
                                             .digest(plan.targetTableSql(), plan.columnNames(), plan.types());
-                                    dataOutcomes.put(plan.table(), new DataOutcome(src, tgt, null));
+                                    boolean matched = src.sameAs(tgt);
+                                    notifyResult(listener, plan.table(), matched
+                                                    ? I18n.t("migration.verify.pass", "通过")
+                                                    : I18n.t("migration.verify.data_mismatch", "数据不符"),
+                                            formatDataDetail(src, tgt, plan, rowOutcomes.get(plan.table())),
+                                            true, matched, finalDone.incrementAndGet(), eligible.size());
                                 } catch (Exception e) {
                                     if (cancelled.getAsBoolean()) break;
-                                    dataOutcomes.put(plan.table(),
-                                            new DataOutcome(null, null, TablePairComparator.errorText(e)));
+                                    notifyResult(listener, plan.table(), I18n.t("migration.verify.failed", "校验失败"),
+                                            "数据校验失败: " + TablePairComparator.errorText(e),
+                                            true, false, finalDone.incrementAndGet(), eligible.size());
                                 }
                             }
                         }
@@ -172,54 +192,28 @@ final class TablePostVerifier {
 
             awaitLatch(rowDoneLatch, cancelled);
             if (verifyRows) {
-                emitRowResults(eligible, rowOutcomes, listener, verifyData, finalDone);
                 logToListener(listener, I18n.t("migration.verify.row_done", "行数校验完成"));
             }
 
-            for (TablePlan plan : eligible) {
-                if (!verifyRows) {
-                    dataPlans.add(plan);
-                    continue;
-                }
-                RowOutcome ro = rowOutcomes.get(plan.table());
-                if (ro != null && ro.matched()) dataPlans.add(plan);
-            }
-            dataOrder.clear();
+            int dataCount = 0;
             if (verifyData && !cancelled.getAsBoolean()) {
-                for (TablePlan plan : dataPlans) {
-                    dataQueue.add(plan);
-                    dataOrder.add(plan.table());
+                for (TablePlan plan : eligible) {
+                    RowOutcome ro = rowOutcomes.get(plan.table());
+                    if (!verifyRows || (ro != null && ro.matched())) {
+                        dataQueue.add(plan);
+                        dataCount++;
+                    }
                 }
             }
-            boolean runData = verifyData && !cancelled.getAsBoolean() && !dataOrder.isEmpty();
+            boolean runData = verifyData && !cancelled.getAsBoolean() && dataCount > 0;
             proceedData.set(runData);
             if (runData) {
-                logToListener(listener, I18n.t("migration.verify.data_start", "开始数据校验") + ": " + dataOrder.size());
+                logToListener(listener, I18n.t("migration.verify.data_start", "开始数据校验") + ": " + dataCount);
             }
             rowReleaseLatch.countDown();
             awaitFutures(futures, cancelled);
-
-            if (runData) {
-                for (MigrationObjectRef table : dataOrder) {
-                    TablePlan plan = findPlan(dataPlans, table);
-                    DataOutcome out = dataOutcomes.get(table);
-                    if (plan == null || out == null) continue;
-                    if (out.error() != null || out.src() == null || out.tgt() == null) {
-                        notifyResult(listener, table, I18n.t("migration.verify.failed", "校验失败"),
-                                "数据校验失败: " + (out.error() != null ? out.error() : "摘要为空"),
-                                true, false, finalDone.incrementAndGet(), eligible.size());
-                    } else {
-                        boolean matched = out.src().sameAs(out.tgt());
-                        notifyResult(listener, table, matched
-                                        ? I18n.t("migration.verify.pass", "通过")
-                                        : I18n.t("migration.verify.data_mismatch", "数据不符"),
-                                formatDataDetail(out.src(), out.tgt(), plan, rowOutcomes.get(table)),
-                                true, matched, finalDone.incrementAndGet(), eligible.size());
-                    }
-                }
-                if (!cancelled.getAsBoolean()) {
-                    logToListener(listener, I18n.t("migration.verify.data_done", "数据校验完成"));
-                }
+            if (runData && !cancelled.getAsBoolean()) {
+                logToListener(listener, I18n.t("migration.verify.data_done", "数据校验完成"));
             }
         } catch (Exception e) {
             failed = true;
@@ -238,40 +232,6 @@ final class TablePostVerifier {
     private static void throwIfRuntime(Exception e) {
         // 校验结果异常不阻断已完成的迁移：记录日志即可
         log.warn("Post-migration verification finished with error: {}", e.getMessage(), e);
-    }
-
-    private static TablePlan findPlan(List<TablePlan> list, MigrationObjectRef table) {
-        for (TablePlan p : list) if (p.table() == table || p.table().equals(table)) return p;
-        return null;
-    }
-
-    private static void emitRowResults(List<TablePlan> eligible,
-                                       Map<MigrationObjectRef, RowOutcome> outcomes,
-                                       TableMigrationService.ProgressListener listener,
-                                       boolean verifyData,
-                                       java.util.concurrent.atomic.AtomicInteger finalDone) {
-        for (TablePlan plan : eligible) {
-            RowOutcome outcome = outcomes.get(plan.table());
-            if (outcome == null) continue;
-            String detail = "源行数=" + outcome.sourceCount() + ", 目标行数=" + outcome.targetCount()
-                    + ", 本次迁移行数=" + plan.copiedRows();
-            if (outcome.error() != null) {
-                notifyResult(listener, plan.table(), I18n.t("migration.verify.failed", "校验失败"),
-                        "行数统计失败: " + outcome.error(),
-                        true, false, finalDone.incrementAndGet(), eligible.size());
-            } else if (!outcome.matched()) {
-                notifyResult(listener, plan.table(), I18n.t("migration.verify.row_mismatch", "行数不符"),
-                        detail, true, false, finalDone.incrementAndGet(), eligible.size());
-            } else if (!verifyData) {
-                // 未开启数据校验时行数一致即最终结论
-                notifyResult(listener, plan.table(), I18n.t("migration.verify.rows_match", "行数一致"),
-                        detail, true, true, finalDone.incrementAndGet(), eligible.size());
-            } else {
-                // 开启数据校验时行数一致只是中间结论，表状态仍保持“正在校验”
-                notifyResult(listener, plan.table(), I18n.t("migration.verify.rows_match", "行数一致"),
-                        detail, false, true, finalDone.get(), eligible.size());
-            }
-        }
     }
 
     private static void awaitLatch(CountDownLatch latch, BooleanSupplier cancelled) {
