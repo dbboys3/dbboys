@@ -36,8 +36,8 @@ final class TablePostVerifier {
     private static final int FETCH_SIZE = 1000;
 
     record TablePlan(MigrationObjectRef table,
-                     String sourceTableSql, String sourceColumnsSql,
-                     String targetTableSql, String targetColumnsSql,
+                     String sourceTableSql, String targetTableSql,
+                     String[] columnNames,
                      TypeMapper.GenericType[] types,
                      long copiedRows, boolean skipDefaultPass,
                      long initialSourceCount) {}
@@ -72,8 +72,6 @@ final class TablePostVerifier {
         private final Consumer<Statement> untrackStmt;
         private final Supplier<List<TablePlan>> planSupplier;
         private final TableMigrationService.ProgressListener listener;
-        private final boolean sourceGbase;
-        private final boolean targetGbase;
         private final AtomicBoolean aborted = new AtomicBoolean(false);
 
         private List<TablePlan> plans = List.of();
@@ -97,8 +95,7 @@ final class TablePostVerifier {
                     AtomicReference<Exception> workerFatal, BooleanSupplier cancelled,
                     Consumer<Statement> trackStmt, Consumer<Statement> untrackStmt,
                     Supplier<List<TablePlan>> planSupplier,
-                    TableMigrationService.ProgressListener listener,
-                    boolean sourceGbase, boolean targetGbase) {
+                    TableMigrationService.ProgressListener listener) {
             this.parties = readers + writers + 1;
             this.barrier = new CyclicBarrier(parties);
             this.verifyRows = verifyRows;
@@ -109,8 +106,6 @@ final class TablePostVerifier {
             this.untrackStmt = untrackStmt;
             this.planSupplier = planSupplier;
             this.listener = listener;
-            this.sourceGbase = sourceGbase;
-            this.targetGbase = targetGbase;
         }
 
         @FunctionalInterface
@@ -294,15 +289,13 @@ final class TablePostVerifier {
             TablePlan plan = plans.get(idx);
             try {
                 if (isWriter) {
-                    String cols = targetGbase ? doubleQuoteColumns(plan.targetColumnsSql()) : plan.targetColumnsSql();
-                    String tgtSql = "SELECT " + cols + " FROM " + plan.targetTableSql();
-                    tgtDigests[idx] = digestQuery(ws.targetConn, tgtSql, plan.types(), trackStmt, untrackStmt);
+                    String tgtSql = "SELECT * FROM " + plan.targetTableSql();
+                    tgtDigests[idx] = digestQuery(ws.targetConn, tgtSql, plan.columnNames(), plan.types(), trackStmt, untrackStmt);
                 } else {
                     ws.ensureSource(new TableMigrationService.GroupKey(
                             plan.table().catalog(), plan.table().schema()));
-                    String cols = sourceGbase ? doubleQuoteColumns(plan.sourceColumnsSql()) : plan.sourceColumnsSql();
-                    String srcSql = "SELECT " + cols + " FROM " + plan.sourceTableSql();
-                    srcDigests[idx] = digestQuery(ws.sourceConn, srcSql, plan.types(), trackStmt, untrackStmt);
+                    String srcSql = "SELECT * FROM " + plan.sourceTableSql();
+                    srcDigests[idx] = digestQuery(ws.sourceConn, srcSql, plan.columnNames(), plan.types(), trackStmt, untrackStmt);
                 }
             } catch (Exception e) {
                 if (isWriter) tgtDigestErrors[idx] = errorText(e);
@@ -369,19 +362,6 @@ final class TablePostVerifier {
         return b != null && !b.isBlank() ? b : null;
     }
 
-    /** GBase 8s 列名按精确大小写双引号引用（裸表名），避免 Oracle 会话 SQLMODE 将裸列名折叠为大写。 */
-    private static String doubleQuoteColumns(String csv) {
-        if (csv == null || csv.isBlank()) return csv;
-        StringBuilder sb = new StringBuilder();
-        for (String part : csv.split(",")) {
-            String name = part.trim().replace("`", "").replace("\"", "");
-            if (name.isEmpty()) continue;
-            if (sb.length() > 0) sb.append(", ");
-            sb.append('"').append(name.replace("\"", "\"\"")).append('"');
-        }
-        return sb.toString();
-    }
-
     private static void commitBeforeVerify(Connection conn) throws Exception {
         if (!conn.getAutoCommit()) {
             conn.commit();
@@ -406,7 +386,8 @@ final class TablePostVerifier {
         }
     }
 
-    private static Digest digestQuery(Connection conn, String sql, TypeMapper.GenericType[] types,
+    private static Digest digestQuery(Connection conn, String sql, String[] columnNames,
+                                      TypeMapper.GenericType[] types,
                                       Consumer<Statement> trackStmt, Consumer<Statement> untrackStmt)
             throws Exception {
         if (conn == null) throw new java.sql.SQLException("connection is closed");
@@ -416,7 +397,8 @@ final class TablePostVerifier {
         try {
             try { stmt.setFetchSize(FETCH_SIZE); } catch (Exception ignored) {}
             try (ResultSet rs = stmt.executeQuery(sql)) {
-                return digestResultSet(rs, types);
+                int[] colIndexes = resolveColumnIndexes(rs.getMetaData(), columnNames);
+                return digestResultSet(rs, colIndexes, types);
             }
         } finally {
             untrackStmt.accept(stmt);
@@ -424,12 +406,34 @@ final class TablePostVerifier {
         }
     }
 
+    /** 按列名（忽略大小写）解析实际列下标（0 基）；避免显式列名 SQL 在不同会话 SQLMODE 下的折叠/引号陷阱。 */
+    static int[] resolveColumnIndexes(java.sql.ResultSetMetaData md, String[] names) throws java.sql.SQLException {
+        java.util.Map<String, Integer> byName = new java.util.HashMap<>();
+        for (int c = 1; c <= md.getColumnCount(); c++) {
+            String cn = md.getColumnName(c);
+            if (cn != null) byName.putIfAbsent(cn.toUpperCase(java.util.Locale.ROOT), c - 1);
+        }
+        int[] result = new int[names.length];
+        for (int i = 0; i < names.length; i++) {
+            Integer pos = names[i] == null ? null : byName.get(names[i].toUpperCase(java.util.Locale.ROOT));
+            if (pos == null) throw new java.sql.SQLException("verify column not found in result set: " + names[i]);
+            result[i] = pos;
+        }
+        return result;
+    }
+
     static Digest digestResultSet(ResultSet rs, TypeMapper.GenericType[] types) throws Exception {
+        int[] identity = new int[types.length];
+        for (int i = 0; i < identity.length; i++) identity[i] = i;
+        return digestResultSet(rs, identity, types);
+    }
+
+    private static Digest digestResultSet(ResultSet rs, int[] colIndexes, TypeMapper.GenericType[] types) throws Exception {
         long count = 0, sum = 0, xor = 0;
         MessageDigest md = MessageDigest.getInstance("MD5");
         while (rs.next()) {
             for (int i = 0; i < types.length; i++) {
-                int col = i + 1;
+                int col = colIndexes[i] + 1;
                 TypeMapper.GenericType gt = types[i] == null ? TypeMapper.GenericType.OTHER : types[i];
                 switch (gt) {
                     case TINYINT, SMALLINT, INTEGER, BIGINT, DECIMAL, FLOAT, DOUBLE -> {

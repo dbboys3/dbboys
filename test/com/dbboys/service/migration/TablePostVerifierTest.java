@@ -59,6 +59,31 @@ public class TablePostVerifierTest {
     }
 
     @Test
+    public void resolveColumnIndexesMapsByNameIgnoringCaseOrderAndExtraColumns() throws Exception {
+        java.sql.ResultSetMetaData md = (java.sql.ResultSetMetaData) Proxy.newProxyInstance(
+                TablePostVerifierTest.class.getClassLoader(),
+                new Class<?>[]{java.sql.ResultSetMetaData.class},
+                (proxy, method, args) -> {
+                    if ("getColumnCount".equals(method.getName())) return 3;
+                    if ("getColumnName".equals(method.getName())) {
+                        return new String[]{"EXTRA_COL", "LOG_NR_", "TYPE_"}[((Integer) args[0]) - 1];
+                    }
+                    return null;
+                });
+        int[] idx = TablePostVerifier.resolveColumnIndexes(md,
+                new String[]{"log_nr_", "type_"});
+        Assert.assertEquals(1, idx[0], "log_nr_ maps to second physical column (index 1)");
+        Assert.assertEquals(2, idx[1], "type_ maps to third physical column (index 2)");
+        try {
+            TablePostVerifier.resolveColumnIndexes(md, new String[]{"missing_col"});
+            Assert.fail("missing column must throw SQLException instead of reading a constant");
+        } catch (java.sql.SQLException expected) {
+            Assert.assertTrue(expected.getMessage().contains("missing_col"),
+                    "error names the missing column");
+        }
+    }
+
+    @Test
     public void whereOrMaskedPlansAreMarkedSkipDefaultPass() {
         MigrationObjectRef whereTable = new MigrationObjectRef(
                 null, null, MigrationObjectRef.Kind.TABLE, "t_where", "id > 1", null);

@@ -596,9 +596,7 @@ public class TableMigrationService {
                     workerFatal,
                     () -> ctx.backSqlTask != null && ctx.backSqlTask.isCancelled(),
                     ctx.sessions::track, ctx.sessions::untrack,
-                    () -> buildTableVerifyPlans(ctx, results), ctx.listener,
-                    "GBASE 8S".equalsIgnoreCase(ctx.request.source() == null ? null : ctx.request.source().getDbtype()),
-                    "GBASE 8S".equalsIgnoreCase(ctx.request.target() == null ? null : ctx.request.target().getDbtype()));
+                    () -> buildTableVerifyPlans(ctx, results), ctx.listener);
             ctx.verifyCoordinator = coordinator;
         }
         try {
@@ -2289,8 +2287,8 @@ public class TableMigrationService {
                 types, resolveTargetColumnTypes(ctx, columns, tableName));
         pipe.targetTableSql = insertTableName;
         pipe.sourceTableSql = sourceTableName;
-        pipe.sourceColumnSql = sourceColumnList.toString();
-        pipe.targetColumnSql = insertColumnList.toString();
+        pipe.verifyColumnNames = columns.stream()
+                .map(ColumnsInfo::getColName).toArray(String[]::new);
         pipe.autoSerialColArgs = autoSerialColArgs;
         String rawTargetTbl = ctx.request.targetTableName(tableName);
         pipe.serialTableArg = (ctx.request.targetSchema() != null && !ctx.request.targetSchema().isBlank()
@@ -2443,13 +2441,13 @@ public class TableMigrationService {
         for (TablePipe pipe : ctx.tablePipes) {
             if (pipe == null || pipe.table == null || pipe.failure != null
                     || pipe.sourceTableSql == null || pipe.targetTableSql == null
-                    || pipe.sourceColumnSql == null || pipe.targetColumnSql == null) continue;
+                    || pipe.verifyColumnNames == null) continue;
             String key = tableOwnerKey(pipe.table, pipe.table.name());
             if (!successTables.contains(key) || !added.add(key)) continue;
             boolean skip = TablePostVerifier.isVerifySkipped(pipe.table, ctx.request.maskTables());
             plans.add(new TablePostVerifier.TablePlan(pipe.table,
-                    pipe.sourceTableSql, pipe.sourceColumnSql,
-                    pipe.targetTableSql, pipe.targetColumnSql,
+                    pipe.sourceTableSql, pipe.targetTableSql,
+                    pipe.verifyColumnNames,
                     pipe.types, pipe.copied.get(), skip, pipe.totalRows));
         }
         return plans;
@@ -3207,8 +3205,7 @@ public class TableMigrationService {
         volatile boolean bindingsResolved;
         String targetTableSql;
         String sourceTableSql;
-        String sourceColumnSql;
-        String targetColumnSql;
+        String[] verifyColumnNames;
         String damengIdentityTable;
         List<String> autoSerialColArgs;
         String serialTableArg;
