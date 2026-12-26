@@ -1,9 +1,12 @@
 package com.dbboys.service.migration;
 
 import com.dbboys.core.PlatformResolvers;
+import com.dbboys.infra.i18n.I18n;
 import com.dbboys.infra.util.SqlIdentifierUtil;
+import com.dbboys.model.BackgroundSqlTask;
 import com.dbboys.model.ColumnsInfo;
 import com.dbboys.model.Connect;
+import com.dbboys.service.BackgroundSqlService;
 import com.dbboys.service.GeneratedColumnPolicy;
 import com.dbboys.service.migration.type.TypeMapper;
 
@@ -12,6 +15,7 @@ import java.sql.ResultSet;
 import java.sql.Statement;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.CancellationException;
 
 /** 手动“加入比对”的两表行数/数据摘要比对：复用迁移数据校验的 COUNT 与多重集摘要方法。 */
 public final class TableCompareService {
@@ -32,25 +36,34 @@ public final class TableCompareService {
     }
 
     public static PairResult compare(TableRef a, TableRef b) throws Exception {
+        return compare(a, b, null);
+    }
+
+    /** monitor 非空时挂接后台任务：支持列表停止中断 Statement，并在后台任务列表展示当前阶段。 */
+    public static PairResult compare(TableRef a, TableRef b, BackgroundSqlTask monitor) throws Exception {
         long started = System.nanoTime();
         try (Connection ca = MigrationConnections.createSource(a.connect());
              Connection cb = MigrationConnections.createSource(b.connect())) {
-            long rowsA = queryCount(ca, tableSql(a.connect(), a.tableName()));
-            long rowsB = queryCount(cb, tableSql(b.connect(), b.tableName()));
+            checkCancelled(monitor);
+            updateProgress(monitor, I18n.t("tablecompare.stage.row", "行数比对中"));
+            long rowsA = queryCount(ca, tableSql(a.connect(), a.tableName()), monitor);
+            long rowsB = queryCount(cb, tableSql(b.connect(), b.tableName()), monitor);
             boolean rowsEqual = rowsA == rowsB;
             if (!rowsEqual) {
                 return new PairResult(rowsA, rowsB, false,
                         false, 0, 0, 0, 0, 0, 0, false, elapsedMs(started));
             }
-            ColumnMeta ma = loadColumns(ca, a.connect(), a.tableName());
-            ColumnMeta mb = loadColumns(cb, b.connect(), b.tableName());
+            updateProgress(monitor, I18n.t("tablecompare.stage.data", "数据比对中"));
+            ColumnMeta ma = loadColumns(ca, a.connect(), a.tableName(), monitor);
+            ColumnMeta mb = loadColumns(cb, b.connect(), b.tableName(), monitor);
             if (ma.columnNames.length != mb.columnNames.length) {
                 throw new java.sql.SQLException("表列数不一致：表1=" + ma.columnNames.length
                         + "，表2=" + mb.columnNames.length);
             }
             TypeMapper.GenericType[] sharedTypes = unifyTypes(ma.types, mb.types);
-            TablePostVerifier.Digest da = digestTable(ca, tableSql(a.connect(), a.tableName()), ma.columnNames, sharedTypes);
-            TablePostVerifier.Digest db = digestTable(cb, tableSql(b.connect(), b.tableName()), mb.columnNames, sharedTypes);
+            TablePostVerifier.Digest da = digestTable(ca, tableSql(a.connect(), a.tableName()), ma.columnNames, sharedTypes, monitor);
+            TablePostVerifier.Digest db = digestTable(cb, tableSql(b.connect(), b.tableName()), mb.columnNames, sharedTypes, monitor);
+            checkCancelled(monitor);
             return new PairResult(rowsA, rowsB, true,
                     true, da.count(), da.sum(), da.xor(), db.count(), db.sum(), db.xor(),
                     da.sameAs(db), elapsedMs(started));
@@ -59,9 +72,17 @@ public final class TableCompareService {
 
     private record ColumnMeta(String[] columnNames, TypeMapper.GenericType[] types) {}
 
-    private static ColumnMeta loadColumns(Connection conn, Connect connect, String tableName) throws Exception {
-        ArrayList<ColumnsInfo> columns = PlatformResolvers.get().requirePlatform(connect)
-                .metadata().getColumns(conn, tableName);
+    private static ColumnMeta loadColumns(Connection conn, Connect connect, String tableName,
+                                          BackgroundSqlTask monitor) throws Exception {
+        checkCancelled(monitor);
+        if (monitor != null) monitor.setConnection(conn);
+        ArrayList<ColumnsInfo> columns;
+        try {
+            columns = PlatformResolvers.get().requirePlatform(connect)
+                    .metadata().getColumns(conn, tableName);
+        } finally {
+            if (monitor != null) monitor.setConnection(null);
+        }
         if (columns == null || columns.isEmpty()) {
             throw new java.sql.SQLException("table has no columns or cannot read metadata: " + tableName);
         }
@@ -80,23 +101,58 @@ public final class TableCompareService {
         return new ColumnMeta(names, types);
     }
 
-    private static long queryCount(Connection conn, String tableSql) throws Exception {
-        try (Statement stmt = conn.createStatement();
-             ResultSet rs = stmt.executeQuery("SELECT COUNT(*) FROM " + tableSql)) {
+    private static long queryCount(Connection conn, String tableSql,
+                                   BackgroundSqlTask monitor) throws Exception {
+        checkCancelled(monitor);
+        Statement stmt = conn.createStatement();
+        attachMonitor(monitor, conn, stmt);
+        try (stmt; ResultSet rs = stmt.executeQuery("SELECT COUNT(*) FROM " + tableSql)) {
             return rs.next() ? rs.getLong(1) : -1;
+        } finally {
+            if (monitor != null) {
+                monitor.setStmt(null);
+                monitor.setConnection(null);
+            }
         }
     }
 
     private static TablePostVerifier.Digest digestTable(Connection conn, String tableSql,
                                                          String[] columnNames,
-                                                         TypeMapper.GenericType[] types) throws Exception {
+                                                         TypeMapper.GenericType[] types,
+                                                         BackgroundSqlTask monitor) throws Exception {
+        checkCancelled(monitor);
         String sql = "SELECT * FROM " + tableSql;
-        try (Statement stmt = conn.createStatement()) {
+        Statement stmt = conn.createStatement();
+        attachMonitor(monitor, conn, stmt);
+        try (stmt; ResultSet rs = stmt.executeQuery(sql)) {
             try { stmt.setFetchSize(1000); } catch (Exception ignored) {}
-            try (ResultSet rs = stmt.executeQuery(sql)) {
-                int[] indexes = TablePostVerifier.resolveColumnIndexes(rs.getMetaData(), columnNames);
-                return TablePostVerifier.digestResultSet(rs, indexes, types);
+            int[] indexes = TablePostVerifier.resolveColumnIndexes(rs.getMetaData(), columnNames);
+            return TablePostVerifier.digestResultSet(rs, indexes, types);
+        } finally {
+            if (monitor != null) {
+                monitor.setStmt(null);
+                monitor.setConnection(null);
             }
+        }
+    }
+
+    private static void attachMonitor(BackgroundSqlTask monitor, Connection conn, Statement stmt) {
+        if (monitor != null) {
+            monitor.setConnection(conn);
+            monitor.setStmt(stmt);
+        }
+    }
+
+    private static void checkCancelled(BackgroundSqlTask monitor) {
+        if (Thread.currentThread().isInterrupted()
+                || (monitor != null && monitor.isCancelled())) {
+            throw new CancellationException("table compare cancelled");
+        }
+    }
+
+    private static void updateProgress(BackgroundSqlTask monitor, String text) {
+        if (monitor != null) {
+            BackgroundSqlService.updateTaskProgress(monitor, text);
         }
     }
 

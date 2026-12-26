@@ -1,15 +1,16 @@
 package com.dbboys.ui.controller.tree;
 
-import com.dbboys.app.AppExecutor;
 import com.dbboys.app.AppState;
 import com.dbboys.infra.i18n.I18n;
+import com.dbboys.model.BackgroundSqlTask;
 import com.dbboys.model.Connect;
 import com.dbboys.model.Table;
 import com.dbboys.model.TreeData;
+import com.dbboys.service.BackgroundSqlService;
 import com.dbboys.service.migration.TableCompareService;
 import com.dbboys.ui.dialog.AlertUtil;
 import com.dbboys.ui.notification.NotificationUtil;
-import javafx.application.Platform;
+import javafx.concurrent.Task;
 import javafx.geometry.Insets;
 import javafx.scene.control.ButtonBar;
 import javafx.scene.control.ButtonType;
@@ -18,8 +19,11 @@ import javafx.scene.control.TextArea;
 import javafx.scene.layout.VBox;
 import javafx.scene.control.TreeItem;
 
+import java.time.LocalDateTime;
+import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.CancellationException;
 
 /** 表右键“加入比对”：凑满 2 张表自动后台比对（行数+数据摘要），弹窗出结果；成功或失败待比对数量均清零。 */
 public final class TableCompareHandler {
@@ -54,20 +58,63 @@ public final class TableCompareHandler {
         }
         TableCompareService.TableRef a = PENDING.get(0);
         TableCompareService.TableRef b = PENDING.get(1);
-        // 立即清零：后台执行期间或失败后数量都为 0，下一次加入互不影响
+        // 立即清零：后台执行期间、完成、失败或手动停止后数量都为 0，下一次加入互不影响
         PENDING.clear();
-        NotificationUtil.showMainNotification(
-                I18n.t("tablecompare.started", "已开始后台比对：%s vs %s").formatted(a.label(), b.label()));
+        startBackgroundCompare(a, b);
+    }
 
-        AppExecutor.runAsync(() -> {
-            try {
-                TableCompareService.PairResult result = TableCompareService.compare(a, b);
-                Platform.runLater(() -> showResultDialog(a, b, result, null));
-            } catch (Exception e) {
-                String msg = e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage();
-                Platform.runLater(() -> showResultDialog(a, b, null, msg));
+    private static void startBackgroundCompare(TableCompareService.TableRef a,
+                                               TableCompareService.TableRef b) {
+        String summary = I18n.t("tablecompare.task.summary", "数据比对：%s vs %s")
+                .formatted(a.label(), b.label());
+        BackgroundSqlTask backgroundTask = new BackgroundSqlTask();
+        backgroundTask.setConnect(a.connect());
+        backgroundTask.setBeginTime(LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss")));
+        backgroundTask.setConnectName(a.connect().getName());
+        backgroundTask.setDatabaseName(a.connect().getEffectiveCatalog());
+        backgroundTask.setSql(summary);
+        backgroundTask.setProgress(I18n.t("tablecompare.stage.row", "行数比对中"));
+
+        Task<TableCompareService.PairResult> bgTask = new Task<>() {
+            @Override
+            protected TableCompareService.PairResult call() throws Exception {
+                try {
+                    return TableCompareService.compare(a, b, backgroundTask);
+                } finally {
+                    backgroundTask.setStmt(null);
+                    backgroundTask.setConnection(null);
+                    BackgroundSqlService.backSqlTaskList.remove(backgroundTask);
+                    BackgroundSqlService.updateBackSqlUIOnFinish();
+                }
+            }
+        };
+        // 注册进左下角后台任务列表；不构造 UpdateResult、不调用 saveSqlHistory，不写连接变更记录
+        BackgroundSqlService.backSqlTaskList.add(backgroundTask);
+        BackgroundSqlService.updateBackSqlUIOnStart();
+
+        bgTask.setOnSucceeded(e -> {
+            if (bgTask.isCancelled() || backgroundTask.isCancelled()) {
+                showCancelledNotice();
+            } else {
+                showResultDialog(a, b, bgTask.getValue(), null);
             }
         });
+        bgTask.setOnCancelled(e -> showCancelledNotice());
+        bgTask.setOnFailed(e -> {
+            Throwable ex = bgTask.getException();
+            if (ex instanceof CancellationException || bgTask.isCancelled() || backgroundTask.isCancelled()) {
+                showCancelledNotice();
+            } else {
+                String msg = ex == null ? "" : (ex.getMessage() == null ? ex.getClass().getSimpleName() : ex.getMessage());
+                showResultDialog(a, b, null, msg);
+            }
+        });
+        backgroundTask.setCancelAction(() -> bgTask.cancel(true));
+        backgroundTask.setFuture(BackgroundSqlService.backSqlExecutor.submit(bgTask));
+    }
+
+    private static void showCancelledNotice() {
+        NotificationUtil.showMainNotification(I18n.t("tablecompare.cancelled", "数据比对已取消"));
     }
 
     private static void showResultDialog(TableCompareService.TableRef a,
@@ -128,7 +175,8 @@ public final class TableCompareHandler {
                 "1. 行数比对：分别在两表各自的连接上执行 SELECT COUNT(*) 比较全表行数；若行数不同则判不一致，不再做数据摘要比对。\n"
                         + "2. 数据摘要比对（行数相同时）：两边各执行一次 SELECT * 查出全部列，但只取元数据中标记的非生成列参与摘要（按列名忽略大小写对位下标，生成列即使在 SELECT * 结果中也不会被读取或计入哈希）。\n"
                         + "3. 规范化规则（与迁移数据校验一致）：数值去尾零（100.0 与 100 等价）、CHAR 忽略尾部补空格（VARCHAR 保留尾空格）、时间戳小数尾零对齐（.1 与 .100000 等价）、布尔统一为 1/0、NULL 与空串区分。\n"
-                        + "4. 汇总比对：每行算 MD5 后用与顺序无关的累加汇总为 (count, sum, xor) 三元组，两边三元组完全一致即判数据一致。无需主键、不受行写入顺序影响；存在理论上的极小哈希碰撞概率。"));
+                        + "4. 汇总比对：每行算 MD5 后用与顺序无关的累加汇总为 (count, sum, xor) 三元组，两边三元组完全一致即判数据一致。无需主键、不受行写入顺序影响；存在理论上的极小哈希碰撞概率。\n"
+                        + "5. 执行方式：在左下角后台任务列表可见、可停止；仅执行只读 SELECT / COUNT(*) 查询，不写入当前连接的 SQL 变更记录。"));
         explainBody.setWrapText(true);
 
         VBox content = new VBox(10, statusLabel, detailArea, explainTitle, explainBody);
