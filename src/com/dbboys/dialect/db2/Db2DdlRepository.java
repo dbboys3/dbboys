@@ -111,7 +111,7 @@ public final class Db2DdlRepository implements DdlRepository {
             FROM SYSCAT.INDEXES i
             WHERE i.TABSCHEMA = ?
               AND i.TABNAME = ?
-              AND i.SYSTEM_REQUIRED = 'N'
+              AND i.SYSTEM_REQUIRED = 0
             ORDER BY i.INDNAME
             """;
 
