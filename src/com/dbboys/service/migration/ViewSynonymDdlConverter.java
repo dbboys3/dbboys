@@ -115,6 +115,9 @@ public final class ViewSynonymDdlConverter {
         boolean realOracleTarget = is(targetSemanticType, "ORACLE")
                 && (targetProductDbType == null || targetProductDbType.isBlank()
                 || is(targetProductDbType, "ORACLE"));
+        if (gbaseSource && !isInformixFamily(targetSemanticType)) {
+            sourceBody = sourceBody.replaceAll("(?i)(?:'[A-Za-z0-9_$]+'|\"[A-Za-z0-9_$]+\")\\s*\\.\\s*", "");
+        }
         if (gbaseSource && realOracleTarget) {
             sourceBody = stripDerivedTableColumnLists(sourceBody);
             sourceBody = DdlTextSupport.rewriteInformixCasts(sourceBody, "ORACLE");
@@ -213,6 +216,9 @@ public final class ViewSynonymDdlConverter {
         }
         if (!isPostgresFamily(targetType) && !is(targetType, "MYSQL")) {
             body = VIEW_CHECK_OPTION.matcher(body).replaceAll("WITH CHECK OPTION");
+        }
+        if (!isPostgresFamily(targetType)) {
+            body = DdlTextSupport.stripPostgresCasts(body);
         }
         body = rewriteTokensAndIdentifiers(body, sourceType, targetType);
         return body.strip();
@@ -443,7 +449,7 @@ public final class ViewSynonymDdlConverter {
                     ? "\"" + value.toUpperCase(Locale.ROOT).replace("\"", "\"\"") + "\""
                     : value.toUpperCase(Locale.ROOT);
         }
-        if (isInformixFamily(target)) {
+        if (isInformixFamily(target) || is(target, "DB2")) {
             return value.toUpperCase(Locale.ROOT);
         }
         return "\"" + value.replace("\"", "\"\"") + "\"";

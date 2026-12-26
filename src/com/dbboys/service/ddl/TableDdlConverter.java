@@ -2,7 +2,6 @@ package com.dbboys.service.ddl;
 
 import com.dbboys.core.DatabasePlatform;
 import com.dbboys.core.ForeignKeyDdlSplitter;
-import com.dbboys.infra.util.SqlParserUtil;
 import com.dbboys.model.ColumnsInfo;
 import com.dbboys.model.ForeignKey;
 import com.dbboys.model.TableConstraint;
@@ -107,18 +106,8 @@ public final class TableDdlConverter {
             for (String statement : rawDeferred) {
                 deferred.add(DdlNormalizer.removeConstraintNames(statement));
             }
-            for (ForeignKey foreignKey : sourceForeignKeys) {
-                String name = DdlTextSupport.normalizeObjectName(foreignKey.getName());
-                if (foreignKey.getName() == null || foreignKey.getName().isBlank()
-                        || deferredForeignKeyNames.contains(name)) {
-                    continue;
-                }
-                String foreignKeySql = ForeignKeyDdlBuilder.buildAddForeignKeySql(
-                        foreignKey, targetType, oracleQuoteIdentifiers);
-                deferred.add(retargetDdlTable(
-                        foreignKeySql, foreignKey.getTableName(), dstTable));
-                deferredForeignKeyNames.add(name);
-            }
+            addDeferredForeignKeys(deferred, sourceForeignKeys, targetType, oracleQuoteIdentifiers,
+                    deferredForeignKeyNames, dstTable);
             deferred.addAll(triggerStatements);
             return new ConvertedDdl(
                     DdlNormalizer.removeConstraintNames(parts.preDataSql()),
@@ -168,12 +157,8 @@ public final class TableDdlConverter {
             script = sb + script;
         }
         List<String> deferred = new ArrayList<>();
-        for (ForeignKey foreignKey : sourceForeignKeys) {
-            String foreignKeySql = ForeignKeyDdlBuilder.buildAddForeignKeySql(
-                    foreignKey, targetType, oracleQuoteIdentifiers);
-            deferred.add(retargetDdlTable(
-                    foreignKeySql, foreignKey.getTableName(), dstTable));
-        }
+        addDeferredForeignKeys(deferred, sourceForeignKeys, targetType, oracleQuoteIdentifiers,
+                new HashSet<>(), dstTable);
         deferred.addAll(triggerStatements);
         return new ConvertedDdl(
                 script, prepareDeferredStatements(deferred), dstTable);
@@ -188,7 +173,7 @@ public final class TableDdlConverter {
         String tableBare = DdlTextSupport.lastSegment(tableName);
         try {
             for (com.dbboys.model.Trigger trigger
-                    : sourcePlatform.metadata().getTriggers(conn, databaseName)) {
+                    : sourcePlatform.metadata().getTableTriggers(conn, databaseName, tableName)) {
                 if (trigger == null || trigger.getName() == null || trigger.getName().isBlank()) {
                     continue;
                 }
@@ -209,16 +194,26 @@ public final class TableDdlConverter {
         return result;
     }
 
-    /** 脚本中的可执行语句（按目标方言切分后去掉注释/空段）。 */
-    public static List<String> executableStatements(String script) {
-        List<String> statements = new ArrayList<>();
-        for (SqlParserUtil.Segment segment : SqlParserUtil.split(script)) {
-            String sql = segment.getText().trim();
-            if (SqlParserUtil.isExecutableStatement(sql)) {
-                statements.add(sql);
+    private static void addDeferredForeignKeys(List<String> deferred,
+                                               List<ForeignKey> sourceForeignKeys,
+                                               String targetType, boolean oracleQuoteIdentifiers,
+                                               Set<String> deferredForeignKeyNames, String dstTable) {
+        for (ForeignKey foreignKey : sourceForeignKeys) {
+            String name = DdlTextSupport.normalizeObjectName(foreignKey.getName());
+            if (foreignKey.getName() == null || foreignKey.getName().isBlank()
+                    || deferredForeignKeyNames.contains(name)) {
+                continue;
             }
+            String foreignKeySql = ForeignKeyDdlBuilder.buildAddForeignKeySql(
+                    foreignKey, targetType, oracleQuoteIdentifiers);
+            deferred.add(retargetDdlTable(foreignKeySql, foreignKey.getTableName(), dstTable));
+            deferredForeignKeyNames.add(name);
         }
-        return statements;
+    }
+
+    /** 脚本中的可执行语句（切分后去掉注释/空段）。 */
+    public static List<String> executableStatements(String script) {
+        return SqlScriptRunner.executableStatements(script);
     }
 
     /** 后置 SQL 统一移除会话 SQLMODE 设置，并保证每个外键/触发器语句以分号结尾。 */

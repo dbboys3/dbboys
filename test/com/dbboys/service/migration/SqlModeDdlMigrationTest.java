@@ -242,8 +242,8 @@ public class SqlModeDdlMigrationTest {
                 source, "SEQ_EMP", "POSTGRESQL");
 
         Assert.assertContains(converted,
-                "MAXVALUE 9999999999999999999999999999",
-                "target database decides whether the numeric range is valid");
+                "NO MAXVALUE",
+                "Oracle default 28-digit maxvalue must become PG NO MAXVALUE to fit bigint sequences");
     }
 
     @Test
@@ -290,7 +290,7 @@ public class SqlModeDdlMigrationTest {
         String sql = ForeignKeyDdlBuilder.buildAddForeignKeySql(foreignKey, "ORACLE");
 
         Assert.assertContains(sql,
-                "ALTER TABLE \"TEST\" ADD "
+                "ALTER TABLE \"TEST\" ADD CONSTRAINT \"FK_TEST\" "
                         + "FOREIGN KEY (\"DEPT_ID\") REFERENCES \"PARENT_TEST\" (\"ID\")",
                 "Oracle foreign-key identifiers are uppercase and double-quoted");
     }
@@ -315,7 +315,7 @@ public class SqlModeDdlMigrationTest {
         foreignKey.setRefColumns("id");
         Assert.assertContains(ForeignKeyDdlBuilder.buildAddForeignKeySql(
                         foreignKey, "ORACLE", false),
-                "ALTER TABLE TEST ADD "
+                "ALTER TABLE TEST ADD CONSTRAINT fk_test "
                         + "FOREIGN KEY (DEPT_ID) REFERENCES PARENT_TEST (ID)",
                 "GBase Oracle mode foreign key");
 

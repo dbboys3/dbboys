@@ -111,7 +111,7 @@ public class SequenceDdlConverterTest {
         Assert.assertContains(sql, "INCREMENT BY 3", "步长转换");
         Assert.assertContains(sql, "NOMINVALUE", "PostgreSQL NO MINVALUE 转 Oracle");
         Assert.assertContains(sql, "NOMAXVALUE", "PostgreSQL NO MAXVALUE 转 Oracle");
-        Assert.assertContains(sql, "CACHE 1", "缓存转换");
+        Assert.assertContains(sql, "NOCACHE", "CACHE 1 在 Oracle 非法（ORA-04010），转 NOCACHE");
         Assert.assertContains(sql, "NOORDER", "Oracle 排序语法");
         Assert.assertContains(sql, "NOCYCLE", "Oracle 循环语法");
     }

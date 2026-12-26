@@ -3,31 +3,26 @@ package com.dbboys.ui.controller.tree;
 import com.dbboys.core.PlatformCapability;
 import com.dbboys.app.AppState;
 import com.dbboys.app.AppExecutor;
-import com.dbboys.core.ConnectionServiceImpl;
 import com.dbboys.core.DatabasePlatform;
 import com.dbboys.core.DatabasePlatformResolver;
 import com.dbboys.core.DdlRepository;
 import com.dbboys.core.PlatformResolvers;
-import com.dbboys.core.SqlParser;
-import com.dbboys.core.SqlParserSelector;
 import com.dbboys.infra.i18n.I18n;
-import com.dbboys.infra.util.SqlParserUtil;
 import com.dbboys.model.CatalogNode;
 import com.dbboys.model.Connect;
 import com.dbboys.model.Index;
 import com.dbboys.model.MigrationObjectRef;
 import com.dbboys.model.Schema;
-import com.dbboys.model.Sql;
 import com.dbboys.model.TreeData;
 import com.dbboys.service.BackgroundSqlService;
 import com.dbboys.service.ddl.DdlNormalizer;
 import com.dbboys.service.ddl.DdlTextSupport;
 import com.dbboys.service.ddl.ObjectDdlService;
+import com.dbboys.service.ddl.PasteDdlService;
 import com.dbboys.service.ddl.TableDdlConverter;
 import com.dbboys.service.ddl.TableDdlConverter.ConvertedDdl;
 import com.dbboys.service.migration.MigrationConnectInfo;
 import com.dbboys.service.migration.MigrationConnections;
-import com.dbboys.service.migration.IndexDdlConverter;
 import com.dbboys.service.migration.SequenceDdlConverter;
 import com.dbboys.service.migration.SqlModeDdlSupport;
 import com.dbboys.service.migration.TableMigrationService;
@@ -355,150 +350,117 @@ public final class TableCopyPasteHandler {
         final String[] generatedTargetNameHolder = new String[1];
 
         AppExecutor.runAsync(() -> {
-            String originalDdl;
-            ConvertedDdl convertedDdl;
-            String indexDdl = null;
             String pasteTargetType = targetMappingType(targetSession);
             boolean oracleCompatibilityMode = MigrationConnectInfo.isOracleCompatibilityMode(
                     targetSession, pasteTargetType);
-            // 三个阶段（原DDL/转换/索引）共享同一个源连接：省去重复建连，字典查询也能吃到同一会话的预热
             try (Connection sourceConn = MigrationConnections.createSource(src)) {
                 if (isTable) {
-                    originalDdl = fetchOriginalDdl(sourceConn, src, name);
                     String targetName = resolveTargetTableName(targetSession, targetSchema, name);
-                    convertedDdl = buildConvertedDdl(sourceConn, src, targetSession, name, targetName);
-                    indexDdl = buildIndexDdl(
-                            sourceConn, src, targetSession, name, targetName, convertedDdl.script());
-                } else {
-                    // 视图/序列/同义词跨库时重建目标 DDL；其余对象仍按源端 DDL 回放。
-                    // 源 DDL 同时作为注释参考块显示（与表一致）。
-                    originalDdl = fetchObjectDdl(sourceConn, src, kind, name);
-                    String sourceEffectiveType = MigrationConnectInfo.resolveSourceEffectiveType(
-                            src, sourceCatalog, sourceSchema);
-                    boolean replayNative = MigrationConnectInfo.canReplayNativeObjectDdl(
-                            src, targetSession, pasteTargetType, sourceEffectiveType);
-                    if (kind == CopyKind.VIEW && !replayNative) {
-                        convertedDdl = new ConvertedDdl(
-                                ViewSynonymDdlConverter.convertView(
-                                        originalDdl, name, sourceEffectiveType,
-                                        pasteTargetType, targetSchema,
-                                        MigrationConnectInfo.usesOracleQuotedIdentifiers(
-                                                targetSession, pasteTargetType),
-                                        src == null ? null : src.getDbtype(),
-                                        targetSession == null ? null
-                                                : targetSession.getDbtype()),
-                                List.of(), name);
-                    } else if (kind == CopyKind.SYNONYM && !replayNative) {
-                        convertedDdl = new ConvertedDdl(
-                                ViewSynonymDdlConverter.convertSynonym(
-                                        originalDdl, name, sourceEffectiveType,
-                                        targetSession.getDbtype() == null
-                                                || targetSession.getDbtype().isBlank()
-                                                ? pasteTargetType : targetSession.getDbtype(),
-                                        pasteTargetType, targetSchema,
-                                        MigrationConnectInfo.usesOracleQuotedIdentifiers(
-                                                targetSession, pasteTargetType)),
-                                List.of(), name);
-                    } else if (kind == CopyKind.SEQUENCE && !replayNative) {
-                        String sourceSequenceDdl =
-                                SqlModeDdlSupport.removeSetEnvironmentSqlMode(originalDdl);
-                        convertedDdl = new ConvertedDdl(
-                                MigrationConnectInfo.isOracleCompatibilityMode(
-                                        targetSession, pasteTargetType)
-                                        ? SequenceDdlConverter.convertForOracleCompatibility(
-                                                sourceSequenceDdl, name, targetSchema)
-                                        : SequenceDdlConverter.convert(
-                                                sourceSequenceDdl, name,
-                                                targetSession.getDbtype() == null
-                                                        || targetSession.getDbtype().isBlank()
-                                                        ? pasteTargetType : targetSession.getDbtype(),
-                                                targetSchema,
-                                                MigrationConnectInfo.usesOracleQuotedIdentifiers(
-                                                        targetSession, pasteTargetType)),
-                                List.of(), name);
-                    } else {
-                        convertedDdl = new ConvertedDdl(originalDdl, List.of(), name);
+                    ConvertedDdl convertedDdl = PasteDdlService.convertTableDdl(sourceConn, src, targetSession,
+                            sourceSchema != null && !sourceSchema.isBlank() ? sourceSchema : sourceCatalog,
+                            name, targetName);
+                    String indexDdl = PasteDdlService.buildTableIndexesDdl(
+                            sourceConn, src, targetSession,
+                            sourceSchema != null && !sourceSchema.isBlank() ? sourceSchema : sourceCatalog,
+                            name, targetName, convertedDdl.script());
+                    PreviewTexts pv = normalizePreview(convertedDdl, indexDdl, src, targetSession,
+                            targetDatabase, targetSchema, true, oracleCompatibilityMode);
+                    String generatedTargetName = parseCreateTableName(pv.script());
+                    if (generatedTargetName.isBlank()) generatedTargetName = pv.targetTableName();
+                    generatedTargetNameHolder[0] = generatedTargetName;
+                    String postDataSql = (pv.indexDdl() == null || pv.indexDdl().isBlank() ? "" : pv.indexDdl() + "\n")
+                            + String.join("\n", pv.deferredStatements());
+                    final String targetScript = pv.script();
+                    final String targetPostData = postDataSql;
+                    // 先放出目标 DDL 并放开确认按钮，源 DDL 注释参考块随后异步补填
+                    Platform.runLater(() -> {
+                        if (!dialog.getStage().isShowing()) return;
+                        sqlArea.replaceText(SOURCE_DDL_PLACEHOLDER + commentSqlModeLine(targetScript));
+                        postDataArea.replaceText(targetPostData);
+                        loadingIcon.setVisible(false);
+                        loadingIcon.setManaged(false);
+                        okButton.setDisable(false);
+                    });
+                    String refBlock;
+                    try {
+                        String orig = fetchOriginalDdl(sourceConn, src, name);
+                        refBlock = commented(orig) + "\n";
+                    } catch (Exception ex) {
+                        LOG.warn("加载源DDL参考块失败（不影响目标DDL）: {}", ex.getMessage());
+                        refBlock = "-- 源DDL参考块加载失败（不影响下方目标DDL执行）：" + ex.getMessage() + "\n";
                     }
+                    final String finalRefBlock = refBlock;
+                    Platform.runLater(() -> {
+                        if (!dialog.getStage().isShowing()) return;
+                        String cur = sqlArea.getText();
+                        if (cur != null && cur.startsWith(SOURCE_DDL_PLACEHOLDER)) {
+                            sqlArea.selectRange(0, SOURCE_DDL_PLACEHOLDER.length());
+                            sqlArea.replaceSelection(finalRefBlock);
+                        }
+                    });
+                    return;
                 }
-                indexDdl = normalizePasteDdlForTarget(indexDdl, src, targetSession);
-                convertedDdl = new ConvertedDdl(
-                        normalizePasteDdlForTarget(convertedDdl.script(), src, targetSession),
-                        convertedDdl.deferredStatements().stream()
-                                .map(sql -> normalizePasteDdlForTarget(sql, src, targetSession))
-                                .toList(),
-                        convertedDdl.targetTableName());
-                // 模式限定词对齐目标：有模式的库改为目标模式名；informix/gbase8s/mysql 等无模式库直接去掉限定
-                List<String> rewrittenDeferred = new ArrayList<>();
-                for (String deferredSql : convertedDdl.deferredStatements()) {
-                    rewrittenDeferred.add(rewriteSchemaQualifiers(
-                            deferredSql, targetSession, targetSchema));
-                }
-                convertedDdl = new ConvertedDdl(
-                        rewriteSchemaQualifiers(
-                                convertedDdl.script(), targetSession, targetSchema),
-                        rewrittenDeferred,
-                        convertedDdl.targetTableName());
-                if (isTable) {
-                    indexDdl = stripPasteSchemaQualifiers(
-                            indexDdl, targetSession, targetDatabase, targetSchema);
+                String originalDdl = fetchObjectDdl(sourceConn, src, kind, name);
+                String sourceEffectiveType = MigrationConnectInfo.resolveSourceEffectiveType(src, sourceCatalog, sourceSchema);
+                boolean replayNative = MigrationConnectInfo.canReplayNativeObjectDdl(
+                        src, targetSession, pasteTargetType, sourceEffectiveType);
+                ConvertedDdl convertedDdl;
+                if (kind == CopyKind.VIEW && !replayNative) {
                     convertedDdl = new ConvertedDdl(
-                            stripPasteSchemaQualifiers(
-                                    convertedDdl.script(), targetSession,
-                                    targetDatabase, targetSchema),
-                            convertedDdl.deferredStatements().stream()
-                                    .map(sql -> stripPasteSchemaQualifiers(
-                                            sql, targetSession, targetDatabase, targetSchema))
-                                    .toList(),
-                            convertedDdl.targetTableName());
-                }
-                if (oracleCompatibilityMode) {
-                    indexDdl = DdlNormalizer.normalizeOracleCompatibility(indexDdl);
+                            ViewSynonymDdlConverter.convertView(
+                                    originalDdl, name, sourceEffectiveType,
+                                    pasteTargetType, targetSchema,
+                                    MigrationConnectInfo.usesOracleQuotedIdentifiers(targetSession, pasteTargetType),
+                                    src == null ? null : src.getDbtype(),
+                                    targetSession == null ? null : targetSession.getDbtype()),
+                            List.of(), name);
+                } else if (kind == CopyKind.SYNONYM && !replayNative) {
                     convertedDdl = new ConvertedDdl(
-                            DdlNormalizer.normalizeOracleCompatibility(convertedDdl.script()),
-                            convertedDdl.deferredStatements().stream()
-                                    .map(DdlNormalizer::normalizeOracleCompatibility)
-                                    .toList(),
-                            convertedDdl.targetTableName());
+                            ViewSynonymDdlConverter.convertSynonym(
+                                    originalDdl, name, sourceEffectiveType,
+                                    targetSession.getDbtype() == null || targetSession.getDbtype().isBlank()
+                                            ? pasteTargetType : targetSession.getDbtype(),
+                                    pasteTargetType, targetSchema,
+                                    MigrationConnectInfo.usesOracleQuotedIdentifiers(targetSession, pasteTargetType)),
+                            List.of(), name);
+                } else if (kind == CopyKind.SEQUENCE && !replayNative) {
+                    String sourceSequenceDdl = SqlModeDdlSupport.removeSetEnvironmentSqlMode(originalDdl);
+                    convertedDdl = new ConvertedDdl(
+                            MigrationConnectInfo.isOracleCompatibilityMode(targetSession, pasteTargetType)
+                                    ? SequenceDdlConverter.convertForOracleCompatibility(sourceSequenceDdl, name, targetSchema)
+                                    : SequenceDdlConverter.convert(sourceSequenceDdl, name,
+                                            targetSession.getDbtype() == null || targetSession.getDbtype().isBlank()
+                                                    ? pasteTargetType : targetSession.getDbtype(),
+                                            targetSchema,
+                                            MigrationConnectInfo.usesOracleQuotedIdentifiers(targetSession, pasteTargetType)),
+                            List.of(), name);
+                } else {
+                    convertedDdl = new ConvertedDdl(originalDdl, List.of(), name);
                 }
+                PreviewTexts pv = normalizePreview(convertedDdl, null, src, targetSession,
+                        targetDatabase, targetSchema, false, oracleCompatibilityMode);
+                String convertedText = commentSqlModeLine(pv.script());
+                String commentedBlock = commented(originalDdl) + "\n";
+                commentedBlockHolder[0] = commentedBlock;
+                Platform.runLater(() -> {
+                    if (!dialog.getStage().isShowing()) return;
+                    sqlArea.replaceText(commentedBlock + convertedText);
+                    loadingIcon.setVisible(false);
+                    loadingIcon.setManaged(false);
+                    okButton.setDisable(false);
+                });
             } catch (Exception e) {
                 String msg = e.getMessage();
                 LOG.error("加载对象DDL失败: {}", msg, e);
                 Platform.runLater(() -> {
-                    if (!dialog.getStage().isShowing()) {
-                        return;
-                    }
+                    if (!dialog.getStage().isShowing()) return;
                     AlertUtil.CustomAlert(I18n.t("common.error", "错误"),
                             I18n.t("tablecopy.error.load_ddl_failed", "加载DDL失败：%s").formatted(msg));
                     dialog.getStage().close();
                 });
-                return;
             }
-            String original = originalDdl;
-            String converted = commentSqlModeLine(convertedDdl.script());
-            String indexes = indexDdl;
-            // 索引与外键/触发器一样放到数据迁移后执行（索引构建规则不变，只调整执行时机）
-            String postDataSql = (indexes == null || indexes.isBlank() ? "" : indexes + "\n")
-                    + String.join("\n", convertedDdl.deferredStatements());
-            String generatedTargetName = parseCreateTableName(convertedDdl.script());
-            if (generatedTargetName.isBlank()) {
-                generatedTargetName = convertedDdl.targetTableName();
-            }
-            generatedTargetNameHolder[0] = generatedTargetName;
-            String commentedBlock = commented(original) + "\n";
-            commentedBlockHolder[0] = commentedBlock;
-            Platform.runLater(() -> {
-                if (!dialog.getStage().isShowing()) {
-                    return;
-                }
-                sqlArea.replaceText(commentedBlock + converted);
-                if (isTable) {
-                    postDataArea.replaceText(postDataSql);
-                }
-                loadingIcon.setVisible(false);
-                loadingIcon.setManaged(false);
-                okButton.setDisable(false);
-            });
         });
+
 
         if (dialog.showAndWait() != okType) {
             return;
@@ -510,8 +472,7 @@ public final class TableCopyPasteHandler {
         }
         String ddlText = stripCommentLines(sqlArea.getText());
         if (isTable) {
-            ddlText = stripPasteSchemaQualifiers(
-                    ddlText, targetSession, targetDatabase, targetSchema);
+            ddlText = PasteDdlService.stripSchemaQualifiers(ddlText, targetSession, targetDatabase, targetSchema, sourceQualifierCandidates());
         }
         // 目标表名从（可能被用户修改过的）建表语句中提取：保留模式限定，与实际执行的 DDL 一致
         String ddlTargetName = parseCreateTableName(ddlText);
@@ -530,10 +491,9 @@ public final class TableCopyPasteHandler {
         String finalDdlText = ddlText;
         String generatedTargetName = generatedTargetNameHolder[0] == null
                 ? ddlTargetName : generatedTargetNameHolder[0];
-        String postDataSql = stripPasteSchemaQualifiers(
-                postDataArea.getText(), targetSession, targetDatabase, targetSchema);
+        String postDataSql = PasteDdlService.stripSchemaQualifiers(postDataArea.getText(), targetSession, targetDatabase, targetSchema, sourceQualifierCandidates());
         // 索引在 post-data 区块中：改名后的索引名前缀和 ON 目标表在这里统一重写
-        String finalPostData = rewriteIndexStatementsForTarget(postDataSql, lastSegment(name), ddlTargetName);
+        String finalPostData = PasteDdlService.rewriteIndexStatementsForTarget(postDataSql, lastSegment(name), ddlTargetName);
         List<String> finalDeferred = new ArrayList<>();
         for (String deferredSql : TableDdlConverter.executableStatements(finalPostData)) {
             finalDeferred.add(TableDdlConverter.retargetDeferredSql(
@@ -541,10 +501,8 @@ public final class TableCopyPasteHandler {
         }
         AppExecutor.runAsync(() -> {
             try {
-                executeDdl(targetSession, finalDdlText);
-                if (!migrateData) {
-                    executeDdl(targetSession, String.join("\n", finalDeferred));
-                }
+                PasteDdlService.executeScripts(targetSession, targetMappingType(targetSession),
+                        finalDdlText, migrateData ? "" : String.join("\n", finalDeferred));
             } catch (Exception e) {
                 // 建表失败：弹出错误信息（不用系统通知）
                 String msg = e.getMessage();
@@ -579,7 +537,7 @@ public final class TableCopyPasteHandler {
         }
         AppExecutor.runAsync(() -> {
             try {
-                executeDdl(dst, ddlText);
+                PasteDdlService.executeScript(dst, ddlText, targetMappingType(dst));
             } catch (Exception e) {
                 // 创建失败：弹出错误信息（不用系统通知）
                 String msg = e.getMessage();
@@ -700,153 +658,21 @@ public final class TableCopyPasteHandler {
 
     /** DDL 转换基准：GBase 仅 mysql sqlmode 按 MySQL 处理，oracle sqlmode 忽略、按数据库类型转换。
      *  主键、唯一、CHECK 等约束随建表执行；外键和触发器在数据完成后执行。 */
-    private static ConvertedDdl buildConvertedDdl(Connection conn, Connect src, Connect dst,
-                                                  String srcTable, String dstTable) throws Exception {
-        DatabasePlatform sourcePlatform = platform(src);
-        String sourceType = sourceMappingType(src);
-        String targetType = targetMappingType(dst);
-        String sourceEffectiveType = MigrationConnectInfo.resolveSourceEffectiveType(src, conn);
-        boolean nativeReplay = sourceType != null && targetType != null
-                && MigrationConnectInfo.canReplayNativeTableDdl(
-                        src, dst, targetType, sourceEffectiveType);
-        String sourceDbName = sourceSchema != null && !sourceSchema.isBlank()
-                ? sourceSchema : sourceCatalog;
-        try {
-            return TableDdlConverter.convert(conn, sourcePlatform, sourceDbName,
-                    sourceType, targetType, sourceEffectiveType, nativeReplay,
-                    srcTable, dstTable,
-                    MigrationConnectInfo.usesOracleQuotedIdentifiers(dst, targetType),
-                    dst == null ? null : dst.getDbtype(),
-                    dst == null ? null : dst.getSqlmode());
-        } catch (ObjectDdlService.DdlUnsupportedException e) {
-            throw new IllegalStateException(
-                    I18n.t("tablecopy.error.ddl_unsupported", "该数据库不支持导出此对象的DDL"));
-        }
-    }
 
-    private static String normalizePasteDdlForTarget(String ddl, Connect src, Connect target) {
-        if (ddl == null || ddl.isBlank()) {
-            return ddl;
-        }
-        String normalized = DdlNormalizer.normalizeForTarget(ddl,
-                src == null ? null : src.getDbtype(),
-                target == null ? null : target.getDbtype(), false);
-        try {
-            if (target != null && platform(target).has(PlatformCapability.DDL_QUALIFIES_TABLE_WITH_SCHEMA)) {
-                return normalized;
-            }
-        } catch (Exception ignored) {
-            LOG.warn("Non-fatal exception caught and ignored (fallback behavior unchanged)", ignored);
-        }
-        java.util.LinkedHashSet<String> owners = new java.util.LinkedHashSet<>();
-        if (sourceOwner != null && !sourceOwner.isBlank()) {
-            owners.add(sourceOwner);
-        }
-        if (src != null) {
-            owners.add(src.getUsername());
-        }
-        try {
-            if (src != null
-                    && platform(src).catalogModel() == DatabasePlatform.CatalogModel.SCHEMA
-                    && sourceCatalog != null && !sourceCatalog.isBlank()) {
-                owners.add(sourceCatalog);
-            }
-        } catch (Exception ignored) {
-            LOG.warn("Non-fatal exception caught and ignored (fallback behavior unchanged)", ignored);
-        }
-        return SqlModeDdlSupport.removeOwnerQualifiers(normalized, owners);
-    }
 
     /** 按目标有效 SQLMODE 解析并执行；SQLMODE 不可用时回退目标库类型。 */
-    private static void executeDdl(Connect dst, String ddlText) throws Exception {
-        SqlParser parser = targetPasteParser(dst);
-        try (Connection conn = new ConnectionServiceImpl().createConnection(dst);
-             Statement stmt = conn.createStatement()) {
-            switchPasteSchema(conn, dst);
-            Sql currentSql = new Sql();
-            for (SqlParserUtil.Segment segment : SqlParserUtil.split(ddlText)) {
-                String remainingChunk = segment.getText();
-                while (remainingChunk != null && !remainingChunk.isBlank()) {
-                    currentSql = parser.modifySql(currentSql, remainingChunk);
-                    if (!currentSql.getSqlEnd()) {
-                        break;
-                    }
-                    String statement = currentSql.getSqlstr();
-                    if (SqlParserUtil.isExecutableStatement(statement)) {
-                        executeStatement(stmt, statement);
-                    }
-                    remainingChunk = currentSql.getSqlRemainder();
-                    currentSql = new Sql();
-                }
-            }
-            if (SqlParserUtil.isExecutableStatement(currentSql.getSqlstr())) {
-                executeStatement(stmt, currentSql.getSqlstr());
-            }
-        }
-    }
 
     /**
      * 粘贴 SQL 的语法解析以目标 SQLMODE 优先，其次目标库类型。
      * 例如 Kingbase Oracle 模式使用 Oracle 解析规则，不影响实际连接仍由 Kingbase 驱动执行。
      */
-    private static SqlParser targetPasteParser(Connect dst) {
-        String syntaxType = targetMappingType(dst);
-        if (syntaxType != null && !syntaxType.isBlank()) {
-            return SqlParserSelector.resolve(resolver(), dst, syntaxType);
-        }
-        return SqlParserSelector.resolve(resolver(), dst, null);
-    }
 
     /**
      * 粘贴执行不做方言 sessionInit，只切换到目标 schema。
      * GBase 8s/MySQL 的目标库已在连接 URL 中定位，无需额外切换。
      */
-    private static void switchPasteSchema(Connection conn, Connect dst) {
-        String schema = dst == null ? null : dst.getSessionCatalog();
-        if (schema == null || schema.isBlank()) {
-            return;
-        }
-        DatabasePlatform targetPlatform = platform(dst);
-        if (targetPlatform.has(PlatformCapability.DDL_QUALIFIES_TABLE_WITH_SCHEMA)) {
-            // SQL Server 无法切换当前 schema，DDL 中保留目标模式。
-            return;
-        }
-        try {
-            conn.setSchema(schema);
-            return;
-        } catch (Exception ignored) {
-            LOG.warn("Non-fatal exception caught and ignored (fallback behavior unchanged)", ignored);
-        }
-        String dbtype = dst.getDbtype() == null ? "" : dst.getDbtype().toUpperCase(java.util.Locale.ROOT);
-        String quoted = "\"" + schema.replace("\"", "\"\"") + "\"";
-        String sql = switch (dbtype) {
-            case "ORACLE", "DAMENG" -> "ALTER SESSION SET CURRENT_SCHEMA = " + quoted;
-            case "POSTGRESQL", "OPENGAUSS", "KINGBASE", "GBASE 8C" ->
-                    "SET search_path TO " + quoted;
-            case "DB2" -> "SET CURRENT SCHEMA " + quoted;
-            default -> null;
-        };
-        if (sql != null) {
-            try (Statement stmt = conn.createStatement()) {
-                stmt.execute(sql);
-            } catch (Exception ignored) {
-                LOG.warn("Non-fatal exception caught and ignored (fallback behavior unchanged)", ignored);
-            }
-        }
-    }
 
     /** 执行单条 DDL：去掉普通语句末尾分号（BEGIN/DECLARE 及 END; 结尾的 PL/SQL 块保留 END 的分号）。 */
-    private static void executeStatement(Statement stmt, String statement) throws Exception {
-        String execSql = statement == null ? "" : statement.trim();
-        String upper = execSql.toUpperCase(java.util.Locale.ROOT);
-        if (!(upper.startsWith("BEGIN") || upper.startsWith("DECLARE")
-                || SqlParserUtil.endsWithPlSqlEndSemicolon(execSql)) && execSql.endsWith(";")) {
-            execSql = execSql.substring(0, execSql.length() - 1).trim();
-        }
-        if (!execSql.isEmpty()) {
-            stmt.execute(execSql);
-        }
-    }
 
     /**
      * 从建表语句文本提取目标表名：第一个 CREATE TABLE 后的名字，去引号/反引号/方括号，
@@ -978,7 +804,7 @@ public final class TableCopyPasteHandler {
             AppExecutor.runAsync(() -> {
                 try {
                     if (deferredStatements != null && !deferredStatements.isEmpty()) {
-                        executeDdl(dst, String.join("\n", deferredStatements));
+                        PasteDdlService.executeScript(dst, String.join("\n", deferredStatements), targetMappingType(dst));
                     }
                 } catch (Exception ex) {
                     LOG.error("表数据迁移后创建外键/触发器失败", ex);
@@ -1062,76 +888,8 @@ public final class TableCopyPasteHandler {
 
     /** 生成源表索引 DDL，供建表弹窗编辑并在建表时一并执行；跳过主键支撑索引（已在建表 DDL 内联创建）。
      *  改名粘贴时索引名改为 <目标表名>_<原索引名> 避免同模式冲突。 */
-    private static String buildIndexDdl(Connection conn, Connect src, Connect dst,
-                                        String srcTable, String dstTable,
-                                        String convertedDdl) {
-        String targetType = targetMappingType(dst);
-        boolean oracleQuoteIdentifiers =
-                MigrationConnectInfo.usesOracleQuotedIdentifiers(dst, targetType);
-        String dbName = sourceSchema != null && !sourceSchema.isBlank() ? sourceSchema : sourceCatalog;
-        List<Index> indexes;
-        List<String> pkColumns;
-        String sourceEffectiveType;
-        DatabasePlatform sourcePlatform = platform(src);
-        try {
-            sourceEffectiveType = MigrationConnectInfo.resolveSourceEffectiveType(src, conn);
-            // 按表取索引：全模式列表在 Oracle 等库上要对整个 all_ind_columns 做聚合，很慢
-            indexes = sourcePlatform.metadata().getTableIndexes(conn, dbName, srcTable);
-            pkColumns = sourcePlatform.metadata().getPrimaryKeyColumns(conn, srcTable);
-        } catch (Exception e) {
-            LOG.error("索引DDL生成失败: {}", e.getMessage(), e);
-            return "-- " + I18n.t("tablecopy.error.index_generate_failed", "索引DDL生成失败：%s")
-                    .formatted(e.getMessage()) + "\n";
-        }
-        boolean nativeDdl = MigrationConnectInfo.canReplayNativeTableDdl(
-                src, dst, targetType, sourceEffectiveType);
-        if (convertedDdl != null && tableDdlAlreadyHasIndexes(convertedDdl, targetType, nativeDdl)) {
-            return "";
-        }
-        if (indexes == null || indexes.isEmpty()) {
-            return "";
-        }
-        // srcTable 可能带模式限定（testschema.t），索引元数据中的表名是裸名，按最后一段匹配
-        String srcTableBare = srcTable != null && srcTable.contains(".")
-                ? srcTable.substring(srcTable.lastIndexOf('.') + 1) : srcTable;
-        StringBuilder sb = new StringBuilder();
-        for (Index index : indexes) {
-            if (index == null) {
-                continue;
-            }
-            String idxTable = index.getTableName() != null && !index.getTableName().isBlank()
-                    ? index.getTableName() : index.getTabname();
-            if (idxTable == null || !idxTable.equalsIgnoreCase(srcTableBare)) {
-                continue; // 只处理源表的索引
-            }
-            String indexName = index.getName();
-            String columns = index.getCols() != null && !index.getCols().isBlank()
-                    ? index.getCols()
-                    : (index.getIndexCols() == null ? "" : index.getIndexCols());
-            if (indexName == null || indexName.isBlank() || columns.isBlank()) {
-                continue;
-            }
-            if ("PRIMARY".equalsIgnoreCase(indexName)
-                    || sameColumns(columns, pkColumns)) {
-                continue; // 主键及其支撑唯一索引已在建表 DDL 中内联创建
-            }
-            // 源/目标裸名一致不算改名；改名时索引用目标裸名做前缀（索引名不能带模式点）
-            String dstTableBare = lastSegment(dstTable);
-            String targetIndexName = srcTableBare.equalsIgnoreCase(dstTableBare)
-                    ? indexName
-                    : dstTableBare + "_" + indexName;
-            sb.append(IndexDdlConverter.convert(
-                            index, targetIndexName, dstTable, columns, targetType,
-                            oracleQuoteIdentifiers))
-                    .append('\n');
-        }
-        return sb.toString();
-    }
 
     /** 粘贴转换的源端类型：以当前列表里源连接的 sqlmode 为准，无 sqlmode 时为源库类型。 */
-    private static String sourceMappingType(Connect src) {
-        return MigrationConnectInfo.sourceMappingType(src);
-    }
 
     /** 粘贴目标方言：以当前列表里目标连接的 sqlmode 为准，无 sqlmode 时使用目标连接数据库类型。 */
     private static String targetMappingType(Connect dst) {
@@ -1141,70 +899,10 @@ public final class TableCopyPasteHandler {
 
     /** 用户在弹窗中改名建表语句时，同步修正生成索引语句里的目标表名/索引名。
      *  oldTable/newTable 均为裸名可能不同；newTable 可带模式限定（与实际执行的 DDL 一致）。 */
-    private static String rewriteIndexStatementsForTarget(String ddlText, String oldTable, String newTable) {
-        String newBare = lastSegment(newTable);
-        if (ddlText == null || ddlText.isBlank()
-                || oldTable == null || newTable == null || oldTable.equalsIgnoreCase(newBare)) {
-            return ddlText;
-        }
-        StringBuilder sb = new StringBuilder();
-        for (String line : ddlText.split("\n", -1)) {
-            String upper = line.toUpperCase(java.util.Locale.ROOT);
-            if (upper.contains("CREATE") && upper.contains("INDEX")) {
-                line = line.replaceAll("(?i)\\bON\\s+(?:[\"'`\\[\\]\\w.]+\\.)?[\"'`\\[\\]]*"
-                                + java.util.regex.Pattern.quote(oldTable) + "[\"'`\\[\\]]*\\b",
-                        " ON " + java.util.regex.Matcher.quoteReplacement(newTable));
-                java.util.regex.Matcher m = java.util.regex.Pattern
-                        .compile("(?i)^\\s*CREATE\\s+(?:UNIQUE\\s+|CLUSTER\\s+|CLUSTERED\\s+|NONCLUSTERED\\s+)*INDEX\\s+([^\\s(]+)")
-                        .matcher(line);
-                if (m.find()) {
-                    String indexName = m.group(1);
-                    String bare = indexName.replaceAll("[\"'`\\[\\]]", "");
-                    // 索引名不能带模式点，改名前缀用目标裸名
-                    if (!bare.regionMatches(true, 0, newBare + "_", 0, newBare.length() + 1)) {
-                        line = line.substring(0, m.start(1)) + newBare + "_" + indexName
-                                + line.substring(m.end(1));
-                    }
-                }
-            }
-            sb.append(line).append('\n');
-        }
-        return sb.toString();
-    }
 
     /** 建表 DDL 已含索引定义时不再追加索引语句（例如 MySQL 的 SHOW CREATE TABLE、Informix 系 printTable）。 */
-    private static boolean tableDdlAlreadyHasIndexes(String ddl, String dbType, boolean nativeDdl) {
-        if (ddl == null || ddl.isBlank()) {
-            return false;
-        }
-        if (java.util.regex.Pattern.compile("(?is)\\bCREATE\\s+(?:UNIQUE\\s+|CLUSTER\\s+)?INDEX\\b")
-                    .matcher(ddl).find()) {
-            return true;
-        }
-        return nativeDdl && "MYSQL".equalsIgnoreCase(dbType)
-                && java.util.regex.Pattern.compile("(?is)\\b(?:KEY|INDEX)\\b").matcher(ddl).find();
-    }
 
     /** 索引列与主键列是否为同一组（大小写/顺序/引号不敏感）：是则说明该唯一索引是主键支撑索引。 */
-    private static boolean sameColumns(String indexColumns, List<String> pkColumns) {
-        if (pkColumns == null || pkColumns.isEmpty()) {
-            return false;
-        }
-        String[] idxCols = indexColumns.split(",");
-        if (idxCols.length != pkColumns.size()) {
-            return false;
-        }
-        java.util.Set<String> idxSet = new java.util.HashSet<>();
-        for (String c : idxCols) {
-            idxSet.add(c.trim().replaceAll("[\"'`\\[\\]]", "").toLowerCase(java.util.Locale.ROOT));
-        }
-        for (String pk : pkColumns) {
-            if (!idxSet.contains(pk == null ? "" : pk.trim().toLowerCase(java.util.Locale.ROOT))) {
-                return false;
-            }
-        }
-        return true;
-    }
 
     // ------------------------------------------------------------------
     // 辅助
@@ -1263,63 +961,11 @@ public final class TableCopyPasteHandler {
      * 目标是无模式限定词的库（informix/gbase8s/mysql）时直接去掉限定词。
      * 限定词候选：源模式名（含 SCHEMA 模型的 catalog、限定名首段）与源对象属主。
      */
-    private static String rewriteSchemaQualifiers(String ddl, Connect dst, String targetSchema) {
-        if (ddl == null || ddl.isBlank()) {
-            return ddl;
-        }
-        boolean strip;
-        try {
-            strip = platform(dst).catalogModel() == DatabasePlatform.CatalogModel.DATABASE;
-        } catch (Exception e) {
-            LOG.error("Exception caught and handled by fallback (no rethrow)", e);
-            return ddl;
-        }
-        String replacement = targetSchema == null || targetSchema.isBlank() ? null : targetSchema.trim();
-        if (!strip && replacement == null) {
-            return ddl;
-        }
-        String result = ddl;
-        for (String qualifier : sourceQualifierCandidates()) {
-            result = DdlTextSupport.rewriteQualifier(result, qualifier, strip ? null : replacement);
-        }
-        return result;
-    }
 
     /**
      * 表粘贴统一去掉源库、源模式、目标库、目标模式限定词，依赖目标会话当前位置执行。
      * 只匹配已知限定词，避免误删普通表达式中的点号。
      */
-    private static String stripPasteSchemaQualifiers(String ddl,
-                                                     Connect dst,
-                                                     String targetDatabase,
-                                                     String targetSchema) {
-        if (ddl == null || ddl.isBlank()) {
-            return ddl;
-        }
-        java.util.LinkedHashSet<String> candidates =
-                new java.util.LinkedHashSet<>(sourceQualifierCandidates());
-        if (targetDatabase != null && !targetDatabase.isBlank()) {
-            candidates.add(targetDatabase.trim());
-        }
-        boolean stripTargetSchema = true;
-        try {
-            // SQL Server 没有会话级 schema 切换，非默认模式必须保留目标模式限定。
-            stripTargetSchema = !platform(dst).has(PlatformCapability.DDL_QUALIFIES_TABLE_WITH_SCHEMA);
-        } catch (Exception ignored) {
-            LOG.warn("Non-fatal exception caught and ignored (fallback behavior unchanged)", ignored);
-        }
-        if (stripTargetSchema && targetSchema != null && !targetSchema.isBlank()) {
-            candidates.add(targetSchema.trim());
-        }
-        String result = ddl;
-        for (String qualifier : candidates.stream()
-                .filter(s -> s != null && !s.isBlank())
-                .sorted(java.util.Comparator.comparingInt(String::length).reversed())
-                .toList()) {
-            result = DdlTextSupport.rewriteQualifier(result, qualifier, null);
-        }
-        return result;
-    }
 
     /** 源端可能出现的限定词候选：源模式、SCHEMA 模型的 catalog（即模式名）、限定名首段、对象属主。 */
     private static java.util.Set<String> sourceQualifierCandidates() {
@@ -1349,6 +995,36 @@ public final class TableCopyPasteHandler {
     }
 
     /** 对象类型展示名（弹窗标题/源位置/通知用）。 */
+    private static final String SOURCE_DDL_PLACEHOLDER = "-- 源对象DDL参考块加载中（注释参考，不会执行）...\n";
+
+    private record PreviewTexts(String script, String indexDdl, List<String> deferredStatements,
+                                String targetTableName) {}
+
+    /** 粘贴预览脚本统一规范化/限定词处理（保持原顺序），不改动用户可编辑的输入区结构。 */
+    private static PreviewTexts normalizePreview(ConvertedDdl raw, String rawIndex,
+                                                 Connect src, Connect targetSession,
+                                                 String targetDatabase, String targetSchema,
+                                                 boolean isTable, boolean oracleCompatibilityMode) {
+        String indexDdl = rawIndex;
+        List<String> deferred = new ArrayList<>();
+        for (String sql : raw.deferredStatements()) deferred.add(PasteDdlService.normalizeForTarget(sql, src, targetSession, sourceQualifierCandidates()));
+        indexDdl = PasteDdlService.normalizeForTarget(indexDdl, src, targetSession, sourceQualifierCandidates());
+        String script = PasteDdlService.normalizeForTarget(raw.script(), src, targetSession, sourceQualifierCandidates());
+        deferred = deferred.stream().map(sql -> PasteDdlService.rewriteSchemaQualifiers(sql, targetSession, targetSchema, sourceQualifierCandidates())).toList();
+        script = PasteDdlService.rewriteSchemaQualifiers(script, targetSession, targetSchema, sourceQualifierCandidates());
+        if (isTable) {
+            indexDdl = PasteDdlService.stripSchemaQualifiers(indexDdl, targetSession, targetDatabase, targetSchema, sourceQualifierCandidates());
+            script = PasteDdlService.stripSchemaQualifiers(script, targetSession, targetDatabase, targetSchema, sourceQualifierCandidates());
+            deferred = deferred.stream().map(sql -> PasteDdlService.stripSchemaQualifiers(sql, targetSession, targetDatabase, targetSchema, sourceQualifierCandidates())).toList();
+        }
+        if (oracleCompatibilityMode) {
+            indexDdl = DdlNormalizer.normalizeOracleCompatibility(indexDdl);
+            script = DdlNormalizer.normalizeOracleCompatibility(script);
+            deferred = deferred.stream().map(DdlNormalizer::normalizeOracleCompatibility).toList();
+        }
+        return new PreviewTexts(script, indexDdl, deferred, raw.targetTableName());
+    }
+
     private static String kindDisplayName(CopyKind kind) {
         if (kind == null) {
             return "";

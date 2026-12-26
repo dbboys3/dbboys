@@ -49,8 +49,8 @@ final class OracleTypeRenderer implements TargetTypeRenderer {
             case DATE -> "DATE";
             case TIME -> {
                 warnings.add("目标平台 " + target + " 无独立 TIME 类型，列 " + name
-                        + " 已改为 VARCHAR2(8)（HH24:MI:SS 文本）");
-                yield "VARCHAR2(8)";
+                        + " 已改为 VARCHAR2(32)（HH24:MI:SS 文本）");
+                yield "VARCHAR2(32)";
             }
             case DATETIME -> "DATE";
             case TIMESTAMP -> "TIMESTAMP";

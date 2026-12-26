@@ -111,7 +111,8 @@ public final class SequenceDdlConverter {
             ddl.append(" START WITH ").append(spec.start());
         }
         if (Boolean.TRUE.equals(spec.cacheSpecified())) {
-            ddl.append(" CACHE ").append(spec.cache());
+            if (isCacheAtMostOne(spec)) ddl.append(" NOCACHE");
+            else ddl.append(" CACHE ").append(spec.cache());
         } else if (Boolean.FALSE.equals(spec.cacheSpecified())) {
             ddl.append(" NOCACHE");
         }
@@ -140,7 +141,8 @@ public final class SequenceDdlConverter {
             ddl.append(" START WITH ").append(spec.start());
         }
         if (Boolean.TRUE.equals(spec.cacheSpecified())) {
-            ddl.append(" CACHE ").append(spec.cache());
+            if (isCacheAtMostOne(spec)) ddl.append(" NOCACHE");
+            else ddl.append(" CACHE ").append(spec.cache());
         }
         return ddl.append(';').toString();
     }
@@ -181,7 +183,7 @@ public final class SequenceDdlConverter {
         List<String> lines = new ArrayList<>();
         lines.add("CREATE SEQUENCE " + targetName(
                 spec.name(), "POSTGRESQL", targetSchema, false));
-        appendCommonNumberOptions(lines, spec, "NO MINVALUE", "NO MAXVALUE");
+        appendBigIntNumberOptions(lines, spec, "NO MINVALUE", "NO MAXVALUE");
         if (Boolean.TRUE.equals(spec.cacheSpecified())) {
             lines.add("CACHE " + spec.cache());
         } else if (Boolean.FALSE.equals(spec.cacheSpecified())) {
@@ -191,11 +193,43 @@ public final class SequenceDdlConverter {
         return String.join("\n    ", lines) + ";";
     }
 
+    private static boolean isCacheAtMostOne(SequenceSpec spec) {
+        try {
+            return new BigInteger(String.valueOf(spec.cache())).compareTo(BigInteger.ONE) <= 0;
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
+    private static void appendBigIntNumberOptions(List<String> lines, SequenceSpec spec,
+                                                  String noMin, String noMax) {
+        if (spec.start() != null) lines.add("START WITH " + spec.start());
+        if (spec.increment() != null) lines.add("INCREMENT BY " + spec.increment());
+        BigInteger maxB = BigInteger.valueOf(Long.MAX_VALUE);
+        BigInteger minB = BigInteger.valueOf(Long.MIN_VALUE);
+        boolean minInRange = spec.minValue() != null
+                && new BigInteger(spec.minValue()).compareTo(minB) >= 0;
+        if (minInRange) {
+            lines.add("MINVALUE " + spec.minValue());
+        } else if (noMin != null && (Boolean.FALSE.equals(spec.minSpecified())
+                || (spec.minValue() != null && !minInRange))) {
+            lines.add(noMin);
+        }
+        boolean maxInRange = spec.maxValue() != null
+                && new BigInteger(spec.maxValue()).compareTo(maxB) <= 0;
+        if (maxInRange) {
+            lines.add("MAXVALUE " + spec.maxValue());
+        } else if (noMax != null && (Boolean.FALSE.equals(spec.maxSpecified())
+                || (spec.maxValue() != null && !maxInRange))) {
+            lines.add(noMax);
+        }
+    }
+
     private static String buildSqlServer(SequenceSpec spec, String targetSchema) {
         List<String> lines = new ArrayList<>();
         lines.add("CREATE SEQUENCE " + targetName(
                 spec.name(), "SQLSERVER", targetSchema, false));
-        appendCommonNumberOptions(lines, spec, null, null);
+        appendBigIntNumberOptions(lines, spec, null, null);
         if (Boolean.TRUE.equals(spec.cacheSpecified())) {
             lines.add("CACHE " + spec.cache());
         } else if (Boolean.FALSE.equals(spec.cacheSpecified())) {
@@ -210,9 +244,9 @@ public final class SequenceDdlConverter {
         lines.add("CREATE SEQUENCE " + targetName(
                 spec.name(), "DB2", targetSchema, false));
         lines.add("AS BIGINT");
-        appendCommonNumberOptions(lines, spec, "NO MINVALUE", "NO MAXVALUE");
+        appendBigIntNumberOptions(lines, spec, "NO MINVALUE", "NO MAXVALUE");
         if (Boolean.TRUE.equals(spec.cacheSpecified())) {
-            lines.add("CACHE " + spec.cache());
+            lines.add(isCacheAtMostOne(spec) ? "NO CACHE" : "CACHE " + spec.cache());
         } else if (Boolean.FALSE.equals(spec.cacheSpecified())) {
             lines.add("NO CACHE");
         }
@@ -228,15 +262,18 @@ public final class SequenceDdlConverter {
         if (spec.increment() != null) {
             ddl.append(" INCREMENT BY ").append(spec.increment());
         }
-        if (spec.maxValue() != null) {
+        if (spec.maxValue() != null
+                && new BigInteger(spec.maxValue()).compareTo(BigInteger.valueOf(Long.MAX_VALUE)) <= 0) {
             ddl.append(" MAXVALUE ").append(spec.maxValue());
         }
-        if (spec.minValue() != null) {
+        if (spec.minValue() != null
+                && new BigInteger(spec.minValue()).compareTo(BigInteger.valueOf(Long.MIN_VALUE)) >= 0) {
             ddl.append(" MINVALUE ").append(spec.minValue());
         }
         ddl.append(spec.cycle() ? " CYCLE" : " NOCYCLE");
         if (Boolean.TRUE.equals(spec.cacheSpecified())) {
-            ddl.append(" CACHE ").append(spec.cache());
+            if (isCacheAtMostOne(spec)) ddl.append(" NOCACHE");
+            else ddl.append(" CACHE ").append(spec.cache());
         } else if (Boolean.FALSE.equals(spec.cacheSpecified())) {
             ddl.append(" NOCACHE");
         }

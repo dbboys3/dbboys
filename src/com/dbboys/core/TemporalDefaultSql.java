@@ -19,7 +19,7 @@ public final class TemporalDefaultSql {
             "SYSDATE (?:YEAR TO )?" + DATETIME_QUALIFIER);
 
     private enum Form {
-        TODAY, CURRENT_DATE, CURRENT, CURRENT_TIMESTAMP,
+        TODAY, CURRENT_DATE, CURRENT_TIME, CURRENT, CURRENT_TIMESTAMP,
         SYSDATE, SYSTIMESTAMP, LOCALTIMESTAMP, QUALIFIED_CURRENT
     }
 
@@ -78,12 +78,26 @@ public final class TemporalDefaultSql {
         }
         if ("CURRENT_DATE".equals(normalized)
                 || "CURRENT DATE".equals(normalized)
-                || "CURRENT_DATE()".equals(normalized)) {
+                || "CURRENT_DATE()".equals(normalized)
+                || "CURDATE()".equals(normalized)) {
             return new Parsed(Form.CURRENT_DATE, Kind.DATE, "");
+        }
+        if ("CURRENT_TIME".equals(normalized)
+                || "CURRENT TIME".equals(normalized)
+                || "CURRENT_TIME()".equals(normalized)
+                || "CURTIME()".equals(normalized)) {
+            return new Parsed(Form.CURRENT_TIME, Kind.DATETIME, "");
+        }
+        if ("'NOW'".equals(normalized)
+                || normalized.matches("NOW\\s*\\(\\s*\\d*\\s*\\)")
+                || "PG_SYSTIMESTAMP()".equals(normalized)
+                || "CLOCK_TIMESTAMP()".equals(normalized)) {
+            return new Parsed(Form.CURRENT_TIMESTAMP, Kind.DATETIME, "");
         }
         if ("CURRENT_TIMESTAMP".equals(normalized)
                 || "CURRENT TIMESTAMP".equals(normalized)
-                || "CURRENT_TIMESTAMP()".equals(normalized)) {
+                || "CURRENT_TIMESTAMP()".equals(normalized)
+                || normalized.matches("CURRENT_TIMESTAMP\\s*\\(\\s*\\d+\\s*\\)")) {
             return new Parsed(Form.CURRENT_TIMESTAMP, Kind.DATETIME, "");
         }
         if ("SYSDATE".equals(normalized) || "SYSDATE()".equals(normalized)
@@ -110,6 +124,13 @@ public final class TemporalDefaultSql {
     }
 
     private static String render(Parsed parsed, Target target) {
+        if (parsed.form() == Form.CURRENT_TIME) {
+            return switch (target) {
+                case INFORMIX -> "CURRENT HOUR TO SECOND";
+                case POSTGRESQL, MYSQL, SQLITE, ANSI -> "CURRENT_TIME";
+                default -> null;
+            };
+        }
         if (parsed.form() == Form.TODAY
                 || parsed.form() == Form.CURRENT_DATE
                 || parsed.kind() == Kind.DATE) {

@@ -1147,6 +1147,13 @@ public abstract class InformixFamilyMetadataRepository implements MetadataReposi
                         rs.getString("constrname"), rs.getString("fktabname"), rs.getString("fk_keys"),
                         rs.getString("pktabname"), rs.getString("pk_keys")});
         if (rows.isEmpty()) {
+            rows = runner.query(fkSql.replace("AND fk_t.tabname = ?", "AND lower(fk_t.tabname) = lower(?)"),
+                    List.of(normalizeTableLookupName(tableName)),
+                    rs -> new String[]{
+                            rs.getString("constrname"), rs.getString("fktabname"), rs.getString("fk_keys"),
+                            rs.getString("pktabname"), rs.getString("pk_keys")});
+        }
+        if (rows.isEmpty()) {
             return List.of();
         }
         Map<String, List<String>> columnsCache = new HashMap<>();
@@ -1188,7 +1195,7 @@ public abstract class InformixFamilyMetadataRepository implements MetadataReposi
             SqlRunner runner = new SqlRunner(conn, DEFAULT_QUERY_TIMEOUT_SECONDS);
             return runner.query("""
                     SELECT trim(c.colname) FROM syscolumns c, systables t
-                    WHERE c.tabid = t.tabid AND t.tabname = ?
+                    WHERE c.tabid = t.tabid AND lower(t.tabname) = lower(?)
                     ORDER BY c.colno
                     """, List.of(tableName), rs -> rs.getString(1));
         } catch (Exception e) {

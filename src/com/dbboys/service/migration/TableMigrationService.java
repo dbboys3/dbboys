@@ -26,11 +26,13 @@ import com.dbboys.service.export.DataMaskSpec;
 import com.dbboys.service.export.DataMasker;
 import com.dbboys.service.export.DefaultMaskConfigBuilder;
 import com.dbboys.service.BackgroundSqlService;
+import com.dbboys.service.GeneratedColumnPolicy;
 import com.dbboys.service.JdbcRawValueSupport;
 import com.dbboys.service.ddl.DdlNormalizer;
 import com.dbboys.service.ddl.DdlTextSupport;
 import com.dbboys.service.ddl.ForeignKeyDdlBuilder;
 import com.dbboys.service.ddl.ObjectDdlService;
+import com.dbboys.service.ddl.SqlScriptRunner;
 import com.dbboys.service.migration.type.CharacterLengthDefaults;
 import com.dbboys.service.migration.type.TypeMapper;
 import javafx.concurrent.Task;
@@ -44,6 +46,7 @@ import java.sql.ResultSet;
 import java.sql.ResultSetMetaData;
 import java.sql.SQLException;
 import java.sql.Statement;
+import java.sql.Time;
 import java.sql.Timestamp;
 import java.sql.Types;
 import java.text.SimpleDateFormat;
@@ -394,12 +397,13 @@ public class TableMigrationService {
             if (ctx.targetMappingType == null) {
                 Connection targetConn = openTargetConnection(targetSessionConnect);
                 try {
-                    ctx.targetMappingType = resolveTargetMappingType(targetSessionConnect, targetConn);
+                    ctx.targetMappingType = resolveTargetMappingType(targetSessionConnect, targetConn, ctx.resolver);
                 } finally {
                     SessionHolder.closeQuietly(targetConn);
                 }
             }
             ctx.targetParser = resolveTargetParser(targetSessionConnect, ctx.targetMappingType);
+            ctx.dialect = MigrationDialectContext.create(request, ctx.targetMappingType);
             logFile("Resolved target mapping type=" + ctx.targetMappingType);
             Map<GroupKey, List<MigrationObjectRef>> groups = groupObjects(request.objects());
             GroupKey sourceGroup = groups.isEmpty() ? null : groups.keySet().iterator().next();
@@ -428,13 +432,14 @@ public class TableMigrationService {
             List<MigrationObjectRef> viewObjects = new ArrayList<>();
             for (int i = 0; i < flatObjects.size(); i++) {
                 MigrationObjectRef.Kind kind = flatObjects.get(i).kind();
-                if (kind == MigrationObjectRef.Kind.TYPE) {
+                int phaseRank = MigrationObjectPlanner.phaseRank(kind);
+                if (phaseRank == 0) {
                     preTableGroups.add(flatGroups.get(i));
                     preTableObjects.add(flatObjects.get(i));
-                } else if (kind == MigrationObjectRef.Kind.TABLE) {
+                } else if (phaseRank == 1) {
                     tableGroups.add(flatGroups.get(i));
                     tableObjects.add(flatObjects.get(i));
-                } else if (kind == MigrationObjectRef.Kind.VIEW) {
+                } else if (phaseRank == 3) {
                     viewGroups.add(flatGroups.get(i));
                     viewObjects.add(flatObjects.get(i));
                 } else {
@@ -456,6 +461,7 @@ public class TableMigrationService {
             throw e;
         } finally {
             logFile("Migration execution finished: elapsedMs=" + elapsedMillis(migrationStartedNanos));
+            ctx.rowCountExecutor.shutdownNow();
             sessions.closeAll();
             backSqlTask.setStmt(null);
             backSqlTask.setConnection(null);
@@ -728,7 +734,7 @@ public class TableMigrationService {
                 || kind == MigrationObjectRef.Kind.TRIGGER;
     }
 
-    private static String tableOwnerKey(MigrationObjectRef object, String tableName) {
+    static String tableOwnerKey(MigrationObjectRef object, String tableName) {
         String catalog = normalizeOwnerPart(object == null ? null : object.catalog());
         String schema = normalizeOwnerPart(object == null ? null : object.schema());
         return catalog + "|" + schema + "|" + normalizeOwnerPart(tableName);
@@ -1018,7 +1024,9 @@ public class TableMigrationService {
             return new ItemResult(object, ItemStatus.SUCCESS, 0, null, null, null);
         }
         MigrationObjectRef.Kind kind = object.kind();
-        Object ddlLock = isTableDependentKind(kind)
+        Object ddlLock = kind == MigrationObjectRef.Kind.FOREIGN_KEY
+                ? ctx.foreignKeyDdlLock
+                : isTableDependentKind(kind)
                 ? ctx.tableDdlLocks.computeIfAbsent(
                         tableOwnerKey(object,
                                 object.parent() == null || object.parent().isBlank()
@@ -1041,7 +1049,7 @@ public class TableMigrationService {
                     }
                 }
                 if (plan.script() != null) {
-                    logDdlFile(object, "TARGET DDL", plan.script());
+                    MigrationDdlPlanner.logDdlFile(object, "TARGET DDL", plan.script());
                     executeScript(ctx, ws, plan.script());
                     commitTarget(ctx, ws);
                     log(ctx.listener, String.format(
@@ -1053,9 +1061,31 @@ public class TableMigrationService {
         } catch (CancellationException e) {
             throw e;
         } catch (Exception e) {
+            if (object.kind() == MigrationObjectRef.Kind.SEQUENCE && isDuplicateObjectError(e)) {
+                log(ctx.listener, String.format(
+                        I18n.t("migration.log.sequence_already_exists",
+                                "%s sequence already exists in target, skipped"),
+                        object.displayName()));
+                return new ItemResult(object, ItemStatus.SUCCESS, 0, null, null, null);
+            }
             log.error("Exception caught and handled by fallback (no rethrow)", e);
             return failureResult(ctx, ws, object, e);
         }
+    }
+
+    private static boolean isDuplicateObjectError(Throwable t) {
+        for (Throwable cur = t; cur != null; cur = cur.getCause()) {
+            if (cur instanceof SQLException se) {
+                String st = se.getSQLState();
+                if ("42P07".equals(st) || "42710".equals(st) || se.getErrorCode() == 955
+                        || se.getErrorCode() == -601) {
+                    return true;
+                }
+                String msg = se.getMessage();
+                if (msg != null && msg.contains("ORA-00955")) return true;
+            }
+        }
+        return false;
     }
 
     private void executeDeferredForLane(MigrationContext ctx, WorkerSession ws,
@@ -1296,13 +1326,41 @@ public class TableMigrationService {
             return new PostDdlPlan(work, null, null, wildcard);
         }
         MigrationRequest request = ctx.request;
+        String targetSemantic = targetTypeForDdl(ctx);
+        if (object.kind() == MigrationObjectRef.Kind.FOREIGN_KEY
+                && !ForeignKeyDdlSplitter.supportsSeparatedForeignKeys(targetSemantic)) {
+            log(ctx.listener, String.format(
+                    I18n.t("migration.log.foreign_key_inline",
+                            "%s foreign key created inline with table"),
+                    object.displayName()));
+            return new PostDdlPlan(work, null, null,
+                    new ItemResult(object, ItemStatus.SUCCESS, 0, null, null, null));
+        }
+        if (object.kind() == MigrationObjectRef.Kind.SEQUENCE
+                && ((ctx.targetPlatform != null
+                && !ctx.targetPlatform.has(PlatformCapability.SUPPORTS_SEQUENCES_FOLDER))
+                || isGbaseMysqlSqlMode(ctx))) {
+            log(ctx.listener, String.format(
+                    I18n.t("migration.log.sequence_unsupported",
+                            "%s sequence skipped: target database does not support sequences"),
+                    object.displayName()));
+            return new PostDdlPlan(work, null, null,
+                    new ItemResult(object, ItemStatus.SUCCESS, 0, null, null, null));
+        }
         String dropSql = request.overwrite() && request.migrateDdl()
-                ? buildDropSql(ctx, object)
+                ? MigrationDdlPlanner.buildDropSql(ctx, object)
                 : null;
         String script = request.migrateDdl()
-                ? rewriteMigrationSchemaQualifiers(
-                        ctx, object, buildDdlScript(ctx, ws, object))
+                ? MigrationDdlPlanner.rewriteMigrationSchemaQualifiers(
+                        ctx, object, MigrationDdlPlanner.buildDdlScript(ctx, ws, object))
                 : null;
+        if ((object.kind() == MigrationObjectRef.Kind.INDEX
+                || object.kind() == MigrationObjectRef.Kind.FOREIGN_KEY
+                || object.kind() == MigrationObjectRef.Kind.VIEW)
+                && (script == null || script.isBlank())) {
+            return new PostDdlPlan(work, null, null,
+                    new ItemResult(object, ItemStatus.SUCCESS, 0, null, null, null));
+        }
         return new PostDdlPlan(work, dropSql, script, null);
     }
 
@@ -1342,7 +1400,7 @@ public class TableMigrationService {
             pipe.failureSide = FailureSide.SOURCE;
             pipe.produceDone = true;
         }
-        maybeCompletePipe(ctx, pipe, results);
+        maybeCompletePipe(ctx, ws, pipe, results);
         return null;
     }
 
@@ -1355,15 +1413,15 @@ public class TableMigrationService {
         String createScript = null;
         String truncateSql = null;
         if (request.overwrite() && request.migrateDdl()) {
-            dropSql = buildDropSql(ctx, object);
+            dropSql = MigrationDdlPlanner.buildDropSql(ctx, object);
         }
         if (request.migrateDdl()) {
-            createScript = rewriteMigrationSchemaQualifiers(
-                    ctx, object, buildDdlScript(ctx, ws, object));
+            createScript = MigrationDdlPlanner.rewriteMigrationSchemaQualifiers(
+                    ctx, object, MigrationDdlPlanner.buildDdlScript(ctx, ws, object));
         }
         boolean recreated = request.overwrite() && request.migrateDdl();
         if (request.migrateData() && !recreated && request.truncateTable()) {
-            String targetTableName = targetDefaultName(ctx, objectName);
+            String targetTableName = MigrationDdlPlanner.targetDefaultName(ctx, objectName);
             truncateSql = ctx.targetPlatform.truncateTableSql(
                     ctx.request.target(), targetTableName);
             if (truncateSql == null || truncateSql.isBlank()) {
@@ -1395,7 +1453,7 @@ public class TableMigrationService {
                     }
                 }
                 if (work.plan.createScript() != null) {
-                    logDdlFile(object, "TARGET DDL", work.plan.createScript());
+                    MigrationDdlPlanner.logDdlFile(object, "TARGET DDL", work.plan.createScript());
                     executeScript(ctx, ws, work.plan.createScript());
                     commitTarget(ctx, ws);
                     log(ctx.listener, String.format(
@@ -1450,7 +1508,7 @@ public class TableMigrationService {
                     : kind;
             synchronized (ddlLock) {
                 if (request.overwrite() && request.migrateDdl()) {
-                    String dropSql = buildDropSql(ctx, object);
+                    String dropSql = MigrationDdlPlanner.buildDropSql(ctx, object);
                     if (dropSql == null) {
                         log.debug("drop skipped for {}: no host table", displayName);
                     } else {
@@ -1468,15 +1526,15 @@ public class TableMigrationService {
                 if (request.migrateDdl()) {
                     String script;
                     try {
-                        script = rewriteMigrationSchemaQualifiers(
-                                ctx, object, buildDdlScript(ctx, ws, object));
+                        script = MigrationDdlPlanner.rewriteMigrationSchemaQualifiers(
+                                ctx, object, MigrationDdlPlanner.buildDdlScript(ctx, ws, object));
                     } catch (CancellationException e) {
                         throw e;
                     } catch (Exception e) {
                         log.error("Exception caught and handled by fallback (no rethrow)", e);
                         return failureResult(ctx, ws, object, FailureSide.SOURCE, e);
                     }
-                    logDdlFile(object, "TARGET DDL", script);
+                    MigrationDdlPlanner.logDdlFile(object, "TARGET DDL", script);
                     executeScript(ctx, ws, script);
                     commitTarget(ctx, ws);
                     log(ctx.listener, String.format(
@@ -1631,6 +1689,7 @@ public class TableMigrationService {
                         // —— 阶段 C：全部表数据已完成 ——
                         checkCancelled(ctx.backSqlTask);
                         // 同一宿主表的延迟约束、索引、外键和触发器只由当前 lane 的执行。
+                        for (TablePipe p : ctx.tablePipes) maybeCompletePipe(ctx, ws, p, results);
                         executeDeferredForLane(ctx, ws, ctx.deferredConstraints,
                                 tablePostLanes, writerLane, dataQueues.size(), results, workerFatal);
                         executeNonViewPostDdl(ctx, ws, postDdlQueue, results, workerFatal);
@@ -1656,22 +1715,39 @@ public class TableMigrationService {
                                 stmtCache.put(pipe, ps);
                             }
                             ctx.backSqlTask.setStmt(ps);
-                            boolean[] rawHexParameters = pipe.rawHexParameters;
-                            if (rawHexParameters == null) {
-                                rawHexParameters = rawParameterTypes(ps, pipe.types.length);
-                                pipe.rawHexParameters = rawHexParameters;
+                            if (!pipe.bindingsResolved) {
+                                synchronized (pipe) {
+                                    if (!pipe.bindingsResolved) {
+                                        pipe.bindings = MigrationRowBinder.resolveRawHexBindings(
+                                                pipe.bindings, ps, ctx.dialect.rawHexTarget);
+                                        pipe.bindingsResolved = true;
+                                    }
+                                }
                             }
+                            MigrationRowBinder.ColumnBinding[] bindings = pipe.bindings;
                             for (Object[] row : batch.rows) {
                                 checkCancelled(ctx.backSqlTask);
                                 for (int i = 0; i < row.length; i++) {
-                                    bindObject(ps, i + 1, row[i], pipe.types[i],
-                                            rawHexParameters[i]);
+                                    MigrationRowBinder.bind(ps, i + 1, row[i], bindings[i],
+                                            ctx.dialect.postgresTarget, ctx.dialect.sqliteTarget);
                                 }
                                 ps.addBatch();
-                            }
-                            long bindNanos = System.nanoTime() - bindStartedNanos;
+                            }                            long bindNanos = System.nanoTime() - bindStartedNanos;
                             long executeStartedNanos = System.nanoTime();
-                            ps.executeBatch();
+                            if (pipe.damengIdentityTable != null) {
+                                setDamengIdentityInsert(ws.targetConn, pipe.damengIdentityTable, true);
+                            }
+                            try {
+                                ps.executeBatch();
+                            } finally {
+                                if (pipe.damengIdentityTable != null) {
+                                    try {
+                                        setDamengIdentityInsert(ws.targetConn, pipe.damengIdentityTable, false);
+                                    } catch (Exception e) {
+                                        log.debug("identity_insert OFF skipped: {}", e.getMessage());
+                                    }
+                                }
+                            }
                             long executeNanos = System.nanoTime() - executeStartedNanos;
                             long commitStartedNanos = System.nanoTime();
                             commitTarget(ctx, ws);
@@ -1721,7 +1797,7 @@ public class TableMigrationService {
                         queueActiveWriters[queuedBatch.queueLane()].decrementAndGet();
                         activeWriters.decrementAndGet();
                         pipe.pending.decrementAndGet();
-                        maybeCompletePipe(ctx, pipe, results);
+                        maybeCompletePipe(ctx, ws, pipe, results);
                     }
                 }
             } finally {
@@ -1811,10 +1887,22 @@ public class TableMigrationService {
         return null;
     }
 
-    private void maybeCompletePipe(MigrationContext ctx, TablePipe pipe, List<ItemResult> results) {
+
+    /** PG 系 SERIAL/IDENTITY 列按源显式值装载后推进目标序列，避免后续默认取值撞主键。 */
+    private static boolean needsSerialSequenceSync(MigrationContext ctx, TablePipe pipe) {
+        return ctx.request.migrateData() && pipe.failure == null && ctx.dialect.postgresTarget
+                && pipe.autoSerialColArgs != null && !pipe.autoSerialColArgs.isEmpty()
+                && pipe.targetTableSql != null && pipe.serialTableArg != null;
+    }
+
+    private void maybeCompletePipe(MigrationContext ctx, WorkerSession ws, TablePipe pipe, List<ItemResult> results) {
+        boolean needSync = needsSerialSequenceSync(ctx, pipe);
+        if (needSync && (ws == null || ws.targetConn == null)) return;
         synchronized (pipe) {
-            if (pipe.completed || !pipe.produceDone || pipe.pending.get() != 0) {
-                return;
+            if (pipe.completed || !pipe.produceDone || pipe.pending.get() != 0) return;
+            if (needSync && !pipe.seqSyncDone) {
+                syncSerialSequencesOnConnection(ctx, ws, pipe);
+                pipe.seqSyncDone = true;
             }
             pipe.completed = true;
         }
@@ -1824,6 +1912,69 @@ public class TableMigrationService {
             ctx.listener.onItemDone(pipe.index, ctx.total, result);
         }
     }
+
+    /** PG 系 SERIAL/IDENTITY 列装载后推进序列：直接复用写线程目标连接并提交，不另建连接。 */
+    private void syncSerialSequencesOnConnection(MigrationContext ctx, WorkerSession ws, TablePipe pipe) {
+        StringBuilder errors = new StringBuilder();
+        java.util.Set<String> tableCandidates = new java.util.LinkedHashSet<>();
+        tableCandidates.add(pipe.serialTableArg.toLowerCase(Locale.ROOT));
+        tableCandidates.add(foldPgLookupName(unqualifyTableName(pipe.table.name())).toLowerCase(Locale.ROOT));
+        try {
+            for (String colArgRaw : pipe.autoSerialColArgs) {
+                String colArg = colArgRaw.toLowerCase(Locale.ROOT);
+                String colSqlIdent = colArg.matches("[a-z_][a-z0-9_]*") ? colArg
+                        : "\"" + colArg.replace("\"", "\"\"") + "\"";
+                String sql = "SELECT setval(pg_get_serial_sequence(?, ?), COALESCE(MAX(" + colSqlIdent
+                        + "), 1), MAX(" + colSqlIdent + ") IS NOT NULL) FROM " + pipe.targetTableSql;
+                String colError = null;
+                for (String tableArg : tableCandidates) {
+                    PreparedStatement ps = null;
+                    try {
+                        ps = ws.targetConn.prepareStatement(sql);
+                        ctx.sessions.track(ps);
+                        ctx.backSqlTask.setStmt(ps);
+                        ps.setString(1, tableArg);
+                        ps.setString(2, colArg);
+                        try (ResultSet rs = ps.executeQuery()) {
+                            while (rs.next()) rs.getObject(1);
+                        }
+                        colError = null;
+                        break;
+                    } catch (Exception e) {
+                        colError = e.getMessage();
+                    } finally {
+                        ctx.backSqlTask.setStmt(null);
+                        if (ps != null) {
+                            ctx.sessions.untrack(ps);
+                            try { ps.close(); } catch (Exception ignored) { }
+                        }
+                    }
+                }
+                if (colError != null) {
+                    if (errors.length() > 0) errors.append("; ");
+                    errors.append(colArg).append(": ").append(colError);
+                }
+            }
+            if (errors.length() == 0) commitTarget(ctx, ws);
+            else rollbackTargetQuietly(ctx, ws);
+        } catch (Exception e) {
+            rollbackTargetQuietly(ctx, ws);
+            if (errors.length() == 0) errors.append(e.getMessage());
+        }
+        if (errors.length() > 0) {
+            log.warn("PG sequence setval failed after data load for {}: {}", pipe.table.displayName(), errors);
+            log(ctx.listener, "PG sequence setval failed after data load: " + pipe.table.displayName() + " -> " + errors);
+        }
+    }
+
+    private static String foldPgLookupName(String ident) {
+        String t = ident == null ? "" : ident.trim();
+        if (t.length() >= 2 && t.startsWith("\"") && t.endsWith("\"")) {
+            return t.substring(1, t.length() - 1).replace("\"\"", "\"");
+        }
+        return t.replace("`", "").replace("\"", "").toLowerCase(Locale.ROOT);
+    }
+
 
     /** 管道收尾：按首错（有则 FAILED）与已写入行数生成 ItemResult，并打完成日志。 */
     private ItemResult buildPipeResult(MigrationContext ctx, TablePipe pipe) {
@@ -1882,411 +2033,11 @@ public class TableMigrationService {
     // DDL
     // ==================================================================
 
-    private String buildDdlScript(MigrationContext ctx, WorkerSession ws, MigrationObjectRef object) throws Exception {
-        String objectName = object.name();
-        boolean isTable = object.kind() == MigrationObjectRef.Kind.TABLE;
-        String connectionSourceMappingType = isTable ? sourceMappingType(ctx) : null;
-        String tableSourceMappingType = isTable
-                ? resolveTableSourceMappingType(ctx, ws, object)
-                : null;
-        String sourceDbType = ctx.request.source() == null ? null : ctx.request.source().getDbtype();
-        boolean useDefaultTableMapping = isTable && shouldUseDefaultTableMapping(
-                sourceDbType, tableSourceMappingType, connectionSourceMappingType);
-        String sourceMappingType = isTable ? tableSourceMappingType : null;
-        // 表 SQLMODE 与源连接 SQLMODE 不一致时走表模式的默认映射，忽略用户映射表、保留源类型与字符长度配置。
-        Map<String, String> globalTypes = isTable && !useDefaultTableMapping
-                ? ctx.request.mappings()
-                : Map.of();
-        Set<String> excludedSourceTypes = useDefaultTableMapping
-                ? Set.of() : ctx.request.excludedMappingTypes();
-        boolean applyGlobal = !globalTypes.isEmpty();
-        boolean charOverflowConfigured = ctx.request.characterOverflowType() != null
-                && !"N/A".equalsIgnoreCase(ctx.request.characterOverflowType().trim());
-        boolean varcharOverflowConfigured = ctx.request.varcharOverflowType() != null
-                && !"N/A".equalsIgnoreCase(ctx.request.varcharOverflowType().trim());
-        boolean applyCharacterLengthChange = isTable && !useDefaultTableMapping
-                && ((ctx.request.characterLengthChange() != null
-                && !"N/A".equalsIgnoreCase(ctx.request.characterLengthChange().trim()))
-                || charOverflowConfigured || varcharOverflowConfigured);
-        boolean preserveSourceTypes = isTable && !useDefaultTableMapping
-                && ctx.request.skipTypeMapping();
-        boolean useNativeTableDdl = isTable && !useDefaultTableMapping
-                && !applyGlobal && !applyCharacterLengthChange
-                && MigrationConnectInfo.canReplayNativeTableDdl(
-                        ctx.request.source(), ctx.request.target(), ctx.targetMappingType,
-                        ctx.sourceEffectiveType);
-        if (object.kind() != MigrationObjectRef.Kind.TABLE || useNativeTableDdl) {
-            // 无自定义映射且源库类型等于目标 SQLMODE/库类型时回放原生建表 DDL；否则走 TypeMapper 转换
-            DdlRepository ddl = ctx.resolver.ddl(ws.sourceSessionConnect);
-            // 原生 DDL 按 kind 分派：同族全保真；视图/同义词跨族转换；
-            // 序列走独立方言转换，其余跨族对象原样回放。
-            ObjectDdlService.ObjectKind plainKind = ObjectDdlService.plainKindOf(object.kind());
-            String script;
-            if (plainKind != null) {
-                script = ObjectDdlService.printDdl(ws.sourceConn, ddl, plainKind, objectName);
-                logDdlFile(object, "SOURCE DDL", script);
-                if (!MigrationConnectInfo.canReplayNativeObjectDdl(
-                        ctx.request.source(), ctx.request.target(), targetTypeForDdl(ctx),
-                        ctx.sourceEffectiveType)) {
-                    if (object.kind() == MigrationObjectRef.Kind.VIEW) {
-                        script = ViewSynonymDdlConverter.convertView(
-                                script, objectName, ctx.sourceEffectiveType,
-                                targetTypeForDdl(ctx), ctx.request.targetSchema(),
-                                oracleTargetUsesQuotes(ctx),
-                                ctx.request.source() == null ? null
-                                        : ctx.request.source().getDbtype(),
-                                ctx.request.target() == null ? null
-                                        : ctx.request.target().getDbtype());
-                    } else if (object.kind() == MigrationObjectRef.Kind.SYNONYM) {
-                        String targetDbType = ctx.request.target() == null
-                                || ctx.request.target().getDbtype() == null
-                                || ctx.request.target().getDbtype().isBlank()
-                                ? targetTypeForDdl(ctx) : ctx.request.target().getDbtype();
-                        script = ViewSynonymDdlConverter.convertSynonym(
-                                script, objectName, ctx.sourceEffectiveType,
-                                targetDbType, targetTypeForDdl(ctx),
-                                ctx.request.targetSchema(),
-                                oracleTargetUsesQuotes(ctx));
-                    }
-                }
-            } else {
-                script = switch (object.kind()) {
-                    case TABLE -> {
-                        String sourceDdl = ddl.printTableForMigration(ws.sourceConn, objectName);
-                        logDdlFile(object, "SOURCE DDL", sourceDdl);
-                        yield separateNativeForeignKeys(ctx, object, sourceDdl);
-                    }
-                    case SEQUENCE -> buildSequenceDdl(ctx, ws, ddl, objectName);
-                    case INDEX -> buildIndexDdl(ctx, ws, object);
-                    case FOREIGN_KEY -> buildForeignKeyDdl(ctx, ws, object);
-                    default -> throw new SQLException("wildcard object has no DDL");
-                };
-            }
-            return normalizeDdlForTarget(ctx, script);
-        }
-        DdlRepository sourceDdlRepository = ctx.resolver.ddl(ws.sourceSessionConnect);
-        logDdlFile(object, "SOURCE DDL",
-                sourceDdlRepository.printTableForMigration(ws.sourceConn, objectName));
-        // 字段类型映射同时使用源/目标产品及各自有效 SQLMODE
-        ArrayList<ColumnsInfo> columns = ctx.sourceMeta.getColumns(ws.sourceConn, objectName);
-        List<TableConstraint> tableConstraints;
-        try {
-            tableConstraints = ctx.sourceMeta.getTableConstraints(ws.sourceConn, objectName);
-        } catch (Exception e) {
-            log.debug("Read table constraints failed for {}", objectName, e);
-            tableConstraints = List.of();
-        }
-        Map<String, String> columnTargetTypeOverrides;
-        if (!useDefaultTableMapping) {
-            columnTargetTypeOverrides = TypeMapper.applyCharacterLengthChange(
-                    sourceMappingType, columns, ctx.request.characterLengthChange(),
-                    ctx.request.characterMaxLength(), ctx.request.characterOverflowType(),
-                    ctx.request.characterOverflowIncludeLength(),
-                    ctx.request.varcharMaxLength(), ctx.request.varcharOverflowType(),
-                    ctx.request.varcharOverflowIncludeLength());
-        } else {
-            Connect targetConnect = ctx.request.target();
-            String targetSqlMode = targetConnect == null ? null : targetConnect.getSqlmode();
-            boolean targetHasSqlMode = CharacterLengthDefaults.hasSqlModeValue(targetSqlMode)
-                    || "ORACLE".equalsIgnoreCase(ctx.targetMappingType)
-                    || "MYSQL".equalsIgnoreCase(ctx.targetMappingType);
-            CharacterLengthDefaults.Values charDefaults = CharacterLengthDefaults.forTarget(
-                    targetConnect == null ? null : targetConnect.getDbtype(), targetHasSqlMode);
-            columnTargetTypeOverrides = TypeMapper.applyCharacterLengthChange(
-                    sourceMappingType, columns, "N/A",
-                    charDefaults.charMaxLength(), charDefaults.charOverflowType(),
-                    charDefaults.charIncludeLength(),
-                    charDefaults.varcharMaxLength(), charDefaults.varcharOverflowType(),
-                    charDefaults.varcharIncludeLength());
-        }
-        List<String> primaryKeyColumns = ctx.sourceMeta.getPrimaryKeyColumns(ws.sourceConn, objectName);
-        String tableComment = null;
-        try {
-            tableComment = ctx.sourceMeta.getTableComment(ws.sourceConn, objectName);
-        } catch (Exception e) {
-            log.debug("getTableComment failed for {}", objectName, e);
-        }
-        List<String> warnings = new ArrayList<>();
-        // 主键、唯一、CHECK 等随建表执行；外键由独立迁移对象或原生 DDL 拆分器在数据后执行。
-        String script = TypeMapper.buildCreateTableScript(
-                sourceMappingType,
-                ctx.targetMappingType == null ? ctx.request.target().getDbtype() : ctx.targetMappingType,
-                objectName, columns, primaryKeyColumns, tableComment, warnings,
-                globalTypes, "MYSQL".equalsIgnoreCase(targetTypeForDdl(ctx)),
-                oracleTargetUsesQuotes(ctx), tableConstraints,
-                ctx.request.source() == null ? null : ctx.request.source().getDbtype(),
-                ctx.request.target() == null ? null : ctx.request.target().getDbtype(),
-                preserveSourceTypes, excludedSourceTypes,
-                columnTargetTypeOverrides);
-        for (String warning : warnings) {
-            log(ctx.listener, String.format(
-                    I18n.t("migration.log.type_fallback", "%s type fallback: %s"), object.displayName(), warning));
-        }
-        return normalizeDdlForTarget(ctx, script);
-    }
-
-    /** 跨库序列按目标 SQLMODE/方言重建；源库类型与目标有效类型一致时保持原生 DDL。 */
-    private String buildSequenceDdl(MigrationContext ctx, WorkerSession ws,
-                                    DdlRepository ddl, String objectName) throws Exception {
-        String sourceDdl = SqlModeDdlSupport.removeSetEnvironmentSqlMode(
-                ddl.printSequence(ws.sourceConn, objectName));
-        logDdlFile(new MigrationObjectRef(
-                null, null, MigrationObjectRef.Kind.SEQUENCE, objectName), "SOURCE DDL", sourceDdl);
-        String targetSemanticType = targetTypeForDdl(ctx);
-        if (MigrationConnectInfo.canReplayNativeObjectDdl(
-                ctx.request.source(), ctx.request.target(), targetSemanticType,
-                ctx.sourceEffectiveType)) {
-            return sourceDdl;
-        }
-        if (MigrationConnectInfo.isOracleCompatibilityMode(
-                ctx.request.target(), targetSemanticType)) {
-            return SequenceDdlConverter.convertForOracleCompatibility(
-                    sourceDdl, objectName, ctx.request.targetSchema());
-        }
-        String targetDbType = ctx.request.target() == null
-                || ctx.request.target().getDbtype() == null
-                || ctx.request.target().getDbtype().isBlank()
-                ? targetSemanticType : ctx.request.target().getDbtype();
-        return SequenceDdlConverter.convert(
-                sourceDdl, objectName, targetDbType, ctx.request.targetSchema(),
-                oracleTargetUsesQuotes(ctx));
-    }
-
-    /**
-     * 同构原生表 DDL 保留 PK/UNIQUE/CHECK；只把外键拆到数据装载后。
-     */
-    private String separateNativeForeignKeys(MigrationContext ctx,
-                                             MigrationObjectRef object,
-                                             String tableDdl) {
-        String targetType = targetTypeForDdl(ctx);
-        if (!ForeignKeyDdlSplitter.supportsSeparatedForeignKeys(targetType)) {
-            return DdlNormalizer.removeConstraintNames(tableDdl);
-        }
-        ForeignKeyDdlSplitter.Parts parts = ForeignKeyDdlSplitter.split(tableDdl);
-        for (SqlParserUtil.Segment segment : SqlParserUtil.split(parts.postDataSql())) {
-            String statement = segment.getText().trim();
-            if (!SqlParserUtil.isExecutableStatement(statement)) {
-                continue;
-            }
-            String targetStatement = DdlNormalizer.removeConstraintNames(statement);
-            ctx.deferredConstraints.add(new DeferredTableDdl(
-                    object, rewriteMigrationSchemaQualifiers(ctx, object, targetStatement)));
-            String foreignKeyName = DdlTextSupport.extractForeignConstraintName(statement);
-            if (!foreignKeyName.isBlank()) {
-                ctx.deferredForeignKeyNames.add(DdlTextSupport.normalizeObjectName(foreignKeyName));
-            }
-        }
-        return DdlNormalizer.removeConstraintNames(parts.preDataSql());
-    }
-
-    /**
-     * 覆盖重建时的 DROP 语句。触发器走 {@link DatabasePlatform#dropTriggerSql}
-     * （PostgreSQL 需要 ON &lt;table&gt;）、索引走 {@link DatabasePlatform#dropIndexSql}
-     * （MySQL 需要 ON &lt;table&gt;）、外键走 ALTER TABLE ... DROP CONSTRAINT（MySQL 系 DROP FOREIGN KEY）
-     * ——宿主表来自源端对象引用；统一去掉 IF EXISTS，DROP 失败由调用方忽略。
-     */
-    private String buildDropSql(MigrationContext ctx, MigrationObjectRef object) {
-        if (object.kind() == MigrationObjectRef.Kind.TRIGGER) {
-            String tableName = object.parent();
-            if (tableName == null || tableName.isBlank()) {
-                return null;
-            }
-            return DdlTextSupport.withoutDropIfExists(ctx.targetPlatform.dropTriggerSql(
-                    ctx.request.target(),
-                    targetDefaultName(ctx, object.name()),
-                    targetDefaultName(ctx, tableName)));
-        }
-        if (object.kind() == MigrationObjectRef.Kind.INDEX) {
-            String tableName = object.parent();
-            if (tableName == null || tableName.isBlank()) {
-                return null;
-            }
-            return DdlTextSupport.withoutDropIfExists(ctx.targetPlatform.dropIndexSql(
-                    ctx.request.target(),
-                    targetDefaultName(ctx, object.name()),
-                    targetDefaultName(ctx, tableName)));
-        }
-        if (object.kind() == MigrationObjectRef.Kind.FOREIGN_KEY) {
-            String tableName = object.parent();
-            if (tableName == null || tableName.isBlank()) {
-                return null;
-            }
-            // MySQL 系外键删除用 DROP FOREIGN KEY，其余按标准 DROP CONSTRAINT（跨族尽力而为）
-            boolean mysqlFamily = ddlFamilyOf(ctx.resolver, ctx.request.target()) == DdlFamily.MYSQL;
-            return DdlTextSupport.withoutDropIfExists("ALTER TABLE "
-                    + targetDefaultName(ctx, tableName)
-                    + (mysqlFamily ? " DROP FOREIGN KEY " : " DROP CONSTRAINT ") + object.name());
-        }
-        return DdlTextSupport.withoutDropIfExists(
-                ctx.targetPlatform.dropObjectSql(
-                        ctx.request.target(), dropObjectType(object.kind()),
-                        targetDefaultName(ctx, object.name())));
-    }
-
-    /** Existing target objects use the target product's default case and quote style. */
-    private static String targetDefaultName(MigrationContext ctx, String name) {
-        if (ctx.request.target() == null || name == null || name.isBlank()) {
-            return name;
-        }
-        return SqlIdentifierUtil.defaultTargetIdentifier(
-                name, ctx.request.target().getDbtype(), targetTypeForDdl(ctx));
-    }
-
-    /**
-     * 迁移 DDL 的模式限定处理：
-     * 可在会话中切换 schema 的目标库直接去掉源库/源模式；
-     * SQL Server 无会话级 schema 切换，把源模式替换为迁移选中的目标模式。
-     */
-    private String rewriteMigrationSchemaQualifiers(MigrationContext ctx,
-                                                    MigrationObjectRef object,
-                                                    String ddl) {
-        if (ddl == null || ddl.isBlank()) {
-            return ddl;
-        }
-        String sourceSchema = blankToNull(object.schema());
-        if (sourceSchema == null) {
-            try {
-                DatabasePlatform sourcePlatform = ctx.resolver.requirePlatform(ctx.request.source());
-                if (sourcePlatform.catalogModel() == DatabasePlatform.CatalogModel.SCHEMA) {
-                    sourceSchema = blankToNull(object.catalog());
-                }
-            } catch (Exception ignored) {
-                log.warn("Non-fatal exception caught and ignored (fallback behavior unchanged)", ignored);
-            }
-        }
-        if (sourceSchema == null) {
-            sourceSchema = DdlTextSupport.firstQualifier(object.name());
-        }
-        if (sourceSchema == null) {
-            sourceSchema = DdlTextSupport.firstQualifier(object.parent());
-        }
-
-        String targetSchema = blankToNull(ctx.request.targetSchema());
-        String targetDatabase = blankToNull(ctx.request.targetDatabase());
-        boolean replaceTargetSchema = ctx.targetPlatform != null
-                && ctx.targetPlatform.has(PlatformCapability.DDL_QUALIFIES_TABLE_WITH_SCHEMA)
-                && targetSchema != null;
-        String sourceSchemaCandidate = sourceSchema;
-
-        String result = ddl;
-        if (!replaceTargetSchema) {
-            java.util.LinkedHashSet<String> owners = new java.util.LinkedHashSet<>();
-            DdlTextSupport.addQualifier(owners, object.catalog());
-            DdlTextSupport.addQualifier(owners, object.schema());
-            DdlTextSupport.addQualifier(owners, DdlTextSupport.firstQualifier(object.name()));
-            DdlTextSupport.addQualifier(owners, DdlTextSupport.firstQualifier(object.parent()));
-            if (ctx.request.source() != null) {
-                DdlTextSupport.addQualifier(owners, ctx.request.source().getUsername());
-            }
-            result = SqlModeDdlSupport.removeOwnerQualifiers(result, owners);
-        }
-
-        java.util.LinkedHashSet<String> strip = new java.util.LinkedHashSet<>();
-        DdlTextSupport.addQualifier(strip, object.catalog());
-        DdlTextSupport.addQualifier(strip, DdlTextSupport.firstQualifier(object.name()));
-        DdlTextSupport.addQualifier(strip, DdlTextSupport.firstQualifier(object.parent()));
-        DdlTextSupport.addQualifier(strip, targetDatabase);
-        if (!replaceTargetSchema) {
-            DdlTextSupport.addQualifier(strip, sourceSchema);
-            DdlTextSupport.addQualifier(strip, targetSchema);
-        } else {
-            strip.removeIf(value -> value != null
-                    && sourceSchemaCandidate != null
-                    && value.equalsIgnoreCase(sourceSchemaCandidate));
-        }
-
-        for (String qualifier : strip.stream()
-                .sorted(java.util.Comparator.comparingInt(String::length).reversed())
-                .toList()) {
-            result = DdlTextSupport.rewriteQualifier(result, qualifier, null);
-        }
-        if (replaceTargetSchema && sourceSchemaCandidate != null
-                && !sourceSchemaCandidate.equalsIgnoreCase(targetSchema)) {
-            result = DdlTextSupport.rewriteQualifier(result, sourceSchemaCandidate, targetSchema);
-        }
-        return result;
-    }
-
-    /** kind → {@link DatabasePlatform#dropObjectSql} 的 objectType 字面值（与树删除菜单一致）。 */
-    private static String dropObjectType(MigrationObjectRef.Kind kind) {
-        return switch (kind) {
-            case TABLE -> "table";
-            case VIEW -> "view";
-            case SEQUENCE -> "sequence";
-            case SYNONYM -> "synonym";
-            case TRIGGER -> "trigger";
-            case FUNCTION -> "function";
-            case PROCEDURE -> "procedure";
-            case PACKAGE -> "package";
-            case TYPE -> "type";
-            case QUEUE -> "queue";
-            case JOB -> "job";
-            case INDEX, FOREIGN_KEY ->
-                    throw new IllegalArgumentException("index/foreign key drop needs host table");
-            case ALL -> throw new IllegalArgumentException("wildcard object has no drop type");
-        };
-    }
-
-    /** 外键 DDL：按 ref.parent（宿主表）从源端 JDBC 元数据取定义，生成标准 ALTER TABLE ADD CONSTRAINT。 */
-    private String buildForeignKeyDdl(MigrationContext ctx, WorkerSession ws, MigrationObjectRef object) throws Exception {
-        String hostTable = object.parent();
-        if (hostTable == null || hostTable.isBlank()) {
-            throw new SQLException("foreign key " + object.name() + " has no host table (parent)");
-        }
-        for (ForeignKey fk : ctx.sourceMeta.getTableForeignKeys(ws.sourceConn, hostTable)) {
-            if (fk.getName() != null && fk.getName().equalsIgnoreCase(object.name())) {
-                return ForeignKeyDdlBuilder.buildAddForeignKeySql(
-                        fk, targetTypeForDdl(ctx), oracleTargetUsesQuotes(ctx));
-            }
-        }
-        throw new SQLException("foreign key " + object.name() + " not found on table " + hostTable);
-    }
-
-    /** 按目标 sqlmode/dbtype 生成 CREATE INDEX；源端索引元数据读取失败时回退原生 printIndex。 */
-    private String buildIndexDdl(MigrationContext ctx, WorkerSession ws, MigrationObjectRef object) throws Exception {
-        String dbName = object.schema() != null && !object.schema().isBlank()
-                ? object.schema()
-                : object.catalog();
-        String targetType = targetTypeForDdl(ctx);
-        String fallbackTableName = object.parent() == null || object.parent().isBlank()
-                ? null : ctx.request.targetTableName(object.parent());
-        try {
-            Index index = ctx.sourceMeta.getIndex(ws.sourceConn, dbName, object.name());
-            if (index != null && index.getName() != null) {
-                if (IndexDdlConverter.isPrimary(index)) {
-                    return "";
-                }
-                String indexName = indexNameForTarget(index.getName(), targetType);
-                String tableName = index.getTableName() != null && !index.getTableName().isBlank()
-                        ? index.getTableName()
-                        : object.parent();
-                String columns = index.getCols() != null && !index.getCols().isBlank()
-                        ? index.getCols()
-                        : (index.getIndexCols() == null ? "" : index.getIndexCols());
-                if (tableName == null || tableName.isBlank() || columns.isBlank()) {
-                    throw new SQLException("index " + object.name() + " has no table or columns");
-                }
-
-                tableName = ctx.request.targetTableName(tableName);
-                return IndexDdlConverter.convert(
-                        index, indexName, tableName, columns, targetType,
-                        oracleTargetUsesQuotes(ctx));
-            }
-        } catch (Exception e) {
-            log.debug("build index ddl failed for {}, fallback to native", object.name(), e);
-        }
-        String sourceDdl = ctx.resolver.ddl(ws.sourceSessionConnect)
-                .printIndex(ws.sourceConn, object.name());
-        sourceDdl = SqlModeDdlSupport.removeSetEnvironmentSqlMode(sourceDdl);
-        return IndexDdlConverter.convertDdl(
-                sourceDdl, object.name(), fallbackTableName, targetType);
-    }
 
     private static String targetTypeForDdl(MigrationContext ctx) {
-        return ctx.targetMappingType == null || ctx.targetMappingType.isBlank()
-                ? ctx.request.target().getDbtype()
-                : ctx.targetMappingType;
+        return ctx.dialect.ddlTargetType;
     }
+
 
     /** 迁移 SQL 解析器：目标有效 SQLMODE 优先，解析器不可用时回退实际目标库。 */
     static SqlParser resolveTargetParser(Connect target, String targetEffectiveType) {
@@ -2299,183 +2050,67 @@ public class TableMigrationService {
     }
 
     private static boolean oracleTargetUsesQuotes(MigrationContext ctx) {
-        return MigrationConnectInfo.usesOracleQuotedIdentifiers(
-                ctx.request.target(), targetTypeForDdl(ctx));
+        return ctx.dialect.oracleQuoteIdentifiers;
     }
+
 
     /** GBase 8s / Informix SELECT/INSERT identifiers never use enclosure characters. */
     private static boolean usesUnquotedTargetIdentifiers(MigrationContext ctx) {
-        String dbtype = ctx.request.target() == null ? null
-                : ctx.request.target().getDbtype();
-        return dbtype != null
-                && ("GBASE 8S".equalsIgnoreCase(dbtype.trim())
-                || "INFORMIX".equalsIgnoreCase(dbtype.trim()));
+        return ctx.dialect.unquotedTargetIdentifiers;
     }
 
-    private static String normalizeDdlForTarget(MigrationContext ctx, String ddl) {
-        return DdlNormalizer.normalizeForTarget(ddl,
-                ctx.request.source() == null ? null : ctx.request.source().getDbtype(),
-                ctx.request.target() == null ? null : ctx.request.target().getDbtype(),
-                MigrationConnectInfo.isOracleCompatibilityMode(
-                        ctx.request.target(), targetTypeForDdl(ctx)));
-    }
-
-    private static String indexNameForTarget(String indexName, String targetType) {
-        if ("MYSQL".equalsIgnoreCase(targetType) && indexName != null) {
-            int separator = indexName.lastIndexOf("$$");
-            if (separator >= 0 && separator + 2 < indexName.length()) {
-                return indexName.substring(separator + 2);
-            }
-        }
-        return indexName;
-    }
 
     /** 类型映射的源端类型：以当前列表里源连接的 sqlmode 为准，无 sqlmode 时为源库类型。 */
     private static String sourceMappingType(MigrationContext ctx) {
-        return MigrationConnectInfo.sourceMappingType(ctx.request.source());
+        return ctx.dialect.sourceMappingType;
     }
 
-    /**
-     * GBase 8s 表自身的 SQLMODE 对应的类型映射源类型（Oracle→ORACLE、MySQL→MYSQL、GBase→GBASE 8S）。
-     * 查询失败或未识别时回退连接级映射类型，并按表缓存供并发读线程复用。
-     */
-    private String resolveTableSourceMappingType(MigrationContext ctx, WorkerSession ws,
-                                                 MigrationObjectRef object) {
-        String fallback = sourceMappingType(ctx);
-        String sourceDbType = ctx.request.source() == null ? null : ctx.request.source().getDbtype();
-        if (sourceDbType == null || !"GBASE 8S".equalsIgnoreCase(sourceDbType.trim())) {
-            return fallback;
-        }
-        String cacheKey = tableOwnerKey(object, object.name());
-        String cached = ctx.tableSourceMappingTypes.get(cacheKey);
-        if (cached != null) {
-            return cached;
-        }
-        String resolved = fallback;
-        try {
-            String tableSqlMode = ctx.sourceMeta.getTableSqlMode(ws.sourceConn, object.name());
-            resolved = MigrationConnectInfo.resolveDbTypeFromSqlMode(tableSqlMode, fallback);
-            if (resolved == null) {
-                resolved = fallback;
-            }
-        } catch (Exception e) {
-            log.debug("Read table sqlmode failed for {}, fallback to connection mapping type",
-                    object.name(), e);
-        }
-        String previous = ctx.tableSourceMappingTypes.putIfAbsent(cacheKey, resolved);
-        if (previous != null) {
-            return previous;
-        }
-        if (shouldUseDefaultTableMapping(sourceDbType, resolved, fallback)) {
-            logFile("Table " + object.displayName() + " sqlmode mapping type=" + resolved
-                    + " differs from source connection mapping type=" + fallback
-                    + "; use default table sqlmode mapping without user overrides");
-        }
-        return resolved;
-    }
-
-    static boolean shouldUseDefaultTableMapping(String sourceProductDbType,
-                                                String tableMappingType,
-                                                String connectionMappingType) {
-        if (sourceProductDbType == null
-                || !"GBASE 8S".equalsIgnoreCase(sourceProductDbType.trim())
-                || tableMappingType == null || connectionMappingType == null) {
-            return false;
-        }
-        return !tableMappingType.trim().equalsIgnoreCase(connectionMappingType.trim());
-    }
 
     /** 源端语义转换基准：与类型映射同口径（当前列表里源连接的 sqlmode），不建迁移会话探测。 */
     private String resolveSourceEffectiveType(MigrationContext ctx, GroupKey group) {
         return MigrationConnectInfo.sourceMappingType(ctx.request.source());
     }
 
-    /** 目标端类型映射基准：以当前列表里目标连接的 sqlmode 为准
-     *  （mysql→MYSQL、oracle→ORACLE、gbase→GBASE 8S；openGauss 兼容模式显示为具体兼容库，
-     *  oracle→ORACLE、mysql→MYSQL、postgres/teradata 回退 OPENGAUSS），无 sqlmode 时用连接的数据库类型。 */
-    private static String resolveTargetMappingType(Connect targetSessionConnect, Connection targetConn) {
+    /** 目标端类型映射基准：GBase 8S 读取目标迁移会话默认 SQLMODE（不强切会话），
+     *  其他库以目标连接的 sqlmode 为准（mysql→MYSQL、oracle→ORACLE、gbase→GBASE 8S；
+     *  openGauss 兼容模式按模式映射），无 sqlmode 时用连接的数据库类型。 */
+    private static String resolveTargetMappingType(Connect targetSessionConnect, Connection targetConn,
+                                                   DatabasePlatformResolver resolver) {
+        // GBase 8S 目标按连接默认 SQLMODE 迁移：直接读取目标会话当前默认 SQLMODE，不做会话切换。
+        if (targetSessionConnect != null && targetConn != null
+                && targetSessionConnect.getDbtype() != null
+                && "GBASE 8S".equalsIgnoreCase(targetSessionConnect.getDbtype())) {
+            try {
+                if (resolver.sqlexe(targetSessionConnect)
+                        instanceof com.dbboys.core.SqlModeCapability capability) {
+                    String liveMode = capability.currentSqlMode(targetConn);
+                    String mapped = MigrationConnectInfo.resolveDbTypeFromSqlMode(
+                            liveMode, "GBASE 8S");
+                    if (mapped != null && !mapped.isBlank()) return mapped;
+                }
+            } catch (Exception e) {
+                log.debug("GBase target default sqlmode probe failed: {}", e.getMessage());
+            }
+        }
         return MigrationConnectInfo.resolveTargetMappingType(
                 targetSessionConnect, targetConn);
     }
 
     /** 迁移任务保存的目标 SQLMODE；未保存时返回 null，由旧任务探测兜底。 */
     private static String resolveSavedTargetMappingType(Connect target) {
-        if (target == null || target.getSqlmode() == null || target.getSqlmode().isBlank()) {
+        if (target == null || target.getSqlmode() == null || target.getSqlmode().isBlank()
+                || (target.getDbtype() != null && "GBASE 8S".equalsIgnoreCase(target.getDbtype()))) {
             return null;
         }
         return MigrationConnectInfo.resolveTargetMappingTypeFromModes(
                 target.getSqlmode(), null, target.getDbtype());
     }
 
-    /** kind 的本地化展示名（properties 缺失时回退英文）。 */
-    private static String kindLabel(MigrationObjectRef.Kind kind) {
-        return switch (kind) {
-            case TABLE -> I18n.t("migration.kind.table", "table");
-            case VIEW -> I18n.t("migration.kind.view", "view");
-            case SEQUENCE -> I18n.t("migration.kind.sequence", "sequence");
-            case SYNONYM -> I18n.t("migration.kind.synonym", "synonym");
-            case TRIGGER -> I18n.t("migration.kind.trigger", "trigger");
-            case FUNCTION -> I18n.t("migration.kind.function", "function");
-            case PROCEDURE -> I18n.t("migration.kind.procedure", "procedure");
-            case PACKAGE -> I18n.t("migration.kind.package", "package");
-            case TYPE -> I18n.t("migration.kind.type", "type");
-            case INDEX -> I18n.t("migration.kind.index", "index");
-            case FOREIGN_KEY -> I18n.t("migration.kind.foreign_key", "foreign key");
-            case QUEUE -> I18n.t("migration.kind.queue", "queue");
-            case JOB -> I18n.t("migration.kind.job", "job");
-            case ALL -> I18n.t("migration.kind.all", "all");
-        };
-    }
 
-    /** DDL 方言族：同族之间原生 DDL 可直接在目标端回放。 */
-    private enum DdlFamily { ORACLE, POSTGRESQL, INFORMIX, MYSQL, SQLITE, GENERAL_JDBC, UNKNOWN }
-
-    private static DdlFamily ddlFamilyOf(DatabasePlatformResolver resolver, Connect connect) {
-        try {
-            return ddlFamilyOf(resolver.ddl(connect));
-        } catch (Exception e) {
-            log.debug("resolve ddl repository failed", e);
-            return DdlFamily.UNKNOWN;
-        }
-    }
-
-    /**
-     * 沿 DdlRepository 实例的类继承链匹配已知族基类/类名。
-     * oracle/dameng 继承 OracleFamilyDdlRepository → ORACLE；
-     * postgresql 继承 PostgreSqlFamilyDdlRepository → POSTGRESQL；
-     * informix/gbase8s 的 DDL 仓库是并列 final 类（无公共基类），按类名归入 INFORMIX；
-     * mysql/sqlite/general-jdbc 各自成族。
-     */
-    private static DdlFamily ddlFamilyOf(DdlRepository ddl) {
-        if (ddl == null) {
-            return DdlFamily.UNKNOWN;
-        }
-        for (Class<?> type = ddl.getClass(); type != null; type = type.getSuperclass()) {
-            switch (type.getSimpleName()) {
-                case "OracleFamilyDdlRepository", "OracleDdlRepository", "DamengDdlRepository" -> {
-                    return DdlFamily.ORACLE;
-                }
-                case "PostgreSqlFamilyDdlRepository", "PostgresqlDdlRepository" -> {
-                    return DdlFamily.POSTGRESQL;
-                }
-                case "InformixDdlRepository", "Gbase8sDdlRepository" -> {
-                    return DdlFamily.INFORMIX;
-                }
-                case "MysqlDdlRepository" -> {
-                    return DdlFamily.MYSQL;
-                }
-                case "SqliteDdlRepository" -> {
-                    return DdlFamily.SQLITE;
-                }
-                case "GeneralJdbcDdlRepository" -> {
-                    return DdlFamily.GENERAL_JDBC;
-                }
-                default -> {
-                    // 沿继承链继续向上匹配
-                }
-            }
-        }
-        return DdlFamily.UNKNOWN;
+    static boolean shouldUseDefaultTableMapping(String sourceProductDbType,
+                                                String tableMappingType,
+                                                String connectionMappingType) {
+        return MigrationDdlPlanner.shouldUseDefaultTableMapping(sourceProductDbType, tableMappingType, connectionMappingType);
     }
 
     /** 用目标平台 parser 切分 DDL 脚本文本并逐条 execute（参照 DatabaseService.importSqlScriptSync）。 */
@@ -2484,29 +2119,11 @@ public class TableMigrationService {
         if (scriptText == null || scriptText.isBlank()) {
             throw new SQLException("empty DDL script");
         }
-        SqlParser parser = ctx.targetParser;
-        Sql currentSql = new Sql();
-        for (SqlParserUtil.Segment segment : SqlParserUtil.split(scriptText)) {
-            String remainingChunk = segment.getText();
-            while (remainingChunk != null && !remainingChunk.isBlank()) {
-                checkCancelled(ctx.backSqlTask);
-                currentSql = parser.modifySql(currentSql, remainingChunk);
-                if (!currentSql.getSqlEnd()) {
-                    break;
-                }
-                String statement = currentSql.getSqlstr();
-                if (SqlParserUtil.isExecutableStatement(statement)) {
-                    executeTargetStatement(ctx, ws, statement.trim());
-                }
-                remainingChunk = currentSql.getSqlRemainder();
-                currentSql = new Sql();
-            }
-        }
-        if (SqlParserUtil.isExecutableStatement(currentSql.getSqlstr())) {
-            checkCancelled(ctx.backSqlTask);
-            executeTargetStatement(ctx, ws, currentSql.getSqlstr().trim());
-        }
+        SqlScriptRunner.run(scriptText, ctx.targetParser,
+                () -> checkCancelled(ctx.backSqlTask),
+                sql -> executeTargetStatement(ctx, ws, sql));
     }
+
 
     // ==================================================================
     // 数据复制
@@ -2529,10 +2146,9 @@ public class TableMigrationService {
                     + ", totalMs=" + elapsedMillis(prepareStartedNanos));
             return null;
         }
-        // 自定义数据映射：剔除排除列（绑值数组同步缩小）
+        // 自定义数据映射：剔除生成列（含只标记了 isGeneratedColumn 的 SQLite 列）
         int sourceColumnCount = columns.size();
-        columns.removeIf(column -> column.getGenerationExpression() != null
-                && !column.getGenerationExpression().isBlank());
+        columns.removeIf(GeneratedColumnPolicy::isGeneratedColumn);
         if (columns.isEmpty()) {
             throw new IllegalArgumentException("all columns are generated");
         }
@@ -2557,9 +2173,15 @@ public class TableMigrationService {
         StringBuilder sourceColumnList = new StringBuilder();
         StringBuilder insertColumnList = new StringBuilder();
         StringBuilder placeholders = new StringBuilder();
+        List<String> autoSerialColArgs = new ArrayList<>();
         for (int i = 0; i < columnCount; i++) {
             ColumnsInfo column = columns.get(i);
             types[i] = TypeMapper.normalize(sourceType, column);
+            String insertColIdent = unquotedTarget
+                    ? column.getColName()
+                    : TypeMapper.targetIdentifier(
+                            column.getColName(), targetType,
+                            mysqlQuoteTarget, oracleQuoteTarget);
             if (i > 0) {
                 sourceColumnList.append(", ");
                 insertColumnList.append(", ");
@@ -2567,11 +2189,8 @@ public class TableMigrationService {
             }
             sourceColumnList.append(quoteSourceIdentifier(
                     ctx.request.source(), sourceType, column.getColName()));
-            insertColumnList.append(unquotedTarget
-                    ? column.getColName()
-                    : TypeMapper.targetIdentifier(
-                            column.getColName(), targetType,
-                            mysqlQuoteTarget, oracleQuoteTarget));
+            insertColumnList.append(insertColIdent);
+            if (column.isIsAutoincrement()) autoSerialColArgs.add(foldPgLookupName(insertColIdent));
             placeholders.append('?');
         }
         String selectSql = "SELECT "
@@ -2590,16 +2209,25 @@ public class TableMigrationService {
         String insertSql = "INSERT INTO " + insertTableName
                 + " (" + insertColumnList + ") VALUES (" + placeholders + ")";
 
-        // 源表行数（含 WHERE 过滤）：供明细 tab"行数"列展示；统计失败按未知 -1，不影响迁移
+        // 精确 COUNT(*) 异步统计，绝不阻塞首批数据读取
         long totalRows = -1;
-        long countStartedNanos = System.nanoTime();
-        try {
-            totalRows = querySourceRowCount(ws.sourceConn, sourceTableName, whereSql);
-        } catch (Exception e) {
-            log.trace("count source rows failed for {}", tableName, e);
-        }
-        long countMillis = elapsedMillis(countStartedNanos);
         TablePipe pipe = new TablePipe(table, index, selectSql, insertSql, types, totalRows);
+        pipe.bindings = MigrationRowBinder.createColumnBindings(
+                types, resolveTargetColumnTypes(ctx, columns, tableName));
+        pipe.targetTableSql = insertTableName;
+        pipe.autoSerialColArgs = autoSerialColArgs;
+        String rawTargetTbl = ctx.request.targetTableName(tableName);
+        pipe.serialTableArg = (ctx.request.targetSchema() != null && !ctx.request.targetSchema().isBlank()
+                ? foldPgLookupName(ctx.request.targetSchema()) + "." : "") + foldPgLookupName(rawTargetTbl);
+        if (!autoSerialColArgs.isEmpty() && ctx.request.target() != null
+                && "DAMENG".equalsIgnoreCase(ctx.request.target().getDbtype())) {
+            String dmTbl = ctx.request.targetTableName(tableName).replace("\"", "").replace("`", "");
+            if (ctx.request.targetSchema() != null && !ctx.request.targetSchema().isBlank()
+                    && !dmTbl.contains(".")) {
+                dmTbl = ctx.request.targetSchema() + "." + dmTbl;
+            }
+            pipe.damengIdentityTable = dmTbl;
+        }
         if (isPipeMaskSelected(ctx, pipe)) {
             List<String> pkNames = new ArrayList<>();
             for (ColumnsInfo c : columns) if (c != null && c.isIsPK() && c.getColName() != null) pkNames.add(c.getColName());
@@ -2616,8 +2244,10 @@ public class TableMigrationService {
                 + ", columns=" + columnCount
                 + ", totalRows=" + totalRows
                 + ", columnsMs=" + columnsMillis
-                + ", countMs=" + countMillis
+                + ", rowCountAsync=true"
                 + ", totalMs=" + elapsedMillis(prepareStartedNanos));
+        ctx.tablePipes.add(pipe);
+        startRowCountAsync(ctx, pipe, sourceTableName, whereSql);
         return pipe;
     }
 
@@ -2886,6 +2516,41 @@ public class TableMigrationService {
         }
     }
 
+
+    private TypeMapper.GenericType[] resolveTargetColumnTypes(MigrationContext ctx,
+                                                               ArrayList<ColumnsInfo> sourceCols,
+                                                               String sourceTableName) {
+        TypeMapper.GenericType[] result = new TypeMapper.GenericType[sourceCols.size()];
+        String sourceSemantic = sourceMappingType(ctx);
+        String targetSemantic = targetTypeForDdl(ctx);
+        String sourceProd = ctx.request.source() == null ? null : ctx.request.source().getDbtype();
+        String targetProd = ctx.request.target() == null ? null : ctx.request.target().getDbtype();
+        for (int i = 0; i < sourceCols.size(); i++) {
+            try {
+                ColumnsInfo sc = sourceCols.get(i);
+                String mapped = TypeMapper.mapDefaultType(sourceSemantic, targetSemantic,
+                        sourceProd, targetProd, sc, new ArrayList<>());
+                if (mapped != null && !mapped.isBlank()) {
+                    String m = mapped.trim();
+                    ColumnsInfo tc = new ColumnsInfo();
+                    int pIdx = m.indexOf('(');
+                    tc.setColType(pIdx > 0 ? m.substring(0, pIdx).trim() : m);
+                    if (pIdx > 0 && m.endsWith(")")) {
+                        String[] pp = m.substring(pIdx + 1, m.length() - 1).split(",");
+                        try { tc.setTypeP(Integer.parseInt(pp[0].trim())); } catch (Exception ignored) {}
+                        if (pp.length > 1) {
+                            try { tc.setTypeS(Integer.parseInt(pp[1].trim())); } catch (Exception ignored) {}
+                        }
+                    }
+                    result[i] = TypeMapper.normalize(targetSemantic, tc);
+                }
+            } catch (Exception e) {
+                log.debug("mapped target type derivation skipped for {}: {}", sourceTableName, e.getMessage());
+            }
+        }
+        return result;
+    }
+
     /** 按 TypeMapper.normalize 的 GenericType 从 ResultSet 物化一列值；SQL NULL → null。 */
     private static Object readValue(ResultSet rs, int index, TypeMapper.GenericType type) throws SQLException {
         switch (type == null ? TypeMapper.GenericType.OTHER : type) {
@@ -2897,11 +2562,24 @@ public class TableMigrationService {
                 double value = rs.getDouble(index);
                 return rs.wasNull() ? null : value;
             }
+            case BOOLEAN -> {
+                boolean value = rs.getBoolean(index);
+                return rs.wasNull() ? null : value;
+            }
             case BINARY, BLOB -> {
                 byte[] value = rs.getBytes(index);
                 return rs.wasNull() ? null : value;
             }
-            case DATE, TIME, DATETIME, TIMESTAMP -> {
+            case TIME -> {
+                try {
+                    Time value = rs.getTime(index);
+                    return rs.wasNull() ? null : value;
+                } catch (SQLException e) {
+                    Timestamp ts = rs.getTimestamp(index);
+                    return rs.wasNull() ? null : ts;
+                }
+            }
+            case DATE, DATETIME, TIMESTAMP -> {
                 Timestamp value = rs.getTimestamp(index);
                 return rs.wasNull() ? null : value;
             }
@@ -2912,71 +2590,50 @@ public class TableMigrationService {
         }
     }
 
-    /** 绑定物化值：null 按列类型族绑定具体 JDBC 类型（Oracle 拒绝 setNull(Types.OTHER)，报 ORA-17004），
-     *  其余按运行时类型绑定（与 readValue 的物化类型一一对应）。 */
-    private static void bindObject(PreparedStatement ps, int index, Object value,
-                                   TypeMapper.GenericType type, boolean rawHex) throws SQLException {
-        if (value == null) {
-            ps.setNull(index, sqlTypeForNull(type));
-        } else if (value instanceof java.math.BigDecimal decimal) {
-            ps.setBigDecimal(index, decimal);
-        } else if (value instanceof Double doubleValue) {
-            ps.setDouble(index, doubleValue);
-        } else if (value instanceof byte[] bytes) {
-            if (rawHex) {
-                ps.setString(index, toHex(bytes));
-            } else {
-                ps.setBytes(index, bytes);
-            }
-        } else if (value instanceof Timestamp timestamp) {
-            ps.setTimestamp(index, timestamp);
-        } else {
-            ps.setString(index, String.valueOf(value));
+
+    private static boolean isGbaseMysqlSqlMode(MigrationContext ctx) {
+        return ctx.dialect.gbaseMysqlSqlMode;
+    }
+
+
+    private static String fkDialectTagForTarget(MigrationContext ctx) {
+        return ctx.dialect.fkDialectTag;
+    }
+
+
+    private static void setDamengIdentityInsert(Connection conn, String tableName, boolean on)
+            throws SQLException {
+        try (Statement st = conn.createStatement()) {
+            st.execute("SET IDENTITY_INSERT " + tableName + (on ? " ON" : " OFF"));
         }
     }
 
-    private static boolean[] rawParameterTypes(PreparedStatement ps, int count) {
-        boolean[] result = new boolean[count];
-        try {
-            ParameterMetaData meta = ps.getParameterMetaData();
-            for (int i = 0; i < count; i++) {
-                result[i] = isRawParameterType(meta.getParameterTypeName(i + 1));
+    static boolean isQueryTimeoutException(Throwable t) {
+        for (Throwable cur = t; cur != null; cur = cur.getCause()) {
+            if (cur instanceof java.sql.SQLTimeoutException) return true;
+            if (cur instanceof SQLException se) {
+                String st = se.getSQLState();
+                if ("HYT00".equals(st) || "HYT01".equals(st) || se.getErrorCode() == 1013
+                        || (se.getMessage() != null && se.getMessage().contains("ORA-01013"))) {
+                    return true;
+                }
             }
-        } catch (Exception ignored) {
-            log.warn("Non-fatal exception caught and ignored (fallback behavior unchanged)", ignored);
-            // Drivers without parameter metadata keep the normal setBytes binding.
         }
-        return result;
+        return false;
     }
+
 
     static boolean isRawParameterType(String typeName) {
-        return JdbcRawValueSupport.isRawTypeName(typeName);
+        return MigrationRowBinder.isRawParameterType(typeName);
     }
+
 
     static String toHex(byte[] bytes) {
-        return JdbcRawValueSupport.toHex(bytes);
+        return MigrationRowBinder.toHex(bytes);
     }
 
+
     /** null 绑定时使用的 JDBC 类型：按列类型族给出具体类型（Oracle 不接受 Types.OTHER）。 */
-    private static int sqlTypeForNull(TypeMapper.GenericType type) {
-        if (type == null) {
-            return Types.VARCHAR;
-        }
-        return switch (type) {
-            case TINYINT, SMALLINT, INTEGER -> Types.INTEGER;
-            case BIGINT -> Types.BIGINT;
-            case DECIMAL -> Types.DECIMAL;
-            case FLOAT, DOUBLE -> Types.DOUBLE;
-            case DATE -> Types.DATE;
-            case TIME -> Types.TIME;
-            case DATETIME, TIMESTAMP -> Types.TIMESTAMP;
-            case BINARY -> Types.VARBINARY;
-            case BLOB -> Types.BLOB;
-            case CLOB -> Types.CLOB;
-            case BOOLEAN -> Types.BOOLEAN;
-            default -> Types.VARCHAR; // CHAR/VARCHAR/TEXT/JSON/OTHER
-        };
-    }
 
     // ==================================================================
     // 会话构建
@@ -3295,6 +2952,96 @@ public class TableMigrationService {
                 identifier, source.getDbtype(), sourceMappingType);
     }
 
+    /** 外键元数据按宿主表缓存：同一宿主表只查一轮候选表名并按外键名去重，与列查询完全解耦。 */
+    static List<ForeignKey> tableForeignKeys(MigrationContext ctx, Connection sourceConn,
+                                             String catalog, String schema, String tableName) throws SQLException {
+        String key = (catalog == null ? "" : catalog) + "|" + (schema == null ? "" : schema) + "|" + tableName;
+        List<ForeignKey> cached = ctx.tableFkCache.get(key);
+        if (cached != null) return cached;
+        Set<String> refs = new java.util.LinkedHashSet<>();
+        refs.add(tableName);
+        if (schema != null && !schema.isBlank()) refs.add(schema + "." + tableName);
+        if (catalog != null && !catalog.isBlank()) refs.add(catalog + "." + tableName);
+        List<ForeignKey> found = new ArrayList<>();
+        Set<String> seen = new HashSet<>();
+        for (String ref : refs) {
+            try {
+                for (ForeignKey fk : ctx.sourceMeta.getTableForeignKeys(sourceConn, ref)) {
+                    if (fk != null && fk.getName() != null && seen.add(fk.getName().toLowerCase(Locale.ROOT))) {
+                        found.add(fk);
+                    }
+                }
+            } catch (Exception e) {
+                log.debug("getTableForeignKeys failed for {}: {}", ref, e.getMessage());
+                if (isQueryTimeoutException(e)) {
+                    if (e instanceof SQLException se) throw se;
+                    throw new SQLException(e.getMessage(), e);
+                }
+            }
+        }
+        List<ForeignKey> immutable = List.copyOf(found);
+        List<ForeignKey> prev = ctx.tableFkCache.putIfAbsent(key, immutable);
+        return prev != null ? prev : immutable;
+    }
+
+    /** 索引规划元数据缓存：每张表只查一次列/主键/约束供全部索引用，不查外键与表注释。 */
+    static IndexDdlPlanner.TableIndexMeta tableIndexMeta(MigrationContext ctx, WorkerSession ws,
+                                                          String tableName, String schema) {
+        String qTable = schema != null && !schema.isBlank() && !tableName.contains(".")
+                ? schema + "." + tableName : tableName;
+        String key = (schema == null ? "" : schema) + "|" + tableName;
+        IndexDdlPlanner.TableIndexMeta cached = ctx.tableIndexMetas.get(key);
+        if (cached != null) return cached;
+        List<ColumnsInfo> cols = List.of();
+        List<String> pkCols = List.of();
+        List<TableConstraint> constraints = List.of();
+        try {
+            List<ColumnsInfo> c = ctx.sourceMeta.getColumns(ws.sourceConn, tableName);
+            if (c != null) cols = c;
+        } catch (Exception e) { log.debug("getColumns for index plan skipped: {}", e.getMessage()); }
+        try {
+            List<String> pk = ctx.sourceMeta.getPrimaryKeyColumns(ws.sourceConn, qTable);
+            if (pk == null || pk.isEmpty()) pk = ctx.sourceMeta.getPrimaryKeyColumns(ws.sourceConn, tableName);
+            if (pk != null) pkCols = pk;
+        } catch (Exception e) { log.debug("getPrimaryKeyColumns for index plan skipped: {}", e.getMessage()); }
+        try {
+            List<TableConstraint> tc = ctx.sourceMeta.getTableConstraints(ws.sourceConn, qTable);
+            if (tc == null || tc.isEmpty()) tc = ctx.sourceMeta.getTableConstraints(ws.sourceConn, tableName);
+            if (tc != null) constraints = tc;
+        } catch (Exception e) { log.debug("getTableConstraints for index plan skipped: {}", e.getMessage()); }
+        IndexDdlPlanner.TableIndexMeta created = new IndexDdlPlanner.TableIndexMeta(cols, pkCols, constraints);
+        IndexDdlPlanner.TableIndexMeta prev = ctx.tableIndexMetas.putIfAbsent(key, created);
+        return prev != null ? prev : created;
+    }
+
+
+    /** 后台用独立源连接跑 COUNT(*) 统计行数（不占用读写管道连接），完成后更新实时进度。 */
+    private void startRowCountAsync(MigrationContext ctx, TablePipe pipe,
+                                    String sourceTableName, String whereSql) {
+        ctx.rowCountExecutor.submit(() -> {
+            if (Thread.currentThread().isInterrupted() || pipe.failure != null) return;
+            GroupKey group = new GroupKey(pipe.table.catalog(), pipe.table.schema());
+            Connect sessionConnect = buildSourceSessionConnect(ctx.request.source(), group, ctx.resolver);
+            Connection conn = null;
+            try {
+                conn = openSourceConnection(sessionConnect);
+                ctx.sessions.track(conn);
+                long counted = querySourceRowCount(conn, sourceTableName, whereSql);
+                if (counted >= 0) {
+                    pipe.totalRows = counted;
+                    if (!pipe.completed) emitDataProgress(ctx, pipe.table, counted, pipe.copied.get());
+                }
+            } catch (Exception e) {
+                log.debug("background row count skipped for {}: {}", pipe.table.name(), e.getMessage());
+            } finally {
+                if (conn != null) {
+                    ctx.sessions.untrack(conn);
+                    SessionHolder.closeQuietly(conn);
+                }
+            }
+        });
+    }
+
     /** 源表行数统计（含自定义 WHERE 过滤）；仅供明细展示，驱动不支持超时设置则忽略。 */
     private static long querySourceRowCount(Connection conn, String tableName, String whereSql) throws SQLException {
         try (Statement stmt = conn.createStatement()) {
@@ -3316,13 +3063,13 @@ public class TableMigrationService {
         }
     }
 
-    private static void log(ProgressListener listener, String line) {
+    static void log(ProgressListener listener, String line) {
         if (listener != null) {
             listener.onLog(line);
         }
     }
 
-    private static void logFile(String line) {
+    static void logFile(String line) {
         log.info("[{}] {}", Thread.currentThread().getName(), line);
     }
 
@@ -3330,16 +3077,6 @@ public class TableMigrationService {
         return (System.nanoTime() - startedNanos) / 1_000_000L;
     }
 
-    private static void logDdlFile(MigrationObjectRef object, String label, String ddl) {
-        if (ddl == null || ddl.isBlank()) {
-            return;
-        }
-        log.info("[{}] {} {}:\n{}",
-                Thread.currentThread().getName(),
-                label,
-                object == null ? "-" : object.displayName(),
-                ddl.strip());
-    }
 
     private static String connectionDescription(Connect connect) {
         if (connect == null) {
@@ -3391,8 +3128,14 @@ public class TableMigrationService {
         final String selectSql;
         final String insertSql;
         final TypeMapper.GenericType[] types;
-        volatile boolean[] rawHexParameters;
-        final long totalRows;
+        volatile MigrationRowBinder.ColumnBinding[] bindings;
+        volatile boolean bindingsResolved;
+        String targetTableSql;
+        String damengIdentityTable;
+        List<String> autoSerialColArgs;
+        String serialTableArg;
+        boolean seqSyncDone;
+        volatile long totalRows;
         final AtomicLong copied = new AtomicLong();
         final AtomicInteger pending = new AtomicInteger();
         final AtomicInteger nextWriterLane = new AtomicInteger();
@@ -3419,7 +3162,7 @@ public class TableMigrationService {
     }
 
     /** 迁移上下文：跨方法共享的执行期状态（字段均只读或并发安全；连接在各 {@link WorkerSession} 上）。 */
-    private static final class MigrationContext {
+    static final class MigrationContext {
         MigrationRequest request;
         ProgressListener listener;
         DatabasePlatformResolver resolver;
@@ -3427,6 +3170,8 @@ public class TableMigrationService {
         SessionHolder sessions;
         MetadataRepository sourceMeta;
         DatabasePlatform targetPlatform;
+        MigrationDialectContext dialect;
+        final java.util.List<TablePipe> tablePipes = new java.util.concurrent.CopyOnWriteArrayList<>();
         SqlParser targetParser;
         /** 目标端类型映射基准：支持 sqlmode 的平台以探测到的 sqlmode 为准，否则=目标连接 dbtype。 */
         String targetMappingType;
@@ -3437,6 +3182,11 @@ public class TableMigrationService {
         final List<DeferredTableDdl> deferredConstraints = new CopyOnWriteArrayList<>();
         /** 已由表 DDL 延迟创建的外键名，避免独立外键对象重复执行。 */
         final Set<String> deferredForeignKeyNames = ConcurrentHashMap.newKeySet();
+        final Set<String> migratedIndexColumnSets = ConcurrentHashMap.newKeySet();
+        final ConcurrentHashMap<String, List<ForeignKey>> tableFkCache = new ConcurrentHashMap<>();
+        final ConcurrentHashMap<String, IndexDdlPlanner.TableIndexMeta> tableIndexMetas = new ConcurrentHashMap<>();
+        final java.util.concurrent.ExecutorService rowCountExecutor = java.util.concurrent.Executors.newFixedThreadPool(3, r -> { Thread t = new Thread(r, "migration-row-count"); t.setDaemon(true); return t; });
+        final Object foreignKeyDdlLock = new Object();
         final java.util.concurrent.Semaphore byteBudget =
                 new java.util.concurrent.Semaphore(BYTE_BUDGET_PERMITS, true);
         /** 表级 DDL 锁：同一张表串行，不同表并行。 */
@@ -3446,14 +3196,14 @@ public class TableMigrationService {
     }
 
     /** 数据装载后延迟执行的表级 DDL（约束），失败时归因到所属表。 */
-    private record DeferredTableDdl(MigrationObjectRef table, String sql) {
+    record DeferredTableDdl(MigrationObjectRef table, String sql) {
     }
 
     /**
      * 单工作线程的 JDBC 会话：一个独立目标连接 + 按 catalog/schema 分组缓存的源连接
      * （分组切换才重建）。连接均注册进 {@link SessionHolder}，取消时可被中断。
      */
-    private final class WorkerSession implements AutoCloseable {
+    final class WorkerSession implements AutoCloseable {
         private final MigrationContext ctx;
         final Connection targetConn;
         final boolean targetTransactional;

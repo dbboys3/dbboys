@@ -38,8 +38,14 @@ public final class CharacterLengthDefaults {
             return new Values("4000", "NVARCHAR(MAX)", false,
                     "4000", "NVARCHAR(MAX)", false);
         }
+        if ("DB2".equals(product)) {
+            // 实测 DB2 9.7 默认 8K 页表空间行宽约束：CHAR 254、VARCHAR 8096，超出换 CLOB 可建表
+            return new Values("254", "CLOB", false,
+                    "8096", "CLOB", false);
+        }
         if ("MYSQL".equals(product)) {
-            return new Values("255", "VARCHAR", true,
+            // 实测 utf8mb4：CHAR 255、VARCHAR 16383；超长统一 TEXT（VARCHAR(带长度) 超过 16383 会建表失败）
+            return new Values("255", "TEXT", false,
                     "16383", "TEXT", false);
         }
         if ("ORACLE".equals(product)) {
@@ -47,8 +53,9 @@ public final class CharacterLengthDefaults {
                     "4000", "CLOB", false);
         }
         if ("DAMENG".equals(product)) {
-            return new Values("16179", "CLOB", false,
-                    "16179", "CLOB", false);
+            // 实测 DM8 32K 页（SF_GET_PAGE_SIZE=32768）：CHAR/VARCHAR 均可达 32767，更长换 CLOB
+            return new Values("32767", "CLOB", false,
+                    "32767", "CLOB", false);
         }
         if ("INFORMIX".equals(product)) {
             return new Values("255", "LVARCHAR", true,

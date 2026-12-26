@@ -383,9 +383,22 @@ public final class DamengMetadataRepository extends OracleFamilyMetadataReposito
 
     @Override
     public List<Trigger> getTriggers(Connection conn, String databaseName) throws SQLException {
+        return queryTriggers(conn, null);
+    }
+
+    @Override
+    public List<Trigger> getTableTriggers(Connection conn, String databaseName, String tableName) throws SQLException {
+        return queryTriggers(conn, tableName);
+    }
+
+    private List<Trigger> queryTriggers(Connection conn, String tableName) throws SQLException {
         String owner = currentSchema(conn);
         SqlRunner runner = new SqlRunner(conn, 30);
-        return runner.query(sqlTriggers(), List.of(owner), rs -> {
+        boolean filterTable = tableName != null && !tableName.isBlank();
+        String sql = filterTable
+                ? sqlTriggers().replace("order by t.trigger_name", "and UPPER(t.table_name) = UPPER(?) order by t.trigger_name")
+                : sqlTriggers();
+        return runner.query(sql, filterTable ? List.of(owner, tableName) : List.of(owner), rs -> {
             String triggerName = rs.getString("trigger_name");
             if (isDamengInternalTrigger(triggerName)) {
                 return null;

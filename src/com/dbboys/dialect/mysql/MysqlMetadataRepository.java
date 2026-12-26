@@ -586,6 +586,15 @@ public final class MysqlMetadataRepository implements MetadataRepository {
 
     @Override
     public List<Trigger> getTriggers(Connection conn, String databaseName) throws SQLException {
+        return queryTriggers(conn, databaseName, null);
+    }
+
+    @Override
+    public List<Trigger> getTableTriggers(Connection conn, String databaseName, String tableName) throws SQLException {
+        return queryTriggers(conn, databaseName, tableName);
+    }
+
+    private List<Trigger> queryTriggers(Connection conn, String databaseName, String tableName) throws SQLException {
         String db = currentDatabase(conn, databaseName);
         String sql = """
                 select trigger_name, event_object_table, action_timing, event_manipulation
@@ -593,9 +602,14 @@ public final class MysqlMetadataRepository implements MetadataRepository {
                 where trigger_schema = ?
                 order by trigger_name
                 """;
+        boolean filterTable = tableName != null && !tableName.isBlank();
+        if (filterTable) {
+            sql = sql.replace("where trigger_schema = ?", "where trigger_schema = ? and lower(event_object_table) = lower(?)");
+        }
         List<Trigger> triggers = new ArrayList<>();
         try (PreparedStatement ps = conn.prepareStatement(sql)) {
             ps.setString(1, db);
+            if (filterTable) ps.setString(2, tableName);
             try (ResultSet rs = ps.executeQuery()) {
                 while (rs.next()) {
                     Trigger trigger = new Trigger(rs.getString("trigger_name"));

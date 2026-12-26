@@ -658,7 +658,7 @@ public final class Gbase8sDdlRepository implements DdlRepository {
                 """;
         SqlRunner runner = new SqlRunner(connection, DEFAULT_QUERY_TIMEOUT_SECONDS);
         List<Table> tables = runner.query(sql, List.of(tablename), resultSet -> {
-            Table rowTableInfo = new Table(tablename);
+            Table rowTableInfo = new Table(trim(resultSet.getString("tabname")));
             rowTableInfo.setTableCatalog(resultSet.getString("tablecatalog"));
             rowTableInfo.setTableOwner(trim(resultSet.getString("tableowner")));
             rowTableInfo.setLockType(trim(resultSet.getString("locktype")));
@@ -669,8 +669,24 @@ public final class Gbase8sDdlRepository implements DdlRepository {
             rowTableInfo.setTableSqlMode(resultSet.getInt("tableflags"));
             return rowTableInfo;
         });
+        if (tables.isEmpty()) {
+            String lowerSql = sql.replace("where t.tabname = ?", "where lower(t.tabname) = lower(?)");
+            tables = runner.query(lowerSql, List.of(tablename), resultSet -> {
+                Table rowTableInfo = new Table(trim(resultSet.getString("tabname")));
+                rowTableInfo.setTableCatalog(resultSet.getString("tablecatalog"));
+                rowTableInfo.setTableOwner(trim(resultSet.getString("tableowner")));
+                rowTableInfo.setLockType(trim(resultSet.getString("locktype")));
+                rowTableInfo.setFirstExtSize(resultSet.getInt("firstextsize"));
+                rowTableInfo.setNextExtSize(resultSet.getInt("nextextsize"));
+                rowTableInfo.setTableTypeCode(trim(resultSet.getString("tabletype")));
+                rowTableInfo.setFlags(resultSet.getInt("tableflags"));
+                rowTableInfo.setTableSqlMode(resultSet.getInt("tableflags"));
+                return rowTableInfo;
+            });
+        }
         if (! tables.isEmpty()) {
             tableInfo = tables.get(0);
+            tablename = tableInfo.getName();
         } else {
             tableInfo = new Table(tablename);
         }

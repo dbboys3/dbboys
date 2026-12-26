@@ -122,6 +122,62 @@ public final class TypeMappingResolver {
                                         String sourceProductDbType,
                                         String targetProductDbType,
                                         ColumnsInfo column, List<String> warnings) {
+        String mapped = mapDefaultTypeInternal(sourceDbType, targetDbType,
+                sourceProductDbType, targetProductDbType, column, warnings);
+        return applyMysqlUnsignedTargetType(mapped, sourceDbType, sourceProductDbType,
+                targetDbType, targetProductDbType, column);
+    }
+
+    private static String applyMysqlUnsignedTargetType(String mapped, String sourceDbType,
+                                                       String sourceProductDbType,
+                                                       String targetDbType, String targetProductDbType,
+                                                       ColumnsInfo column) {
+        if (mapped == null || column == null || !ColumnType.of(column).unsigned()) {
+            return mapped;
+        }
+        boolean mysqlSource = TypeFamily.of(sourceDbType) == TypeFamily.MYSQL
+                || TypeFamily.of(sourceProductDbType) == TypeFamily.MYSQL;
+        if (!mysqlSource) return mapped;
+        String base = ColumnType.baseName(column.getColType());
+        TypeFamily targetFamily = TypeFamily.of(targetProductDbType != null && !targetProductDbType.isBlank()
+                ? targetProductDbType : targetDbType);
+        if (targetFamily == TypeFamily.POSTGRESQL) {
+            return switch (base) {
+                case "TINYINT" -> "SMALLINT";
+                case "SMALLINT", "MEDIUMINT" -> "INTEGER";
+                case "INT", "INTEGER" -> "BIGINT";
+                case "BIGINT" -> "NUMERIC(20)";
+                default -> mapped;
+            };
+        }
+        if (targetFamily == TypeFamily.ORACLE && "BIGINT".equals(base)) {
+            return "NUMBER(20)";
+        }
+        if ("DB2".equalsIgnoreCase(targetProductDbType) || "DB2".equalsIgnoreCase(targetDbType)) {
+            return switch (base) {
+                case "TINYINT" -> "SMALLINT";
+                case "SMALLINT", "MEDIUMINT" -> "INTEGER";
+                case "INT", "INTEGER" -> "BIGINT";
+                case "BIGINT" -> "DECIMAL(20,0)";
+                default -> mapped;
+            };
+        }
+        if (targetFamily == TypeFamily.INFORMIX) {
+            return switch (base) {
+                case "TINYINT" -> "SMALLINT";
+                case "SMALLINT", "MEDIUMINT" -> "INTEGER";
+                case "INT", "INTEGER" -> "BIGINT";
+                case "BIGINT" -> "DECIMAL(20,0)";
+                default -> mapped;
+            };
+        }
+        return mapped;
+    }
+
+    private static String mapDefaultTypeInternal(String sourceDbType, String targetDbType,
+                                        String sourceProductDbType,
+                                        String targetProductDbType,
+                                        ColumnsInfo column, List<String> warnings) {
         ColumnType sourceColumn = ColumnType.of(column);
         List<String> effectiveWarnings = warnings == null ? new ArrayList<>() : warnings;
 
@@ -173,7 +229,7 @@ public final class TypeMappingResolver {
                 isPhysicalSourceType(sourceDbType, sourceProductDbType, sourceColumn);
         if (!physicalSourceType && profile.passthroughUnmappedOracleTypes()) {
             String original = oracleOriginalType(sourceDbType, sourceColumn,
-                    targetProductDbType, targetDbType);
+                    targetProductDbType, targetDbType, sourceProductDbType);
             if (original != null) {
                 return original;
             }
@@ -322,7 +378,8 @@ public final class TypeMappingResolver {
      * target declaration from the original type and metadata parameters.
      */
     private static String oracleOriginalType(String sourceDbType, ColumnType column,
-                                            String targetProductDbType, String targetDbType) {
+                                            String targetProductDbType, String targetDbType,
+                                            String sourceProductDbType) {
         if (column == null || column.isEmpty()
                 || TypeFamily.of(sourceDbType) != TypeFamily.ORACLE) {
             return null;
@@ -330,6 +387,19 @@ public final class TypeMappingResolver {
         boolean oracleTarget = "ORACLE".equalsIgnoreCase(targetProductDbType)
                 || "ORACLE".equalsIgnoreCase(targetDbType);
         String type = column.raw().toUpperCase(Locale.ROOT);
+        String base = column.base();
+        boolean physicalOracle = sourceProductDbType == null || sourceProductDbType.isBlank()
+                || "ORACLE".equalsIgnoreCase(sourceProductDbType);
+        boolean oracleSafeBase = physicalOracle || switch (base) {
+            case "NUMBER", "NUMERIC", "DECIMAL", "INTEGER", "INT", "SMALLINT", "FLOAT",
+                 "BINARY_FLOAT", "BINARY_DOUBLE", "DOUBLE PRECISION", "REAL", "DATE",
+                 "TIMESTAMP", "TIMESTAMP WITH TIME ZONE",
+                 "TIMESTAMP WITH LOCAL TIME ZONE", "BLOB", "CLOB", "NCLOB" -> true;
+            case "VARCHAR2", "NVARCHAR2", "CHAR", "NCHAR", "VARCHAR", "NVARCHAR", "RAW" ->
+                    column.length() > 0 || type.indexOf('(') >= 0;
+            default -> base.startsWith("INTERVAL ");
+        };
+        if (!oracleSafeBase) return null;
         if (type.indexOf('(') >= 0) {
             if (oracleTarget) {
                 return type.replaceFirst("(?i)^NVARCHAR\\s*\\(", "NVARCHAR2(")
@@ -346,6 +416,14 @@ public final class TypeMappingResolver {
                     yield "NUMBER(" + precision + "," + Math.max(scale, 0) + ")";
                 }
                 yield "NUMBER";
+            }
+            case "DECIMAL", "NUMERIC" -> {
+                if (precision > 0) {
+                    yield "NUMBER(" + precision + "," + Math.max(scale, 0) + ")";
+                }
+                boolean oracleProductTarget = targetProductDbType == null || targetProductDbType.isBlank()
+                        || "ORACLE".equalsIgnoreCase(targetProductDbType);
+                yield oracleProductTarget ? "NUMBER" : type;
             }
             case "NVARCHAR" -> {
                 String name = oracleTarget ? "NVARCHAR2" : type;

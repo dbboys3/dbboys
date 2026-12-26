@@ -232,6 +232,26 @@ public interface MetadataRepository {
 
     List<Trigger> getTriggers(Connection conn, String databaseName) throws SQLException;
 
+    /** 单表触发器查询：方言支持时按表名直查，默认回退全量过滤。 */
+    default List<Trigger> getTableTriggers(Connection conn, String databaseName, String tableName) throws SQLException {
+        List<Trigger> result = new ArrayList<>();
+        String bareTarget = tableName == null ? "" : tableName.trim();
+        int dot = bareTarget.lastIndexOf('.');
+        if (dot >= 0) bareTarget = bareTarget.substring(dot + 1);
+        for (Trigger t : getTriggers(conn, databaseName)) {
+            if (t == null || t.getName() == null || t.getName().isBlank()) continue;
+            String tt = t.getTableName();
+            if (tt == null || tt.isBlank()) {
+                result.add(t);
+                continue;
+            }
+            int td = tt.lastIndexOf('.');
+            String tb = (td >= 0 ? tt.substring(td + 1) : tt).trim();
+            if (tb.equalsIgnoreCase(bareTarget)) result.add(t);
+        }
+        return result;
+    }
+
     Trigger getTrigger(Connection conn, String databaseName, String triggerName) throws SQLException;
 
     int getViewCount(Connection conn) throws SQLException;

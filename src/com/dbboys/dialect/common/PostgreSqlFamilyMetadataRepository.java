@@ -6,8 +6,10 @@ import com.dbboys.model.*;
 
 import java.math.BigInteger;
 import java.sql.Connection;
+import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -243,7 +245,8 @@ public abstract class PostgreSqlFamilyMetadataRepository implements MetadataRepo
             """;
 
     private static final Pattern TYPE_PRECISION_SCALE_PATTERN =
-            Pattern.compile("^(.*?)\\((\\d+)(?:,\\s*(\\d+))?\\)(.*)$");
+            Pattern.compile("^(.*?)\\(\\s*(\\d+)(?:\\s+char)?(?:\\s*,\\s*(\\d+))?\\s*\\)(.*)$",
+                    Pattern.CASE_INSENSITIVE);
 
     private static final String SQL_PRIMARY_KEY_COLUMNS = """
             SELECT a.attname
@@ -792,7 +795,8 @@ public abstract class PostgreSqlFamilyMetadataRepository implements MetadataRepo
             lookupTable = tableName.substring(dot + 1);
         }
         SqlRunner runner = new SqlRunner(conn, DEFAULT_QUERY_TIMEOUT_SECONDS);
-        return new ArrayList<>(runner.query(SQL_COLUMNS.formatted(generationColumnsFragment(conn)), List.of(lookupSchema, lookupTable), rs -> {
+        boolean attGeneratedSupported = hasPgAttributeColumn(conn, "attgenerated");
+        ArrayList<ColumnsInfo> result = new ArrayList<>(runner.query(SQL_COLUMNS.formatted(generationColumnsFragment(conn)), List.of(lookupSchema, lookupTable), rs -> {
             ColumnsInfo col = new ColumnsInfo();
             col.setColName(rs.getString("column_name"));
             String[] typeParts = splitTypePrecisionScale(rs.getString("data_type"));
@@ -803,24 +807,78 @@ public abstract class PostgreSqlFamilyMetadataRepository implements MetadataRepo
             col.setIsNullable(!rs.getBoolean("not_null"));
             col.setColComm(blankToEmpty(rs.getString("col_comment")));
             col.setColDef(blankToEmpty(rs.getString("column_default")));
+            String identityFlag = rs.getString("identity_flag");
+            String colDefLower = col.getColDef() == null ? "" : col.getColDef().trim().toLowerCase(java.util.Locale.ROOT);
+            col.setIsAutoincrement((identityFlag != null && !identityFlag.isBlank()) || colDefLower.startsWith("nextval("));
             applyGenerationInfo(col, rs);
             return col;
         }));
+        if (!attGeneratedSupported) {
+            applyInformationSchemaGeneratedColumns(conn, lookupSchema, lookupTable, result);
+        }
+        return result;
+    }
+
+    private void applyInformationSchemaGeneratedColumns(
+            Connection conn, String schema, String table, List<ColumnsInfo> columns) {
+        if (columns == null || columns.isEmpty()) return;
+        String sql = """
+                SELECT column_name, generation_expression
+                FROM information_schema.columns
+                WHERE table_schema = ? AND table_name = ? AND is_generated = 'ALWAYS'
+                """;
+        try {
+            Map<String, String> exprByName = new HashMap<>();
+            List<String[]> rows = new SqlRunner(conn, DEFAULT_QUERY_TIMEOUT_SECONDS).query(sql, List.of(schema, table),
+                    rs -> new String[]{rs.getString("column_name"), rs.getString("generation_expression")});
+            for (String[] row : rows) {
+                if (row[0] != null) exprByName.put(row[0], row[1]);
+            }
+            for (ColumnsInfo col : columns) {
+                String expr = exprByName.get(col.getColName());
+                if (expr != null && !expr.isBlank()) {
+                    col.setGenerationExpression(expr);
+                    col.setGeneratedColumn(true);
+                    col.setGenerationStorage("STORED");
+                }
+            }
+        } catch (SQLException e) {
+            log.debug("information_schema generated column lookup skipped: {}", e.getMessage());
+        }
     }
 
     private static final int LOB_CHECK_IN_CHUNK = 200;
+    private static final Map<Connection, Map<String, Boolean>> PG_ATTR_COLUMN_CACHE =
+            java.util.Collections.synchronizedMap(new java.util.WeakHashMap<>());
+
+    private static boolean hasPgAttributeColumn(Connection conn, String columnName) {
+        Map<String, Boolean> perConn = PG_ATTR_COLUMN_CACHE.computeIfAbsent(conn, k -> new HashMap<>());
+        synchronized (perConn) {
+            Boolean cached = perConn.get(columnName);
+            if (cached != null) return cached;
+            boolean found = false;
+            try (ResultSet rs = conn.getMetaData().getColumns(null, "pg_catalog", "pg_attribute", columnName)) {
+                found = rs.next();
+            } catch (Exception ignored) {}
+            if (!found) {
+                try (ResultSet rs = conn.getMetaData().getColumns(null, null, "pg_attribute", columnName)) {
+                    found = rs.next();
+                } catch (Exception ignored) {}
+            }
+            perConn.put(columnName, found);
+            return found;
+        }
+    }
 
     private static String generationColumnsFragment(Connection conn) {
-        boolean pg12Plus = true;
-        try {
-            pg12Plus = conn.getMetaData().getDatabaseMajorVersion() >= 12;
-        } catch (Exception ignored) {
-        }
-        if (pg12Plus) {
-            return "a.attgenerated AS gen_flag, "
-                    + "CASE WHEN a.attgenerated <> '' THEN pg_catalog.pg_get_expr(d.adbin, d.adrelid) ELSE NULL END AS gen_expr";
-        }
-        return "NULL AS gen_flag, NULL AS gen_expr";
+        String genPart = hasPgAttributeColumn(conn, "attgenerated")
+                ? "a.attgenerated AS gen_flag, "
+                    + "CASE WHEN a.attgenerated <> '' THEN pg_catalog.pg_get_expr(d.adbin, d.adrelid) ELSE NULL END AS gen_expr"
+                : "NULL AS gen_flag, NULL AS gen_expr";
+        String identityPart = hasPgAttributeColumn(conn, "attidentity")
+                ? "a.attidentity AS identity_flag"
+                : "'' AS identity_flag";
+        return genPart + ", " + identityPart;
     }
 
     private static void applyGenerationInfo(ColumnsInfo col, java.sql.ResultSet rs) throws SQLException {
@@ -1016,10 +1074,19 @@ public abstract class PostgreSqlFamilyMetadataRepository implements MetadataRepo
                     """, List.of(schema),
                     rs -> new MetadataObjectRef(rs.getString(1)));
             case SEQUENCE -> runner.query("""
-                    SELECT sequence_name
-                    FROM information_schema.sequences
-                    WHERE sequence_schema = ?
-                    ORDER BY sequence_name
+                    SELECT s.sequence_name
+                    FROM information_schema.sequences s
+                    WHERE s.sequence_schema = ?
+                      AND NOT EXISTS (
+                          SELECT 1
+                          FROM pg_catalog.pg_class c
+                          JOIN pg_catalog.pg_depend d ON d.objid = c.oid
+                          WHERE c.relname = s.sequence_name
+                            AND c.relkind = 'S'
+                            AND d.deptype IN ('a', 'i')
+                            AND d.refobjsubid > 0
+                      )
+                    ORDER BY s.sequence_name
                     """, List.of(schema),
                     rs -> new MetadataObjectRef(rs.getString("sequence_name")));
             case TRIGGER -> runner.query("""
@@ -1216,8 +1283,21 @@ public abstract class PostgreSqlFamilyMetadataRepository implements MetadataRepo
 
     @Override
     public List<Trigger> getTriggers(Connection conn, String databaseName) throws SQLException {
+        return queryTriggers(conn, databaseName, null);
+    }
+
+    @Override
+    public List<Trigger> getTableTriggers(Connection conn, String databaseName, String tableName) throws SQLException {
+        return queryTriggers(conn, databaseName, tableName);
+    }
+
+    private List<Trigger> queryTriggers(Connection conn, String databaseName, String tableName) throws SQLException {
         SqlRunner runner = new SqlRunner(conn, DEFAULT_QUERY_TIMEOUT_SECONDS);
-        return runner.query(SQL_TRIGGERS, List.of(databaseName), rs -> {
+        boolean filterTable = tableName != null && !tableName.isBlank();
+        String sql = filterTable
+                ? SQL_TRIGGERS.replace("WHERE t.trigger_schema = ?", "WHERE t.trigger_schema = ? AND LOWER(t.event_object_table) = LOWER(?)")
+                : SQL_TRIGGERS;
+        return runner.query(sql, filterTable ? List.of(databaseName, tableName) : List.of(databaseName), rs -> {
             Trigger trigger = new Trigger(rs.getString("trigger_name"));
             trigger.setDatabase(rs.getString("trigger_schema"));
             trigger.setTableName(rs.getString("table_name"));

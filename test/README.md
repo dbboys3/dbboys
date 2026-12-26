@@ -61,6 +61,7 @@ test/live-test/
   migration/mysql_to_gbase8s_mysql.properties
   migration/OracleToGbase8sOracleMigrationLiveTest.java
   migration/oracle_to_gbase8s_oracle.properties
+  migration/CrossDbMatrixMigrationLiveTest.java
 ```
 
 `common/` 下每种数据库一个 `*_all_objects.sql`，覆盖该方言支持的全部对象
@@ -85,6 +86,19 @@ MySQL DDL 已拆分为 `config/` 下的 SQL 配置文件。`MysqlFullTypeCreateL
 Oracle 目录采用相同结构：`OracleFullTypeCreateLiveTest` 验证
 `db.oracle.connection` 上的创建/导出，`OracleToGbase8sOracleMigrationLiveTest`
 按独立配置迁移到 `db.gbase8s.oracle.connection`。
+
+`migration/CrossDbMatrixMigrationLiveTest` 以各库 `common/*_all_objects.sql` 为
+源 fixture，通过 `TableMigrationService` 执行多库两两跨族相互迁移并核对行数、
+默认值/非空、生成列排除及数据内容（Oracle 的 `db.oracle.connection` 需指向库中
+实际存在的连接名）。PG 系使用独立 schema `dbboys_mig_matrix`，MySQL 使用独立库
+`dbboys_mig_test`，GBase 8S 在 `gbasedb` 下按三种 SQLMODE 切换 fixture，SQLite
+使用 `test/build/sqlite-matrix/` 下的独立临时文件（不写 `data/dbboys.dat`）。
+`GENERAL JDBC` 连接按产品约定不支持数据迁移，不纳入矩阵。GBase 8S 目标端按目标连接
+会话默认 SQLMODE 迁移（不强切目标会话模式）。可选参数：
+`--sources a,b`、`--targets a,b`、`--pairs a:b,c:d`、`--tables-only`、
+`--self`（允许同名库自迁）、`--no-cleanup`（失败保留现场，排查用）。
+结果逐对写入 `test/build/matrix-report/results.log` 和 `<源>_<目标>.log`。
+矩阵 classpath 需将新编译的生产类目录放在 `bin` 之前，避免加载旧字节码。
 
 ```powershell
 $cp = @("test\build\live-test\classes", "resources", "lib\lib_modular\*",

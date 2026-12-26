@@ -515,6 +515,28 @@ public abstract class OracleFamilyMetadataRepository implements MetadataReposito
             order by c.constraint_name, cc.position
             """;
 
+    private static final String SQL_USER_FOREIGN_KEYS_BY_TABLE = """
+            select c.constraint_name,
+                   c.table_name,
+                   r.table_name as ref_table_name,
+                   cc.column_name,
+                   rcc.column_name as ref_column_name,
+                   cc.position,
+                   c.delete_rule
+            from user_constraints c
+            join user_constraints r
+              on r.constraint_name = c.r_constraint_name
+            join user_cons_columns cc
+              on cc.constraint_name = c.constraint_name
+            join user_cons_columns rcc
+              on rcc.constraint_name = r.constraint_name
+             and rcc.position = cc.position
+            where c.table_name = ?
+              and c.constraint_type = 'R'
+              and c.status = 'ENABLED'
+            order by c.constraint_name, cc.position
+            """;
+
     private static final String SQL_FOREIGN_KEYS_BY_TABLE = """
             select c.constraint_name,
                    c.table_name,
@@ -1633,6 +1655,10 @@ public abstract class OracleFamilyMetadataRepository implements MetadataReposito
     public List<ForeignKey> getTableForeignKeys(Connection conn, String tableName) throws SQLException {
         QualifiedObjectName objectName = parseObjectName(tableName);
         String owner = resolveOwner(conn, objectName.owner());
+        if (isCurrentUserSchema(conn, owner)) {
+            return readForeignKeys(conn, SQL_USER_FOREIGN_KEYS_BY_TABLE,
+                    List.of(objectName.objectName()));
+        }
         return readForeignKeys(conn, SQL_FOREIGN_KEYS_BY_TABLE,
                 List.of(owner, objectName.objectName()));
     }
@@ -2188,6 +2214,18 @@ public abstract class OracleFamilyMetadataRepository implements MetadataReposito
                 : filterOracleMaintained(conn, sqlTriggers(),
                 "TRIGGER", "t.owner", "t.trigger_name");
         return runner.query(sql, List.of(owner), rs -> mapTrigger(rs, owner));
+    }
+
+    @Override
+    public List<Trigger> getTableTriggers(Connection conn, String databaseName, String tableName) throws SQLException {
+        if (tableName == null || tableName.isBlank()) return getTriggers(conn, databaseName);
+        SqlRunner runner = runner(conn);
+        String owner = resolveBrowsedSchemaOwner(conn, databaseName);
+        String base = injectFilter(sqlTriggers(), " and UPPER(t.table_name) = UPPER(?)");
+        String sql = excludesAqQueueTableArtifacts()
+                ? filterOracleMaintainedOnAllObjects(conn, base, "o")
+                : filterOracleMaintained(conn, base, "TRIGGER", "t.owner", "t.trigger_name");
+        return runner.query(sql, List.of(owner, tableName), rs -> mapTrigger(rs, owner));
     }
 
     @Override

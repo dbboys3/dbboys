@@ -571,34 +571,12 @@ public final class MigrationTaskRunner {
                 new StoredObjectInfo(false, "", "", null);
     }
 
-    /** 与实际迁移阶段一致：TYPE → TABLE → 其他非视图对象 → VIEW（同阶段内稳定保持原顺序）。 */
     static void orderRunItemsByPhase(List<MigrationRunItem> items) {
-        if (items == null || items.size() < 2) {
-            return;
-        }
-        items.sort(java.util.Comparator.comparingInt(item ->
-                migrationPhaseRank(item == null ? null : item.getKind())));
+        MigrationObjectPlanner.orderRunItemsByPhase(items);
     }
 
-    private static List<MigrationObjectRef> orderRefsByPhase(List<MigrationObjectRef> objects) {
-        List<MigrationObjectRef> copy = new ArrayList<>(objects);
-        copy.sort(java.util.Comparator.comparingInt(ref ->
-                migrationPhaseRank(ref == null ? null : ref.kind())));
-        return copy;
-    }
 
-    private static int migrationPhaseRank(MigrationObjectRef.Kind kind) {
-        if (kind == MigrationObjectRef.Kind.TYPE) {
-            return 0;
-        }
-        if (kind == MigrationObjectRef.Kind.TABLE) {
-            return 1;
-        }
-        if (kind == MigrationObjectRef.Kind.VIEW) {
-            return 3;
-        }
-        return 2;
-    }
+
 
     // ==================================================================
     // 通配展开（后台线程）
@@ -665,7 +643,7 @@ public final class MigrationTaskRunner {
                     ? MigrationObjectRef.allKinds()
                     : List.of(kind);
             for (MigrationObjectRef.Kind requestedKind : requested) {
-                addReferences(result,
+                MigrationObjectPlanner.addReferences(result,
                         references.load(
                                 sessionConnect, conn, dbName,
                                 MetadataObjectKind.valueOf(requestedKind.name())),
@@ -676,21 +654,6 @@ public final class MigrationTaskRunner {
     }
 
     /** 索引/外键/触发器展开：refs 需带宿主表名（parent），供目标端 DROP/DDL 生成用。 */
-    private static void addReferences(List<MigrationObjectRef> out,
-                                      List<MetadataObjectRef> references,
-                                      String catalog, String schema,
-                                      MigrationObjectRef.Kind kind) {
-        if (references == null) {
-            return;
-        }
-        for (MetadataObjectRef reference : references) {
-            if (reference != null && reference.name() != null && !reference.name().isBlank()) {
-                out.add(new MigrationObjectRef(
-                        catalog, schema, kind, reference.name(), null,
-                        reference.parent() == null ? "" : reference.parent()));
-            }
-        }
-    }
 
     // ==================================================================
     // 提交（FX 线程）
@@ -710,7 +673,7 @@ public final class MigrationTaskRunner {
         applyDatabaseLocale(targetSession, task.getTargetDbLocale());
         log.info("Migration session locales prepared: taskId={}, sourceLocale={}, targetLocale={}",
                 task.getId(), task.getSourceDbLocale(), task.getTargetDbLocale());
-        List<MigrationObjectRef> orderedObjects = orderRefsByPhase(objects);
+        List<MigrationObjectRef> orderedObjects = MigrationObjectPlanner.orderRefsByPhase(objects);
         TableMigrationService.MigrationRequest request = new TableMigrationService.MigrationRequest(
                 sourceSession, targetSession,
                 task.getTargetDatabase(), task.getTargetSchema(),

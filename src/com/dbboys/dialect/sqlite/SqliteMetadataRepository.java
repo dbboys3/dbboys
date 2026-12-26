@@ -231,8 +231,12 @@ public final class SqliteMetadataRepository implements MetadataRepository {
                     col.setColDef(rs.getString("dflt_value"));
                     if (hidden == 2 || hidden == 3) {
                         col.setGeneratedColumn(true);
+                        col.setGenerationStorage(hidden == 2 ? "VIRTUAL" : "STORED");
                     }
                     columns.add(col);
+                }
+                if (columns.stream().anyMatch(ColumnsInfo::isGeneratedColumn)) {
+                    applySqliteGenerationExpressions(stmt, tableName, columns);
                 }
             } catch (SQLException e) {
                 columns.clear();
@@ -249,6 +253,125 @@ public final class SqliteMetadataRepository implements MetadataRepository {
             }
         }
         return columns;
+    }
+
+    private static void applySqliteGenerationExpressions(
+            Statement stmt, String tableName, ArrayList<ColumnsInfo> columns) {
+        String bare = tableName == null ? "" : tableName.trim();
+        int dot = bare.lastIndexOf('.');
+        if (dot >= 0) bare = bare.substring(dot + 1).trim();
+        if (bare.startsWith("\"") && bare.endsWith("\"") && bare.length() >= 2) {
+            bare = bare.substring(1, bare.length() - 1).replace("\"\"", "\"");
+        } else if (bare.startsWith("`") && bare.endsWith("`") && bare.length() >= 2) {
+            bare = bare.substring(1, bare.length() - 1);
+        }
+        try (ResultSet rs = stmt.executeQuery(
+                "SELECT sql FROM sqlite_master WHERE type='table' AND name='"
+                        + bare.replace("'", "''") + "'")) {
+            if (!rs.next()) return;
+            String ddl = rs.getString(1);
+            for (String item : splitTopLevelTableItems(ddl)) {
+                for (ColumnsInfo col : columns) {
+                    if (!col.isGeneratedColumn() || item == null) continue;
+                    String trimmed = item.trim();
+                    String firstIdent = firstIdentifierOf(trimmed);
+                    if (!col.getColName().equalsIgnoreCase(firstIdent)) continue;
+                    String expr = extractAsExpression(trimmed);
+                    if (expr != null && !expr.isBlank()) {
+                        col.setGenerationExpression(expr.trim());
+                    }
+                }
+            }
+        } catch (Exception ignored) {
+        }
+    }
+
+    private static java.util.List<String> splitTopLevelTableItems(String ddl) {
+        java.util.List<String> items = new ArrayList<>();
+        if (ddl == null) return items;
+        int open = ddl.indexOf('(');
+        if (open < 0) return items;
+        int depth = 0, start = open + 1;
+        char quote = 0;
+        for (int i = open; i < ddl.length(); i++) {
+            char ch = ddl.charAt(i);
+            if (quote != 0) {
+                if (ch == quote) {
+                    if (i + 1 < ddl.length() && ddl.charAt(i + 1) == quote) i++;
+                    else quote = 0;
+                }
+                continue;
+            }
+            if (ch == '\'' || ch == '"' || ch == '`') { quote = ch; continue; }
+            if (ch == '(') depth++;
+            else if (ch == ')') {
+                depth--;
+                if (depth == 0) { items.add(ddl.substring(start, i)); break; }
+            } else if (ch == ',' && depth == 1) {
+                items.add(ddl.substring(start, i));
+                start = i + 1;
+            }
+        }
+        return items;
+    }
+
+    private static String firstIdentifierOf(String def) {
+        String t = def.stripLeading();
+        if (t.isEmpty()) return "";
+        char c = t.charAt(0);
+        if (c == '"' || c == '`' || c == '[') {
+            char close = c == '[' ? ']' : c;
+            int end = t.indexOf(close, 1);
+            return end > 1 ? t.substring(1, end) : t.substring(1);
+        }
+        int end = 0;
+        while (end < t.length() && (Character.isLetterOrDigit(t.charAt(end)) || t.charAt(end) == '_')) end++;
+        return t.substring(0, end);
+    }
+
+    private static String extractAsExpression(String colDef) {
+        char quote = 0;
+        for (int i = 0; i < colDef.length(); i++) {
+            char ch = colDef.charAt(i);
+            if (quote != 0) {
+                if (ch == quote) {
+                    if (i + 1 < colDef.length() && colDef.charAt(i + 1) == quote) i++;
+                    else quote = 0;
+                }
+                continue;
+            }
+            if (ch == '\'' || ch == '"' || ch == '`') { quote = ch; continue; }
+            if ((ch == 'a' || ch == 'A') && i + 2 < colDef.length()
+                    && (colDef.charAt(i + 1) == 's' || colDef.charAt(i + 1) == 'S')
+                    && (i == 0 || (!Character.isLetterOrDigit(colDef.charAt(i - 1)) && colDef.charAt(i - 1) != '_'))
+                    && !Character.isLetterOrDigit(colDef.charAt(i + 2)) && colDef.charAt(i + 2) != '_') {
+                int open = i + 2;
+                while (open < colDef.length() && Character.isWhitespace(colDef.charAt(open))) open++;
+                if (open >= colDef.length() || colDef.charAt(open) != '(') continue;
+                int depth = 0;
+                for (int j = open; j < colDef.length(); j++) {
+                    char c = colDef.charAt(j);
+                    if (c == '\'' || c == '"') {
+                        j = skipQuoted(colDef, j, c) - 1;
+                        continue;
+                    }
+                    if (c == '(') depth++;
+                    else if (c == ')' && --depth == 0) return colDef.substring(open + 1, j).trim();
+                }
+                return null;
+            }
+        }
+        return null;
+    }
+
+    private static int skipQuoted(String text, int start, char q) {
+        for (int i = start + 1; i < text.length(); i++) {
+            if (text.charAt(i) == q) {
+                if (i + 1 < text.length() && text.charAt(i + 1) == q) i++;
+                else return i + 1;
+            }
+        }
+        return text.length();
     }
 
     private static void parseAndSetType(ColumnsInfo col, String rawType) {
@@ -510,10 +633,29 @@ public final class SqliteMetadataRepository implements MetadataRepository {
 
     @Override public Index getIndex(Connection conn, String databaseName, String indexName) {
         Index idx = new Index(); idx.setName(indexName);
-        try (Statement stmt = conn.createStatement();
-             ResultSet rs = stmt.executeQuery(
-                     "SELECT tbl_name FROM sqlite_master WHERE type='index' AND name='" + indexName.replace("'", "''") + "'")) {
-            if (rs.next()) { idx.setTabname(rs.getString("tbl_name")); }
+        try (Statement stmt = conn.createStatement()) {
+            String escaped = indexName.replace("'", "''");
+            try (ResultSet rs = stmt.executeQuery(
+                    "SELECT tbl_name, sql FROM sqlite_master WHERE type='index' AND name='" + escaped + "'")) {
+                if (rs.next()) {
+                    idx.setTabname(rs.getString("tbl_name"));
+                    idx.setTableName(rs.getString("tbl_name"));
+                    String sql = rs.getString("sql");
+                    idx.setUnique(sql != null && sql.toUpperCase(java.util.Locale.ROOT).contains("CREATE UNIQUE INDEX"));
+                    idx.setIdxtype(idx.isUnique() ? "UNIQUE" : "NONUNIQUE");
+                }
+            }
+            StringBuilder cols = new StringBuilder();
+            try (ResultSet irs = stmt.executeQuery("PRAGMA index_info('" + escaped + "')")) {
+                while (irs.next()) {
+                    String cn = irs.getString("name");
+                    if (cn != null) {
+                        if (cols.length() > 0) cols.append(", ");
+                        cols.append(cn);
+                    }
+                }
+            }
+            idx.setCols(cols.toString());
         } catch (SQLException ignored) {
             log.warn("Non-fatal exception caught and ignored (fallback behavior unchanged)", ignored);
         }

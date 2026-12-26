@@ -497,6 +497,82 @@ public final class DdlTextSupport {
         return result.toString();
     }
 
+    /**
+     * Removes PostgreSQL-style {@code ::type} casts outside string literals, quoted
+     * identifiers and comments (used when rendering non-PG DDL from PG-family metadata).
+     */
+    public static String stripPostgresCasts(String expression) {
+        if (expression == null || expression.indexOf("::") < 0) {
+            return expression;
+        }
+        StringBuilder result = new StringBuilder(expression.length());
+        for (int i = 0; i < expression.length();) {
+            char ch = expression.charAt(i);
+            if (ch == '\'' || ch == '"' || ch == '`') {
+                int end = scanQuotedText(expression, i, ch);
+                result.append(expression, i, end);
+                i = end;
+                continue;
+            }
+            if (ch == '-' && i + 1 < expression.length() && expression.charAt(i + 1) == '-') {
+                int end = expression.indexOf('\n', i + 2);
+                end = end < 0 ? expression.length() : end;
+                result.append(expression, i, end);
+                i = end;
+                continue;
+            }
+            if (ch == '/' && i + 1 < expression.length() && expression.charAt(i + 1) == '*') {
+                int end = expression.indexOf("*/", i + 2);
+                end = end < 0 ? expression.length() : end + 2;
+                result.append(expression, i, end);
+                i = end;
+                continue;
+            }
+            if (ch == ':' && i + 1 < expression.length() && expression.charAt(i + 1) == ':') {
+                int cursor = skipSpacesForward(expression, i + 2);
+                int typeEnd = scanQualifiedCastTypeEnd(expression, cursor);
+                if (typeEnd > cursor) {
+                    i = typeEnd;
+                    while (i < expression.length() && expression.charAt(i) == '[') {
+                        int close = expression.indexOf(']', i + 1);
+                        if (close < 0) break;
+                        i = close + 1;
+                    }
+                    continue;
+                }
+            }
+            result.append(ch);
+            i++;
+        }
+        return result.toString();
+    }
+
+    private static int scanQualifiedCastTypeEnd(String text, int start) {
+        int typeStart = start;
+        while (typeStart < text.length() && text.charAt(typeStart) == '"') {
+            typeStart = scanQuotedText(text, typeStart, '"');
+            typeStart = skipSpacesForward(text, typeStart);
+            if (typeStart < text.length() && text.charAt(typeStart) == '.') {
+                typeStart = skipSpacesForward(text, typeStart + 1);
+            } else {
+                break;
+            }
+        }
+        int typeEnd = scanCastTypeEnd(text, typeStart);
+        if (typeEnd <= typeStart) return start;
+        int end = typeEnd;
+        while (true) {
+            int dot = skipSpacesForward(text, end);
+            if (dot < text.length() && text.charAt(dot) == '.') {
+                int nextStart = skipSpacesForward(text, dot + 1);
+                int nextEnd = scanCastTypeEnd(text, nextStart);
+                if (nextEnd > nextStart) { end = nextEnd; continue; }
+            }
+            break;
+        }
+        return end;
+    }
+
     /** Replaces Informix datetime-qualified temporal keywords nested inside expressions. */
     public static String normalizeOracleTemporalKeywords(String text) {
         if (text == null || text.isEmpty()) {
@@ -553,7 +629,8 @@ public final class DdlTextSupport {
             }
             String nextWord = text.substring(next, wordEnd).toUpperCase(Locale.ROOT);
             boolean allowed = switch (firstWord) {
-                case "TIMESTAMP" -> Set.of("WITH", "TIME", "LOCAL", "ZONE").contains(nextWord);
+                case "TIMESTAMP" -> Set.of("WITH", "WITHOUT", "TIME", "LOCAL", "ZONE").contains(nextWord);
+                case "TIME" -> Set.of("WITH", "WITHOUT", "TIME", "ZONE").contains(nextWord);
                 case "DATETIME", "INTERVAL" -> Set.of("YEAR", "MONTH", "DAY", "HOUR", "MINUTE",
                         "SECOND", "TO", "FRACTION").contains(nextWord);
                 case "DOUBLE" -> "PRECISION".equals(nextWord);

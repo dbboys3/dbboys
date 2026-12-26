@@ -47,6 +47,7 @@ public final class TypeMapper {
 
     private static final Set<String> MYSQL_CONSTRAINT_KEYWORDS = Set.of(
             "CHECK", "UNIQUE", "CONSTRAINT", "AND", "OR", "NOT", "IS", "NULL",
+            "FOREIGN", "KEY", "REFERENCES", "PRIMARY",
             "TRUE", "FALSE", "IN", "BETWEEN", "LIKE", "REGEXP", "RLIKE",
             "ESCAPE", "CASE", "WHEN", "THEN", "ELSE", "END", "CAST", "CONVERT",
             "AS", "COLLATE", "DIV", "MOD", "XOR", "CURRENT_DATE", "CURRENT_TIME",
@@ -398,25 +399,71 @@ public final class TypeMapper {
      * @return 可直接拼进 DDL 的字面量文本，或 null 表示不输出 DEFAULT 子句
      */
     private static String mapDefault(String def, String sourceDbType, String targetDbType,
-            String targetProductDbType, String sourceProductDbType, String col, List<String> warnings) {
+            String targetProductDbType, String sourceProductDbType, String col, GenericType gt,
+            List<String> warnings) {
         if (def == null) {
             return null;
         }
         String d = def.replace("\\'", "'").trim()
-                .replaceAll("(?i)^_(?:utf8mb4|utf8mb3|utf8|binary)(?=\\s*')", "");
+                .replaceAll("(?i)^_(?:utf8mb4|utf8mb3|utf8|binary)(?=\\s*')", "")
+                .replaceFirst("(?i)^(?:RMB|USD|EUR|JPY|HKD|GBP)\\s+(?=-?\\d)", "")
+                .trim();
         if (d.isEmpty()) {
             return null;
+        }
+        if (gt == GenericType.BOOLEAN) {
+            String bl = d.toLowerCase(Locale.ROOT);
+            if (Set.of("'t'", "t", "'true'", "true", "'1'", "1").contains(bl)) {
+                return isPostgresFamily(targetDbType) ? "TRUE" : "1";
+            }
+            if (Set.of("'f'", "f", "'false'", "false", "'0'", "0").contains(bl)) {
+                return isPostgresFamily(targetDbType) ? "FALSE" : "0";
+            }
+        }
+        if (d.matches("(?is)^\\(*\\s*text_date\\s*\\(.*\\)\\s*\\)*$")) {
+            d = gt == GenericType.TIME ? "CURRENT_TIME" : "CURRENT_DATE";
+        } else if (d.matches("(?is)^\\(*\\s*date\\s*\\(\\s*'now'\\s*\\)\\s*\\)*$")) {
+            d = "CURRENT_DATE";
+        } else if (d.matches("(?is)^\\(*\\s*time\\s*\\(\\s*'now'\\s*\\)\\s*\\)*$")) {
+            d = "CURRENT_TIME";
+        } else if (d.matches("(?is)^\\(*\\s*datetime\\s*\\(\\s*'now'\\s*\\)\\s*\\)*$")) {
+            d = "CURRENT_TIMESTAMP";
+        } else if (d.toLowerCase(Locale.ROOT).contains("'now'")
+                && d.matches("(?is)^\\(*\\s*'now'\\s*(?:::text\\s*)?\\)*\\s*::\\s*time\\b.*$")) {
+            d = "CURRENT_TIME";
+        } else if (d.contains("::")) {
+            d = DdlTextSupport.stripPostgresCasts(d).trim();
+            String unwrapped = stripOuterDefaultParens(d).toLowerCase(Locale.ROOT);
+            if ("'now'".equals(unwrapped)) {
+                d = gt == GenericType.DATE ? "CURRENT_DATE"
+                        : gt == GenericType.TIME ? "CURRENT_TIME" : "CURRENT_TIMESTAMP";
+            } else {
+                d = stripOuterDefaultParens(d);
+            }
         }
         // 纯数字（含负数、小数）
         if (d.matches("-?\\d+(\\.\\d+)?")) {
             return d;
         }
+        String numExpr = tryEvaluateNumericDefault(d);
+        if (numExpr != null) {
+            return numExpr;
+        }
         // 单引号字符串字面量：源元数据里已是合法 SQL 字面量（内部 '' 已转义），原样保留
         if (d.length() >= 2 && d.startsWith("'") && d.endsWith("'")) {
+            String inner = d.substring(1, d.length() - 1);
+            if (gt != null && inner.matches("-?\\d+(\\.\\d+)?")
+                    && switch (gt) {
+                        case TINYINT, SMALLINT, INTEGER, BIGINT, DECIMAL, FLOAT, DOUBLE -> true;
+                        default -> false;
+                    }) {
+                return inner;
+            }
             return d;
         }
         String upper = d.toUpperCase(Locale.ROOT);
-        if (isOracleFamily(targetDbType) && d.matches("(?i)NOW\\s*\\(\\s*\\d*\\s*\\)")) {
+        if ((is(targetProductDbType, "ORACLE") || is(targetDbType, "DAMENG"))
+                && d.matches("(?i)NOW\\s*\\(\\s*\\d*\\s*\\)")) {
             return "LOCALTIMESTAMP";
         }
         String temporalDefault = TemporalDefaultSql.map(
@@ -435,10 +482,22 @@ public final class TypeMapper {
                 }
                 return "TRUE".equals(upper) ? "1" : "0";
             default:
+                if ((is(sourceDbType, "MYSQL") || is(sourceProductDbType, "MYSQL")
+                        || isInformixFamily(sourceDbType) || isInformixFamily(sourceProductDbType))
+                        && d.indexOf('(') < 0 && d.indexOf(')') < 0
+                        && !d.matches("(?i).*\\.NEXTVAL$")) {
+                    return "'" + d.replace("'", "''") + "'";
+                }
                 if (isOracleFamily(targetDbType)) {
                     d = DdlTextSupport.normalizeOracleTemporalKeywords(d);
                     if (isInformixFamily(sourceProductDbType) || isInformixFamily(sourceDbType)) {
                         d = DdlTextSupport.rewriteInformixCasts(d, targetDbType);
+                    }
+                    if (d.contains("(") && !d.matches(
+                            "(?i)^(?:CURRENT_TIMESTAMP|SYSTIMESTAMP|LOCALTIMESTAMP)\\s*\\(\\s*\\d*\\s*\\)$")) {
+                        warnings.add("列 " + col + " 的默认值 '" + def
+                                + "' 含目标 Oracle 系不支持的函数调用，已丢弃");
+                        return null;
                     }
                 }
                 if (isSafeDefaultExpression(d)) {
@@ -455,6 +514,219 @@ public final class TypeMapper {
                 warnings.add("列 " + col + " 的默认值 '" + def + "' 不是简单字面量，已丢弃");
                 return null;
         }
+    }
+
+    private static boolean isConstrainedColumn(String colName, List<String> pkCols,
+                                               List<TableConstraint> constraints) {
+        if (colName == null) return false;
+        String clean = colName.replace("\"", "").replace("`", "").trim();
+        if (pkCols != null) {
+            for (String pk : pkCols) {
+                if (pk != null && pk.replace("\"", "").replace("`", "").trim().equalsIgnoreCase(clean)) return true;
+            }
+        }
+        if (constraints != null) {
+            for (TableConstraint tc : constraints) {
+                if (tc == null || tc.definition() == null
+                        || !tc.definition().trim().toUpperCase(Locale.ROOT).startsWith("UNIQUE")) continue;
+                String d = tc.definition();
+                int o = d.indexOf('('), c = d.lastIndexOf(')');
+                if (o >= 0 && c > o) {
+                    for (String part : d.substring(o + 1, c).split(",")) {
+                        String pc = part.replace("\"", "").replace("`", "").trim();
+                        if (pc.equalsIgnoreCase(clean)) return true;
+                    }
+                }
+            }
+        }
+        return false;
+    }
+
+    private static boolean customTypeSqlGuard(boolean preserve, boolean excluded, boolean whitelist,
+                                              String lengthOverride, String globalOverride, boolean autoByType) {
+        return preserve || excluded || whitelist || autoByType
+                || (lengthOverride != null && !lengthOverride.isBlank()) || globalOverride != null;
+    }
+
+    private static boolean isPrimaryKeyColumn(String colName, List<String> primaryKeyColumns) {
+        if (colName == null || primaryKeyColumns == null) return false;
+        String clean = colName.replace("\"", "").replace("`", "").trim();
+        for (String pk : primaryKeyColumns) {
+            if (pk != null && pk.replace("\"", "").replace("`", "").trim().equalsIgnoreCase(clean)) return true;
+        }
+        return false;
+    }
+
+    private static String adjustOracleRawDefault(String def, String typeSql) {
+        if (def == null || typeSql == null
+                || !typeSql.trim().toUpperCase(Locale.ROOT).startsWith("RAW")) {
+            return def;
+        }
+        String t = def.trim();
+        String inner = t.startsWith("'") && t.endsWith("'") && t.length() >= 2
+                ? t.substring(1, t.length() - 1) : t;
+        String hex;
+        if (inner.matches("(?i)^0x[0-9a-f]*$")) {
+            hex = inner.substring(2);
+        } else if (inner.matches("(?i)[0-9a-f]+")) {
+            hex = inner;
+        } else {
+            StringBuilder sb = new StringBuilder();
+            for (byte b : inner.getBytes(java.nio.charset.StandardCharsets.UTF_8)) {
+                sb.append(String.format(Locale.ROOT, "%02X", b));
+            }
+            hex = sb.toString();
+        }
+        if (hex.isEmpty()) return def;
+        if ((hex.length() & 1) != 0) hex = "0" + hex;
+        return "'" + hex.toUpperCase(Locale.ROOT) + "'";
+    }
+
+    private static String applyMysqlUniquePrefixLengths(String definition, String sourceDbType,
+                                                         List<ColumnsInfo> columns) {
+        if (definition == null || !definition.trim().toUpperCase(Locale.ROOT).startsWith("UNIQUE")) {
+            return definition;
+        }
+        int open = definition.indexOf('('), close = definition.lastIndexOf(')');
+        if (open < 0 || close <= open) return definition;
+        String inner = definition.substring(open + 1, close);
+        String[] parts = inner.split(",");
+        StringBuilder rebuilt = new StringBuilder();
+        boolean changed = false;
+        for (int i = 0; i < parts.length; i++) {
+            String p = parts[i].trim();
+            String clean = p.replace("`", "").replace("\"", "").trim();
+            String outPart = p;
+            if (p.indexOf('(') < 0) {
+                for (ColumnsInfo c : columns) {
+                    if (c == null || c.getColName() == null || !c.getColName().equalsIgnoreCase(clean)) continue;
+                    GenericType gt = normalize(sourceDbType, c);
+                    if (gt == GenericType.TEXT || gt == GenericType.CLOB) {
+                        outPart = "`" + clean + "`(191)";
+                        changed = true;
+                    }
+                    break;
+                }
+            }
+            if (i > 0) rebuilt.append(", ");
+            rebuilt.append(outPart);
+        }
+        if (!changed) return definition;
+        return definition.substring(0, open + 1) + rebuilt + definition.substring(close);
+    }
+
+    private static String tryEvaluateNumericDefault(String d) {
+        if (d == null || d.length() > 200 || !d.matches("[0-9+\\-*/.()\\s]+")
+                || d.chars().noneMatch(c -> c == '+' || c == '*' || c == '/')) {
+            return null;
+        }
+        try {
+            int[] idx = {0};
+            java.math.BigDecimal val = parseAddSub(d, idx);
+            return idx[0] == d.length() ? val.stripTrailingZeros().toPlainString() : null;
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    private static java.math.BigDecimal parseAddSub(String s, int[] idx) {
+        java.math.BigDecimal v = parseMulDiv(s, idx);
+        while (idx[0] < s.length()) {
+            skipWs(s, idx);
+            if (idx[0] >= s.length()) break;
+            char op = s.charAt(idx[0]);
+            if (op != '+' && op != '-') break;
+            idx[0]++;
+            java.math.BigDecimal rhs = parseMulDiv(s, idx);
+            v = op == '+' ? v.add(rhs) : v.subtract(rhs);
+        }
+        return v;
+    }
+
+    private static java.math.BigDecimal parseMulDiv(String s, int[] idx) {
+        java.math.BigDecimal v = parseUnary(s, idx);
+        while (true) {
+            skipWs(s, idx);
+            if (idx[0] >= s.length()) break;
+            char op = s.charAt(idx[0]);
+            if (op != '*' && op != '/') break;
+            idx[0]++;
+            java.math.BigDecimal rhs = parseUnary(s, idx);
+            v = op == '*' ? v.multiply(rhs) : v.divide(rhs, 10, java.math.RoundingMode.HALF_UP);
+        }
+        return v;
+    }
+
+    private static java.math.BigDecimal parseUnary(String s, int[] idx) {
+        skipWs(s, idx);
+        if (idx[0] < s.length() && (s.charAt(idx[0]) == '+' || s.charAt(idx[0]) == '-')) {
+            boolean neg = s.charAt(idx[0]++) == '-';
+            java.math.BigDecimal v = parseUnary(s, idx);
+            return neg ? v.negate() : v;
+        }
+        if (idx[0] < s.length() && s.charAt(idx[0]) == '(') {
+            idx[0]++;
+            java.math.BigDecimal v = parseAddSub(s, idx);
+            skipWs(s, idx);
+            if (idx[0] >= s.length() || s.charAt(idx[0]) != ')') throw new IllegalArgumentException("unbalanced");
+            idx[0]++;
+            return v;
+        }
+        int start = idx[0];
+        while (idx[0] < s.length() && (Character.isDigit(s.charAt(idx[0])) || s.charAt(idx[0]) == '.')) idx[0]++;
+        if (start == idx[0]) throw new IllegalArgumentException("num expected");
+        return new java.math.BigDecimal(s.substring(start, idx[0]));
+    }
+
+    private static void skipWs(String s, int[] idx) {
+        while (idx[0] < s.length() && Character.isWhitespace(s.charAt(idx[0]))) idx[0]++;
+    }
+
+    private static String stripOuterDefaultParens(String s) {
+        String t = s == null ? "" : s.trim();
+        while (t.length() > 2 && t.startsWith("(") && t.endsWith(")")) {
+            int depth = 0;
+            boolean ok = true;
+            for (int i = 0; i < t.length(); i++) {
+                char c = t.charAt(i);
+                if (c == '(') depth++;
+                else if (c == ')' && --depth == 0 && i < t.length() - 1) { ok = false; break; }
+            }
+            if (!ok || depth != 0) break;
+            t = t.substring(1, t.length() - 1).trim();
+        }
+        return t;
+    }
+
+    private static String adjustMysqlDefault(String def, String typeSql) {
+        if (def == null || typeSql == null) return def;
+        String baseType = typeSql.trim().toUpperCase(Locale.ROOT)
+                .replace(" UNSIGNED", "").split("[\\s(]", 2)[0];
+        if (def.matches("(?i)CURRENT_DATE|CURRENT_TIME")) {
+            return "(" + def + ")";
+        }
+        if ("DATE".equals(baseType) && def.matches("(?i)CURRENT_TIMESTAMP.*")) {
+            return "(CURRENT_DATE)";
+        }
+        if ("TIME".equals(baseType) && def.matches("(?i)CURRENT_TIMESTAMP.*")) {
+            return "(CURRENT_TIME)";
+        }
+        if (!"TIMESTAMP".equals(baseType) && !"DATETIME".equals(baseType)
+                && def.matches("(?i)CURRENT_TIMESTAMP\\s*(\\(\\s*\\d+\\s*\\))?")) {
+            String inner = def.matches("(?i).*\\(.*") ? def.replaceAll("\\(\\s*\\d+\\s*\\)", "") : def;
+            return "(" + inner.trim() + ")";
+        }
+        boolean textOrBlob = switch (baseType) {
+            case "TINYTEXT", "TEXT", "MEDIUMTEXT", "LONGTEXT", "TINYBLOB", "BLOB",
+                    "MEDIUMBLOB", "LONGBLOB", "JSON" -> true;
+            default -> false;
+        };
+        boolean literal = def.startsWith("'") && def.endsWith("'")
+                || def.matches("-?\\d+(\\.\\d+)?");
+        if (textOrBlob && literal) {
+            return "(" + def + ")";
+        }
+        return def;
     }
 
     /** 判断是否是可安全拼接到列定义中的函数/序列默认表达式。 */
@@ -810,7 +1082,8 @@ public final class TypeMapper {
             String globalOverride =
                     globalOverrideFor(globalTypeOverrides, column.getColType());
 
-            // 自增列的类型替换（PG / Informix 系用 SERIAL 系列类型表达自增）
+            // 自增列的类型替换（PG / Informix 系用 SERIAL 系列类型；GBase 8S MySQL 模式用 INT/BIGINT AUTO_INCREMENT，
+            // 因为该模式的 SERIAL 关键字对应 BIGINT 自增而非 INT 自增）
             String typeSql;
             boolean autoHandledByType = false;
             boolean unmappedInWhitelist = !preserveSourceTypes
@@ -831,7 +1104,21 @@ public final class TypeMapper {
                 // 全局自定义目标类型：原样使用，跳过归一化/类型映射（含 SERIAL 替换）
                 typeSql = globalOverride;
                 warnings.add("列 " + col + " 使用全局自定义目标类型 " + typeSql);
-            } else if (auto && (pg || informixFamily)) {
+            } else if (auto && is(targetProductDbType, "GBASE 8S") && mysql) {
+                if (gt == GenericType.BIGINT) {
+                    typeSql = "BIGINT AUTO_INCREMENT";
+                    autoHandledByType = true;
+                } else if (gt == GenericType.INTEGER || gt == GenericType.TINYINT
+                        || gt == GenericType.SMALLINT) {
+                    typeSql = "INT AUTO_INCREMENT";
+                    autoHandledByType = true;
+                } else {
+                    warnings.add("列 " + col + " 标记为自增但不是整型，已按普通列处理");
+                    typeSql = mapDefaultType(sourceDbType, targetDbType,
+                            sourceProductDbType, targetProductDbType, column, warnings);
+                }
+            } else if (auto && (pg || informixFamily || is(targetProductDbType, "GBASE 8S")
+                    || is(targetProductDbType, "INFORMIX"))) {
                 if (gt == GenericType.INTEGER) {
                     typeSql = "SERIAL";
                     autoHandledByType = true;
@@ -847,6 +1134,11 @@ public final class TypeMapper {
             } else {
                 typeSql = mapDefaultType(sourceDbType, targetDbType,
                         sourceProductDbType, targetProductDbType, column, warnings);
+            }
+            if (!customTypeSqlGuard(preserveSourceTypes, excludedSourceType, unmappedInWhitelist,
+                    lengthOverride, globalOverride, autoHandledByType)
+                    && is(targetDbType, "DB2") && gt == GenericType.BOOLEAN) {
+                typeSql = "SMALLINT";
             }
             if (mysql && typeSql != null
                     && !typeSql.toUpperCase(Locale.ROOT).contains("UNSIGNED")
@@ -867,20 +1159,128 @@ public final class TypeMapper {
                     typeSql = widenOracleGeneratedType(typeSql, renderedExpression, col, warnings);
                 }
             }
+            boolean damengTarget = is(targetDbType, "DAMENG") || is(targetProductDbType, "DAMENG");
+            boolean kingbaseTarget = is(targetDbType, "ORACLE") && is(targetProductDbType, "KINGBASE");
+            boolean customTypeSql = preserveSourceTypes || excludedSourceType || unmappedInWhitelist
+                    || (lengthOverride != null && !lengthOverride.isBlank())
+                    || globalOverride != null || autoHandledByType;
+            boolean mysqlIntSource = TypeFamily.of(sourceDbType) == TypeFamily.MYSQL
+                    || TypeFamily.of(sourceProductDbType) == TypeFamily.MYSQL;
+            if (!generated && !customTypeSql && typeSql != null
+                    && isConstrainedColumn(column.getColName(), primaryKeyColumns, effectiveConstraints)) {
+                String tType = typeSql.trim().toUpperCase(Locale.ROOT);
+                if (oracleFamily && tType.startsWith("CLOB")) {
+                    typeSql = "VARCHAR2(255)";
+                } else if (is(targetDbType, "DB2") && tType.startsWith("CLOB")) {
+                    typeSql = "VARCHAR(255)";
+                } else if ((isInformixFamily(targetDbType) || is(targetProductDbType, "GBASE 8S"))
+                        && !mysql && (tType.startsWith("CLOB") || tType.startsWith("TEXT"))) {
+                    typeSql = "VARCHAR(255)";
+                }
+            }
+            if (!generated && !customTypeSql && kingbaseTarget && typeSql != null
+                    && typeSql.trim().toUpperCase(Locale.ROOT).startsWith("RAW")) {
+                typeSql = "BYTEA";
+            }
+            if (!generated && !customTypeSql && typeSql != null
+                    && is(targetProductDbType, "GBASE 8S") && is(targetDbType, "ORACLE")
+                    && !is(sourceProductDbType, "ORACLE") && !is(sourceDbType, "ORACLE")
+                    && typeSql.trim().toUpperCase(Locale.ROOT).startsWith("RAW")) {
+                String trimmed = typeSql.trim();
+                String rest = trimmed.length() > 3 ? trimmed.substring(3).trim() : "";
+                typeSql = rest.startsWith("(") ? "VARBINARY" + rest : "VARBINARY(16)";
+            }
+            if (!generated && typeSql != null) {
+                String tt = typeSql.trim().toUpperCase(Locale.ROOT);
+                if (damengTarget && (tt.equals("JSON") || tt.equals("JSONB"))) {
+                    typeSql = "CLOB";
+                } else if ((isInformixFamily(targetDbType) || is(targetProductDbType, "GBASE 8S"))
+                        && !is(targetDbType, "MYSQL") && tt.contains("WITH TIME ZONE")) {
+                    typeSql = "DATETIME YEAR TO FRACTION(3)";
+                }
+            }
+            boolean nativeIntTarget = damengTarget || kingbaseTarget
+                    || is(targetProductDbType, "GBASE 8S");
+            String sourceBaseName = ColumnType.baseName(column.getColType());
+            boolean integerSourceBase = switch (sourceBaseName) {
+                case "TINYINT", "SMALLINT", "MEDIUMINT", "INT", "INTEGER", "BIGINT" -> true;
+                default -> false;
+            };
+            if (!generated && !customTypeSql && !autoHandledByType && nativeIntTarget
+                    && (auto || integerSourceBase)) {
+                String baseInt = sourceBaseName;
+                boolean unsign = mysqlIntSource && sourceColumnIsUnsigned(column);
+                switch (gt) {
+                    case BIGINT -> typeSql = "BIGINT";
+                    case INTEGER -> typeSql = unsign && ("INT".equals(baseInt) || "INTEGER".equals(baseInt))
+                            ? "BIGINT" : "INT";
+                    case TINYINT, SMALLINT -> typeSql = unsign && "SMALLINT".equals(baseInt)
+                            ? "INT" : "SMALLINT";
+                    default -> { }
+                }
+                if (unsign && "BIGINT".equals(baseInt)) {
+                    typeSql = is(targetProductDbType, "GBASE 8S") ? "DECIMAL(20,0)" : "NUMBER(20)";
+                }
+                if (!autoHandledByType && auto && gt != GenericType.BIGINT
+                        && gt != GenericType.INTEGER && gt != GenericType.TINYINT && gt != GenericType.SMALLINT) {
+                    typeSql = "INT";
+                }
+            }
             StringBuilder line = new StringBuilder("  " + outputCol + " " + typeSql);
             if (generated) {
                 line.append(" GENERATED ALWAYS AS (").append(renderedExpression).append(")");
                 String storage = column.getGenerationStorage();
-                if ("VIRTUAL".equalsIgnoreCase(storage) && postgresProduct) {
-                    storage = "";
-                }
-                if ("STORED".equalsIgnoreCase(storage)
-                        || "VIRTUAL".equalsIgnoreCase(storage)) {
+                boolean pgNativeProduct = is(targetProductDbType, "POSTGRESQL")
+                        || (targetProductDbType == null && is(targetDbType, "POSTGRESQL"));
+                if (oracleFamily || is(targetDbType, "DB2") || isInformixFamily(targetDbType)) {
+                    // Oracle 19c / DB2 / GBase 8s 仅接受不带 STORED 关键字的裸生成列定义
+                } else if (pgNativeProduct) {
+                    line.append(" STORED");
+                } else if (!postgresProduct
+                        && ("STORED".equalsIgnoreCase(storage) || "VIRTUAL".equalsIgnoreCase(storage))) {
                     line.append(' ').append(storage.toUpperCase(Locale.ROOT));
                 }
-            } else {
+            } else if (!auto) {
                 String def = mapDefault(column.getColDef(), sourceDbType, targetDbType,
-                        targetProductDbType, sourceProductDbType, col, warnings);
+                        targetProductDbType, sourceProductDbType, col, gt, warnings);
+                if (def != null && typeSql != null) {
+                    String bt = typeSql.trim().toUpperCase(Locale.ROOT);
+                    boolean informixTarget = isInformixFamily(targetDbType) || is(targetProductDbType, "GBASE 8S");
+                    if ((informixTarget && (bt.startsWith("BYTE") || bt.startsWith("BLOB") || bt.startsWith("TEXT")))
+                            || (is(targetDbType, "DB2") && bt.startsWith("BLOB"))) {
+                        warnings.add("列 " + col + " 的 BLOB/TEXT 默认值 '" + def + "' 在目标不支持非空默认值，已丢弃");
+                        def = null;
+                    } else if (informixTarget && bt.startsWith("BOOLEAN")) {
+                        if (def.matches("(?i)'?(1|t|true)'?")) def = "'t'";
+                        else if (def.matches("(?i)'?(0|f|false)'?")) def = "'f'";
+                    } else if (informixTarget && bt.startsWith("DATETIME")
+                            && def.matches("(?i)TODAY|CURRENT_DATE")) {
+                        def = "CURRENT YEAR TO SECOND";
+                    } else if (informixTarget && bt.startsWith("DATE") && !bt.startsWith("DATETIME")
+                            && def.matches("(?i)CURRENT YEAR TO.*")) {
+                        def = "TODAY";
+                    } else if (is(targetDbType, "DB2") && def.equals("CURRENT_DATE") && bt.startsWith("TIMESTAMP")) {
+                        def = "CURRENT_TIMESTAMP";
+                    } else if (informixTarget && def.matches("(?i)^'?0x[0-9a-f]+'?$")) {
+                        warnings.add("列 " + col + " 的十六进制二进制默认值 '" + def + "' 在目标不兼容，已丢弃");
+                        def = null;
+                    }
+                }
+                if (mysql) def = adjustMysqlDefault(def, typeSql);
+                if (oracleFamily) def = adjustOracleRawDefault(def, typeSql);
+                if (def != null && typeSql != null
+                        && typeSql.trim().toUpperCase(Locale.ROOT).startsWith("CLOB")
+                        && !(def.startsWith("'") && def.endsWith("'"))) {
+                    warnings.add("列 " + col + " 的 CLOB 默认值 '" + def + "' 在目标非字符串默认中不支持，已丢弃");
+                    def = null;
+                }
+                if (isInformixFamily(targetDbType) && def != null && typeSql != null
+                        && def.matches("(?i)CURRENT YEAR TO SECOND")) {
+                    java.util.regex.Matcher fm = java.util.regex.Pattern
+                            .compile("FRACTION\\s*\\(\\s*(\\d+)\\s*\\)", java.util.regex.Pattern.CASE_INSENSITIVE)
+                            .matcher(typeSql);
+                    if (fm.find()) def = "CURRENT YEAR TO FRACTION(" + fm.group(1) + ")";
+                }
                 if (def != null) {
                     line.append(" DEFAULT ").append(def);
                 }
@@ -888,15 +1288,22 @@ public final class TypeMapper {
 
             // 自增子句（类型替换已处理的除外）。Oracle 系的 IDENTITY 是列定义子句，
             // 语法上必须位于 NOT NULL 约束之前（NOT NULL 在前会报 ORA-00922），故提前拼接
-            boolean oracleIdentity = !generated && auto && !autoHandledByType && oracleFamily;
-            if (oracleIdentity) {
-                // Oracle 12c+ 标准写法；Dameng 也可用 IDENTITY(1,1)，此处统一用前者
+            boolean kingbaseIdentity = !generated && auto && !autoHandledByType && kingbaseTarget;
+            boolean oracleIdentity = !generated && auto && !autoHandledByType && oracleFamily
+                    && !damengTarget && !kingbaseTarget;
+            boolean damengIdentity = !generated && auto && !autoHandledByType && damengTarget;
+            if (kingbaseIdentity) {
+                line.append(" GENERATED BY DEFAULT AS IDENTITY");
+            } else if (damengIdentity) {
+                line.append(" IDENTITY(1,1)");
+            } else if (oracleIdentity) {
                 line.append(" GENERATED BY DEFAULT ON NULL AS IDENTITY");
             }
-            if (!column.isIsNullable()) {
+            if (!column.isIsNullable() || isPrimaryKeyColumn(column.getColName(), primaryKeyColumns)) {
                 line.append(" NOT NULL");
             }
-            if (!generated && auto && !autoHandledByType && !oracleIdentity) {
+            if (!generated && auto && !autoHandledByType && !oracleIdentity
+                    && !damengIdentity && !kingbaseIdentity) {
                 if (mysql) {
                     line.append(" AUTO_INCREMENT");
                 } else if (sqlite) {
@@ -940,6 +1347,7 @@ public final class TypeMapper {
             String definition = rewriteConstraintDefinitionForTarget(
                     constraint.definition(), sourceDbType, targetDbType,
                     quoteMysqlIdentifiers, quoteOracleIdentifiers);
+            if (mysql) definition = applyMysqlUniquePrefixLengths(definition, sourceDbType, columns);
             lines.add("  " + definition);
         }
 
@@ -1196,11 +1604,29 @@ public final class TypeMapper {
     private static String rewriteConstraintDefinitionForTarget(
             String definition, String sourceDbType, String targetDbType,
             boolean mysqlQuoteIdentifiers, boolean oracleQuoteIdentifiers) {
+        if (definition == null || definition.isBlank()) {
+            return definition;
+        }
+        if (!isPostgresFamily(targetDbType)) {
+            definition = DdlTextSupport.stripPostgresCasts(definition);
+        }
         boolean mysqlTarget = is(targetDbType, "MYSQL");
-        boolean oracleTarget = is(targetDbType, "ORACLE");
+        boolean oracleTarget = is(targetDbType, "ORACLE") || is(targetDbType, "DAMENG");
         boolean gbaseTarget = isInformixFamily(targetDbType);
-        if (definition == null || definition.isBlank()
-                || (!mysqlTarget && !oracleTarget && !gbaseTarget)) {
+        if (isPostgresFamily(targetDbType)) {
+            return definition.indexOf('`') >= 0
+                    ? rewriteConstraintIdentifiers(definition, ConstraintIdentifierStyle.PG_BARE)
+                    : definition;
+        }
+        if (is(targetDbType, "DB2")) {
+            return rewriteConstraintIdentifiers(definition, ConstraintIdentifierStyle.UNQUOTED);
+        }
+        if (is(targetDbType, "SQLITE")) {
+            return definition.indexOf('`') >= 0 || definition.indexOf('"') >= 0
+                    ? rewriteConstraintIdentifiers(definition, ConstraintIdentifierStyle.SQLITE_QUOTED)
+                    : definition;
+        }
+        if (!mysqlTarget && !oracleTarget && !gbaseTarget) {
             return definition;
         }
         if (mysqlTarget) {
@@ -1214,6 +1640,9 @@ public final class TypeMapper {
                     definition, oracleQuoteIdentifiers
                             ? ConstraintIdentifierStyle.ORACLE_QUOTED
                             : ConstraintIdentifierStyle.UNQUOTED);
+        }
+        if (gbaseTarget && definition.indexOf('`') >= 0) {
+            return rewriteConstraintIdentifiers(definition, ConstraintIdentifierStyle.PG_BARE);
         }
         if (isInformixFamily(sourceDbType)) {
             return definition;
@@ -1284,7 +1713,9 @@ public final class TypeMapper {
     private enum ConstraintIdentifierStyle {
         MYSQL,
         ORACLE_QUOTED,
-        UNQUOTED
+        UNQUOTED,
+        PG_BARE,
+        SQLITE_QUOTED
     }
 
     private static String rewriteConstraintIdentifiers(
@@ -1396,6 +1827,8 @@ public final class TypeMapper {
             case MYSQL -> quoteMysqlName(identifier);
             case ORACLE_QUOTED -> quoteOracleName(identifier);
             case UNQUOTED -> identifier.toUpperCase(Locale.ROOT);
+            case PG_BARE -> identifier.toLowerCase(Locale.ROOT);
+            case SQLITE_QUOTED -> "\"" + identifier.replace("\"", "\"\"") + "\"";
         };
     }
 

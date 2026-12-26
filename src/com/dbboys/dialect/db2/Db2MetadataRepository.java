@@ -455,13 +455,88 @@ public final class Db2MetadataRepository implements MetadataRepository {
                 SELECT CONSTNAME, TABNAME
                 FROM SYSCAT.TABCONST
                 WHERE TABSCHEMA = ?
-                  AND CONSTTYPE = 'F'
+                  AND TYPE = 'F'
                 ORDER BY TABNAME, CONSTNAME
                 """;
         return runner(conn).query(sql, List.of(browsedSchema(conn, databaseName)),
                 rs -> new MetadataObjectRef(
                         rs.getString("CONSTNAME").trim(),
                         rs.getString("TABNAME").trim()));
+    }
+
+    private static final String SQL_FOREIGN_KEYS_BY_TABLE = """
+            SELECT CONSTNAME, TABSCHEMA, TABNAME, REFTABNAME, FK_COLNAMES, PK_COLNAMES,
+                   COLCOUNT, DELETERULE, UPDATERULE
+            FROM SYSCAT.REFERENCES
+            WHERE TABSCHEMA = ? AND TABNAME = ?
+            ORDER BY CONSTNAME
+            """;
+
+    private static final String SQL_FOREIGN_KEYS_BY_SCHEMA = """
+            SELECT CONSTNAME, TABSCHEMA, TABNAME, REFTABNAME, FK_COLNAMES, PK_COLNAMES,
+                   COLCOUNT, DELETERULE, UPDATERULE
+            FROM SYSCAT.REFERENCES
+            WHERE TABSCHEMA = ?
+            ORDER BY TABNAME, CONSTNAME
+            """;
+
+    @Override
+    public List<ForeignKey> getTableForeignKeys(Connection conn, String tableName) throws SQLException {
+        String[] parts = splitQualified(tableName, currentSchema(conn));
+        return readCatalogForeignKeys(conn, SQL_FOREIGN_KEYS_BY_TABLE, List.of(parts[0], parts[1]));
+    }
+
+    @Override
+    public List<ForeignKey> getForeignKeys(Connection conn, String databaseName) throws SQLException {
+        return readCatalogForeignKeys(conn, SQL_FOREIGN_KEYS_BY_SCHEMA,
+                List.of(browsedSchema(conn, databaseName)));
+    }
+
+    private List<ForeignKey> readCatalogForeignKeys(Connection conn, String sql, List<Object> params)
+            throws SQLException {
+        return runner(conn).query(sql, params, rs -> {
+            int count = rs.getInt("COLCOUNT");
+            List<String> fkCols = splitDb2FixedColumnList(rs.getString("FK_COLNAMES"), count);
+            List<String> pkCols = splitDb2FixedColumnList(rs.getString("PK_COLNAMES"), count);
+            ForeignKey fk = new ForeignKey(rs.getString("CONSTNAME").trim());
+            fk.setTableName(rs.getString("TABNAME").trim());
+            fk.setRefTableName(rs.getString("REFTABNAME").trim());
+            fk.setColumns(String.join(", ", fkCols));
+            fk.setRefColumns(String.join(", ", pkCols));
+            fk.setDeleteRule(db2RuleName(rs.getString("DELETERULE")));
+            fk.setUpdateRule(db2RuleName(rs.getString("UPDATERULE")));
+            return fk;
+        });
+    }
+
+    private static List<String> splitDb2FixedColumnList(String text, int count) {
+        if (text == null || text.isBlank() || count <= 0) return List.of();
+        String raw = text;
+        int width = raw.length() / count;
+        List<String> parts = new ArrayList<>();
+        if (width <= 0) {
+            parts.add(raw.trim());
+            return parts;
+        }
+        for (int i = 0; i < count; i++) {
+            int from = i * width;
+            int to = Math.min(raw.length(), (i + 1) * width);
+            if (from >= to) break;
+            String part = raw.substring(from, to).trim();
+            if (!part.isEmpty()) parts.add(part);
+        }
+        return parts;
+    }
+
+    private static String db2RuleName(String code) {
+        if (code == null) return null;
+        return switch (code.trim().toUpperCase(java.util.Locale.ROOT)) {
+            case "C" -> "CASCADE";
+            case "N" -> "SET NULL";
+            case "R" -> "RESTRICT";
+            case "D" -> "SET DEFAULT";
+            default -> null;
+        };
     }
 
     @Override
@@ -667,12 +742,19 @@ public final class Db2MetadataRepository implements MetadataRepository {
         Index index = runner.queryOne(SQL_INDEX_DETAIL,
                 List.of(schemaName(databaseName), objectName(indexName)), rs -> {
                     Index idx = new Index(rs.getString("INDNAME").trim());
+                    String tab = rs.getString("TABNAME").trim();
                     idx.setDatabase(schemaName(databaseName));
-                    idx.setTabname(rs.getString("TABNAME").trim());
+                    idx.setTabname(tab);
+                    idx.setTableName(tab);
                     idx.setIdxtype("P".equals(rs.getString("UNIQUERULE")) ? "PRIMARY"
                             : "U".equals(rs.getString("UNIQUERULE")) ? "UNIQUE" : "NONUNIQUE");
+                    idx.setUnique(!"P".equals(rs.getString("UNIQUERULE"))
+                            && !"NONUNIQUE".equals(idx.getIdxtype()));
                     return idx;
                 });
+        if (index != null && (index.getCols() == null || index.getCols().isBlank())) {
+            index.setCols(loadIndexColumns(conn, schemaName(databaseName), index.getName()));
+        }
         return index != null ? index : new Index(objectName(indexName));
     }
 
