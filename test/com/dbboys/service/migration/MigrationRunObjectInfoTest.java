@@ -19,6 +19,14 @@ public class MigrationRunObjectInfoTest {
         String encodedFalse = MigrationTaskRunner.encodeObjectInfo(ref, false);
         Assert.assertEquals(Boolean.FALSE, MigrationTaskRunner.decodeObjectInfo(encodedFalse).mask(),
                 "mask=false explicitly persisted");
+
+        String withDetail = MigrationTaskRunner.encodeObjectInfo(ref, false, "源行数=100, 目标行数=100");
+        MigrationTaskRunner.StoredObjectInfo detailDecoded =
+                MigrationTaskRunner.decodeObjectInfo(withDetail);
+        Assert.assertEquals("源行数=100, 目标行数=100", detailDecoded.verifyDetail(),
+                "verifyDetail persisted in c_info");
+        Assert.assertEquals("", MigrationTaskRunner.decodeObjectInfo("{}").verifyDetail(),
+                "legacy json defaults verifyDetail to empty");
     }
 
     @Test

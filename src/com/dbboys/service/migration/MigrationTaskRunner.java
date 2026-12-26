@@ -345,6 +345,7 @@ public final class MigrationTaskRunner {
                     : (kind == MigrationObjectRef.Kind.TABLE
                             && TableMigrationService.isMaskTableSelected(task.getMaskTables(), restoredRef));
             item.setMask(masked);
+            item.setVerifyDetail(storedInfo.verifyDetail());
             item.setStatus(status);
             item.setStartTime(record.getStartTime());
             item.setEndTime(record.getEndTime());
@@ -456,6 +457,10 @@ public final class MigrationTaskRunner {
     }
 
     static String encodeObjectInfo(MigrationObjectRef ref, boolean mask) {
+        return encodeObjectInfo(ref, mask, "");
+    }
+
+    static String encodeObjectInfo(MigrationObjectRef ref, boolean mask, String verifyDetail) {
         org.json.JSONObject obj = new org.json.JSONObject();
         if (ref != null && ref.parent() != null && !ref.parent().isBlank()) {
             obj.put("parent", ref.parent());
@@ -464,6 +469,10 @@ public final class MigrationTaskRunner {
             obj.put("where", ref.where());
         }
         obj.put("mask", mask);
+        if (verifyDetail != null && !verifyDetail.isBlank()) {
+            String d = verifyDetail.trim();
+            obj.put("verifyDetail", d.length() > 2000 ? d.substring(0, 2000) : d);
+        }
         return obj.toString();
     }
 
@@ -475,11 +484,12 @@ public final class MigrationTaskRunner {
             org.json.JSONObject obj = new org.json.JSONObject(info);
             return new StoredObjectInfo(true,
                     obj.optString("parent", ""), obj.optString("where", ""),
-                    obj.has("mask") ? obj.optBoolean("mask", false) : null);
+                    obj.has("mask") ? obj.optBoolean("mask", false) : null,
+                    obj.optString("verifyDetail", ""));
         } catch (Exception ignored) {
             log.warn("Non-fatal exception caught and ignored (fallback behavior unchanged)", ignored);
             // Legacy c_info was a free-form note. Treat non-JSON text as WHERE.
-            return new StoredObjectInfo(true, "", info, null);
+            return new StoredObjectInfo(true, "", info, null, "");
         }
     }
 
@@ -518,7 +528,7 @@ public final class MigrationTaskRunner {
             record.setSpeed(-1);
             record.setElapsed(-1);
             record.setProgress(-1);
-            record.setInfo(encodeObjectInfo(item.getObjectRef(), item.isMask()));
+            record.setInfo(encodeObjectInfo(item.getObjectRef(), item.isMask(), item.getVerifyDetail()));
             records.add(record);
         }
         LocalDbRepository.createMigrationTaskRunItems(records);
@@ -566,9 +576,10 @@ public final class MigrationTaskRunner {
     private record SourceScope(String catalog, String schema) {
     }
 
-    record StoredObjectInfo(boolean recorded, String parent, String where, Boolean mask) {
+    record StoredObjectInfo(boolean recorded, String parent, String where, Boolean mask,
+                            String verifyDetail) {
         private static final StoredObjectInfo EMPTY =
-                new StoredObjectInfo(false, "", "", null);
+                new StoredObjectInfo(false, "", "", null, "");
     }
 
     static void orderRunItemsByPhase(List<MigrationRunItem> items) {
@@ -686,7 +697,8 @@ public final class MigrationTaskRunner {
                 task.isCharOverflowIncludeLength(),
                 task.getVarcharMaxLength(), task.getVarcharOverflowType(),
                 task.isVarcharOverflowIncludeLength(), task.isSkipTypeMapping(),
-                task.getExcludedMappingTypes(), task.getMaskTables());
+                task.getExcludedMappingTypes(), task.getMaskTables(),
+                task.isVerifyRows(), task.isVerifyData());
 
         // 明细行：按展开后对象生成 PENDING 行（明细中央 tab 的 TableView 直接绑定；只显示对象名）
         List<MigrationRunItem> pendingItems = new ArrayList<>(orderedObjects.size());
@@ -721,6 +733,17 @@ public final class MigrationTaskRunner {
                     item.setSourceRowsLive(totalRows);
                     item.setCopiedRowsLive(copiedRows);
                 }
+            }
+
+            @Override
+            public void onTableVerify(MigrationObjectRef object, String summary, String detail) {
+                Platform.runLater(() -> {
+                    MigrationRunItem item = findVerifyRunItem(task, object);
+                    if (item != null) {
+                        item.setVerifyDetail(detail);
+                        item.setChecksum(summary == null ? "" : summary);
+                    }
+                });
             }
         };
 
@@ -920,7 +943,7 @@ public final class MigrationTaskRunner {
             record.setTaskId(task.getId());
             record.setKind(item.getKind() == null ? "" : item.getKind().name());
             record.setName(item.getName() == null ? "" : item.getName());
-            record.setInfo(encodeObjectInfo(item.getObjectRef(), item.isMask()));
+            record.setInfo(encodeObjectInfo(item.getObjectRef(), item.isMask(), item.getVerifyDetail()));
             record.setStatus(item.getStatus() == null ? "" : item.getStatus().name());
             record.setStartTime(item.getStartTime() == null ? "" : item.getStartTime());
             record.setEndTime(item.getEndTime() == null ? "" : item.getEndTime());
@@ -1054,6 +1077,25 @@ public final class MigrationTaskRunner {
             }
         }
         return pendingFallback;
+    }
+
+    /** 校验回调匹配明细行：迁移对象已完成，状态已是 SUCCESS/FAILED，优先匹配同名已完成行。 */
+    private static MigrationRunItem findVerifyRunItem(MigrationTask task, MigrationObjectRef object) {
+        if (object == null) {
+            return null;
+        }
+        MigrationRunItem first = null;
+        for (MigrationRunItem item : task.getRunItems()) {
+            if (item.getKind() != object.kind() || !Objects.equals(item.getName(), object.name())) {
+                continue;
+            }
+            if (item.getStatus() == MigrationRunItem.Status.SUCCESS
+                    || item.getStatus() == MigrationRunItem.Status.FAILED) {
+                return item;
+            }
+            if (first == null) first = item;
+        }
+        return first;
     }
 
     /** 停止后未完成的明细行（PENDING/RUNNING）置为 CANCELLED。 */

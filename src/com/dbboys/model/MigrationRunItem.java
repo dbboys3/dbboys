@@ -131,7 +131,12 @@ public class MigrationRunItem {
     public StringProperty errorCodeProperty() { return errorCode; }
     public void setErrorCode(String errorCode) { this.errorCode.set(errorCode); }
 
-    // --- checksum（数据校验结果，持久化 c_checksum；预留，暂不做校验操作） ---
+    /** 校验明细（源/目标行数、摘要值或失败原因；仅内存，悬停 tooltip 展示）。 */
+    private transient String verifyDetail = "";
+    public String getVerifyDetail() { return verifyDetail; }
+    public void setVerifyDetail(String verifyDetail) { this.verifyDetail = verifyDetail == null ? "" : verifyDetail; }
+
+    // --- checksum（数据校验结果摘要，持久化 c_checksum） ---
     private final StringProperty checksum = new SimpleStringProperty("");
     public String getChecksum() { return checksum.get(); }
     public StringProperty checksumProperty() { return checksum; }

@@ -124,7 +124,8 @@ public class TableMigrationService {
                                    boolean varcharOverflowIncludeLength,
                                    boolean skipTypeMapping,
                                    java.util.Set<String> excludedMappingTypes,
-                                   java.util.Set<String> maskTables) {
+                                   java.util.Set<String> maskTables,
+                                   boolean verifyRows, boolean verifyData) {
         /** 读/写线程数下限 1。 */
         public MigrationRequest {
             readThreadCount = Math.max(1, readThreadCount);
@@ -152,6 +153,31 @@ public class TableMigrationService {
                 }
             }
             maskTables = java.util.Collections.unmodifiableSet(normalizedMaskTables);
+        }
+
+        /** 兼容旧调用：不启用迁移后行数/数据校验。 */
+        public MigrationRequest(Connect source, Connect target,
+                                String targetDatabase, String targetSchema,
+                                List<MigrationObjectRef> objects,
+                                boolean migrateDdl, boolean migrateData, boolean overwrite,
+                                boolean truncateTable, int readThreadCount, int writeThreadCount,
+                                java.util.Map<String, String> mappings,
+                                java.util.Map<String, String> targetTableNames,
+                                int commitBatchSize, String characterLengthChange,
+                                String characterMaxLength, String characterOverflowType,
+                                boolean characterOverflowIncludeLength,
+                                String varcharMaxLength, String varcharOverflowType,
+                                boolean varcharOverflowIncludeLength,
+                                boolean skipTypeMapping,
+                                java.util.Set<String> excludedMappingTypes,
+                                java.util.Set<String> maskTables) {
+            this(source, target, targetDatabase, targetSchema, objects,
+                    migrateDdl, migrateData, overwrite, truncateTable,
+                    readThreadCount, writeThreadCount, mappings, targetTableNames,
+                    commitBatchSize, characterLengthChange, characterMaxLength,
+                    characterOverflowType, characterOverflowIncludeLength,
+                    varcharMaxLength, varcharOverflowType, varcharOverflowIncludeLength,
+                    skipTypeMapping, excludedMappingTypes, maskTables, false, false);
         }
 
         public MigrationRequest(Connect source, Connect target,
@@ -316,6 +342,8 @@ public class TableMigrationService {
         void onItemDone(int index, int total, ItemResult result);      // index 从 0 开始
         /** 数据复制进度（工作线程回调，每批一次；totalRows=源表行数，未知为 -1）。 */
         default void onDataProgress(MigrationObjectRef object, long totalRows, long copiedRows) {}
+        /** 迁移全部完成后的表校验结果（工作线程回调，summary 存校验列，detail 存悬停明细）。 */
+        default void onTableVerify(MigrationObjectRef table, String summary, String detail) {}
     }
 
     /**
@@ -558,6 +586,21 @@ public class TableMigrationService {
                 return thread;
             }
         });
+        boolean viewsExecuted = false;
+        TablePostVerifier.Coordinator coordinator = null;
+        if (ctx.request.migrateData() && (ctx.request.verifyRows() || ctx.request.verifyData())
+                && readers > 0 && writers > 0
+                && (ctx.backSqlTask == null || !ctx.backSqlTask.isCancelled())) {
+            coordinator = new TablePostVerifier.Coordinator(
+                    readers, writers, ctx.request.verifyRows(), ctx.request.verifyData(),
+                    workerFatal,
+                    () -> ctx.backSqlTask != null && ctx.backSqlTask.isCancelled(),
+                    ctx.sessions::track, ctx.sessions::untrack,
+                    () -> buildTableVerifyPlans(ctx, results), ctx.listener,
+                    "GBASE 8S".equalsIgnoreCase(ctx.request.source() == null ? null : ctx.request.source().getDbtype()),
+                    "GBASE 8S".equalsIgnoreCase(ctx.request.target() == null ? null : ctx.request.target().getDbtype()));
+            ctx.verifyCoordinator = coordinator;
+        }
         try {
             for (int w = 0; w < writers; w++) {
                 int lane = w;
@@ -586,6 +629,10 @@ public class TableMigrationService {
                         results, readersRunning, workerFatal));
             }
             pool.shutdown();
+            if (coordinator != null) {
+                viewsExecuted = coordinator.runMain(() ->
+                        executeViewsAfterAllObjects(ctx, otherObjects, postDdlQueues, results, workerFatal));
+            }
             while (!pool.awaitTermination(500, TimeUnit.MILLISECONDS)) {
                 checkCancelled(ctx.backSqlTask);
             }
@@ -600,7 +647,9 @@ public class TableMigrationService {
             throw workerFatal.get();
         }
         logFile("Thread pipeline completed: elapsedMs=" + elapsedMillis(pipelineStartedNanos));
-        executeViewsAfterAllObjects(ctx, otherObjects, postDdlQueues, results, workerFatal);
+        if (!viewsExecuted) {
+            executeViewsAfterAllObjects(ctx, otherObjects, postDdlQueues, results, workerFatal);
+        }
     }
 
     /** 兼容旧调用：只按表数量计算读线程。 */
@@ -1195,6 +1244,8 @@ public class TableMigrationService {
         int total = tableObjects.size();
         logFile("Table reader/DDL thread started, tables=" + total);
         try (WorkerSession ws = new WorkerSession(ctx, false)) {
+            boolean migrationWorkDone = false;
+            try {
             for (int local = dataCursor.getAndIncrement(); local < total; local = dataCursor.getAndIncrement()) {
                 checkCancelled(ctx.backSqlTask);
                 if (workerFatal.get() != null) {
@@ -1300,6 +1351,14 @@ public class TableMigrationService {
                 }
                 postDdlQueues.get(work.lane()).add(plan);
             }
+            migrationWorkDone = true;
+            } finally {
+                readersRunning.decrementAndGet();
+                if (ctx.verifyCoordinator != null) {
+                    ctx.verifyCoordinator.onReaderReady(ws,
+                            migrationWorkDone && workerFatal.get() == null);
+                }
+            }
         } catch (CancellationException e) {
             logFile("Reader thread cancelled: " + e.getMessage());
             // 取消：安静退出
@@ -1311,7 +1370,6 @@ public class TableMigrationService {
             log(ctx.listener, String.format(
                     I18n.t("migration.log.failed", "%s failed: %s"), "-", errorMessage(e)));
         } finally {
-            readersRunning.decrementAndGet();
             logFile("Table reader/DDL thread finished");
         }
     }
@@ -1638,6 +1696,8 @@ public class TableMigrationService {
         logFile("Writer thread started, lane=" + writerLane
                 + ", deferredConstraints=" + ctx.deferredConstraints.size());
         try (WorkerSession ws = new WorkerSession(ctx)) {
+            boolean migrationWorkDone = false;
+            try {
             // —— 阶段 B/C：消费数据队列；全部表数据完成后转非表对象 DDL ——
             Map<TablePipe, PreparedStatement> stmtCache = new java.util.HashMap<>();
             java.util.Set<Integer> assistedTables = new java.util.HashSet<>();
@@ -1692,6 +1752,7 @@ public class TableMigrationService {
                         executeDeferredForLane(ctx, ws, ctx.deferredConstraints,
                                 tablePostLanes, writerLane, dataQueues.size(), results, workerFatal);
                         executeNonViewPostDdl(ctx, ws, postDdlQueue, results, workerFatal);
+                        migrationWorkDone = true;
                         return;
                     }
                     RowBatch batch = queuedBatch.batch();
@@ -1808,6 +1869,12 @@ public class TableMigrationService {
                     } catch (Exception ignored) {
                         log.warn("Non-fatal exception caught and ignored (fallback behavior unchanged)", ignored);
                     }
+                }
+            }
+            } finally {
+                if (ctx.verifyCoordinator != null) {
+                    ctx.verifyCoordinator.onWriterReady(ws,
+                            migrationWorkDone && workerFatal.get() == null);
                 }
             }
         } catch (CancellationException e) {
@@ -2221,6 +2288,9 @@ public class TableMigrationService {
         pipe.bindings = MigrationRowBinder.createColumnBindings(
                 types, resolveTargetColumnTypes(ctx, columns, tableName));
         pipe.targetTableSql = insertTableName;
+        pipe.sourceTableSql = sourceTableName;
+        pipe.sourceColumnSql = sourceColumnList.toString();
+        pipe.targetColumnSql = insertColumnList.toString();
         pipe.autoSerialColArgs = autoSerialColArgs;
         String rawTargetTbl = ctx.request.targetTableName(tableName);
         pipe.serialTableArg = (ctx.request.targetSchema() != null && !ctx.request.targetSchema().isBlank()
@@ -2356,6 +2426,33 @@ public class TableMigrationService {
                     + ", enqueueWaitMs=" + enqueueWaitMillis
                     + ", rowsPerSec=" + rowsPerSecond);
         }
+    }
+
+    /** 收集后置校验计划：只取本次数据迁移成功的表，WHERE/脱敏标记为跳过默认通过。 */
+    private List<TablePostVerifier.TablePlan> buildTableVerifyPlans(MigrationContext ctx,
+                                                                     List<ItemResult> results) {
+        Set<String> successTables = new java.util.HashSet<>();
+        for (ItemResult r : results) {
+            if (r != null && r.object() != null && r.object().kind() == MigrationObjectRef.Kind.TABLE
+                    && r.status() == ItemStatus.SUCCESS) {
+                successTables.add(tableOwnerKey(r.object(), r.object().name()));
+            }
+        }
+        List<TablePostVerifier.TablePlan> plans = new ArrayList<>();
+        Set<String> added = new java.util.HashSet<>();
+        for (TablePipe pipe : ctx.tablePipes) {
+            if (pipe == null || pipe.table == null || pipe.failure != null
+                    || pipe.sourceTableSql == null || pipe.targetTableSql == null
+                    || pipe.sourceColumnSql == null || pipe.targetColumnSql == null) continue;
+            String key = tableOwnerKey(pipe.table, pipe.table.name());
+            if (!successTables.contains(key) || !added.add(key)) continue;
+            boolean skip = TablePostVerifier.isVerifySkipped(pipe.table, ctx.request.maskTables());
+            plans.add(new TablePostVerifier.TablePlan(pipe.table,
+                    pipe.sourceTableSql, pipe.sourceColumnSql,
+                    pipe.targetTableSql, pipe.targetColumnSql,
+                    pipe.types, pipe.copied.get(), skip, pipe.totalRows));
+        }
+        return plans;
     }
 
     private static boolean isPipeMaskSelected(MigrationContext ctx, TablePipe pipe) {
@@ -2691,7 +2788,7 @@ public class TableMigrationService {
     // 小工具
     // ==================================================================
 
-    private record GroupKey(String catalogName, String schemaName) {}
+    record GroupKey(String catalogName, String schemaName) {}
 
     private static Map<GroupKey, List<MigrationObjectRef>> groupObjects(List<MigrationObjectRef> objects) {
         Map<GroupKey, List<MigrationObjectRef>> groups = new LinkedHashMap<>();
@@ -3109,6 +3206,9 @@ public class TableMigrationService {
         volatile MigrationRowBinder.ColumnBinding[] bindings;
         volatile boolean bindingsResolved;
         String targetTableSql;
+        String sourceTableSql;
+        String sourceColumnSql;
+        String targetColumnSql;
         String damengIdentityTable;
         List<String> autoSerialColArgs;
         String serialTableArg;
@@ -3168,6 +3268,7 @@ public class TableMigrationService {
                 new java.util.concurrent.Semaphore(BYTE_BUDGET_PERMITS, true);
         /** 表级 DDL 锁：同一张表串行，不同表并行。 */
         final ConcurrentHashMap<String, Object> tableDdlLocks = new ConcurrentHashMap<>();
+        TablePostVerifier.Coordinator verifyCoordinator;
         /** GBase 8s 各表自身 SQLMODE 对应的源类型映射字面量缓存。 */
         final ConcurrentHashMap<String, String> tableSourceMappingTypes = new ConcurrentHashMap<>();
     }

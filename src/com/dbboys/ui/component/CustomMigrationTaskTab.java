@@ -852,9 +852,39 @@ public class CustomMigrationTaskTab extends CustomTab {
 
         TableColumn<MigrationRunItem, String> verifyColumn = new TableColumn<>();
         verifyColumn.textProperty().bind(I18n.bind("migration.detail.column.verify", "Verify"));
-        // 数据校验列：展示持久化的校验结果（c_checksum），暂不做校验操作
+        // 数据校验列：展示持久化的校验结论（c_checksum），tooltip 展示源/目标行数与摘要明细
         verifyColumn.setCellValueFactory(cell -> cell.getValue().checksumProperty());
-        verifyColumn.setCellFactory(col -> new CustomTableCell<MigrationRunItem, String>());
+        verifyColumn.setCellFactory(col -> new TableCell<MigrationRunItem, String>() {
+            private final Tooltip verifyTooltip = new Tooltip();
+
+            @Override
+            protected void updateItem(String item, boolean empty) {
+                super.updateItem(item, empty);
+                if (empty || item == null || item.isBlank() || getIndex() < 0
+                        || getIndex() >= getTableView().getItems().size()) {
+                    setText("");
+                    setTooltip(null);
+                    setStyle("");
+                    return;
+                }
+                setText(item);
+                MigrationRunItem row = getTableView().getItems().get(getIndex());
+                String detail = row == null ? "" : row.getVerifyDetail();
+                if (!detail.isEmpty()) {
+                    verifyTooltip.setText(detail);
+                    setTooltip(verifyTooltip);
+                } else {
+                    setTooltip(null);
+                }
+                if (isPassVerifyText(item)) {
+                    setStyle("-fx-text-fill: -color-success-fg;");
+                } else if (isFailVerifyText(item)) {
+                    setStyle("-fx-text-fill: -color-danger-fg;");
+                } else {
+                    setStyle("");
+                }
+            }
+        });
         verifyColumn.setPrefWidth(90);
 
         table.getColumns().addAll(java.util.List.<TableColumn<MigrationRunItem, ?>>of(
@@ -1006,6 +1036,18 @@ public class CustomMigrationTaskTab extends CustomTab {
                 item.setSpeed(MigrationTaskRunner.computeSpeed(copiedRows, item.getStartMillis(), now));
             }
         }
+    }
+
+    private static boolean isPassVerifyText(String text) {
+        return text.equals(I18n.t("migration.verify.pass", "通过"))
+                || text.equals(I18n.t("migration.verify.default_pass", "默认通过"))
+                || text.equals(I18n.t("migration.verify.rows_match", "行数一致"));
+    }
+
+    private static boolean isFailVerifyText(String text) {
+        return text.equals(I18n.t("migration.verify.row_mismatch", "行数不符"))
+                || text.equals(I18n.t("migration.verify.data_mismatch", "数据不符"))
+                || text.equals(I18n.t("migration.verify.failed", "校验失败"));
     }
 
     private Button createFilterButton(boolean success) {

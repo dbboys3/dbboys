@@ -138,6 +138,8 @@ public class MigrationDialogController {
     private CheckBox dataCheckBox;
     private CheckBox truncateCheckBox;
     private CheckBox overwriteCheckBox;
+    private CheckBox verifyRowsCheckBox;
+    private CheckBox verifyDataCheckBox;
     private CheckBox tableCheckBox;
     private TextField readThreadCountField;
     private TextField writeThreadCountField;
@@ -488,6 +490,13 @@ public class MigrationDialogController {
         // 默认勾选：清空表、覆盖目标已存在的对象
         truncateCheckBox = boundCheckBox("migration.check.truncate", "Clear table", true);
         overwriteCheckBox = boundCheckBox("migration.check.overwrite", "Overwrite existing tables", true);
+        verifyRowsCheckBox = boundCheckBox("migration.check.verify_rows", "行数校验", true);
+        verifyDataCheckBox = boundCheckBox("migration.check.verify_data", "数据校验", false);
+        verifyDataCheckBox.selectedProperty().addListener((obs, oldVal, newVal) -> {
+            if (Boolean.TRUE.equals(newVal)) {
+                verifyRowsCheckBox.setSelected(true);
+            }
+        });
         editMappingButton = new Button();
         editMappingButton.setGraphic(IconFactory.group(IconPaths.RESULTSET_EDITABLE, 0.63));
         editMappingButton.getStyleClass().add("small");
@@ -566,6 +575,8 @@ public class MigrationDialogController {
         ddlRow.setPrefWrapLength(360);
         HBox overwriteRow = new HBox(10, overwriteCheckBox);
         overwriteRow.setAlignment(Pos.CENTER_LEFT);
+        HBox verifyRow = new HBox(16, verifyRowsCheckBox, verifyDataCheckBox);
+        verifyRow.setAlignment(Pos.CENTER_LEFT);
         HBox readThreadRow = new HBox(10, readThreadCountLabel, readThreadCountField);
         readThreadRow.setAlignment(Pos.CENTER_LEFT);
         HBox writeThreadRow = new HBox(10, writeThreadCountLabel, writeThreadCountField);
@@ -602,7 +613,7 @@ public class MigrationDialogController {
         optionsHeader.setAlignment(Pos.CENTER_LEFT);
         VBox optionsContent = new VBox(8, ddlRow, overwriteRow,
                 readThreadRow, writeThreadRow, commitBatchRow,
-                characterLengthChangeRow, charLengthRuleRow, varcharLengthRuleRow);
+                characterLengthChangeRow, charLengthRuleRow, varcharLengthRuleRow, verifyRow);
         optionsContent.setPadding(new Insets(4, 0, 0, 0));
 
         form.add(objectsHeader, 0, 6, 2, 1);
@@ -730,6 +741,8 @@ public class MigrationDialogController {
             dataCheckBox.setSelected(editingTask.isMigrateData());
             truncateCheckBox.setSelected(editingTask.isTruncateTable());
             overwriteCheckBox.setSelected(editingTask.isOverwrite());
+            verifyRowsCheckBox.setSelected(editingTask.isVerifyRows());
+            verifyDataCheckBox.setSelected(editingTask.isVerifyData());
             readThreadCountField.setText(String.valueOf(Math.max(1, editingTask.getReadThreadCount())));
             writeThreadCountField.setText(String.valueOf(Math.max(1, editingTask.getWriteThreadCount())));
             commitBatchSizeField.setText(String.valueOf(Math.max(1, editingTask.getCommitBatchSize())));
@@ -1728,6 +1741,8 @@ public class MigrationDialogController {
         dataCheckBox.setSelected(true);
         truncateCheckBox.setSelected(true);
         overwriteCheckBox.setSelected(true);
+        verifyRowsCheckBox.setSelected(true);
+        verifyDataCheckBox.setSelected(false);
         readThreadCountField.setText("10");
         writeThreadCountField.setText("10");
         commitBatchSizeField.setText("500");
@@ -2799,6 +2814,8 @@ public class MigrationDialogController {
         task.setTruncateTable(truncateCheckBox.isSelected());
         task.setMaskTables(maskTableNames);
         task.setOverwrite(overwriteCheckBox.isSelected());
+        task.setVerifyRows(verifyRowsCheckBox.isSelected());
+        task.setVerifyData(verifyDataCheckBox.isSelected());
         // 读/写线程数输入框：非法输入/小于 1 回退为默认值 10
         task.setReadThreadCount(parseThreadCount(readThreadCountField));
         task.setWriteThreadCount(parseThreadCount(writeThreadCountField));

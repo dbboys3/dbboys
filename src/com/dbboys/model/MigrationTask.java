@@ -61,6 +61,8 @@ public class MigrationTask extends TreeData {
     private final BooleanProperty migrateData = new SimpleBooleanProperty(true);
     private final BooleanProperty overwrite = new SimpleBooleanProperty(true);
     private final BooleanProperty truncateTable = new SimpleBooleanProperty(true);
+    private final BooleanProperty verifyRows = new SimpleBooleanProperty(true);
+    private final BooleanProperty verifyData = new SimpleBooleanProperty(false);
     private final IntegerProperty readThreadCount = new SimpleIntegerProperty(10);
     private final IntegerProperty writeThreadCount = new SimpleIntegerProperty(10);
     private final IntegerProperty commitBatchSize = new SimpleIntegerProperty(500);
@@ -120,6 +122,8 @@ public class MigrationTask extends TreeData {
         copy.setMigrateData(isMigrateData());
         copy.setOverwrite(isOverwrite());
         copy.setTruncateTable(isTruncateTable());
+        copy.setVerifyRows(isVerifyRows());
+        copy.setVerifyData(isVerifyData());
         copy.setReadThreadCount(getReadThreadCount());
         copy.setWriteThreadCount(getWriteThreadCount());
         copy.setCommitBatchSize(getCommitBatchSize());
@@ -229,6 +233,15 @@ public class MigrationTask extends TreeData {
     public BooleanProperty truncateTableProperty() { return truncateTable; }
     public void setTruncateTable(boolean truncateTable) { this.truncateTable.set(truncateTable); }
 
+    // --- verifyRows / verifyData ---
+    public boolean isVerifyRows() { return verifyRows.get(); }
+    public BooleanProperty verifyRowsProperty() { return verifyRows; }
+    public void setVerifyRows(boolean verifyRows) { this.verifyRows.set(verifyRows); }
+
+    public boolean isVerifyData() { return verifyData.get(); }
+    public BooleanProperty verifyDataProperty() { return verifyData; }
+    public void setVerifyData(boolean verifyData) { this.verifyData.set(verifyData); }
+
     // --- readThreadCount / writeThreadCount（生产者-消费者：读线程产出行批次，写线程消费写入目标） ---
     public int getReadThreadCount() { return readThreadCount.get(); }
     public IntegerProperty readThreadCountProperty() { return readThreadCount; }
@@ -280,6 +293,8 @@ public class MigrationTask extends TreeData {
         obj.put("data", isMigrateData() ? 1 : 0);
         obj.put("overwrite", isOverwrite() ? 1 : 0);
         obj.put("truncate", isTruncateTable() ? 1 : 0);
+        obj.put("verifyRows", isVerifyRows() ? 1 : 0);
+        obj.put("verifyData", isVerifyData() ? 1 : 0);
         obj.put("readThreads", getReadThreadCount());
         obj.put("writeThreads", getWriteThreadCount());
         obj.put("commitBatchSize", getCommitBatchSize());
@@ -324,6 +339,12 @@ public class MigrationTask extends TreeData {
             }
             if (obj.has("truncate")) {
                 setTruncateTable(obj.optInt("truncate", 0) != 0);
+            }
+            if (obj.has("verifyRows")) {
+                setVerifyRows(obj.optInt("verifyRows", 1) != 0);
+            }
+            if (obj.has("verifyData")) {
+                setVerifyData(obj.optInt("verifyData", 0) != 0);
             }
             if (obj.has("readThreads")) {
                 setReadThreadCount(obj.optInt("readThreads", 10));
