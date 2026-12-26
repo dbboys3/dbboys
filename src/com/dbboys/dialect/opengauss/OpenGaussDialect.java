@@ -102,8 +102,22 @@ public final class OpenGaussDialect extends PostgreSqlFamilyDialect {
     }
 
     @Override
+    public List<TooltipFieldDef> tooltipFields(MetadataObjectType type) {
+        if (type == MetadataObjectType.SEQUENCE) {
+            // 数据节点视图不暴露真实 seqcache，避免显示 SQL 占位值 1
+            return List.of(
+                    new TooltipFieldDef("SCHEMA", "database"),
+                    new TooltipFieldDef("SEQNAME", "name"),
+                    new TooltipFieldDef("MINVALUE", "minValue"),
+                    new TooltipFieldDef("MAXVALUE", "maxValue"),
+                    new TooltipFieldDef("INCVALUE", "incValue"));
+        }
+        return super.tooltipFields(type);
+    }
+
+    @Override
     public List<TooltipFieldDef> databaseTooltipFields() {
-        List<TooltipFieldDef> fields = new java.util.ArrayList<>(defaultDatabaseTooltipFields());
+        List<TooltipFieldDef> fields = new java.util.ArrayList<>(super.databaseTooltipFields());
         fields.add(new TooltipFieldDef("SQLMODE", "dbSqlmode"));
         return fields;
     }

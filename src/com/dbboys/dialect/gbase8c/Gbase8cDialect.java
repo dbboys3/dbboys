@@ -108,8 +108,21 @@ public final class Gbase8cDialect extends PostgreSqlFamilyDialect {
     }
 
     @Override
+    public List<TooltipFieldDef> tooltipFields(MetadataObjectType type) {
+        if (type == MetadataObjectType.SEQUENCE) {
+            return List.of(
+                    new TooltipFieldDef("SCHEMA", "database"),
+                    new TooltipFieldDef("SEQNAME", "name"),
+                    new TooltipFieldDef("MINVALUE", "minValue"),
+                    new TooltipFieldDef("MAXVALUE", "maxValue"),
+                    new TooltipFieldDef("INCVALUE", "incValue"));
+        }
+        return super.tooltipFields(type);
+    }
+
+    @Override
     public List<TooltipFieldDef> databaseTooltipFields() {
-        List<TooltipFieldDef> fields = new java.util.ArrayList<>(defaultDatabaseTooltipFields());
+        List<TooltipFieldDef> fields = new java.util.ArrayList<>(super.databaseTooltipFields());
         fields.add(new TooltipFieldDef("SQLMODE", "dbSqlmode"));
         return fields;
     }

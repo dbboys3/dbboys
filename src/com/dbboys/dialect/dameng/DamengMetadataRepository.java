@@ -166,7 +166,7 @@ public final class DamengMetadataRepository extends OracleFamilyMetadataReposito
                 t.owner,
                 t.trigger_name,
                 t.table_name,
-                '' as trigger_type,
+                trim(t.triggering_type || ' ' || t.triggering_event) as trigger_type,
                 t.status
             from all_triggers t
             where t.owner = ?
@@ -178,7 +178,7 @@ public final class DamengMetadataRepository extends OracleFamilyMetadataReposito
                 t.owner,
                 t.trigger_name,
                 t.table_name,
-                '' as trigger_type,
+                trim(t.triggering_type || ' ' || t.triggering_event) as trigger_type,
                 t.status
             from all_triggers t
             where upper(t.owner) = upper(?)

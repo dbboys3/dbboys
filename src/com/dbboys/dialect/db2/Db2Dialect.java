@@ -261,7 +261,6 @@ public final class Db2Dialect implements DatabasePlatform, ConnectionSupport {
                     new TooltipFieldDef("TABLENAME", "name"),
                     new TooltipFieldDef("CREATED", "createTime"),
                     new TooltipFieldDef("NROWS", "nrows"),
-                    new TooltipFieldDef("TOTALSIZE", "totalsize"),
                     new TooltipFieldDef("COMMENT", "tableComm")
             );
             case VIEW -> List.of(

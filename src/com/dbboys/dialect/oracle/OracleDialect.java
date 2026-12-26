@@ -1099,7 +1099,7 @@ public final class OracleDialect implements DatabasePlatform, ConnectionSupport,
                     new TooltipFieldDef("TABLENAME", "name"),
                     new TooltipFieldDef("OWNER", "tableOwner"),
                     new TooltipFieldDef("CREATED", "createTime"),
-                    new TooltipFieldDef("TYPE", "tableTypeCode"),
+                    new TooltipFieldDef("LOGGING", "tableTypeCode"),
                     new TooltipFieldDef("NROWS", "nrows"),
                     new TooltipFieldDef("TOTALSIZE", "totalsize"),
                     new TooltipFieldDef("COMMENT", "tableComm")
@@ -1114,12 +1114,8 @@ public final class OracleDialect implements DatabasePlatform, ConnectionSupport,
                     new TooltipFieldDef("SCHEMA", "database"),
                     new TooltipFieldDef("INDEXNAME", "name"),
                     new TooltipFieldDef("TABLENAME", "tabname"),
-                    new TooltipFieldDef("COLS", "cols"),
                     new TooltipFieldDef("IDXTYPE", "idxtype"),
-                    new TooltipFieldDef("LEVELS", "levels"),
-                    new TooltipFieldDef("UNIQVALUES", "uniqvalues"),
-                    new TooltipFieldDef("LEAFPAGES", "totalpages"),
-                    new TooltipFieldDef("TOTALSIZE", "totalsize"),
+                    new TooltipFieldDef("UNIQUE", "unique"),
                     new TooltipFieldDef("DISABLED", "isdisabled")
             );
             case SEQUENCE -> List.of(

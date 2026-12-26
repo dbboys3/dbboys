@@ -1406,16 +1406,13 @@ public abstract class OracleFamilyMetadataRepository implements MetadataReposito
         SqlRunner runner = runner(conn);
         String owner = resolveBrowsedSchemaOwner(conn, databaseName);
         boolean filterMaintained = supportsOracleMaintainedFilter(conn);
-        String detailedBaseSql = "ORACLE".equalsIgnoreCase(dialectName())
-                ? SQL_USER_TABLES_DETAILED_BLOCK_SIZE
-                : SQL_USER_TABLES_DETAILED;
+        // 列表优先走无 all_segments 的轻量查询（达梦无 ALL_SEGMENTS 视图），段大小按块统计估算
+        String detailedBaseSql = SQL_USER_TABLES_DETAILED_BLOCK_SIZE;
         String detailedSql = filterMaintained
                 ? injectFilter(detailedBaseSql,
                 " and o.oracle_maintained = 'N'")
                 : detailedBaseSql;
-        List<Object> detailedParams = "ORACLE".equalsIgnoreCase(dialectName())
-                ? List.of(owner)
-                : List.of(owner, owner);
+        List<Object> detailedParams = List.of(owner);
         try {
             List<Table> tables = runner.query(detailedSql, detailedParams,
                     rs -> mapTable(rs, owner, true));
@@ -2770,9 +2767,10 @@ public abstract class OracleFamilyMetadataRepository implements MetadataReposito
         table.setNrows(rs.getInt("num_rows"));
         table.setPagesize(0);
         table.setNptotal(rs.getInt("blocks"));
-        table.setTotalsize(includeSize ? formatBytes(rs.getBigDecimal("size_bytes")) : "");
+        java.math.BigDecimal sizeBytes = includeSize ? rs.getBigDecimal("size_bytes") : null;
+        table.setTotalsize(sizeBytes != null && sizeBytes.signum() > 0 ? formatBytes(sizeBytes) : "");
         table.setNpdata(rs.getInt("blocks"));
-        table.setUsedsize(includeSize ? formatBytes(rs.getBigDecimal("size_bytes")) : "");
+        table.setUsedsize(sizeBytes != null && sizeBytes.signum() > 0 ? formatBytes(sizeBytes) : "");
         return table;
     }
 

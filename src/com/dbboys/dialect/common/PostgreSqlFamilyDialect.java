@@ -304,6 +304,68 @@ public abstract class PostgreSqlFamilyDialect implements DatabasePlatform, Conne
         return PostgreSqlFamilyDialectSql.toggleTriggerSql(triggerName, enabled);
     }
 
+    @Override
+    public List<TooltipFieldDef> databaseTooltipFields() {
+        return List.of(
+                new TooltipFieldDef("DATABASE", "name"),
+                new TooltipFieldDef("OWNER", "dbOwner"),
+                new TooltipFieldDef("SIZE", "dbSize"),
+                new TooltipFieldDef("ENCODING", "dbLocale")
+        );
+    }
+
+    @Override
+    public List<TooltipFieldDef> tooltipFields(MetadataObjectType type) {
+        if (type == null) return List.of();
+        return switch (type) {
+            case DATABASE -> databaseTooltipFields();
+            case SYS_TABLE, TABLE -> List.of(
+                    new TooltipFieldDef("SCHEMA", "tableCatalog"),
+                    new TooltipFieldDef("TABLENAME", "name"),
+                    new TooltipFieldDef("NROWS", "nrows"),
+                    new TooltipFieldDef("TOTALSIZE", "totalsize"),
+                    new TooltipFieldDef("COMMENT", "tableComm")
+            );
+            case VIEW -> List.of(
+                    new TooltipFieldDef("SCHEMA", "dbname"),
+                    new TooltipFieldDef("VIEWNAME", "name")
+            );
+            case INDEX -> List.of(
+                    new TooltipFieldDef("SCHEMA", "database"),
+                    new TooltipFieldDef("INDEXNAME", "name"),
+                    new TooltipFieldDef("TABLENAME", "tabname"),
+                    new TooltipFieldDef("COLS", "cols"),
+                    new TooltipFieldDef("IDXTYPE", "idxtype"),
+                    new TooltipFieldDef("TOTALSIZE", "totalsize")
+            );
+            case SEQUENCE -> List.of(
+                    new TooltipFieldDef("SCHEMA", "database"),
+                    new TooltipFieldDef("SEQNAME", "name"),
+                    new TooltipFieldDef("MINVALUE", "minValue"),
+                    new TooltipFieldDef("MAXVALUE", "maxValue"),
+                    new TooltipFieldDef("INCVALUE", "incValue"),
+                    new TooltipFieldDef("CACHE", "cache")
+            );
+            case TRIGGER -> List.of(
+                    new TooltipFieldDef("SCHEMA", "database"),
+                    new TooltipFieldDef("TABNAME", "tableName"),
+                    new TooltipFieldDef("TRINAME", "name"),
+                    new TooltipFieldDef("TRITYPE", "triggerType")
+            );
+            case FUNCTION -> List.of(
+                    new TooltipFieldDef("SCHEMA", "database"),
+                    new TooltipFieldDef("OWNER", "owner"),
+                    new TooltipFieldDef("FUNCNAME", "name")
+            );
+            case PROCEDURE -> List.of(
+                    new TooltipFieldDef("SCHEMA", "database"),
+                    new TooltipFieldDef("OWNER", "owner"),
+                    new TooltipFieldDef("PROCNAME", "name")
+            );
+            default -> defaultTooltipFields(type);
+        };
+    }
+
     protected List<TooltipFieldDef> defaultTooltipFields(MetadataObjectType type) {
         return DatabasePlatform.super.tooltipFields(type);
     }

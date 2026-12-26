@@ -196,7 +196,7 @@ public final class OracleMetadataRepository extends OracleFamilyMetadataReposito
             select
                 s.sequence_owner,
                 s.sequence_name,
-                cast(null as varchar2(20)) as created_time,
+                to_char(o.created, 'YYYY-MM-DD HH24:MI:SS') as created_time,
                 s.min_value,
                 s.max_value,
                 s.increment_by,
@@ -221,7 +221,7 @@ public final class OracleMetadataRepository extends OracleFamilyMetadataReposito
                 s.table_owner,
                 s.table_name,
                 nvl(s.db_link, '') as db_link,
-                cast(null as varchar2(20)) as created_time
+                to_char(o.created, 'YYYY-MM-DD HH24:MI:SS') as created_time
             from all_synonyms s
             join all_objects o
               on o.owner = s.owner
@@ -274,7 +274,7 @@ public final class OracleMetadataRepository extends OracleFamilyMetadataReposito
             select
                 v.owner,
                 v.view_name,
-                cast(null as varchar2(20)) as created_time
+                to_char(o.created, 'YYYY-MM-DD HH24:MI:SS') as created_time
             from all_views v
             join all_objects o
               on o.owner = v.owner
