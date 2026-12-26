@@ -98,4 +98,18 @@ public class SqlserverDialectTest {
         Assert.assertEquals(ChangeDatabaseFailureKind.OTHER,
                 dialect.classifyChangeDatabaseFailure(null), "null exception");
     }
+
+    @Test
+    public void systemDatabaseAndSystemSchemaSeparated() {
+        Assert.assertTrue(dialect.isSystemDatabase("master"), "master is system database");
+        Assert.assertTrue(dialect.isSystemDatabase("tempdb"), "tempdb is system database");
+        Assert.assertFalse(dialect.isSystemDatabase("sys"), "schema name sys is not a system database name");
+        Assert.assertFalse(dialect.isSystemDatabase("db_owner"), "db_owner is not a system database");
+        Assert.assertTrue(dialect.isSystemSchema("sys"), "sys is system schema");
+        Assert.assertTrue(dialect.isSystemSchema("INFORMATION_SCHEMA"), "information_schema case-insensitive");
+        Assert.assertTrue(dialect.isSystemSchema(" guest "), "guest trimmed and matched");
+        Assert.assertTrue(dialect.isSystemSchema("db_owner"), "db_owner is system schema");
+        Assert.assertFalse(dialect.isSystemSchema("dbo"), "dbo is not system schema");
+        Assert.assertFalse(dialect.isSystemSchema("master"), "master is not a system schema");
+    }
 }

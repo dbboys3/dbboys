@@ -15,6 +15,7 @@ import com.dbboys.ui.component.CustomPasswordField;
 import com.dbboys.ui.icon.IconFactory;
 import com.dbboys.ui.icon.IconPaths;
 import com.dbboys.ui.controller.AiController;
+import javafx.beans.binding.Bindings;
 import javafx.beans.property.SimpleStringProperty;
 import javafx.collections.FXCollections;
 import javafx.geometry.Insets;
@@ -258,9 +259,11 @@ public final class PreferencesDialog {
         TableColumn<SystemMetadataFilter.ExclusionRule, String> kindCol = new TableColumn<>();
         kindCol.textProperty().bind(I18n.bind("preferences.metadata.col.kind", "对象类别"));
         kindCol.setPrefWidth(80);
-        kindCol.setCellValueFactory(c -> new SimpleStringProperty(c.getValue().kind().equals(SystemMetadataFilter.KIND_DATABASE)
-                ? I18n.t("preferences.metadata.kind.database", "数据库")
-                : I18n.t("preferences.metadata.kind.schema", "模式")));
+        kindCol.setCellValueFactory(c -> Bindings.createStringBinding(
+                () -> SystemMetadataFilter.KIND_DATABASE.equals(c.getValue().kind())
+                        ? I18n.t("preferences.metadata.kind.database", "数据库")
+                        : I18n.t("preferences.metadata.kind.schema", "模式"),
+                I18n.localeProperty()));
         TableColumn<SystemMetadataFilter.ExclusionRule, String> patternCol = new TableColumn<>();
         patternCol.textProperty().bind(I18n.bind("preferences.metadata.col.objects", "默认排除对象/规则"));
         patternCol.setPrefWidth(380);

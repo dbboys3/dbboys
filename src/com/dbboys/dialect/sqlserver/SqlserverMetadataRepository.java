@@ -1,6 +1,7 @@
 package com.dbboys.dialect.sqlserver;
 
 import com.dbboys.core.MetadataRepository;
+import com.dbboys.infra.config.SystemMetadataFilter;
 import com.dbboys.infra.db.SqlRunner;
 import com.dbboys.model.*;
 
@@ -464,7 +465,7 @@ public final class SqlserverMetadataRepository implements MetadataRepository {
     public List<Schema> getSchemas(Connection conn, boolean includeSizes) throws SQLException {
         SqlRunner runner = runner(conn);
         String parentDb = currentDatabase(conn);
-        List<Schema> schemas = runner.query(SQL_SCHEMAS_NAMES, null, rs -> {
+        List<Schema> schemas = new ArrayList<>(runner.query(SQL_SCHEMAS_NAMES, null, rs -> {
             Schema schema = new Schema(rs.getString("name"), parentDb);
             schema.setDbOwner(blank(rs.getString("owner")));
             schema.setDbSize("");
@@ -474,7 +475,10 @@ public final class SqlserverMetadataRepository implements MetadataRepository {
             schema.setDbUseGLU("");
             schema.setDbCreated("");
             return schema;
-        });
+        }));
+        schemas.removeIf(schema -> schema == null
+                || !SystemMetadataFilter.shouldInclude("SQLSERVER",
+                        SystemMetadataFilter.KIND_SCHEMA, schema.getName()));
         if (includeSizes && !schemas.isEmpty()) {
             java.util.Map<String, Long> sizesBySchema = new java.util.HashMap<>();
             for (LongRow row : runner.query(SQL_SCHEMA_SIZES_GROUPED, null,

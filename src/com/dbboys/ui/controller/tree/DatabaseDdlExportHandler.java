@@ -278,7 +278,7 @@ public class DatabaseDdlExportHandler {
         try (Connection conn = MigrationConnections.create(dbConnect)) {
             List<Schema> schemas = platform == null ? List.of() : platform.metadata().getSchemas(conn);
             for (Schema schema : schemas) {
-                if (platform == null || !platform.isSystemDatabase(schema.getName())) {
+                if (platform == null || !platform.isSystemSchema(schema.getName())) {
                     exportSchemas.add(schema);
                 }
             }

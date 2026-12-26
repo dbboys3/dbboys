@@ -147,7 +147,7 @@ public class DatabaseService extends AbstractMetaObjectService {
         var platform = platformResolver.getPlatform(connect.getDbtype());
         List<Schema> exportSchemas = new ArrayList<>();
         for (Schema s : schemas) {
-            if (platform == null || !platform.isSystemDatabase(s.getName())) {
+            if (platform == null || !platform.isSystemSchema(s.getName())) {
                 s.setParentDb(database.getName());
                 exportSchemas.add(s);
             }
@@ -204,7 +204,7 @@ public class DatabaseService extends AbstractMetaObjectService {
         List<Schema> schemas = platformResolver.metadata(connect).getSchemas(conn);
         List<Schema> exportSchemas = new ArrayList<>();
         for (Schema s : schemas) {
-            if (platform == null || !platform.isSystemDatabase(s.getName())) {
+            if (platform == null || !platform.isSystemSchema(s.getName())) {
                 s.setParentDb(databaseName);
                 exportSchemas.add(s);
             }
@@ -304,7 +304,7 @@ public class DatabaseService extends AbstractMetaObjectService {
         List<Schema> schemas = platformResolver.metadata(sessionConnect).getSchemas(conn);
         List<Schema> exportSchemas = new ArrayList<>();
         for (Schema s : schemas) {
-            if (platform == null || !platform.isSystemDatabase(s.getName())) {
+            if (platform == null || !platform.isSystemSchema(s.getName())) {
                 exportSchemas.add(s);
             }
         }

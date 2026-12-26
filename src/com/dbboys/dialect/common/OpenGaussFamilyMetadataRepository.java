@@ -28,7 +28,7 @@ public abstract class OpenGaussFamilyMetadataRepository extends PostgreSqlFamily
         List<Schema> result = new ArrayList<>();
         for (Schema schema : schemas) {
             if (schema != null && !com.dbboys.infra.config.SystemMetadataFilter.isExcludedByDefault(
-                    dbType, schema.getName())) {
+                    dbType, com.dbboys.infra.config.SystemMetadataFilter.KIND_SCHEMA, schema.getName())) {
                 result.add(schema);
             }
         }

@@ -374,8 +374,15 @@ public final class SqlserverDialect implements DatabasePlatform, ConnectionSuppo
         if (databaseName == null) {
             return false;
         }
-        String lower = databaseName.trim().toLowerCase();
-        return systemDatabaseNames().contains(lower) || SYSTEM_SCHEMA_NAMES.contains(lower);
+        return systemDatabaseNames().contains(databaseName.trim().toLowerCase());
+    }
+
+    @Override
+    public boolean isSystemSchema(String schemaName) {
+        if (schemaName == null) {
+            return false;
+        }
+        return SYSTEM_SCHEMA_NAMES.contains(schemaName.trim().toLowerCase());
     }
 
     @Override

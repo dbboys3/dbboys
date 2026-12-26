@@ -8,6 +8,9 @@ import java.util.Set;
 
 public class SystemMetadataFilterTest {
 
+    private static final String SCHEMA = SystemMetadataFilter.KIND_SCHEMA;
+    private static final String DATABASE = SystemMetadataFilter.KIND_DATABASE;
+
     @Test
     public void openGaussFamilyExcludesOnlyExplicitList() {
         List<String> excluded = List.of(
@@ -16,12 +19,12 @@ public class SystemMetadataFilterTest {
                 "snapshot", "sqladvisor", "xmltype");
         for (String dbType : List.of("OPENGAUSS", "GBASE 8C", "opengauss")) {
             for (String name : excluded) {
-                Assert.assertTrue(SystemMetadataFilter.isExcludedByDefault(dbType, name),
-                        dbType + " should exclude " + name);
+                Assert.assertTrue(SystemMetadataFilter.isExcludedByDefault(dbType, SCHEMA, name),
+                        dbType + " should exclude schema " + name);
             }
             for (String retained : List.of("information_schema", "pg_catalog", "pg_toast", "public")) {
-                Assert.assertFalse(SystemMetadataFilter.isExcludedByDefault(dbType, retained),
-                        dbType + " should not exclude " + retained);
+                Assert.assertFalse(SystemMetadataFilter.isExcludedByDefault(dbType, SCHEMA, retained),
+                        dbType + " should not exclude schema " + retained);
             }
         }
     }
@@ -36,32 +39,82 @@ public class SystemMetadataFilterTest {
                 "plvchr", "plvdate", "plvlex", "plvstr", "plvsubst", "utl_encode", "utl_file",
                 "utl_i18n", "utl_match", "utl_raw", "utl_smtp", "utl_tcp", "utl_url", "wmsys"};
         for (String name : extra) {
-            Assert.assertTrue(SystemMetadataFilter.isExcludedByDefault("GBASE 8C", name),
+            Assert.assertTrue(SystemMetadataFilter.isExcludedByDefault("GBASE 8C", SCHEMA, name),
                     "GBase 8c should exclude " + name);
-            Assert.assertFalse(SystemMetadataFilter.isExcludedByDefault("OPENGAUSS", name),
+            Assert.assertFalse(SystemMetadataFilter.isExcludedByDefault("OPENGAUSS", SCHEMA, name),
                     "openGauss should not be affected by GBase 8c-only exclusion " + name);
         }
     }
 
     @Test
     public void kingbaseAndOracleRulesMatchKnownDefaultLists() {
-        Assert.assertTrue(SystemMetadataFilter.isExcludedByDefault("KINGBASE", "sys_catalog"), "kingbase sys_catalog excluded");
-        Assert.assertTrue(SystemMetadataFilter.isExcludedByDefault("KINGBASE", "pg_temp_2"), "kingbase pg_ prefix excluded");
-        Assert.assertFalse(SystemMetadataFilter.isExcludedByDefault("KINGBASE", "public"), "kingbase public retained");
-        Assert.assertFalse(SystemMetadataFilter.isExcludedByDefault("KINGBASE", "test"), "kingbase test schema retained");
+        Assert.assertTrue(SystemMetadataFilter.isExcludedByDefault("KINGBASE", SCHEMA, "sys_catalog"), "kingbase sys_catalog excluded");
+        Assert.assertTrue(SystemMetadataFilter.isExcludedByDefault("KINGBASE", SCHEMA, "pg_temp_2"), "kingbase pg_ prefix excluded");
+        Assert.assertFalse(SystemMetadataFilter.isExcludedByDefault("KINGBASE", SCHEMA, "public"), "kingbase public retained");
+        Assert.assertFalse(SystemMetadataFilter.isExcludedByDefault("KINGBASE", SCHEMA, "test"), "kingbase test schema retained");
 
-        Assert.assertTrue(SystemMetadataFilter.isExcludedByDefault("ORACLE", "anonymous"), "oracle anonymous excluded case-insensitively");
-        Assert.assertFalse(SystemMetadataFilter.isExcludedByDefault("ORACLE", "SYS"), "oracle SYS stays shown");
-        Assert.assertFalse(SystemMetadataFilter.isExcludedByDefault("DAMENG", "SYS"), "dameng SYS stays shown");
-        Assert.assertFalse(SystemMetadataFilter.isExcludedByDefault("MYSQL", "app_db"), "mysql app_db retained");
+        Assert.assertTrue(SystemMetadataFilter.isExcludedByDefault("ORACLE", SCHEMA, "anonymous"), "oracle anonymous excluded case-insensitively");
+        Assert.assertFalse(SystemMetadataFilter.isExcludedByDefault("ORACLE", SCHEMA, "SYS"), "oracle SYS stays shown");
+        Assert.assertFalse(SystemMetadataFilter.isExcludedByDefault("DAMENG", SCHEMA, "SYS"), "dameng SYS stays shown");
+        Assert.assertFalse(SystemMetadataFilter.isExcludedByDefault("MYSQL", SCHEMA, "app_db"), "mysql app_db retained");
 
-        Assert.assertTrue(SystemMetadataFilter.isExcludedByDefault("DB2", "SYSCAT"), "db2 SYSCAT excluded");
-        Assert.assertTrue(SystemMetadataFilter.isExcludedByDefault("DB2", "SYSTOOLS"), "db2 SYSTOOLS excluded");
-        Assert.assertFalse(SystemMetadataFilter.isExcludedByDefault("DB2", "SYSUSER"), "db2 custom SYS-prefixed schema not excluded");
+        Assert.assertTrue(SystemMetadataFilter.isExcludedByDefault("DB2", SCHEMA, "SYSCAT"), "db2 SYSCAT excluded");
+        Assert.assertTrue(SystemMetadataFilter.isExcludedByDefault("DB2", SCHEMA, "SYSTOOLS"), "db2 SYSTOOLS excluded");
+        Assert.assertFalse(SystemMetadataFilter.isExcludedByDefault("DB2", SCHEMA, "SYSUSER"), "db2 custom SYS-prefixed schema not excluded");
 
-        Set<String> oracleSqlNames = SystemMetadataFilter.excludedExactNames("ORACLE");
+        Set<String> oracleSqlNames = SystemMetadataFilter.excludedExactNames("ORACLE", SCHEMA);
         Assert.assertTrue(oracleSqlNames.contains("ANONYMOUS"), "oracle SQL excluded set contains ANONYMOUS");
         Assert.assertFalse(oracleSqlNames.contains("SYS"), "oracle SQL excluded set omits SYS");
+    }
+
+    @Test
+    public void schemaRulesNeverExcludeDatabaseKind() {
+        for (String db : List.of("db_owner", "sys", "guest", "information_schema",
+                "master", "model", "msdb", "tempdb", "mydb")) {
+            Assert.assertFalse(SystemMetadataFilter.isExcludedByDefault("SQLSERVER", DATABASE, db),
+                    "database kind must not match schema rules: " + db);
+            Assert.assertTrue(SystemMetadataFilter.shouldInclude("SQLSERVER", DATABASE, db),
+                    "database kind should always include unlisted db: " + db);
+        }
+        Assert.assertFalse(SystemMetadataFilter.isExcludedByDefault("ORACLE", DATABASE, "ANONYMOUS"),
+                "oracle schema rule must not exclude database kind");
+        Assert.assertFalse(SystemMetadataFilter.isExcludedByDefault("KINGBASE", DATABASE, "pg_catalog"),
+                "kingbase schema rule must not exclude database kind");
+        Assert.assertTrue(SystemMetadataFilter.excludedExactNames("ORACLE", DATABASE).isEmpty(),
+                "excludedExactNames respects kind");
+    }
+
+    @Test
+    public void sqlserverExcludesRoleAndBuiltinSchemasOnlyByDefault() {
+        for (String db : List.of("master", "model", "msdb", "tempdb", "mydb", "testdb")) {
+            Assert.assertFalse(SystemMetadataFilter.isExcludedByDefault("SQLSERVER", DATABASE, db),
+                    "SQLSERVER database must not be excluded: " + db);
+            Assert.assertTrue(SystemMetadataFilter.shouldInclude("SQLSERVER", DATABASE, db),
+                    "SQLSERVER shouldInclude true for database: " + db);
+        }
+        List<String> excludedSchemas = List.of(
+                "db_accessadmin", "db_backupoperator", "db_datareader", "db_datawriter",
+                "db_ddladmin", "db_denydatareader", "db_denydatawriter", "db_owner",
+                "db_securityadmin", "sys", "information_schema", "guest");
+        for (String schema : excludedSchemas) {
+            Assert.assertTrue(SystemMetadataFilter.isExcludedByDefault("SQLSERVER", SCHEMA, schema),
+                    "SQLSERVER schema must be excluded by default: " + schema);
+            Assert.assertTrue(SystemMetadataFilter.isExcludedByDefault("SQLSERVER", SCHEMA, schema.toUpperCase()),
+                    "SQLSERVER schema exclusion case-insensitive: " + schema);
+            Assert.assertEquals(SystemMetadataFilter.isShowSystemMetadata(),
+                    SystemMetadataFilter.shouldInclude("SQLSERVER", SCHEMA, schema),
+                    "SQLSERVER schema inclusion follows show-system toggle: " + schema);
+        }
+        for (String retained : List.of("dbo", "public", "my_schema")) {
+            Assert.assertFalse(SystemMetadataFilter.isExcludedByDefault("SQLSERVER", SCHEMA, retained),
+                    "non-listed schema must be retained: " + retained);
+        }
+        for (SystemMetadataFilter.ExclusionRule rule : SystemMetadataFilter.exclusionRules()) {
+            if (rule.dbType().equals("SQLSERVER")) {
+                Assert.assertEquals(SCHEMA, rule.kind(),
+                        "SQLSERVER exclusion rules only cover schemas, not databases");
+            }
+        }
     }
 
     @Test
@@ -79,7 +132,7 @@ public class SystemMetadataFilterTest {
             String sample = rule.pattern().endsWith("*")
                     ? rule.pattern().substring(0, rule.pattern().length() - 1) + "sample_value"
                     : rule.pattern();
-            Assert.assertTrue(SystemMetadataFilter.isExcludedByDefault(rule.dbType(), sample),
+            Assert.assertTrue(SystemMetadataFilter.isExcludedByDefault(rule.dbType(), rule.kind(), sample),
                     "display rule must match exclusion predicate: " + rule);
         }
     }

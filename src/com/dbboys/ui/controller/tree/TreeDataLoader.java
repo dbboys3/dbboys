@@ -178,8 +178,15 @@ public class TreeDataLoader {
                         //查询到结果后删除loading节点
                         Connect metaConnect = TreeNavigator.getMetaConnect(treeItem);
                         String dbType = metaConnect != null ? metaConnect.getDbtype() : null;
+                        DatabasePlatform dbPlatform = dbType != null
+                                ? resolvePlatformResolver().getPlatform(dbType) : null;
+                        String objectKind = dbPlatform != null
+                                && dbPlatform.catalogModel() == DatabasePlatform.CatalogModel.SCHEMA
+                                ? com.dbboys.infra.config.SystemMetadataFilter.KIND_SCHEMA
+                                : com.dbboys.infra.config.SystemMetadataFilter.KIND_DATABASE;
                         databases.removeIf(db -> db == null
-                                || !com.dbboys.infra.config.SystemMetadataFilter.shouldInclude(dbType, db.getName()));
+                                || !com.dbboys.infra.config.SystemMetadataFilter.shouldInclude(
+                                        dbType, objectKind, db.getName()));
                         if(databases.size()>0){
                             Platform.runLater(() -> {
                                 treeItem.getChildren().clear();

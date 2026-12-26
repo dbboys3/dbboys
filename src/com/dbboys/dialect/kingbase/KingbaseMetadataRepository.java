@@ -200,7 +200,8 @@ public final class KingbaseMetadataRepository extends PostgreSqlFamilyMetadataRe
         }
         List<Schema> result = new ArrayList<>();
         for (Schema schema : schemas) {
-            if (schema != null && !com.dbboys.infra.config.SystemMetadataFilter.isExcludedByDefault("KINGBASE", schema.getName())) {
+            if (schema != null && !com.dbboys.infra.config.SystemMetadataFilter.isExcludedByDefault(
+                    "KINGBASE", com.dbboys.infra.config.SystemMetadataFilter.KIND_SCHEMA, schema.getName())) {
                 result.add(schema);
             }
         }

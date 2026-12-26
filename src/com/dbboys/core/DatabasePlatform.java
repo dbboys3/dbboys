@@ -72,6 +72,10 @@ public interface DatabasePlatform {
         return systemDatabaseNames().contains(databaseName.trim().toLowerCase(java.util.Locale.ROOT));
     }
 
+    default boolean isSystemSchema(String schemaName) {
+        return isSystemDatabase(schemaName);
+    }
+
 
 
 

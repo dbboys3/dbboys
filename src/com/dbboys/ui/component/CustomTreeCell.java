@@ -521,10 +521,19 @@ public class CustomTreeCell extends TreeCell<TreeData> {
         }
         applyPrimaryIconStyle(nodeIcon);
         bindNameLabel(item);
-        String sysTag = isSystemDatabase(platform, database.getName()) ? "(SYS)" : "";
+        boolean sysNode = platform != null && (item instanceof Schema
+                ? platform.isSystemSchema(database.getName())
+                : platform.isSystemDatabase(database.getName()));
+        String sysTag = sysNode ? "(SYS)" : "";
         warnIcon.setVisible("nolog".equals(database.getDbLog()));
         descripLabel.textProperty().unbind();
-        descripLabel.textProperty().bind(Bindings.concat(sysTag, database.dbSizeProperty()));
+        descripLabel.textProperty().bind(Bindings.createStringBinding(() -> {
+            String size = database.getDbSize();
+            if (sysTag.isEmpty()) {
+                return size == null ? "" : size;
+            }
+            return size == null || size.isBlank() ? sysTag : sysTag + " " + size;
+        }, database.dbSizeProperty()));
         graphicHbox.getChildren().clear();
         if (isDefaultDatabase(treeItem, database)) {
             graphicHbox.getChildren().addAll(nodeIconStackpane, nameLabel, spacer, defaultDbIconGroup, warnIconGroup, descripLabel);
@@ -1022,13 +1031,6 @@ public class CustomTreeCell extends TreeCell<TreeData> {
             return schema.getParentDb();
         }
         return "";
-    }
-
-    private boolean isSystemDatabase(DatabasePlatform platform, String dbName) {
-        if (platform != null) {
-            return platform.isSystemDatabase(dbName);
-        }
-        return false;
     }
 
     private static DatabasePlatform.IconInfo resolveIconInfo(String dbType) {

@@ -45,8 +45,8 @@ public final class SystemMetadataFilter {
         return DISPLAY_RULES;
     }
 
-    public static boolean isExcludedByDefault(String dbType, String name) {
-        if (dbType == null || name == null) {
+    public static boolean isExcludedByDefault(String dbType, String kind, String name) {
+        if (dbType == null || kind == null || name == null) {
             return false;
         }
         List<Spec> specs = BY_DB_TYPE.get(dbType.trim().toUpperCase(Locale.ROOT));
@@ -54,26 +54,26 @@ public final class SystemMetadataFilter {
             return false;
         }
         for (Spec spec : specs) {
-            if (spec.matches(name)) {
+            if (spec.kind.equals(kind) && spec.matches(name)) {
                 return true;
             }
         }
         return false;
     }
 
-    public static boolean shouldInclude(String dbType, String name) {
-        return isShowSystemMetadata() || !isExcludedByDefault(dbType, name);
+    public static boolean shouldInclude(String dbType, String kind, String name) {
+        return isShowSystemMetadata() || !isExcludedByDefault(dbType, kind, name);
     }
 
-    public static Set<String> excludedExactNames(String dbType) {
+    public static Set<String> excludedExactNames(String dbType, String kind) {
         Set<String> names = new TreeSet<>();
-        if (dbType == null) {
+        if (dbType == null || kind == null) {
             return names;
         }
         List<Spec> specs = BY_DB_TYPE.get(dbType.trim().toUpperCase(Locale.ROOT));
         if (specs != null) {
             for (Spec spec : specs) {
-                if (spec.exactName != null) {
+                if (spec.exactName != null && spec.kind.equals(kind)) {
                     names.add(spec.exactName.toUpperCase(Locale.ROOT));
                 }
             }
@@ -132,7 +132,11 @@ public final class SystemMetadataFilter {
                 "NULLID", "SQLJ", "SYSCAT", "SYSFUN", "SYSIBM", "SYSIBMADM",
                 "SYSIBMINTERNAL", "SYSIBMTS", "SYSPROC", "SYSPUBLIC", "SYSSTAT", "SYSTOOLS");
 
-        addExact(specs, "SQLSERVER", KIND_DATABASE, "master", "model", "msdb", "tempdb");
+        // SQLSERVER 库列表不排除任何库；默认排除固定角色同名模式及 sys/information_schema/guest
+        addExact(specs, "SQLSERVER", KIND_SCHEMA,
+                "db_accessadmin", "db_backupoperator", "db_datareader", "db_datawriter",
+                "db_ddladmin", "db_denydatareader", "db_denydatawriter", "db_owner",
+                "db_securityadmin", "sys", "information_schema", "guest");
         return List.copyOf(specs);
     }
 
