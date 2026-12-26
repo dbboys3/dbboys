@@ -507,17 +507,8 @@ final class MigrationDdlPlanner {
         if (cached != null) {
             return cached;
         }
-        String resolved = fallback;
-        try {
-            String tableSqlMode = ctx.sourceMeta.getTableSqlMode(ws.sourceConn, object.name());
-            resolved = MigrationConnectInfo.resolveDbTypeFromSqlMode(tableSqlMode, fallback);
-            if (resolved == null) {
-                resolved = fallback;
-            }
-        } catch (Exception e) {
-            logger.debug("Read table sqlmode failed for {}, fallback to connection mapping type",
-                    object.name(), e);
-        }
+        String resolved = MigrationConnectInfo.resolveTableSourceMappingType(
+                ctx.sourceMeta, ws.sourceConn, object.name(), sourceDbType, fallback);
         String previous = ctx.tableSourceMappingTypes.putIfAbsent(cacheKey, resolved);
         if (previous != null) {
             return previous;
@@ -533,12 +524,8 @@ final class MigrationDdlPlanner {
     static boolean shouldUseDefaultTableMapping(String sourceProductDbType,
                                                 String tableMappingType,
                                                 String connectionMappingType) {
-        if (sourceProductDbType == null
-                || !"GBASE 8S".equalsIgnoreCase(sourceProductDbType.trim())
-                || tableMappingType == null || connectionMappingType == null) {
-            return false;
-        }
-        return !tableMappingType.trim().equalsIgnoreCase(connectionMappingType.trim());
+        return MigrationConnectInfo.shouldUseDefaultTableMapping(
+                sourceProductDbType, tableMappingType, connectionMappingType);
     }
 
     static void logDdlFile(MigrationObjectRef object, String label, String ddl) {

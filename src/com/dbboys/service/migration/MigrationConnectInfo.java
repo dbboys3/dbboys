@@ -1,5 +1,6 @@
 package com.dbboys.service.migration;
 
+import com.dbboys.core.MetadataRepository;
 import com.dbboys.core.PlatformCapability;
 import com.dbboys.core.PlatformResolvers;
 import com.dbboys.core.SqlModeCapability;
@@ -100,6 +101,42 @@ public final class MigrationConnectInfo {
      */
     public static String sourceMappingType(Connect connect) {
         return effectiveDbType(connect);
+    }
+
+    /**
+     * GBase 8s 表自身的 SQLMODE 对应的类型映射源类型（Oracle→ORACLE、MySQL→MYSQL、GBase→GBASE 8S）。
+     * 非 GBase 8s、查询失败或未识别时回退连接级映射类型；迁移与粘贴建表共用。
+     */
+    public static String resolveTableSourceMappingType(MetadataRepository sourceMeta,
+                                                       Connection sourceConn,
+                                                       String tableName,
+                                                       String sourceProductDbType,
+                                                       String fallback) {
+        if (sourceMeta == null || sourceProductDbType == null
+                || !"GBASE 8S".equalsIgnoreCase(sourceProductDbType.trim())) {
+            return fallback;
+        }
+        try {
+            String tableSqlMode = sourceMeta.getTableSqlMode(sourceConn, tableName);
+            String resolved = resolveDbTypeFromSqlMode(tableSqlMode, fallback);
+            return resolved == null ? fallback : resolved;
+        } catch (Exception e) {
+            log.debug("Read table sqlmode failed for {}, fallback to connection mapping type",
+                    tableName, e);
+            return fallback;
+        }
+    }
+
+    /** 表 SQLMODE 与连接 SQLMODE 不一致时，走表模式的默认映射而不使用用户覆盖配置。 */
+    public static boolean shouldUseDefaultTableMapping(String sourceProductDbType,
+                                                       String tableMappingType,
+                                                       String connectionMappingType) {
+        if (sourceProductDbType == null
+                || !"GBASE 8S".equalsIgnoreCase(sourceProductDbType.trim())
+                || tableMappingType == null || connectionMappingType == null) {
+            return false;
+        }
+        return !tableMappingType.trim().equalsIgnoreCase(connectionMappingType.trim());
     }
 
     /**

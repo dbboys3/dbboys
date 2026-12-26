@@ -1,5 +1,6 @@
 package com.dbboys.service.migration;
 
+import com.dbboys.core.MetadataRepository;
 import com.dbboys.model.Connect;
 import com.dbboys.model.ColumnsInfo;
 import com.dbboys.test.Assert;
@@ -157,6 +158,43 @@ public class MigrationConnectInfoTest {
         Assert.assertFalse(MigrationConnectInfo.canReplayNativeTableDdl(
                         gbaseOracle, gbaseNative, "GBASE 8S", "ORACLE"),
                 "different GBase 8s SQLMODEs must rebuild DDL and apply large-object mapping");
+    }
+
+    @Test
+    public void tableSourceMappingTypeFollowsGbaseTableSqlMode() {
+        MetadataRepository meta = (MetadataRepository) java.lang.reflect.Proxy.newProxyInstance(
+                MetadataRepository.class.getClassLoader(),
+                new Class<?>[]{MetadataRepository.class},
+                (proxy, method, args) -> {
+                    if ("getTableSqlMode".equals(method.getName())) {
+                        if ("ERR_TABLE".equals(args[1])) throw new java.sql.SQLException("boom");
+                        return "t_mysql".equals(args[1]) ? "MySQL" : "Oracle";
+                    }
+                    throw new UnsupportedOperationException(method.getName());
+                });
+
+        Assert.assertEquals("MYSQL",
+                MigrationConnectInfo.resolveTableSourceMappingType(
+                        meta, null, "t_mysql", "GBASE 8S", "ORACLE"),
+                "table MySQL SQLMODE overrides Oracle connection mapping type");
+        Assert.assertEquals("ORACLE",
+                MigrationConnectInfo.resolveTableSourceMappingType(
+                        meta, null, "t_ora", "GBASE 8S", "MYSQL"),
+                "table Oracle SQLMODE maps to ORACLE");
+        Assert.assertEquals("ORACLE",
+                MigrationConnectInfo.resolveTableSourceMappingType(
+                        meta, null, "t_mysql", "MYSQL", "ORACLE"),
+                "non-GBase 8s source ignores table SQLMODE");
+        Assert.assertEquals("ORACLE",
+                MigrationConnectInfo.resolveTableSourceMappingType(
+                        meta, null, "ERR_TABLE", "GBASE 8S", "ORACLE"),
+                "metadata failure falls back to connection mapping type");
+        Assert.assertTrue(MigrationConnectInfo.shouldUseDefaultTableMapping(
+                "GBASE 8S", "MYSQL", "ORACLE"),
+                "table and connection mapping types differ");
+        Assert.assertFalse(MigrationConnectInfo.shouldUseDefaultTableMapping(
+                "GBASE 8S", "MYSQL", "mysql"),
+                "same mapping type ignores case");
     }
 
     private static Connect connect(String dbType, String sqlMode) {
