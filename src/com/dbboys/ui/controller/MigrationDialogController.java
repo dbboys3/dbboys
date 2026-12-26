@@ -577,6 +577,10 @@ public class MigrationDialogController {
         overwriteRow.setAlignment(Pos.CENTER_LEFT);
         HBox verifyRow = new HBox(16, verifyRowsCheckBox, verifyDataCheckBox);
         verifyRow.setAlignment(Pos.CENTER_LEFT);
+        Label verifyNoteLabel = boundLabel("migration.verify.note",
+                "注意：带where条件或脱敏的表不校验行数及数据");
+        verifyNoteLabel.setWrapText(true);
+        verifyNoteLabel.setStyle("-fx-text-fill: -color-fg-muted; -fx-font-size: 12px;");
         HBox readThreadRow = new HBox(10, readThreadCountLabel, readThreadCountField);
         readThreadRow.setAlignment(Pos.CENTER_LEFT);
         HBox writeThreadRow = new HBox(10, writeThreadCountLabel, writeThreadCountField);
@@ -613,7 +617,8 @@ public class MigrationDialogController {
         optionsHeader.setAlignment(Pos.CENTER_LEFT);
         VBox optionsContent = new VBox(8, ddlRow, overwriteRow,
                 readThreadRow, writeThreadRow, commitBatchRow,
-                characterLengthChangeRow, charLengthRuleRow, varcharLengthRuleRow, verifyRow);
+                characterLengthChangeRow, charLengthRuleRow, varcharLengthRuleRow,
+                verifyRow, verifyNoteLabel);
         optionsContent.setPadding(new Insets(4, 0, 0, 0));
 
         form.add(objectsHeader, 0, 6, 2, 1);
