@@ -765,6 +765,15 @@ public final class Gbase8sDialect implements DatabasePlatform, ConnectionSupport
     }
 
     @Override
+    public List<TooltipFieldDef> tooltipFields(MetadataObjectType type) {
+        if (type == MetadataObjectType.TABLE) {
+            List<TooltipFieldDef> fields = new java.util.ArrayList<>(DatabasePlatform.super.tooltipFields(type));
+            fields.add(new TooltipFieldDef("COMMENT", "tableComm"));
+            return fields;
+        }
+        return DatabasePlatform.super.tooltipFields(type);
+    }
+
     public MetadataRepository metadata() {
         return metadataRepository;
     }

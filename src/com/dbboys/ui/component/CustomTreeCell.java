@@ -607,15 +607,15 @@ public class CustomTreeCell extends TreeCell<TreeData> {
         tooltip.textProperty().bind(Bindings.createStringBinding(() -> {
             StringBuilder text = new StringBuilder();
             for (int i = 0; i < fields.size(); i++) {
+                DatabasePlatform.TooltipFieldDef field = fields.get(i);
                 Object rawValue = values.get(i).getValue();
                 String value = rawValue == null ? "" : rawValue.toString().trim();
-                if (value.isEmpty()) {
+                if (value.isEmpty() && !"tableComm".equals(field.propertyName())) {
                     continue;
                 }
                 if (text.length() > 0) {
                     text.append("\n");
                 }
-                DatabasePlatform.TooltipFieldDef field = fields.get(i);
                 text.append(String.format("%-" + maxLen + "s", field.label()))
                         .append(": ")
                         .append(value);

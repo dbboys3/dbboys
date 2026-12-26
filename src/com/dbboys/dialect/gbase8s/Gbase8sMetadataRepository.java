@@ -238,6 +238,36 @@ public class Gbase8sMetadataRepository extends InformixFamilyMetadataRepository 
     }
 
     @Override
+    public List<Table> getUserTableDetails(Connection conn, String databaseName) throws SQLException {
+        List<Table> tables = getUserTables(conn, databaseName);
+        if (tables == null || tables.isEmpty()) {
+            return tables;
+        }
+        try {
+            Map<String, String> comments = withMetadataReadScope(conn, () -> {
+                SqlRunner runner = new SqlRunner(conn, 30);
+                Map<String, String> m = new java.util.TreeMap<>(String.CASE_INSENSITIVE_ORDER);
+                List<String[]> pairs = runner.query(
+                        "select trim(tabname), comments from syscomments where tabtype = 'T'",
+                        null, rs -> new String[]{rs.getString(1), rs.getString(2)});
+                for (String[] p : pairs) {
+                    if (p[0] != null && p[1] != null && !p[1].isBlank()) m.put(p[0].trim(), p[1]);
+                }
+                return m;
+            });
+            if (comments != null && !comments.isEmpty()) {
+                for (Table t : tables) {
+                    if (t == null || t.getName() == null) continue;
+                    String cm = comments.get(t.getName().trim());
+                    if (cm != null && !cm.isBlank()) t.setTableComm(cm);
+                }
+            }
+        } catch (Exception e) {
+            log.debug("GBase 8s table comments batch query skipped: {}", e.getMessage());
+        }
+        return tables;
+    }
+
     public String getTableComment(Connection conn, String tableName) throws SQLException {
         return Gbase8sSqlexeRepository.executeInGbaseMode(
                 conn, () -> super.getTableComment(conn, tableName));

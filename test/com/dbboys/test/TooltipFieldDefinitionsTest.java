@@ -4,6 +4,7 @@ import com.dbboys.core.DatabasePlatform;
 import com.dbboys.dialect.dameng.DamengDialect;
 import com.dbboys.dialect.db2.Db2Dialect;
 import com.dbboys.dialect.gbase8c.Gbase8cDialect;
+import com.dbboys.dialect.informix.InformixDialect;
 import com.dbboys.dialect.gbase8s.Gbase8sDialect;
 import com.dbboys.dialect.kingbase.KingbaseDialect;
 import com.dbboys.dialect.mysql.MysqlDialect;
@@ -47,6 +48,18 @@ public class TooltipFieldDefinitionsTest {
             case PROCEDURE -> Procedure.class;
             case PACKAGE -> DBPackage.class;
         };
+    }
+
+    @Test
+    public void gbase8sTableTooltipEndsWithCommentButInformixHasNone() {
+        List<DatabasePlatform.TooltipFieldDef> g8Fields = new Gbase8sDialect().tooltipFields(DatabasePlatform.MetadataObjectType.TABLE);
+        DatabasePlatform.TooltipFieldDef last = g8Fields.get(g8Fields.size() - 1);
+        Assert.assertEquals("COMMENT", last.label(), "GBase 8s table tooltip last field label is COMMENT");
+        Assert.assertEquals("tableComm", last.propertyName(), "GBase 8s table tooltip last field binds tableComm");
+
+        for (DatabasePlatform.TooltipFieldDef f : new InformixDialect().tooltipFields(DatabasePlatform.MetadataObjectType.TABLE)) {
+            Assert.assertTrue(!"tableComm".equals(f.propertyName()), "Informix table tooltip must not include comment field");
+        }
     }
 
     @Test
