@@ -253,15 +253,8 @@ public abstract class OracleFamilyMetadataRepository implements MetadataReposito
               and (s.segment_type like 'TABLE%%' or s.segment_type = 'NESTED TABLE')
             """;
 
-    private static final String SQL_ALL_TABLE_SEGMENTS_SUM_BY_OWNER = """
-            select nvl(sum(s.bytes), 0)
-            from all_segments s
-            where s.owner = ?
-              and (s.segment_type like 'TABLE%%' or s.segment_type = 'NESTED TABLE')
-            """;
-
     /**
-     * Table folder list: avoid {@code ALL_SEGMENTS}/{@code USER_SEGMENTS} (full scan + group by per schema — very slow).
+     * Table folder list: avoid segment views (full scan + group by per schema — very slow).
      * Row size uses {@code blocks * 8192} as a coarse estimate (default block size; single-table DDL still uses exact segments).
      */
     /**
@@ -278,36 +271,6 @@ public abstract class OracleFamilyMetadataRepository implements MetadataReposito
                 nvl(t.logging, 'YES') as logging,
                 (nvl(t.blocks, 0) * 8192) as size_bytes
             from all_tables t
-            where t.owner = ?
-            order by t.table_name
-            """;
-
-    private static final String SQL_USER_TABLES_DETAILED = """
-            select
-                t.owner,
-                t.table_name,
-                to_char(o.created, 'YYYY-MM-DD HH24:MI:SS') as created_time,
-                nvl(tc.comments, '') as table_comment,
-                nvl(t.num_rows, 0) as num_rows,
-                nvl(t.blocks, 0) as blocks,
-                nvl(t.logging, 'YES') as logging,
-                nvl(s.bytes, 0) as size_bytes
-            from all_tables t
-            join all_objects o
-              on o.owner = t.owner
-             and o.object_name = t.table_name
-             and o.object_type = 'TABLE'
-            left join all_tab_comments tc
-              on tc.owner = t.owner
-             and tc.table_name = t.table_name
-            left join (
-                select segment_name, sum(bytes) as bytes
-                from all_segments
-                where owner = ?
-                  and (segment_type like 'TABLE%%' or segment_type = 'NESTED TABLE')
-                group by segment_name
-            ) s
-              on s.segment_name = t.table_name
             where t.owner = ?
             order by t.table_name
             """;
@@ -354,7 +317,7 @@ public abstract class OracleFamilyMetadataRepository implements MetadataReposito
              and tc.table_name = t.table_name
             left join (
                 select segment_name, sum(bytes) as bytes
-                from all_segments
+                from dba_segments
                 where owner = ?
                   and (segment_type like 'TABLE%%' or segment_type = 'NESTED TABLE')
                 group by segment_name
@@ -415,7 +378,7 @@ public abstract class OracleFamilyMetadataRepository implements MetadataReposito
               and t.table_name = ?
             """;
 
-    /** Same row shape as detail queries; coarse size from blocks (aligned with SQL_USER_TABLES) when all_segments is unavailable. */
+    /** Same row shape as detail queries; coarse size from blocks when DBA_SEGMENTS is unavailable. */
     private static final String SQL_TABLE_DETAIL_BLOCK_SIZE_ESTIMATE = """
             select
                 t.owner,
@@ -667,63 +630,6 @@ public abstract class OracleFamilyMetadataRepository implements MetadataReposito
             from dba_segments
             where owner = ?
               and segment_type like 'INDEX%%'
-            """;
-
-    private static final String SQL_ALL_INDEX_SEGMENTS_SUM_BY_OWNER = """
-            select nvl(sum(bytes), 0)
-            from all_segments
-            where owner = ?
-              and segment_type like 'INDEX%%'
-            """;
-
-    private static final String SQL_INDEXES = """
-            select
-                i.owner,
-                i.index_name,
-                i.table_name,
-                i.index_type,
-                i.uniqueness,
-                nvl(cols.index_cols, '') as index_cols,
-                nvl(i.blevel, 0) as blevel,
-                nvl(i.distinct_keys, 0) as distinct_keys,
-                nvl(i.leaf_blocks, 0) as leaf_blocks,
-                nvl(s.bytes, 0) as size_bytes,
-                nvl(i.status, 'VALID') as status
-            from all_indexes i
-            left join (
-                select index_owner, index_name,
-                       listagg(column_name, ',') within group (order by column_position) as index_cols
-                from all_ind_columns
-                group by index_owner, index_name
-            ) cols
-              on cols.index_owner = i.owner
-             and cols.index_name = i.index_name
-            left join (
-                select segment_name, sum(bytes) as bytes
-                from all_segments
-                where owner = ?
-                  and segment_type like 'INDEX%%'
-                group by segment_name
-            ) s
-              on s.segment_name = i.index_name
-            where i.owner = ?
-              and i.generated = 'N'
-              and not exists (
-                  select 1
-                  from all_objects o
-                  where o.owner = i.owner
-                    and o.object_name = i.index_name
-                    and o.object_type = 'INDEX'
-                    and o.generated = 'Y'
-              )
-              and not exists (
-                  select 1
-                  from all_constraints c
-                  where c.owner = i.owner
-                    and c.index_name = i.index_name
-                    and c.constraint_type in ('P', 'U')
-              )
-            order by i.index_name
             """;
 
     private static final String SQL_INDEXES_VIA_USER_SEGMENTS = """
@@ -1058,7 +964,7 @@ public abstract class OracleFamilyMetadataRepository implements MetadataReposito
              and cols.index_name = i.index_name
             left join (
                 select segment_name, sum(bytes) as bytes
-                from all_segments
+                from dba_segments
                 where owner = ?
                   and segment_type like 'INDEX%%'
                 group by segment_name
@@ -1406,7 +1312,7 @@ public abstract class OracleFamilyMetadataRepository implements MetadataReposito
         SqlRunner runner = runner(conn);
         String owner = resolveBrowsedSchemaOwner(conn, databaseName);
         boolean filterMaintained = supportsOracleMaintainedFilter(conn);
-        // 列表优先走无 all_segments 的轻量查询（达梦无 ALL_SEGMENTS 视图），段大小按块统计估算
+        // 列表优先走无段视图的轻量查询（Oracle/达梦均无 ALL_SEGMENTS 视图），段大小按块统计估算
         String detailedBaseSql = SQL_USER_TABLES_DETAILED_BLOCK_SIZE;
         String detailedSql = filterMaintained
                 ? injectFilter(detailedBaseSql,
@@ -2627,8 +2533,8 @@ public abstract class OracleFamilyMetadataRepository implements MetadataReposito
     }
 
     /**
-     * {@code user_segments} reflects the login user, not {@code CURRENT_SCHEMA}. List/detail SQL uses
-     * {@code all_segments} with owner so sizes can load for any schema the session can see.
+     * {@code user_segments} reflects the login user, not {@code CURRENT_SCHEMA}. Cross-schema segment
+     * sizes use {@code dba_segments} when permitted, with user/estimate fallbacks on ORA-00942.
      */
     private static boolean canReadSchemaSegmentSize(String schemaName) {
         return schemaName != null && !schemaName.isBlank();
@@ -2642,29 +2548,21 @@ public abstract class OracleFamilyMetadataRepository implements MetadataReposito
                 SQL_USER_TABLES_SIZE, "USER", "s.segment_name");
         String dbaTableSizeSql = excludeAqQueueTables(
                 SQL_DBA_TABLE_SEGMENTS_SUM_BY_OWNER, "s.owner", "s.segment_name");
-        String allTableSizeSql = excludeAqQueueTables(
-                SQL_ALL_TABLE_SEGMENTS_SUM_BY_OWNER, "s.owner", "s.segment_name");
         if (isCurrentUserSchema(conn, owner)) {
             try {
                 return queryFormattedSize(conn, userTableSizeSql, null);
             } catch (SQLException ignored) {
                 logger.warn("Non-fatal exception caught and ignored (fallback behavior unchanged)", ignored);
-                // Fall back to the cross-schema views below.
+                // Fall back to dba_segments below.
             }
         }
         try {
             return queryFormattedSize(conn, dbaTableSizeSql, List.of(owner));
         } catch (SQLException e) {
-            logger.error("Exception caught and handled by fallback (no rethrow)", e);
-            try {
-                return queryFormattedSize(conn, allTableSizeSql, List.of(owner));
-            } catch (SQLException e2) {
-                logger.error("Exception caught and handled by fallback (no rethrow)", e2);
-                if (owner.equalsIgnoreCase(sessionUser(conn))) {
-                    return queryFormattedSize(conn, userTableSizeSql, null);
-                }
-                return null;
+            if (owner.equalsIgnoreCase(sessionUser(conn))) {
+                return queryFormattedSize(conn, userTableSizeSql, null);
             }
+            return null;
         }
     }
 
@@ -2675,16 +2573,10 @@ public abstract class OracleFamilyMetadataRepository implements MetadataReposito
         try {
             return queryFormattedSize(conn, SQL_DBA_INDEX_SEGMENTS_SUM_BY_OWNER, List.of(owner));
         } catch (SQLException e) {
-            logger.error("Exception caught and handled by fallback (no rethrow)", e);
-            try {
-                return queryFormattedSize(conn, SQL_ALL_INDEX_SEGMENTS_SUM_BY_OWNER, List.of(owner));
-            } catch (SQLException e2) {
-                logger.error("Exception caught and handled by fallback (no rethrow)", e2);
-                if (owner.equalsIgnoreCase(sessionUser(conn))) {
-                    return queryFormattedSize(conn, SQL_INDEX_SIZE, null);
-                }
-                return null;
+            if (owner.equalsIgnoreCase(sessionUser(conn))) {
+                return queryFormattedSize(conn, SQL_INDEX_SIZE, null);
             }
+            return null;
         }
     }
 

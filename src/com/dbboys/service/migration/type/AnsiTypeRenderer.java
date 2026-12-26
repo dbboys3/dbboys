@@ -26,7 +26,9 @@ final class AnsiTypeRenderer implements TargetTypeRenderer {
             case BIGINT -> "BIGINT";
             case DECIMAL -> precision > 0
                     ? "DECIMAL(" + precision + "," + Math.max(scale, 0) + ")"
-                    : "DECIMAL";
+                    : ("DB2".equals(target)
+                        ? "DECIMAL(31," + Math.min(Math.max(scale, 0), 30) + ")" // DB2 裸 DECIMAL 默认仅 (5,0)，易溢出
+                        : "DECIMAL");
             case FLOAT -> "FLOAT";
             case DOUBLE -> "DOUBLE PRECISION";
             case CHAR -> "CHAR(" + (length > 0 ? length : 1) + ")";

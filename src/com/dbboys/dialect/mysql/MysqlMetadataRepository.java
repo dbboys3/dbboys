@@ -341,7 +341,7 @@ public final class MysqlMetadataRepository implements MetadataRepository {
                         } else if (extra.contains("VIRTUAL GENERATED")) {
                             ci.setGenerationStorage("VIRTUAL");
                         }
-                        if (extra.contains("GENERATED") || !blankToEmpty(ci.getGenerationExpression()).isBlank()) {
+                        if (isGeneratedColumnExtra(extra, ci.getGenerationExpression())) {
                             ci.setGeneratedColumn(true);
                         }
                         String columnType = blankToEmpty(rs.getString("column_type"));
@@ -367,6 +367,13 @@ public final class MysqlMetadataRepository implements MetadataRepository {
             result.put(tableName, columnsByLowerTable.getOrDefault(key, List.of()));
         }
         return result;
+    }
+
+    /** MySQL EXTRA 中 DEFAULT_GENERATED 仅表示列默认值（如 DEFAULT CURRENT_TIMESTAMP），不是生成列。 */
+    static boolean isGeneratedColumnExtra(String extraUpper, String generationExpression) {
+        return extraUpper != null
+                && (extraUpper.contains("STORED GENERATED") || extraUpper.contains("VIRTUAL GENERATED"))
+                || generationExpression != null && !generationExpression.isBlank();
     }
 
     @Override
@@ -413,8 +420,7 @@ public final class MysqlMetadataRepository implements MetadataRepository {
                     } else if (extra.contains("VIRTUAL GENERATED")) {
                         column.setGenerationStorage("VIRTUAL");
                     }
-                    column.setGeneratedColumn(extra.contains("GENERATED")
-                            || (column.getGenerationExpression() != null && !column.getGenerationExpression().isBlank()));
+                    column.setGeneratedColumn(isGeneratedColumnExtra(extra, column.getGenerationExpression()));
                     boolean autoIncrement = blankToEmpty(rs.getString("extra")).toLowerCase(Locale.ROOT).contains("auto_increment")
                             || blankToEmpty(rs.getString("column_type")).toLowerCase(Locale.ROOT).contains("auto_increment")
                             || isAutoIncrementColumn(conn, qn.database(), qn.object(), name);

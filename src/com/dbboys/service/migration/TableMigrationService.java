@@ -1454,7 +1454,8 @@ public class TableMigrationService {
         }
         boolean recreated = request.overwrite() && request.migrateDdl();
         if (request.migrateData() && !recreated && request.truncateTable()) {
-            String targetTableName = MigrationDdlPlanner.targetDefaultName(ctx, objectName);
+            String targetTableName = MigrationDdlPlanner.qualifyTargetTableReference(ctx,
+                    MigrationDdlPlanner.targetDefaultName(ctx, objectName));
             truncateSql = ctx.targetPlatform.truncateTableSql(
                     ctx.request.target(), targetTableName);
             if (truncateSql == null || truncateSql.isBlank()) {
@@ -2170,8 +2171,10 @@ public class TableMigrationService {
                                   int index) throws Exception {
         long prepareStartedNanos = System.nanoTime();
         String tableName = table.name();
+        String sourceObjectArg = MigrationDdlPlanner.sourceScopedTableName(
+                ctx, table.schema(), table.catalog(), tableName);
         long columnsStartedNanos = System.nanoTime();
-        ArrayList<ColumnsInfo> columns = ctx.sourceMeta.getColumns(ws.sourceConn, tableName);
+        ArrayList<ColumnsInfo> columns = ctx.sourceMeta.getColumns(ws.sourceConn, sourceObjectArg);
         long columnsMillis = elapsedMillis(columnsStartedNanos);
         if (columns == null || columns.isEmpty()) {
             logFile("DATA PREP no columns: table=" + table.displayName()
@@ -2193,16 +2196,16 @@ public class TableMigrationService {
         TypeMapper.GenericType[] types = new TypeMapper.GenericType[columnCount];
         // 字段类型转换以源端 sqlmode 有效类型为准
         String sourceType = sourceMappingType(ctx);
-        String sourceTableName = quoteSourceTable(ctx.request.source(), sourceType, tableName);
+        String sourceTableName = quoteSourceTable(ctx.request.source(), sourceType, sourceObjectArg);
         String targetType = targetTypeForDdl(ctx);
         boolean mysqlQuoteTarget = "MYSQL".equalsIgnoreCase(targetType);
         boolean oracleQuoteTarget = oracleTargetUsesQuotes(ctx);
         boolean unquotedTarget = usesUnquotedTargetIdentifiers(ctx);
-        String insertTableName = unquotedTarget
+        String insertTableName = MigrationDdlPlanner.qualifyTargetTableReference(ctx, unquotedTarget
                 ? ctx.request.targetTableName(tableName)
                 : TypeMapper.targetIdentifier(
                         ctx.request.targetTableName(tableName), targetType,
-                        mysqlQuoteTarget, oracleQuoteTarget);
+                        mysqlQuoteTarget, oracleQuoteTarget));
         StringBuilder sourceColumnList = new StringBuilder();
         StringBuilder insertColumnList = new StringBuilder();
         StringBuilder placeholders = new StringBuilder();

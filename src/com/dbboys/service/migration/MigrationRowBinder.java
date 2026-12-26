@@ -163,6 +163,10 @@ public final class MigrationRowBinder {
                 } catch (Exception e) {
                     ps.setString(index, s);
                 }
+            } else if (effective == TypeMapper.GenericType.CHAR) {
+                // CHAR 落库由数据库补齐空格；去掉补齐空格避免字节语义超长，全空格保留单个空格防止 Oracle 空串转 NULL
+                String trimmed = s.replaceAll(" +$", "");
+                ps.setString(index, trimmed.isEmpty() ? " " : trimmed);
             } else {
                 ps.setString(index, s);
             }

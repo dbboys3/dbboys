@@ -44,8 +44,10 @@ final class MysqlTypeRenderer implements TargetTypeRenderer {
             case CLOB -> "LONGTEXT";
             case DATE -> "DATE";
             case TIME -> "TIME";
-            case DATETIME -> "DATETIME";
-            case TIMESTAMP -> "DATETIME";
+            case DATETIME, TIMESTAMP -> {
+                int fracScale = Math.min(Math.max(scale, 0), 6);
+                yield fracScale > 0 ? "DATETIME(" + fracScale + ")" : "DATETIME";
+            }
             case BINARY -> {
                 if (length <= 0) {
                     yield "VARBINARY(255)";

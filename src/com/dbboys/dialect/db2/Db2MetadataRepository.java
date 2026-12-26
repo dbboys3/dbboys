@@ -100,7 +100,7 @@ public final class Db2MetadataRepository implements MetadataRepository {
 
     private static final String SQL_COLUMNS = """
             SELECT COLNAME, TYPENAME, LENGTH, SCALE, NULLS, DEFAULT, REMARKS,
-                   IDENTITY, GENERATED, COLNO
+                   IDENTITY, GENERATED, TEXT, COLNO
             FROM SYSCAT.COLUMNS
             WHERE TABSCHEMA = ?
               AND TABNAME = ?
@@ -574,11 +574,25 @@ public final class Db2MetadataRepository implements MetadataRepository {
             if (generated != null && "A".equalsIgnoreCase(generated.trim())
                     && !"Y".equalsIgnoreCase(rs.getString("IDENTITY"))) {
                 column.setGeneratedColumn(true);
+                column.setGenerationExpression(extractGeneratedExpression(rs.getString("TEXT")));
             }
             column.setIsPK(pkColumns.contains(name));
             return column;
         });
         return new ArrayList<>(columns);
+    }
+
+    /** SYSCAT.COLUMNS.TEXT 对生成列存的是 "AS (expr)"，抽取内部表达式供跨库生成列重建。 */
+    private static String extractGeneratedExpression(String text) {
+        if (text == null || text.isBlank()) return "";
+        String expr = text.trim();
+        if (expr.regionMatches(true, 0, "AS", 0, 2)) {
+            expr = expr.substring(2).trim();
+        }
+        if (expr.startsWith("(") && expr.endsWith(")") && expr.length() >= 2) {
+            expr = expr.substring(1, expr.length() - 1).trim();
+        }
+        return expr;
     }
 
     @Override

@@ -411,6 +411,13 @@ public final class TypeMapper {
         if (d.isEmpty()) {
             return null;
         }
+        if (is(sourceDbType, "SQLSERVER") || is(sourceProductDbType, "SQLSERVER")) {
+            // SQLServer sys.default_constraints 文本常带外层括号，如 (1000)、(getdate())
+            d = stripOuterDefaultParens(d);
+        }
+        if (d.matches("(?i)getdate\\s*\\(\\s*\\)")) {
+            d = "CURRENT_TIMESTAMP";
+        }
         if (gt == GenericType.BOOLEAN) {
             String bl = d.toLowerCase(Locale.ROOT);
             if (Set.of("'t'", "t", "'true'", "true", "'1'", "1").contains(bl)) {
@@ -710,6 +717,18 @@ public final class TypeMapper {
         }
         if ("TIME".equals(baseType) && def.matches("(?i)CURRENT_TIMESTAMP.*")) {
             return "(CURRENT_TIME)";
+        }
+        if (("TIMESTAMP".equals(baseType) || "DATETIME".equals(baseType))
+                && def.matches("(?i)CURRENT_TIMESTAMP\\s*(\\(\\s*\\d*\\s*\\))?")) {
+            // MySQL 要求 CURRENT_TIMESTAMP 的小数秒精度与 DATETIME(p)/TIMESTAMP(p) 列精度一致
+            int colScale = 0;
+            int open = typeSql.indexOf('('), close = typeSql.lastIndexOf(')');
+            if (open >= 0 && close > open) {
+                try { colScale = Integer.parseInt(typeSql.substring(open + 1, close).trim()); }
+                catch (NumberFormatException ignored) { }
+            }
+            colScale = Math.min(Math.max(colScale, 0), 6);
+            return colScale > 0 ? "CURRENT_TIMESTAMP(" + colScale + ")" : "CURRENT_TIMESTAMP";
         }
         if (!"TIMESTAMP".equals(baseType) && !"DATETIME".equals(baseType)
                 && def.matches("(?i)CURRENT_TIMESTAMP\\s*(\\(\\s*\\d+\\s*\\))?")) {
@@ -1226,19 +1245,29 @@ public final class TypeMapper {
                     typeSql = "INT";
                 }
             }
-            StringBuilder line = new StringBuilder("  " + outputCol + " " + typeSql);
+            boolean sqlserverGenerated = generated && is(targetDbType, "SQLSERVER");
+            StringBuilder line = new StringBuilder("  " + outputCol
+                    + (sqlserverGenerated ? "" : " " + typeSql));
             if (generated) {
-                line.append(" GENERATED ALWAYS AS (").append(renderedExpression).append(")");
-                String storage = column.getGenerationStorage();
-                boolean pgNativeProduct = is(targetProductDbType, "POSTGRESQL")
-                        || (targetProductDbType == null && is(targetDbType, "POSTGRESQL"));
-                if (oracleFamily || is(targetDbType, "DB2") || isInformixFamily(targetDbType)) {
-                    // Oracle 19c / DB2 / GBase 8s 仅接受不带 STORED 关键字的裸生成列定义
-                } else if (pgNativeProduct) {
-                    line.append(" STORED");
-                } else if (!postgresProduct
-                        && ("STORED".equalsIgnoreCase(storage) || "VIRTUAL".equalsIgnoreCase(storage))) {
-                    line.append(' ').append(storage.toUpperCase(Locale.ROOT));
+                if (sqlserverGenerated) {
+                    // SQL Server 计算列语法为 name AS (expr)，不允许类型名或 GENERATED ALWAYS/VIRTUAL 关键字
+                    line.append(" AS (").append(renderedExpression).append(")");
+                    if ("STORED".equalsIgnoreCase(column.getGenerationStorage())) {
+                        line.append(" PERSISTED");
+                    }
+                } else {
+                    line.append(" GENERATED ALWAYS AS (").append(renderedExpression).append(")");
+                    String storage = column.getGenerationStorage();
+                    boolean pgNativeProduct = is(targetProductDbType, "POSTGRESQL")
+                            || (targetProductDbType == null && is(targetDbType, "POSTGRESQL"));
+                    if (oracleFamily || is(targetDbType, "DB2") || isInformixFamily(targetDbType)) {
+                        // Oracle 19c / DB2 / GBase 8s 仅接受不带 STORED 关键字的裸生成列定义
+                    } else if (pgNativeProduct) {
+                        line.append(" STORED");
+                    } else if (!postgresProduct
+                            && ("STORED".equalsIgnoreCase(storage) || "VIRTUAL".equalsIgnoreCase(storage))) {
+                        line.append(' ').append(storage.toUpperCase(Locale.ROOT));
+                    }
                 }
             } else if (!auto) {
                 String def = mapDefault(column.getColDef(), sourceDbType, targetDbType,
@@ -1343,11 +1372,28 @@ public final class TypeMapper {
             }
         }
 
+        boolean db2Target = is(targetDbType, "DB2");
+        List<String> db2NullableUniqueIndexes = new ArrayList<>();
+        int db2UniqueSeq = 0;
         for (TableConstraint constraint : effectiveConstraints) {
             String definition = rewriteConstraintDefinitionForTarget(
                     constraint.definition(), sourceDbType, targetDbType,
                     quoteMysqlIdentifiers, quoteOracleIdentifiers);
             if (mysql) definition = applyMysqlUniquePrefixLengths(definition, sourceDbType, columns);
+            if (db2Target && isNullableUniqueDefinition(definition, columns)) {
+                // DB2 唯一约束要求列 NOT NULL（否则 SQLCODE=-542）；可空列改用唯一索引表达
+                String idxName = constraint.name() != null && !constraint.name().isBlank()
+                        ? constraint.name()
+                        : "UK_" + db2UniqueSeq + "_" + Math.abs(definition.hashCode() % 100000);
+                db2UniqueSeq++;
+                int open = definition.indexOf('('), close = definition.lastIndexOf(')');
+                String colsSql = open >= 0 && close > open
+                        ? definition.substring(open + 1, close).trim() : "";
+                db2NullableUniqueIndexes.add("CREATE UNIQUE INDEX "
+                        + formatDb2Identifier(idxName) + " ON " + outputTableName
+                        + " (" + colsSql + ")");
+                continue;
+            }
             lines.add("  " + definition);
         }
 
@@ -1361,6 +1407,7 @@ public final class TypeMapper {
         }
         List<String> statements = new ArrayList<>();
         statements.add(create.toString());
+        statements.addAll(db2NullableUniqueIndexes);
 
         boolean hasTableComment = tableComment != null && !tableComment.isEmpty();
         boolean hasAnyComment = hasTableComment || !commentedColumns.isEmpty();
@@ -1601,6 +1648,29 @@ public final class TypeMapper {
      * identifiers, regardless of the source product. GBase 8s/Informix keep
      * their existing double-quote removal behavior.
      */
+    private static boolean isNullableUniqueDefinition(String definition, List<ColumnsInfo> columns) {
+        if (definition == null || columns == null) return false;
+        String trimmed = definition.trim();
+        if (!trimmed.toUpperCase(Locale.ROOT).startsWith("UNIQUE")) return false;
+        int open = trimmed.indexOf('('), close = trimmed.lastIndexOf(')');
+        if (open < 0 || close <= open) return false;
+        for (String part : trimmed.substring(open + 1, close).split(",")) {
+            String col = part.replace("`", "").replace("\"", "").replace("[", "").replace("]", "").trim();
+            for (ColumnsInfo ci : columns) {
+                if (ci != null && ci.getColName() != null && ci.getColName().equalsIgnoreCase(col)) {
+                    if (ci.isIsNullable()) return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    private static String formatDb2Identifier(String name) {
+        String v = name == null ? "" : name.trim();
+        return v.matches("[A-Za-z_$#][A-Za-z0-9_$#]*") ? v
+                : "\"" + v.replace("\"", "\"\"") + "\"";
+    }
+
     private static String rewriteConstraintDefinitionForTarget(
             String definition, String sourceDbType, String targetDbType,
             boolean mysqlQuoteIdentifiers, boolean oracleQuoteIdentifiers) {
@@ -1618,7 +1688,7 @@ public final class TypeMapper {
                     ? rewriteConstraintIdentifiers(definition, ConstraintIdentifierStyle.PG_BARE)
                     : definition;
         }
-        if (is(targetDbType, "DB2")) {
+        if (is(targetDbType, "DB2") || is(targetDbType, "SQLSERVER")) {
             return rewriteConstraintIdentifiers(definition, ConstraintIdentifierStyle.UNQUOTED);
         }
         if (is(targetDbType, "SQLITE")) {

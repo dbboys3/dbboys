@@ -32,6 +32,8 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 import com.dbboys.model.Connect;
 import com.dbboys.service.migration.TableMigrationService.WorkerSession;
@@ -133,7 +135,8 @@ final class MigrationDdlPlanner {
         logDdlFile(object, "SOURCE DDL",
                 sourceDdlRepository.printTableForMigration(ws.sourceConn, objectName));
         // 字段类型映射同时使用源/目标产品及各自有效 SQLMODE
-        ArrayList<ColumnsInfo> columns = ctx.sourceMeta.getColumns(ws.sourceConn, objectName);
+        String sourceObjectArg = sourceScopedTableName(ctx, object.schema(), object.catalog(), objectName);
+        ArrayList<ColumnsInfo> columns = ctx.sourceMeta.getColumns(ws.sourceConn, sourceObjectArg);
         if (columns == null || columns.isEmpty()) {
             String connInfo = "?";
             try {
@@ -147,7 +150,7 @@ final class MigrationDdlPlanner {
         }
         List<TableConstraint> tableConstraints;
         try {
-            tableConstraints = ctx.sourceMeta.getTableConstraints(ws.sourceConn, objectName);
+            tableConstraints = ctx.sourceMeta.getTableConstraints(ws.sourceConn, sourceObjectArg);
         } catch (Exception e) {
             logger.debug("Read table constraints failed for {}", objectName, e);
             tableConstraints = List.of();
@@ -175,10 +178,10 @@ final class MigrationDdlPlanner {
                     charDefaults.varcharMaxLength(), charDefaults.varcharOverflowType(),
                     charDefaults.varcharIncludeLength());
         }
-        List<String> primaryKeyColumns = ctx.sourceMeta.getPrimaryKeyColumns(ws.sourceConn, objectName);
+        List<String> primaryKeyColumns = ctx.sourceMeta.getPrimaryKeyColumns(ws.sourceConn, sourceObjectArg);
         String tableComment = null;
         try {
-            tableComment = ctx.sourceMeta.getTableComment(ws.sourceConn, objectName);
+            tableComment = ctx.sourceMeta.getTableComment(ws.sourceConn, sourceObjectArg);
         } catch (Exception e) {
             logger.debug("getTableComment failed for {}", objectName, e);
         }
@@ -283,7 +286,7 @@ final class MigrationDdlPlanner {
             return DdlTextSupport.withoutDropIfExists(ctx.targetPlatform.dropTriggerSql(
                     ctx.request.target(),
                     targetDefaultName(ctx, object.name()),
-                    targetDefaultName(ctx, tableName)));
+                    qualifyTargetTableReference(ctx, targetDefaultName(ctx, tableName))));
         }
         if (object.kind() == MigrationObjectRef.Kind.INDEX) {
             String tableName = object.parent();
@@ -293,7 +296,7 @@ final class MigrationDdlPlanner {
             return DdlTextSupport.withoutDropIfExists(ctx.targetPlatform.dropIndexSql(
                     ctx.request.target(),
                     targetDefaultName(ctx, object.name()),
-                    targetDefaultName(ctx, tableName)));
+                    qualifyTargetTableReference(ctx, targetDefaultName(ctx, tableName))));
         }
         if (object.kind() == MigrationObjectRef.Kind.FOREIGN_KEY) {
             String tableName = object.parent();
@@ -303,13 +306,49 @@ final class MigrationDdlPlanner {
             // MySQL 系外键删除用 DROP FOREIGN KEY，其余按标准 DROP CONSTRAINT（跨族尽力而为）
             boolean mysqlFamily = ddlFamilyOf(ctx.resolver, ctx.request.target()) == DdlFamily.MYSQL;
             return DdlTextSupport.withoutDropIfExists("ALTER TABLE "
-                    + targetDefaultName(ctx, tableName)
+                    + qualifyTargetTableReference(ctx, targetDefaultName(ctx, tableName))
                     + (mysqlFamily ? " DROP FOREIGN KEY " : " DROP CONSTRAINT ") + object.name());
         }
         return DdlTextSupport.withoutDropIfExists(
                 ctx.targetPlatform.dropObjectSql(
                         ctx.request.target(), dropObjectType(object.kind()),
-                        targetDefaultName(ctx, object.name())));
+                        qualifyTargetTableReference(ctx, targetDefaultName(ctx, object.name()))));
+    }
+
+    /** SQLServer 等无会话 schema 切换的三层库源端：元数据/查询用 schema.table 限定源表。 */
+    static String sourceScopedTableName(MigrationContext ctx, String schema, String catalog, String tableName) {
+        String s = blankToNull(schema);
+        if (s == null || tableName == null || tableName.isBlank()
+                || ctx == null || ctx.request == null || ctx.request.source() == null) {
+            return tableName;
+        }
+        DatabasePlatformResolver resolver = ctx.resolver != null
+                ? ctx.resolver : com.dbboys.core.PlatformResolvers.get();
+        DatabasePlatform sourcePlatform = resolver.requirePlatform(ctx.request.source());
+        if (sourcePlatform.catalogModel() == DatabasePlatform.CatalogModel.DATABASE_SCHEMA
+                && !sourcePlatform.connection().supportsSessionInit()) {
+            return s + "." + tableName;
+        }
+        return tableName;
+    }
+
+    /** SQLServer 等无会话 schema 切换的三层库目标：表引用必须显式带目标模式。 */
+    static boolean needsExplicitTargetSchemaQualification(MigrationContext ctx) {
+        return ctx != null && ctx.request != null && ctx.targetPlatform != null
+                && ctx.targetPlatform.catalogModel() == DatabasePlatform.CatalogModel.DATABASE_SCHEMA
+                && !ctx.targetPlatform.connection().supportsSessionInit()
+                && blankToNull(ctx.request.targetSchema()) != null;
+    }
+
+    static String qualifyTargetTableReference(MigrationContext ctx, String tableName) {
+        if (!needsExplicitTargetSchemaQualification(ctx) || tableName == null || tableName.isBlank()) {
+            return tableName;
+        }
+        String clean = tableName.trim();
+        if (clean.indexOf('.') >= 0) {
+            return clean;
+        }
+        return targetDefaultName(ctx, ctx.request.targetSchema()) + "." + clean;
     }
 
     /** Existing target objects use the target product's default case and quote style. */
@@ -393,7 +432,48 @@ final class MigrationDdlPlanner {
                 && !sourceSchemaCandidate.equalsIgnoreCase(targetSchema)) {
             result = DdlTextSupport.rewriteQualifier(result, sourceSchemaCandidate, targetSchema);
         }
+        if (needsExplicitTargetSchemaQualification(ctx)) {
+            result = qualifyBareDdlTableIdentifiers(ctx, result);
+        }
         return result;
+    }
+
+    private static final String DDL_SIMPLE_IDENT = "(?:\\[[^\\]]*\\]|\"(?:\"\"|[^\"])*\"|`[^`]*`|[^\\s(;,.]+)";
+    private static final String DDL_QUALIFIED_IDENT =
+            DDL_SIMPLE_IDENT + "(?:\\s*\\.\\s*" + DDL_SIMPLE_IDENT + ")?";
+    private static final Pattern DDL_CREATE_TABLE_NAME = Pattern.compile(
+            "(?is)(\\bCREATE\\s+(?:OR\\s+REPLACE\\s+)?TABLE\\s+)(" + DDL_QUALIFIED_IDENT + ")");
+    private static final Pattern DDL_INDEX_ON_TABLE = Pattern.compile(
+            "(?is)(\\bCREATE\\s+(?:UNIQUE\\s+)?(?:CLUSTERED\\s+|NONCLUSTERED\\s+)?INDEX\\s+"
+                    + DDL_SIMPLE_IDENT + "\\s+ON\\s+)(" + DDL_QUALIFIED_IDENT + ")");
+    private static final Pattern DDL_ALTER_TABLE_NAME = Pattern.compile(
+            "(?is)(\\bALTER\\s+TABLE\\s+)(" + DDL_QUALIFIED_IDENT + ")");
+    private static final Pattern DDL_REFERENCES_NAME = Pattern.compile(
+            "(?is)(\\bREFERENCES\\s+)(" + DDL_QUALIFIED_IDENT + ")");
+
+    /** 对不含 schema 限定的 CREATE TABLE / INDEX ON / ALTER TABLE / REFERENCES 表名补目标模式。 */
+    static String qualifyBareDdlTableIdentifiers(MigrationContext ctx, String ddl) {
+        if (ddl == null || ddl.isBlank()) return ddl;
+        String result = ddl;
+        result = prependSchemaToBareMatches(result, DDL_CREATE_TABLE_NAME, ctx);
+        result = prependSchemaToBareMatches(result, DDL_INDEX_ON_TABLE, ctx);
+        result = prependSchemaToBareMatches(result, DDL_ALTER_TABLE_NAME, ctx);
+        result = prependSchemaToBareMatches(result, DDL_REFERENCES_NAME, ctx);
+        return result;
+    }
+
+    private static String prependSchemaToBareMatches(String input, Pattern pattern,
+                                                     MigrationContext ctx) {
+        Matcher m = pattern.matcher(input);
+        StringBuffer out = new StringBuffer();
+        while (m.find()) {
+            String tablePart = m.group(2);
+            String replacement = tablePart.indexOf('.') >= 0 ? m.group()
+                    : m.group(1) + targetDefaultName(ctx, ctx.request.targetSchema()) + "." + tablePart;
+            m.appendReplacement(out, Matcher.quoteReplacement(replacement));
+        }
+        m.appendTail(out);
+        return out.toString();
     }
 
     /** kind → {@link DatabasePlatform#dropObjectSql} 的 objectType 字面值（与树删除菜单一致）。 */
