@@ -143,6 +143,7 @@ for %%f in (
   src\com\dbboys\service\migration\TableMigrationService.java
   src\com\dbboys\service\migration\TablePostVerifier.java
   src\com\dbboys\service\migration\TableCompareService.java
+  src\com\dbboys\service\migration\TablePairComparator.java
   src\com\dbboys\service\migration\ViewSynonymDdlConverter.java
   src\com\dbboys\service\migration\MigrationTypeMapping.java
   src\com\dbboys\dialect\gbase8s\inspection\InspectionData.java

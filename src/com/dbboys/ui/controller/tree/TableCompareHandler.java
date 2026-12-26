@@ -67,6 +67,7 @@ public final class TableCompareHandler {
                                                TableCompareService.TableRef b) {
         String summary = I18n.t("tablecompare.task.summary", "数据比对：%s vs %s")
                 .formatted(a.label(), b.label());
+        java.sql.Statement[] sideStatements = new java.sql.Statement[2];
         BackgroundSqlTask backgroundTask = new BackgroundSqlTask();
         backgroundTask.setConnect(a.connect());
         backgroundTask.setBeginTime(LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss")));
@@ -79,7 +80,7 @@ public final class TableCompareHandler {
             @Override
             protected TableCompareService.PairResult call() throws Exception {
                 try {
-                    return TableCompareService.compare(a, b, backgroundTask);
+                    return TableCompareService.compare(a, b, backgroundTask, sideStatements);
                 } finally {
                     backgroundTask.setStmt(null);
                     backgroundTask.setConnection(null);
@@ -102,14 +103,25 @@ public final class TableCompareHandler {
         bgTask.setOnCancelled(e -> showCancelledNotice());
         bgTask.setOnFailed(e -> {
             Throwable ex = bgTask.getException();
-            if (ex instanceof CancellationException || bgTask.isCancelled() || backgroundTask.isCancelled()) {
+            if (bgTask.isCancelled() || backgroundTask.isCancelled()) {
                 showCancelledNotice();
             } else {
                 String msg = ex == null ? "" : (ex.getMessage() == null ? ex.getClass().getSimpleName() : ex.getMessage());
                 showResultDialog(a, b, null, msg);
             }
         });
-        backgroundTask.setCancelAction(() -> bgTask.cancel(true));
+        backgroundTask.setCancelAction(() -> {
+            bgTask.cancel(true);
+            // 源槽 0、目标槽 1 各自的 Statement 异步取消，避免 UI 阻塞
+            java.sql.Statement[] snapshot = sideStatements.clone();
+            com.dbboys.app.AppExecutor.runAsync(() -> {
+                for (java.sql.Statement s : snapshot) {
+                    if (s != null) {
+                        try { s.cancel(); } catch (Exception ignored) {}
+                    }
+                }
+            });
+        });
         backgroundTask.setFuture(BackgroundSqlService.backSqlExecutor.submit(bgTask));
     }
 
@@ -172,7 +184,7 @@ public final class TableCompareHandler {
         Label explainTitle = new Label(I18n.t("tablecompare.explain.title", "比对说明"));
         explainTitle.setStyle("-fx-font-weight: bold;");
         Label explainBody = new Label(I18n.t("tablecompare.explain.content",
-                "1. 行数比对：分别在两表各自的连接上执行 SELECT COUNT(*) 比较全表行数；若行数不同则判不一致，不再做数据摘要比对。\n"
+                "1. 行数比对：分别在两表各自的连接上执行 SELECT COUNT(*) 比较全表行数；若行数不同则判不一致并立即终止两侧比对（不再查询列元数据，也不做数据摘要）。\n"
                         + "2. 数据摘要比对（行数相同时）：两边各执行一次 SELECT * 查出全部列，但只取元数据中标记的非生成列参与摘要（按列名忽略大小写对位下标，生成列即使在 SELECT * 结果中也不会被读取或计入哈希）。\n"
                         + "3. 规范化规则（与迁移数据校验一致）：数值去尾零（100.0 与 100 等价）、CHAR 忽略尾部补空格（VARCHAR 保留尾空格）、时间戳小数尾零对齐（.1 与 .100000 等价）、布尔统一为 1/0、NULL 与空串区分。\n"
                         + "4. 汇总比对：每行算 MD5 后用与顺序无关的累加汇总为 (count, sum, xor) 三元组，两边三元组完全一致即判数据一致。无需主键、不受行写入顺序影响；存在理论上的极小哈希碰撞概率。\n"

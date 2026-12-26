@@ -2,23 +2,17 @@ package com.dbboys.service.migration;
 
 import com.dbboys.infra.i18n.I18n;
 import com.dbboys.model.MigrationObjectRef;
+import com.dbboys.service.migration.TablePairComparator.Digest;
 import com.dbboys.service.migration.type.TypeMapper;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 
-import java.math.BigDecimal;
-import java.nio.charset.StandardCharsets;
-import java.security.MessageDigest;
-import java.sql.Blob;
 import java.sql.Connection;
 import java.sql.ResultSet;
 import java.sql.Statement;
-import java.sql.Time;
-import java.sql.Timestamp;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
-import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.Callable;
@@ -34,7 +28,6 @@ import java.util.function.Consumer;
  */
 final class TablePostVerifier {
     private static final Logger log = LogManager.getLogger(TablePostVerifier.class);
-    private static final int FETCH_SIZE = 1000;
 
     record TablePlan(MigrationObjectRef table,
                      String sourceTableSql, String targetTableSql,
@@ -49,12 +42,6 @@ final class TablePostVerifier {
         void close(Connection conn);
         default void trackStatement(Statement stmt) {}
         default void untrackStatement(Statement stmt) {}
-    }
-
-    record Digest(long count, long sum, long xor) {
-        boolean sameAs(Digest o) {
-            return o != null && count == o.count && sum == o.sum && xor == o.xor;
-        }
     }
 
     private record RowOutcome(long sourceCount, long targetCount, boolean matched, String error) {}
@@ -240,13 +227,10 @@ final class TablePostVerifier {
                                    Connections connections) throws Exception {
         if (conn == null) throw new java.sql.SQLException("connection is closed");
         commitBeforeVerify(conn);
-        String sql = "SELECT COUNT(*) FROM " + tableSql;
         Statement stmt = conn.createStatement();
         connections.trackStatement(stmt);
         try {
-            try (ResultSet rs = stmt.executeQuery(sql)) {
-                return rs.next() ? rs.getLong(1) : -1;
-            }
+            return TablePairComparator.countOnStatement(stmt, tableSql);
         } finally {
             connections.untrackStatement(stmt);
             try { stmt.close(); } catch (Exception ignored) {}
@@ -261,143 +245,24 @@ final class TablePostVerifier {
         Statement stmt = conn.createStatement();
         connections.trackStatement(stmt);
         try {
-            try { stmt.setFetchSize(FETCH_SIZE); } catch (Exception ignored) {}
-            try (ResultSet rs = stmt.executeQuery(sql)) {
-                int[] colIndexes = resolveColumnIndexes(rs.getMetaData(), columnNames);
-                return digestResultSet(rs, colIndexes, types);
-            }
+            return TablePairComparator.digestOnStatement(stmt, sql, columnNames, types);
         } finally {
             connections.untrackStatement(stmt);
             try { stmt.close(); } catch (Exception ignored) {}
         }
     }
 
-    /** 按列名（忽略大小写）解析实际列下标（0 基）；避免显式列名 SQL 在不同会话 SQLMODE 下的折叠/引号陷阱。 */
+    // 以下静态方法保留为公共引擎的薄委托，兼容既有单元测试调用点
     static int[] resolveColumnIndexes(java.sql.ResultSetMetaData md, String[] names) throws java.sql.SQLException {
-        Map<String, Integer> byName = new HashMap<>();
-        for (int c = 1; c <= md.getColumnCount(); c++) {
-            String cn = md.getColumnName(c);
-            if (cn != null) byName.putIfAbsent(cn.toUpperCase(Locale.ROOT), c - 1);
-        }
-        int[] result = new int[names.length];
-        for (int i = 0; i < names.length; i++) {
-            Integer pos = names[i] == null ? null : byName.get(names[i].toUpperCase(Locale.ROOT));
-            if (pos == null) throw new java.sql.SQLException("verify column not found in result set: " + names[i]);
-            result[i] = pos;
-        }
-        return result;
+        return TablePairComparator.resolveColumnIndexes(md, names);
     }
 
     static Digest digestResultSet(ResultSet rs, TypeMapper.GenericType[] types) throws Exception {
-        int[] identity = new int[types.length];
-        for (int i = 0; i < identity.length; i++) identity[i] = i;
-        return digestResultSet(rs, identity, types);
+        return TablePairComparator.digestResultSet(rs, types);
     }
 
     static Digest digestResultSet(ResultSet rs, int[] colIndexes, TypeMapper.GenericType[] types) throws Exception {
-        long count = 0, sum = 0, xor = 0;
-        MessageDigest md = MessageDigest.getInstance("MD5");
-        while (rs.next()) {
-            for (int i = 0; i < types.length; i++) {
-                int col = colIndexes[i] + 1;
-                TypeMapper.GenericType gt = types[i] == null ? TypeMapper.GenericType.OTHER : types[i];
-                switch (gt) {
-                    case TINYINT, SMALLINT, INTEGER, BIGINT, DECIMAL, FLOAT, DOUBLE -> {
-                        BigDecimal bd;
-                        try {
-                            bd = rs.getBigDecimal(col);
-                        } catch (Exception e) {
-                            bd = null;
-                        }
-                        if (bd == null) {
-                            String s = rs.getString(col);
-                            if (s != null) {
-                                try { bd = new BigDecimal(s.trim()); } catch (Exception ignored) {}
-                            }
-                        }
-                        String v = bd == null ? null : normalizeDecimal(bd);
-                        updateField(md, v == null ? null : v.getBytes(StandardCharsets.UTF_8));
-                    }
-                    case BOOLEAN -> {
-                        Object o = rs.getObject(col);
-                        String v = null;
-                        if (o instanceof Boolean b) {
-                            v = b ? "1" : "0";
-                        } else if (o instanceof Number n) {
-                            v = n.longValue() == 0 ? "0" : "1";
-                        } else if (o != null) {
-                            String s = o.toString().trim();
-                            v = ("true".equalsIgnoreCase(s) || "t".equalsIgnoreCase(s)
-                                    || "1".equals(s) || "yes".equalsIgnoreCase(s)) ? "1" : "0";
-                        }
-                        updateField(md, v == null ? null : v.getBytes(StandardCharsets.UTF_8));
-                    }
-                    case DATE, DATETIME, TIMESTAMP -> {
-                        Timestamp ts = rs.getTimestamp(col);
-                        String v = ts == null ? null : formatTimestamp(ts);
-                        updateField(md, v == null ? null : v.getBytes(StandardCharsets.UTF_8));
-                    }
-                    case TIME -> {
-                        Time t = rs.getTime(col);
-                        String v = t == null ? null : t.toLocalTime().toString();
-                        updateField(md, v == null ? null : v.getBytes(StandardCharsets.UTF_8));
-                    }
-                    case CHAR -> {
-                        String s = rs.getString(col);
-                        String v = s == null ? null : s.replaceAll(" +$", "");
-                        updateField(md, v == null ? null : v.getBytes(StandardCharsets.UTF_8));
-                    }
-                    case BLOB, BINARY -> {
-                        byte[] b = rs.getBytes(col);
-                        if (b == null) {
-                            try {
-                                Blob blob = rs.getBlob(col);
-                                if (blob != null) b = blob.getBytes(1, (int) blob.length());
-                            } catch (Exception ignored) {}
-                        }
-                        updateField(md, b);
-                    }
-                    default -> {
-                        String s = rs.getString(col);
-                        updateField(md, s == null ? null : s.getBytes(StandardCharsets.UTF_8));
-                    }
-                }
-            }
-            byte[] rowHash = md.digest();
-            long h = 0;
-            for (int i = 0; i < 8; i++) {
-                h = (h << 8) | (rowHash[i] & 0xffL);
-            }
-            count++;
-            sum += h;
-            xor ^= Long.rotateLeft(h, 23);
-        }
-        return new Digest(count, sum, xor);
-    }
-
-    private static String normalizeDecimal(BigDecimal bd) {
-        BigDecimal stripped = bd.stripTrailingZeros();
-        return stripped.signum() == 0 ? "0" : stripped.toPlainString();
-    }
-
-    private static String formatTimestamp(Timestamp ts) {
-        java.time.LocalDateTime ldt = ts.toLocalDateTime();
-        String base = String.format(Locale.ROOT, "%04d-%02d-%02d %02d:%02d:%02d",
-                ldt.getYear(), ldt.getMonthValue(), ldt.getDayOfMonth(),
-                ldt.getHour(), ldt.getMinute(), ldt.getSecond());
-        String frac = String.format(Locale.ROOT, "%09d", ldt.getNano()).replaceAll("0+$", "");
-        return frac.isEmpty() ? base : base + "." + frac;
-    }
-
-    private static void updateField(MessageDigest md, byte[] bytes) {
-        int len = bytes == null ? -1 : bytes.length;
-        md.update((byte) (len >>> 24));
-        md.update((byte) (len >>> 16));
-        md.update((byte) (len >>> 8));
-        md.update((byte) len);
-        if (bytes != null && bytes.length > 0) {
-            md.update(bytes);
-        }
+        return TablePairComparator.digestResultSet(rs, colIndexes, types);
     }
 
     private static String errorText(Exception e) {
