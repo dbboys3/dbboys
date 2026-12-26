@@ -38,7 +38,6 @@ import com.dbboys.ui.util.ReadOnlyGuard;
 import javafx.application.Platform;
 import javafx.collections.ListChangeListener;
 import javafx.geometry.Pos;
-import javafx.scene.Node;
 import javafx.scene.control.ButtonBar;
 import javafx.scene.control.Button;
 import javafx.scene.control.ButtonType;
@@ -52,7 +51,7 @@ import javafx.scene.layout.Priority;
 import javafx.scene.layout.Region;
 import javafx.scene.layout.StackPane;
 import javafx.scene.layout.VBox;
-import javafx.scene.paint.Color;
+import javafx.scene.shape.Circle;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 
@@ -267,10 +266,10 @@ public final class TableCopyPasteHandler {
         HBox targetRow = connectionInfoRow(dst, targetLabel);
         Region nativeReplaySpacer = new Region();
         HBox.setHgrow(nativeReplaySpacer, Priority.ALWAYS);
-        Node nativeReplayIcon = IconFactory.groupFixedColor(
-                IconPaths.CHECK_OK, 0.55, Color.valueOf("#2bb740"));
+        Circle nativeReplayIcon = new Circle(3);
+        nativeReplayIcon.setStyle("-fx-fill: -color-success-fg;");
         Tooltip.install(nativeReplayIcon, new Tooltip(I18n.t("tablecopy.native_replay.tooltip",
-                "原生回放：直接执行源对象原生 DDL")));
+                "原生回放")));
         nativeReplayIcon.setVisible(false);
         nativeReplayIcon.setManaged(false);
         targetRow.getChildren().addAll(nativeReplaySpacer, nativeReplayIcon);
