@@ -131,6 +131,12 @@ public class CustomMigrationTaskTab extends CustomTab {
 
     private final javafx.beans.InvalidationListener verifyFooterListener =
             obs -> refreshVerifyFooter();
+    private final javafx.beans.InvalidationListener localeTextListener =
+            obs -> {
+                refreshProgress();
+                refreshExecutionDuration();
+                refreshVerifyFooter();
+            };
 
     private enum FilterMode {
         ALL, SUCCESS, FAILURE, VERIFY_FAILURE
@@ -379,7 +385,9 @@ public class CustomMigrationTaskTab extends CustomTab {
                 text.append(String.format(I18n.t("migration.detail.started_at", "Started: %s"), start));
             }
             String end = task.getLastEndTime();
+            // 完成时间必须等任务与校验都结束后才显示
             if (task.getRunState() != MigrationTask.RunState.RUNNING
+                    && !task.isVerifyRunning()
                     && end != null && !end.isBlank()) {
                 if (text.length() > 0) {
                     text.append("  ");
@@ -388,7 +396,7 @@ public class CustomMigrationTaskTab extends CustomTab {
             }
             return text.toString();
         }, task.runStateProperty(), task.lastStartTimeProperty(), task.lastEndTimeProperty(),
-                I18n.localeProperty()));
+                task.verifyRunningProperty(), I18n.localeProperty()));
         refreshExecutionDuration();
         HBox bottomRow = new HBox(10, statisticsButton, progressLabel, runningIconSlot,
                 timeLabel, executionDurationLabel,
@@ -417,6 +425,7 @@ public class CustomMigrationTaskTab extends CustomTab {
         task.verifyElapsedMillisProperty().addListener(verifyFooterListener);
         task.verifyRowsProperty().addListener(verifyFooterListener);
         task.verifyDataProperty().addListener(verifyFooterListener);
+        I18n.localeProperty().addListener(localeTextListener);
         refreshVerifyFooter();
 
         // ---- 明细 TableView ----
@@ -478,6 +487,7 @@ public class CustomMigrationTaskTab extends CustomTab {
         task.verifyElapsedMillisProperty().removeListener(verifyFooterListener);
         task.verifyRowsProperty().removeListener(verifyFooterListener);
         task.verifyDataProperty().removeListener(verifyFooterListener);
+        I18n.localeProperty().removeListener(localeTextListener);
         detailLoadingLabel.textProperty().unbind();
         textProperty().unbind();
     }
@@ -1040,6 +1050,11 @@ public class CustomMigrationTaskTab extends CustomTab {
         verifyProgressLabel.setText(String.format(
                 I18n.t("migration.verify.progress_text", "校验进度：%d/%d"),
                 task.getVerifyDone(), task.getVerifyTotal()));
+        // 未执行过校验（含任务未执行/刚重跑未进校验）时与执行耗时一样不显示文本
+        if (!running && task.getVerifyStartMillis() <= 0L && task.getVerifyElapsedMillis() <= 0L) {
+            verifyDurationLabel.setText("");
+            return;
+        }
         long elapsed = running
                 ? Math.max(0L, System.currentTimeMillis() - task.getVerifyStartMillis())
                 : task.getVerifyElapsedMillis();

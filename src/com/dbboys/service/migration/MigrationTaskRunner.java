@@ -816,8 +816,9 @@ public final class MigrationTaskRunner {
         task.setRunState(MigrationTask.RunState.RUNNING);
         task.setLastRunResult(MigrationTask.RunResult.NONE);
         final String[] startTimeHolder = { RUN_TIME_FORMAT.format(System.currentTimeMillis()) };
-        // 明细 tab 底部在运行期间显示本次开始时间
+        // 明细 tab 底部在运行期间显示本次开始时间，并清掉上一轮完成时间避免提前显示
         task.setLastStartTime(startTimeHolder[0]);
+        task.setLastEndTime("");
 
         migrationTask.setOnSucceeded(event -> {
             TableMigrationService.MigrationSummary summary = migrationTask.getValue();
