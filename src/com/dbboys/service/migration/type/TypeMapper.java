@@ -507,6 +507,15 @@ public final class TypeMapper {
                         return null;
                     }
                 }
+                if (!sameDefaultDialectFamily(sourceDbType, targetDbType)
+                        && (is(targetDbType, "SQLSERVER") || is(targetDbType, "MYSQL"))
+                        && (d.matches("(?is).*\\bSYSDATE\\b.*")
+                            || d.matches("(?is).*\\bYEAR\\s+TO\\s+SECOND\\b.*")
+                            || d.matches("(?is).*\\bTO_CHAR\\s*\\(.*"))) {
+                    warnings.add("列 " + col + " 的默认值 '" + def
+                            + "' 含目标平台不支持的日期/转换函数语法，已丢弃默认值");
+                    return null;
+                }
                 if (isSafeDefaultExpression(d)) {
                     if (!sameDefaultDialectFamily(sourceDbType, targetDbType)) {
                         warnings.add("列 " + col + " 的默认值表达式 '" + def
@@ -1044,13 +1053,15 @@ public final class TypeMapper {
         boolean informixFamily = isInformixFamily(targetDbType);
         boolean sqlite = is(targetDbType, "SQLITE");
         boolean ansi = !(mysql || pg || oracleFamily || informixFamily || sqlite);
+        boolean sqlserverTarget = is(targetDbType, "SQLSERVER");
         boolean quoteMysqlIdentifiers = mysql && mysqlQuoteIdentifiers;
         boolean oracleTarget = is(targetDbType, "ORACLE");
         boolean quoteOracleIdentifiers = oracleQuoteIdentifiers && oracleTarget;
         String outputTableName = oracleTarget
                 ? (quoteOracleIdentifiers ? quoteOracleName(tableName) : unquotedOracleName(tableName))
-                : quoteMysqlIdentifiers ? quoteMysqlName(tableName) : tableName;
-        if (ansi && !is(targetDbType, "GENERAL JDBC")) {
+                : quoteMysqlIdentifiers ? quoteMysqlName(tableName)
+                : sqlserverTarget ? quoteSqlServerName(tableName) : tableName;
+        if (ansi && !sqlserverTarget && !is(targetDbType, "GENERAL JDBC")) {
             warnings.add("未知目标平台 " + targetDbType + "，按 ANSI 近似语法生成建表脚本");
         }
 
@@ -1095,7 +1106,8 @@ public final class TypeMapper {
             String col = colName(column);
             String outputCol = oracleTarget
                     ? (quoteOracleIdentifiers ? quoteOracleName(col) : unquotedOracleName(col))
-                    : quoteMysqlIdentifiers ? quoteMysqlName(col) : col;
+                    : quoteMysqlIdentifiers ? quoteMysqlName(col)
+                    : sqlserverTarget ? quoteSqlServerName(col) : col;
             GenericType gt = normalize(sourceDbType, column);
             boolean auto = column.isIsAutoincrement();
             String globalOverride =
@@ -1363,6 +1375,8 @@ public final class TypeMapper {
                             : TypeMapper::unquotedOracleName).toList()
                     : quoteMysqlIdentifiers
                     ? primaryKeyColumns.stream().map(TypeMapper::quoteMysqlName).toList()
+                    : sqlserverTarget
+                    ? primaryKeyColumns.stream().map(TypeMapper::quoteSqlServerName).toList()
                     : primaryKeyColumns;
             // SQLITE 不支持 ALTER 加主键，只能内联
             if (inlinePrimaryKey || sqlite) {
@@ -1688,8 +1702,11 @@ public final class TypeMapper {
                     ? rewriteConstraintIdentifiers(definition, ConstraintIdentifierStyle.PG_BARE)
                     : definition;
         }
-        if (is(targetDbType, "DB2") || is(targetDbType, "SQLSERVER")) {
+        if (is(targetDbType, "DB2")) {
             return rewriteConstraintIdentifiers(definition, ConstraintIdentifierStyle.UNQUOTED);
+        }
+        if (is(targetDbType, "SQLSERVER")) {
+            return rewriteConstraintIdentifiers(definition, ConstraintIdentifierStyle.SQLSERVER_BRACKET);
         }
         if (is(targetDbType, "SQLITE")) {
             return definition.indexOf('`') >= 0 || definition.indexOf('"') >= 0
@@ -1785,7 +1802,8 @@ public final class TypeMapper {
         ORACLE_QUOTED,
         UNQUOTED,
         PG_BARE,
-        SQLITE_QUOTED
+        SQLITE_QUOTED,
+        SQLSERVER_BRACKET
     }
 
     private static String rewriteConstraintIdentifiers(
@@ -1899,6 +1917,7 @@ public final class TypeMapper {
             case UNQUOTED -> identifier.toUpperCase(Locale.ROOT);
             case PG_BARE -> identifier.toLowerCase(Locale.ROOT);
             case SQLITE_QUOTED -> "\"" + identifier.replace("\"", "\"\"") + "\"";
+            case SQLSERVER_BRACKET -> quoteSqlServerName(identifier);
         };
     }
 
@@ -2017,6 +2036,21 @@ public final class TypeMapper {
     }
 
     /** MySQL 目标标识符：去掉已有引号后整体小写，每个点分段用反引号包裹。 */
+    /** SQL Server 方括号引用标识符（自动剥离已有引号并转义右括号）。 */
+    public static String quoteSqlServerName(String name) {
+        String v = name == null ? "" : name.trim();
+        if (v.length() >= 2 && v.startsWith("[") && v.endsWith("]")) {
+            return v;
+        }
+        if (v.length() >= 2 && v.startsWith("`") && v.endsWith("`")) {
+            v = v.substring(1, v.length() - 1);
+        }
+        if (v.length() >= 2 && v.startsWith("\"") && v.endsWith("\"")) {
+            v = v.substring(1, v.length() - 1).replace("\"\"", "\"");
+        }
+        return "[" + v.replace("]", "]]") + "]";
+    }
+
     private static String quoteMysqlName(String name) {
         if (name == null || name.isBlank()) {
             return name == null ? "" : name;

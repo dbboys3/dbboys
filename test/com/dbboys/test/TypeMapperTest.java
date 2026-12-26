@@ -1455,16 +1455,17 @@ public class TypeMapperTest {
     }
 
     @Test
-    public void buildCreateTableForSqlserverWarnsAnsiFallback() {
+    public void buildCreateTableForSqlserverUsesBracketTemplateWithoutAnsiWarning() {
         ColumnsInfo name = col("name", "VARCHAR", 0, 100, 0);
 
         List<String> warnings = new ArrayList<>();
         String sql = TypeMapper.buildCreateTableScript("SQLSERVER", "t_user",
                 Collections.singletonList(name), null, null, warnings);
 
-        // 列类型仍按 SQLSERVER 分支映射，但建表脚本没有 SQLSERVER 专属模板（按 ANSI 近似生成）
-        Assert.assertContains(sql, "name NVARCHAR(100)", "列类型按 SQLSERVER 映射");
-        assertWarningContains(warnings, "未知目标平台 SQLSERVER", "ANSI 兜底应有 warning");
+        Assert.assertContains(sql, "CREATE TABLE [t_user]", "SQLServer 表名使用方括号");
+        Assert.assertContains(sql, "[name] NVARCHAR(100)", "SQLServer 列名方括号、类型按 SQLSERVER 映射");
+        Assert.assertFalse(warnings.stream().anyMatch(w -> w.contains("未知目标平台 SQLSERVER")),
+                "SQLServer 有专属类型映射，不应报未知目标平台警告: " + warnings);
     }
 
     @Test

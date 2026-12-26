@@ -65,13 +65,13 @@ public class MigrationTargetSchemaAndConstraintTest {
                 List.of(a, sum, up), List.of(), null, new ArrayList<>(), Map.of(),
                 false, false, constraints, "MYSQL", "SQLSERVER");
 
-        Assert.assertTrue(sql.contains("T_SUM AS (T_A+100)"), "computed col without type: " + sql);
-        Assert.assertTrue(sql.contains("UPPER_NAME AS (UPPER(NAME)) PERSISTED"), "stored computed col: " + sql);
+        Assert.assertTrue(sql.contains("[T_SUM] AS (T_A+100)"), "computed col without type: " + sql);
+        Assert.assertTrue(sql.contains("[UPPER_NAME] AS (UPPER(NAME)) PERSISTED"), "stored computed col: " + sql);
         Assert.assertFalse(sql.contains("GENERATED ALWAYS"), "no MySQL GENERATED ALWAYS on SQLServer: " + sql);
         Assert.assertFalse(sql.contains("VIRTUAL"), "no VIRTUAL keyword on SQLServer: " + sql);
         Assert.assertFalse(sql.contains("`"), "no backtick in SQLServer constraints: " + sql);
-        Assert.assertTrue(sql.contains("CHECK (T_A between 6 and 100)"), "check 1 unquoted: " + sql);
-        Assert.assertTrue(sql.contains("CHECK (T_A >= 0)"), "check 2 unquoted: " + sql);
+        Assert.assertTrue(sql.contains("CHECK ([T_A] between 6 and 100)"), "check 1 bracketed: " + sql);
+        Assert.assertTrue(sql.contains("CHECK ([T_A] >= 0)"), "check 2 bracketed: " + sql);
     }
 
     @Test
@@ -190,5 +190,49 @@ public class MigrationTargetSchemaAndConstraintTest {
                 new MigrationRowBinder.ColumnBinding(TypeMapper.GenericType.CHAR, TypeMapper.GenericType.CHAR, false),
                 false, false);
         Assert.assertEquals("测试", bound.get(), "padded CHAR trailing spaces trimmed");
+    }
+
+    @Test
+    public void sqlserverReservedKeywordsBracketQuotedInColumnsPkAndForeignKeys() {
+        ColumnsInfo c1 = col("desc", "VARCHAR", 50, true);
+        ColumnsInfo c2 = col("save", "DECIMAL", 38, true);
+        ColumnsInfo c3 = col("merge", "INT", 0, true);
+        String sql = TypeMapper.buildCreateTableScript("GBASE 8S", "SQLSERVER", "gl_lockpz",
+                List.of(c1, c2, c3), List.of("desc"), null, new ArrayList<>(), Map.of(),
+                false, false, List.of(), "GBASE 8S", "SQLSERVER");
+        Assert.assertTrue(sql.contains("CREATE TABLE [gl_lockpz]"), "table bracketed: " + sql);
+        Assert.assertTrue(sql.contains("[desc] "), "desc bracketed: " + sql);
+        Assert.assertTrue(sql.contains("[save] "), "save bracketed: " + sql);
+        Assert.assertTrue(sql.contains("[merge] "), "merge bracketed: " + sql);
+        Assert.assertTrue(sql.contains("PRIMARY KEY ([desc])"), "pk column bracketed: " + sql);
+
+        com.dbboys.model.ForeignKey fk = new com.dbboys.model.ForeignKey();
+        fk.setName("FK_KW");
+        fk.setTableName("gl_lock");
+        fk.setColumns("desc");
+        fk.setRefTableName("bem");
+        fk.setRefColumns("save");
+        String fkSql = com.dbboys.service.ddl.ForeignKeyDdlBuilder.buildAddForeignKeySql(fk, "SQLSERVER", false);
+        Assert.assertTrue(fkSql.contains("ALTER TABLE [gl_lock]"), "fk table bracketed: " + fkSql);
+        Assert.assertTrue(fkSql.contains("FOREIGN KEY ([desc])"), "fk cols bracketed: " + fkSql);
+        Assert.assertTrue(fkSql.contains("REFERENCES [bem] ([save])"), "fk ref bracketed: " + fkSql);
+    }
+
+    @Test
+    public void crossDialectInformixDateFunctionDefaultsDroppedOnSqlServer() {
+        ColumnsInfo kjnd = col("kjnd", "NCHAR", 4, false);
+        kjnd.setColDef("SUBSTR (TO_CHAR (SYSDATE year to second ,'yyyymmdd' ) ,1 ,4 )");
+        ColumnsInfo jkrq = col("jkrq", "NVARCHAR", 10, true);
+        jkrq.setColDef("TO_CHAR (SYSDATE year to second ,'YYYYMMDD' )");
+        List<String> warnings = new ArrayList<>();
+        String sql = TypeMapper.buildCreateTableScript("GBASE 8S", "SQLSERVER", "nt_sftjsk",
+                List.of(kjnd, jkrq), List.of(), null, warnings, Map.of(),
+                false, false, List.of(), "GBASE 8S", "SQLSERVER");
+        Assert.assertFalse(sql.toUpperCase(java.util.Locale.ROOT).contains("SYSDATE"),
+                "SYSDATE not emitted in SQLServer DDL: " + sql);
+        Assert.assertFalse(sql.toUpperCase(java.util.Locale.ROOT).contains("TO_CHAR"),
+                "TO_CHAR not emitted in SQLServer DDL: " + sql);
+        Assert.assertEquals(2L, warnings.stream().filter(w -> w.contains("已丢弃默认值")).count(),
+                "warnings explain dropped defaults: " + warnings);
     }
 }

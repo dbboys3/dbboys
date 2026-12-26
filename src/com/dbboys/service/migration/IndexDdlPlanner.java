@@ -189,6 +189,7 @@ public final class IndexDdlPlanner {
         if (paren > 0 && t.endsWith(")")) t = t.substring(0, paren).trim();
         if (t.startsWith("\"") && t.endsWith("\"") && t.length() >= 2) t = t.substring(1, t.length() - 1);
         else if (t.startsWith("`") && t.endsWith("`") && t.length() >= 2) t = t.substring(1, t.length() - 1);
+        else if (t.startsWith("[") && t.endsWith("]") && t.length() >= 2) t = t.substring(1, t.length() - 1);
         return t.trim();
     }
 

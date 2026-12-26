@@ -581,7 +581,7 @@ public class TableMigrationService {
                 + ", postObjects=" + otherObjects.size());
         logFile("Table writer lanes: " + tableWriterLanes);
         ExecutorService pool = Executors.newFixedThreadPool(
-                readers + writers, new ThreadFactory() {
+                Math.max(1, readers + writers), new ThreadFactory() {
             private final AtomicInteger seq = new AtomicInteger();
 
             @Override
@@ -1083,7 +1083,7 @@ public class TableMigrationService {
                 }
                 if (plan.script() != null) {
                     MigrationDdlPlanner.logDdlFile(object, "TARGET DDL", plan.script());
-                    executeScript(ctx, ws, plan.script());
+                    executePostObjectScript(ctx, ws, object, plan.script());
                     commitTarget(ctx, ws);
                     log(ctx.listener, String.format(
                             I18n.t("migration.log.ddl_ok", "%s structure created"),
@@ -1394,6 +1394,19 @@ public class TableMigrationService {
             return new PostDdlPlan(work, null, null,
                     new ItemResult(object, ItemStatus.SUCCESS, 0, null, null, null));
         }
+        if (object.kind() == MigrationObjectRef.Kind.TYPE
+                && ctx.request.target() != null
+                && "SQLSERVER".equalsIgnoreCase(ctx.request.target().getDbtype())
+                && script != null
+                && (script.matches("(?is).*\\bAS\\s+OBJECT\\b.*")
+                    || script.matches("(?is).*\\bCREATE\\s+OR\\s+REPLACE\\s+TYPE\\b.*"))) {
+            log(ctx.listener, String.format(
+                    I18n.t("migration.log.type_unsupported",
+                            "%s type skipped: target does not support source object type DDL"),
+                    object.displayName()));
+            return new PostDdlPlan(work, null, null,
+                    new ItemResult(object, ItemStatus.SUCCESS, 0, null, null, null));
+        }
         return new PostDdlPlan(work, dropSql, script, null);
     }
 
@@ -1568,8 +1581,20 @@ public class TableMigrationService {
                         log.error("Exception caught and handled by fallback (no rethrow)", e);
                         return failureResult(ctx, ws, object, FailureSide.SOURCE, e);
                     }
+                    if (object.kind() == MigrationObjectRef.Kind.TYPE
+                            && ctx.request.target() != null
+                            && "SQLSERVER".equalsIgnoreCase(ctx.request.target().getDbtype())
+                            && script != null
+                            && (script.matches("(?is).*\\bAS\\s+OBJECT\\b.*")
+                                || script.matches("(?is).*\\bCREATE\\s+OR\\s+REPLACE\\s+TYPE\\b.*"))) {
+                        log(ctx.listener, String.format(
+                                I18n.t("migration.log.type_unsupported",
+                                        "%s type skipped: target does not support source object type DDL"),
+                                object.displayName()));
+                        return new ItemResult(object, ItemStatus.SUCCESS, 0, null, null, null);
+                    }
                     MigrationDdlPlanner.logDdlFile(object, "TARGET DDL", script);
-                    executeScript(ctx, ws, script);
+                    executePostObjectScript(ctx, ws, object, script);
                     commitTarget(ctx, ws);
                     log(ctx.listener, String.format(
                             I18n.t("migration.log.ddl_ok", "%s structure created"), displayName));
@@ -2147,6 +2172,29 @@ public class TableMigrationService {
         return MigrationDdlPlanner.shouldUseDefaultTableMapping(sourceProductDbType, tableMappingType, connectionMappingType);
     }
 
+    /** 后置对象脚本执行：跨族原生回放的例程按整条语句执行，避免用目标解析器切碎后误执行过程体 SQL。 */
+    private void executePostObjectScript(MigrationContext ctx, WorkerSession ws,
+                                         MigrationObjectRef object, String script) throws Exception {
+        boolean routine = object.kind() == MigrationObjectRef.Kind.FUNCTION
+                || object.kind() == MigrationObjectRef.Kind.PROCEDURE
+                || object.kind() == MigrationObjectRef.Kind.PACKAGE
+                || object.kind() == MigrationObjectRef.Kind.TRIGGER;
+        String srcType = ctx.sourceEffectiveType != null ? ctx.sourceEffectiveType
+                : (ctx.request.source() == null ? null : ctx.request.source().getDbtype());
+        boolean crossFamily = com.dbboys.service.migration.type.TypeFamily.of(srcType)
+                != com.dbboys.service.migration.type.TypeFamily.of(targetTypeForDdl(ctx));
+        if (routine && crossFamily) {
+            String single = SqlModeDdlSupport.removeSetEnvironmentSqlMode(script).trim();
+            while (single.endsWith("/") && !single.endsWith("//")) {
+                single = single.substring(0, single.length() - 1).trim();
+            }
+            if (single.endsWith(";")) single = single.substring(0, single.length() - 1).trim();
+            executeTargetStatement(ctx, ws, single);
+        } else {
+            executeScript(ctx, ws, script);
+        }
+    }
+
     /** 用目标平台 parser 切分 DDL 脚本文本并逐条 execute（参照 DatabaseService.importSqlScriptSync）。 */
     private void executeScript(MigrationContext ctx, WorkerSession ws, String scriptText) throws Exception {
         scriptText = SqlModeDdlSupport.removeSetEnvironmentSqlMode(scriptText);
@@ -2201,11 +2249,15 @@ public class TableMigrationService {
         boolean mysqlQuoteTarget = "MYSQL".equalsIgnoreCase(targetType);
         boolean oracleQuoteTarget = oracleTargetUsesQuotes(ctx);
         boolean unquotedTarget = usesUnquotedTargetIdentifiers(ctx);
-        String insertTableName = MigrationDdlPlanner.qualifyTargetTableReference(ctx, unquotedTarget
+        String baseInsertTableName = unquotedTarget
                 ? ctx.request.targetTableName(tableName)
                 : TypeMapper.targetIdentifier(
                         ctx.request.targetTableName(tableName), targetType,
-                        mysqlQuoteTarget, oracleQuoteTarget));
+                        mysqlQuoteTarget, oracleQuoteTarget);
+        if (MigrationDdlPlanner.needsExplicitTargetSchemaQualification(ctx)) {
+            baseInsertTableName = TypeMapper.quoteSqlServerName(baseInsertTableName);
+        }
+        String insertTableName = MigrationDdlPlanner.qualifyTargetTableReference(ctx, baseInsertTableName);
         StringBuilder sourceColumnList = new StringBuilder();
         StringBuilder insertColumnList = new StringBuilder();
         StringBuilder placeholders = new StringBuilder();

@@ -123,6 +123,7 @@ public final class ForeignKeyDdlBuilder {
     private static String cleanSimpleIdentifier(String name, String targetType) {
         if (name == null) return "";
         String t = name.trim();
+        if ("SQLSERVER".equalsIgnoreCase(targetType)) return bracketIdentifier(t);
         if (!"MYSQL".equalsIgnoreCase(targetType)) t = t.replace("`", "");
         return t;
     }
@@ -130,6 +131,20 @@ public final class ForeignKeyDdlBuilder {
     private static String cleanColumnList(String columns, String targetType, boolean oracle) {
         if (columns == null || oracle) return columns;
         if ("MYSQL".equalsIgnoreCase(targetType)) return columns;
+        if ("SQLSERVER".equalsIgnoreCase(targetType)) {
+            StringBuilder sb = new StringBuilder();
+            for (String part : columns.split(",")) {
+                if (sb.length() > 0) sb.append(", ");
+                sb.append(bracketIdentifier(part));
+            }
+            return sb.toString();
+        }
         return columns.replace("`", "");
+    }
+
+    private static String bracketIdentifier(String part) {
+        String v = part == null ? "" : part.trim().replace("`", "").replace("\"", "");
+        if (v.startsWith("[") && v.endsWith("]")) return v;
+        return "[" + v.replace("]", "]]") + "]";
     }
 }
