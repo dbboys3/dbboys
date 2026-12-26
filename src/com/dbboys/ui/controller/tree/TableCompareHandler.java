@@ -74,7 +74,7 @@ public final class TableCompareHandler {
         backgroundTask.setConnectName(a.connect().getName());
         backgroundTask.setDatabaseName(a.connect().getEffectiveCatalog());
         backgroundTask.setSql(summary);
-        backgroundTask.setProgress(I18n.t("tablecompare.stage.row", "行数比对中"));
+        backgroundTask.setProgress(I18n.t("tablecompare.stage.data", "数据比对中"));
 
         Task<TableCompareService.PairResult> bgTask = new Task<>() {
             @Override

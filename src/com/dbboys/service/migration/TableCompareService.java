@@ -1,10 +1,8 @@
 package com.dbboys.service.migration;
 
-import com.dbboys.infra.i18n.I18n;
 import com.dbboys.infra.util.SqlIdentifierUtil;
 import com.dbboys.model.BackgroundSqlTask;
 import com.dbboys.model.Connect;
-import com.dbboys.service.BackgroundSqlService;
 import com.dbboys.service.migration.TablePairComparator.ColumnMeta;
 import com.dbboys.service.migration.TablePairComparator.Digest;
 import com.dbboys.service.migration.type.TypeMapper;
@@ -93,7 +91,6 @@ public final class TableCompareService {
         try (Connection ca = MigrationConnections.createSource(a.connect());
              Connection cb = MigrationConnections.createSource(b.connect())) {
             try {
-                updateProgress(monitor, I18n.t("tablecompare.stage.row", "行数比对中"));
                 Future<SideOutcome> fa = pool.submit(() -> runSide(
                         0, ca, a, monitor, slots, sync));
                 Future<SideOutcome> fb = pool.submit(() -> runSide(
@@ -241,12 +238,6 @@ public final class TableCompareService {
         if (Thread.currentThread().isInterrupted()
                 || (monitor != null && monitor.isCancelled())) {
             throw new CancellationException("table compare cancelled");
-        }
-    }
-
-    private static void updateProgress(BackgroundSqlTask monitor, String text) {
-        if (monitor != null) {
-            BackgroundSqlService.updateTaskProgress(monitor, text);
         }
     }
 
