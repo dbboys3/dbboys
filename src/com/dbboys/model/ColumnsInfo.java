@@ -200,9 +200,12 @@ public class ColumnsInfo {
         String def = colDef.get();
         if (def != null && def.startsWith("current")){
             String type = colType.get();
-            // MySQL模式下DATETIME不带"year to second"后缀，默认值应为CURRENT_TIMESTAMP
-            if ("DATETIME".equals(type)) {
+            // MySQL模式下DATETIME/TIMESTAMP不带"year to second"后缀，默认值应为CURRENT_TIMESTAMP
+            if ("DATETIME".equals(type) || "TIMESTAMP".equals(type)) {
                 return "CURRENT_TIMESTAMP";
+            }
+            if ("DATE".equals(type)) {
+                return "CURRENT_DATE";
             }
             if (type != null) {
                 return type.replace("DATETIME", "CURRENT");

@@ -1140,6 +1140,33 @@ public class TypeMapperTest {
     }
 
     @Test
+    public void gbase8sMysqlModeTimestampCurrentDefaultMigratesToOracle() {
+        ColumnsInfo ts = col("t_timestamp", "TIMESTAMP", 0, 0, 0);
+        ts.setColDef("current year to second");
+        ts.setColDefType("C");
+        ColumnsInfo tsTz = col("t_timestamp_tz", "TIMESTAMP", 0, 0, 0);
+        tsTz.setColDef("current year to second");
+        tsTz.setColDefType("C");
+        ColumnsInfo dt = col("t_date", "DATETIME", 0, 0, 0);
+        dt.setColDef("current year to second");
+        dt.setColDefType("C");
+
+        Assert.assertEquals("CURRENT_TIMESTAMP", ts.getColDef(),
+                "TIMESTAMP 列的 current 默认值必须归一化为 CURRENT_TIMESTAMP");
+
+        String oracle = TypeMapper.buildCreateTableScript(
+                "MYSQL", "ORACLE", "TEST_ALL_TYPE", List.of(dt, ts, tsTz),
+                null, null, new ArrayList<>(), Map.of(), false, true,
+                List.of(), "GBASE 8S", "ORACLE");
+        Assert.assertNotContains(oracle, "'TIMESTAMP'",
+                "TIMESTAMP 默认值不能被误加单引号导致 Oracle ORA-01858");
+        Assert.assertContains(oracle, "\"T_TIMESTAMP\" TIMESTAMP DEFAULT CURRENT_TIMESTAMP",
+                "GBase MySQL 模式 TIMESTAMP DEFAULT CURRENT_TIMESTAMP 迁移 Oracle");
+        Assert.assertContains(oracle, "\"T_TIMESTAMP_TZ\" TIMESTAMP DEFAULT CURRENT_TIMESTAMP",
+                "同表第二个 TIMESTAMP 默认值也应正确转换");
+    }
+
+    @Test
     public void gbase8sCurrentDatetimeDefaultsTranslateForTarget() {
         ColumnsInfo dateTime = col("created_at", "DATETIME YEAR TO SECOND", 0, 0, 0);
         dateTime.setColDef("CURRENT YEAR TO SECOND");
