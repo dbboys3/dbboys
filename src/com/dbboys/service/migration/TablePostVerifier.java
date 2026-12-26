@@ -65,17 +65,25 @@ final class TablePostVerifier {
             return;
         }
         List<TablePlan> eligible = new ArrayList<>();
+        List<TablePlan> skippedPlans = new ArrayList<>();
         for (TablePlan plan : plans) {
             if (plan == null || plan.table() == null) continue;
-            if (plan.skipDefaultPass()) {
-                notifyResult(listener, plan.table(),
-                        I18n.t("migration.verify.default_pass", "默认通过"),
-                        I18n.t("migration.verify.skip_reason", "含 WHERE 条件或脱敏，跳过校验，默认通过"));
-            } else {
-                eligible.add(plan);
-            }
+            if (plan.skipDefaultPass()) skippedPlans.add(plan);
+            else eligible.add(plan);
+        }
+        long verifyStartedMillis = System.currentTimeMillis();
+        java.util.concurrent.atomic.AtomicInteger finalDone = new java.util.concurrent.atomic.AtomicInteger(0);
+        if (listener != null) listener.onVerifyStart(eligible.size(), verifyStartedMillis);
+        for (TablePlan plan : skippedPlans) {
+            notifyResult(listener, plan.table(),
+                    I18n.t("migration.verify.default_pass", "默认通过"),
+                    I18n.t("migration.verify.skip_reason", "含 WHERE 条件或脱敏，跳过校验，默认通过"),
+                    true, true, finalDone.get(), eligible.size());
         }
         if (eligible.isEmpty()) {
+            if (listener != null) {
+                listener.onVerifyFinish(System.currentTimeMillis() - verifyStartedMillis, cancelled.getAsBoolean());
+            }
             return;
         }
 
@@ -164,7 +172,7 @@ final class TablePostVerifier {
 
             awaitLatch(rowDoneLatch, cancelled);
             if (verifyRows) {
-                emitRowResults(eligible, rowOutcomes, listener);
+                emitRowResults(eligible, rowOutcomes, listener, verifyData, finalDone);
                 logToListener(listener, I18n.t("migration.verify.row_done", "行数校验完成"));
             }
 
@@ -198,13 +206,15 @@ final class TablePostVerifier {
                     if (plan == null || out == null) continue;
                     if (out.error() != null || out.src() == null || out.tgt() == null) {
                         notifyResult(listener, table, I18n.t("migration.verify.failed", "校验失败"),
-                                "数据校验失败: " + (out.error() != null ? out.error() : "摘要为空"));
+                                "数据校验失败: " + (out.error() != null ? out.error() : "摘要为空"),
+                                true, false, finalDone.incrementAndGet(), eligible.size());
                     } else {
                         boolean matched = out.src().sameAs(out.tgt());
                         notifyResult(listener, table, matched
                                         ? I18n.t("migration.verify.pass", "通过")
                                         : I18n.t("migration.verify.data_mismatch", "数据不符"),
-                                formatDataDetail(out.src(), out.tgt(), plan, rowOutcomes.get(table)));
+                                formatDataDetail(out.src(), out.tgt(), plan, rowOutcomes.get(table)),
+                                true, matched, finalDone.incrementAndGet(), eligible.size());
                     }
                 }
                 if (!cancelled.getAsBoolean()) {
@@ -218,6 +228,10 @@ final class TablePostVerifier {
             rowReleaseLatch.countDown();
             if (failed) pool.shutdownNow();
             else pool.shutdown();
+            if (listener != null) {
+                listener.onVerifyFinish(System.currentTimeMillis() - verifyStartedMillis,
+                        cancelled.getAsBoolean());
+            }
         }
     }
 
@@ -233,19 +247,29 @@ final class TablePostVerifier {
 
     private static void emitRowResults(List<TablePlan> eligible,
                                        Map<MigrationObjectRef, RowOutcome> outcomes,
-                                       TableMigrationService.ProgressListener listener) {
+                                       TableMigrationService.ProgressListener listener,
+                                       boolean verifyData,
+                                       java.util.concurrent.atomic.AtomicInteger finalDone) {
         for (TablePlan plan : eligible) {
             RowOutcome outcome = outcomes.get(plan.table());
             if (outcome == null) continue;
+            String detail = "源行数=" + outcome.sourceCount() + ", 目标行数=" + outcome.targetCount()
+                    + ", 本次迁移行数=" + plan.copiedRows();
             if (outcome.error() != null) {
                 notifyResult(listener, plan.table(), I18n.t("migration.verify.failed", "校验失败"),
-                        "行数统计失败: " + outcome.error());
+                        "行数统计失败: " + outcome.error(),
+                        true, false, finalDone.incrementAndGet(), eligible.size());
+            } else if (!outcome.matched()) {
+                notifyResult(listener, plan.table(), I18n.t("migration.verify.row_mismatch", "行数不符"),
+                        detail, true, false, finalDone.incrementAndGet(), eligible.size());
+            } else if (!verifyData) {
+                // 未开启数据校验时行数一致即最终结论
+                notifyResult(listener, plan.table(), I18n.t("migration.verify.rows_match", "行数一致"),
+                        detail, true, true, finalDone.incrementAndGet(), eligible.size());
             } else {
-                notifyResult(listener, plan.table(), outcome.matched()
-                                ? I18n.t("migration.verify.rows_match", "行数一致")
-                                : I18n.t("migration.verify.row_mismatch", "行数不符"),
-                        "源行数=" + outcome.sourceCount() + ", 目标行数=" + outcome.targetCount()
-                                + ", 本次迁移行数=" + plan.copiedRows());
+                // 开启数据校验时行数一致只是中间结论，表状态仍保持“正在校验”
+                notifyResult(listener, plan.table(), I18n.t("migration.verify.rows_match", "行数一致"),
+                        detail, false, true, finalDone.get(), eligible.size());
             }
         }
     }
@@ -308,11 +332,15 @@ final class TablePostVerifier {
     }
 
     private static void notifyResult(TableMigrationService.ProgressListener listener,
-                                     MigrationObjectRef table, String summary, String detail) {
+                                     MigrationObjectRef table, String summary, String detail,
+                                     boolean finalResult, boolean passed,
+                                     int doneCount, int totalCount) {
         TableMigrationService.logFile("Table verify result table="
                 + (table == null ? "-" : table.displayName()) + " summary=" + summary
                 + " detail=" + (detail == null ? "" : detail.replace("\n", " | ")));
-        if (listener != null) listener.onTableVerify(table, summary, detail);
+        if (listener != null) {
+            listener.onTableVerify(table, summary, detail, finalResult, passed, doneCount, totalCount);
+        }
     }
 
     private static void logToListener(TableMigrationService.ProgressListener listener, String line) {

@@ -346,6 +346,7 @@ public final class MigrationTaskRunner {
                             && TableMigrationService.isMaskTableSelected(task.getMaskTables(), restoredRef));
             item.setMask(masked);
             item.setVerifyDetail(storedInfo.verifyDetail());
+            item.setVerifyState(parseVerifyState(storedInfo.verifyState(), record.getChecksum()));
             item.setStatus(status);
             item.setStartTime(record.getStartTime());
             item.setEndTime(record.getEndTime());
@@ -366,6 +367,19 @@ public final class MigrationTaskRunner {
         }
         orderRunItemsByPhase(restored);
         task.getRunItems().setAll(restored);
+        int done = 0, total = 0;
+        for (MigrationRunItem item : restored) {
+            if (item.getVerifyState() == MigrationRunItem.VerifyState.PASSED
+                    || item.getVerifyState() == MigrationRunItem.VerifyState.FAILED) {
+                done++;
+                total++;
+            } else if (item.getVerifyState() == MigrationRunItem.VerifyState.VERIFYING) {
+                total++;
+            }
+        }
+        task.setVerifyDone(done);
+        task.setVerifyTotal(total);
+        task.setVerifyRunning(false);
         return true;
     }
 
@@ -461,6 +475,11 @@ public final class MigrationTaskRunner {
     }
 
     static String encodeObjectInfo(MigrationObjectRef ref, boolean mask, String verifyDetail) {
+        return encodeObjectInfo(ref, mask, verifyDetail, "NONE");
+    }
+
+    static String encodeObjectInfo(MigrationObjectRef ref, boolean mask,
+                                   String verifyDetail, String verifyState) {
         org.json.JSONObject obj = new org.json.JSONObject();
         if (ref != null && ref.parent() != null && !ref.parent().isBlank()) {
             obj.put("parent", ref.parent());
@@ -472,6 +491,9 @@ public final class MigrationTaskRunner {
         if (verifyDetail != null && !verifyDetail.isBlank()) {
             String d = verifyDetail.trim();
             obj.put("verifyDetail", d.length() > 2000 ? d.substring(0, 2000) : d);
+        }
+        if (verifyState != null && !verifyState.isBlank() && !"NONE".equals(verifyState)) {
+            obj.put("verifyState", verifyState);
         }
         return obj.toString();
     }
@@ -485,11 +507,11 @@ public final class MigrationTaskRunner {
             return new StoredObjectInfo(true,
                     obj.optString("parent", ""), obj.optString("where", ""),
                     obj.has("mask") ? obj.optBoolean("mask", false) : null,
-                    obj.optString("verifyDetail", ""));
+                    obj.optString("verifyDetail", ""), obj.optString("verifyState", ""));
         } catch (Exception ignored) {
             log.warn("Non-fatal exception caught and ignored (fallback behavior unchanged)", ignored);
             // Legacy c_info was a free-form note. Treat non-JSON text as WHERE.
-            return new StoredObjectInfo(true, "", info, null, "");
+            return new StoredObjectInfo(true, "", info, null, "", "");
         }
     }
 
@@ -528,7 +550,8 @@ public final class MigrationTaskRunner {
             record.setSpeed(-1);
             record.setElapsed(-1);
             record.setProgress(-1);
-            record.setInfo(encodeObjectInfo(item.getObjectRef(), item.isMask(), item.getVerifyDetail()));
+            record.setInfo(encodeObjectInfo(item.getObjectRef(), item.isMask(), item.getVerifyDetail(),
+                    item.getVerifyState() == null ? "NONE" : item.getVerifyState().name()));
             records.add(record);
         }
         LocalDbRepository.createMigrationTaskRunItems(records);
@@ -577,9 +600,9 @@ public final class MigrationTaskRunner {
     }
 
     record StoredObjectInfo(boolean recorded, String parent, String where, Boolean mask,
-                            String verifyDetail) {
+                            String verifyDetail, String verifyState) {
         private static final StoredObjectInfo EMPTY =
-                new StoredObjectInfo(false, "", "", null, "");
+                new StoredObjectInfo(false, "", "", null, "", "");
     }
 
     static void orderRunItemsByPhase(List<MigrationRunItem> items) {
@@ -736,13 +759,50 @@ public final class MigrationTaskRunner {
             }
 
             @Override
-            public void onTableVerify(MigrationObjectRef object, String summary, String detail) {
+            public void onVerifyStart(int totalTables, long startMillis) {
+                Platform.runLater(() -> {
+                    task.setVerifyRunning(true);
+                    task.setVerifyDone(0);
+                    task.setVerifyTotal(totalTables);
+                    task.setVerifyStartMillis(startMillis);
+                    task.setVerifyElapsedMillis(0);
+                    for (MigrationRunItem item : task.getRunItems()) {
+                        if (item.getKind() == MigrationObjectRef.Kind.TABLE
+                                && item.getStatus() == MigrationRunItem.Status.SUCCESS) {
+                            item.setVerifyState(MigrationRunItem.VerifyState.VERIFYING);
+                        } else {
+                            item.setVerifyState(MigrationRunItem.VerifyState.NONE);
+                        }
+                    }
+                });
+            }
+
+            @Override
+            public void onTableVerify(MigrationObjectRef object, String summary, String detail,
+                                      boolean finalResult, boolean passed,
+                                      int doneCount, int totalCount) {
                 Platform.runLater(() -> {
                     MigrationRunItem item = findVerifyRunItem(task, object);
                     if (item != null) {
                         item.setVerifyDetail(detail);
                         item.setChecksum(summary == null ? "" : summary);
+                        if (!finalResult) {
+                            item.setVerifyState(MigrationRunItem.VerifyState.VERIFYING);
+                        } else {
+                            item.setVerifyState(passed
+                                    ? MigrationRunItem.VerifyState.PASSED
+                                    : MigrationRunItem.VerifyState.FAILED);
+                        }
                     }
+                    task.setVerifyDone(doneCount);
+                    task.setVerifyTotal(totalCount);
+                });
+            }
+
+            @Override
+            public void onVerifyFinish(long elapsedMillis, boolean cancelled) {
+                Platform.runLater(() -> {
+                    finishVerifyUi(task, elapsedMillis, cancelled);
                 });
             }
         };
@@ -763,6 +823,7 @@ public final class MigrationTaskRunner {
                     applyItemResult(task, result);
                 }
             }
+            finishVerifyUi(task, task.getVerifyElapsedMillis(), false);
             failUnfinishedItems(task, I18n.t("migration.status.missing_result",
                     "Migration did not return a result for this object"));
             long success = countRunItems(task, MigrationRunItem.Status.SUCCESS);
@@ -783,6 +844,9 @@ public final class MigrationTaskRunner {
                     task.getId(), task.getRunItems().size());
             task.setRunState(MigrationTask.RunState.IDLE);
             task.setLastRunResult(MigrationTask.RunResult.CANCELLED);
+            finishVerifyUi(task, task.getVerifyStartMillis() > 0
+                    ? Math.max(0, System.currentTimeMillis() - task.getVerifyStartMillis())
+                    : task.getVerifyElapsedMillis(), true);
             // 停止后没完成的对象（待执行/运行中）置为已取消
             markUnfinishedItemsCancelled(task);
             NotificationUtil.showMainNotification(String.format(
@@ -797,6 +861,9 @@ public final class MigrationTaskRunner {
             String message = ex == null || ex.getMessage() == null || ex.getMessage().isBlank()
                     ? String.valueOf(ex)
                     : ex.getMessage();
+            finishVerifyUi(task, task.getVerifyStartMillis() > 0
+                    ? Math.max(0, System.currentTimeMillis() - task.getVerifyStartMillis())
+                    : task.getVerifyElapsedMillis(), true);
             failUnfinishedItems(task, message);
             task.setRunState(MigrationTask.RunState.IDLE);
             task.setLastRunResult(MigrationTask.RunResult.FAILED);
@@ -943,7 +1010,8 @@ public final class MigrationTaskRunner {
             record.setTaskId(task.getId());
             record.setKind(item.getKind() == null ? "" : item.getKind().name());
             record.setName(item.getName() == null ? "" : item.getName());
-            record.setInfo(encodeObjectInfo(item.getObjectRef(), item.isMask(), item.getVerifyDetail()));
+            record.setInfo(encodeObjectInfo(item.getObjectRef(), item.isMask(), item.getVerifyDetail(),
+                    item.getVerifyState() == null ? "NONE" : item.getVerifyState().name()));
             record.setStatus(item.getStatus() == null ? "" : item.getStatus().name());
             record.setStartTime(item.getStartTime() == null ? "" : item.getStartTime());
             record.setEndTime(item.getEndTime() == null ? "" : item.getEndTime());
@@ -1080,6 +1148,44 @@ public final class MigrationTaskRunner {
     }
 
     /** 校验回调匹配明细行：迁移对象已完成，状态已是 SUCCESS/FAILED，优先匹配同名已完成行。 */
+    private static MigrationRunItem.VerifyState parseVerifyState(String state, String summary) {
+        if (state != null && !state.isBlank()) {
+            try {
+                MigrationRunItem.VerifyState parsed = MigrationRunItem.VerifyState.valueOf(state);
+                return parsed == MigrationRunItem.VerifyState.VERIFYING
+                        ? MigrationRunItem.VerifyState.NONE : parsed;
+            } catch (IllegalArgumentException ignored) {
+                // fall through to summary-based fallback
+            }
+        }
+        if (summary != null) {
+            if (summary.equals(I18n.t("migration.verify.pass", "通过"))
+                    || summary.equals(I18n.t("migration.verify.rows_match", "行数一致"))
+                    || summary.equals(I18n.t("migration.verify.default_pass", "默认通过"))) {
+                return MigrationRunItem.VerifyState.PASSED;
+            }
+            if (summary.equals(I18n.t("migration.verify.row_mismatch", "行数不符"))
+                    || summary.equals(I18n.t("migration.verify.data_mismatch", "数据不符"))
+                    || summary.equals(I18n.t("migration.verify.failed", "校验失败"))) {
+                return MigrationRunItem.VerifyState.FAILED;
+            }
+        }
+        return MigrationRunItem.VerifyState.NONE;
+    }
+
+    private static void finishVerifyUi(MigrationTask task, long elapsedMillis, boolean cancelled) {
+        task.setVerifyRunning(false);
+        if (elapsedMillis >= 0) {
+            task.setVerifyElapsedMillis(elapsedMillis);
+        }
+        for (MigrationRunItem item : task.getRunItems()) {
+            if (item.getVerifyState() == MigrationRunItem.VerifyState.VERIFYING) {
+                // 结束或取消时仍未出最终结论的行回退显示原迁移状态
+                item.setVerifyState(MigrationRunItem.VerifyState.NONE);
+            }
+        }
+    }
+
     private static MigrationRunItem findVerifyRunItem(MigrationTask task, MigrationObjectRef object) {
         if (object == null) {
             return null;

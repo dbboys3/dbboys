@@ -27,6 +27,10 @@ public class MigrationRunObjectInfoTest {
                 "verifyDetail persisted in c_info");
         Assert.assertEquals("", MigrationTaskRunner.decodeObjectInfo("{}").verifyDetail(),
                 "legacy json defaults verifyDetail to empty");
+
+        String withState = MigrationTaskRunner.encodeObjectInfo(ref, false, "ok", "PASSED");
+        Assert.assertEquals("PASSED", MigrationTaskRunner.decodeObjectInfo(withState).verifyState(),
+                "verifyState persisted in c_info");
     }
 
     @Test

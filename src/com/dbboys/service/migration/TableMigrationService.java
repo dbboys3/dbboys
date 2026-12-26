@@ -342,8 +342,13 @@ public class TableMigrationService {
         void onItemDone(int index, int total, ItemResult result);      // index 从 0 开始
         /** 数据复制进度（工作线程回调，每批一次；totalRows=源表行数，未知为 -1）。 */
         default void onDataProgress(MigrationObjectRef object, long totalRows, long copiedRows) {}
-        /** 迁移全部完成后的表校验结果（工作线程回调，summary 存校验列，detail 存悬停明细）。 */
-        default void onTableVerify(MigrationObjectRef table, String summary, String detail) {}
+        /** 迁移全部完成后的校验阶段开始：totalTables 为需要跑查询的非跳过表数，startMillis 为开始时刻。 */
+        default void onVerifyStart(int totalTables, long startMillis) {}
+        /** 单表校验结果：finalResult=false 表示行数阶段中间结论（仍在校验中），true 为最终结论。 */
+        default void onTableVerify(MigrationObjectRef table, String summary, String detail,
+                                   boolean finalResult, boolean passed, int doneCount, int totalCount) {}
+        /** 校验阶段结束（正常结束或取消都会触发）：elapsedMillis 为校验耗时。 */
+        default void onVerifyFinish(long elapsedMillis, boolean cancelled) {}
     }
 
     /**

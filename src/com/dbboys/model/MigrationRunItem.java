@@ -131,6 +131,17 @@ public class MigrationRunItem {
     public StringProperty errorCodeProperty() { return errorCode; }
     public void setErrorCode(String errorCode) { this.errorCode.set(errorCode); }
 
+    /** 校验展示状态（独立于迁移 status：NONE 时状态列显示原迁移状态；不写 SQLite 状态列）。 */
+    public enum VerifyState { NONE, VERIFYING, PASSED, FAILED }
+
+    private final javafx.beans.property.ObjectProperty<VerifyState> verifyState =
+            new javafx.beans.property.SimpleObjectProperty<>(VerifyState.NONE);
+    public VerifyState getVerifyState() { return verifyState.get(); }
+    public javafx.beans.property.ObjectProperty<VerifyState> verifyStateProperty() { return verifyState; }
+    public void setVerifyState(VerifyState state) {
+        verifyState.set(state == null ? VerifyState.NONE : state);
+    }
+
     /** 校验明细（源/目标行数、摘要值或失败原因；仅内存，悬停 tooltip 展示）。 */
     private transient String verifyDetail = "";
     public String getVerifyDetail() { return verifyDetail; }

@@ -2,6 +2,7 @@ package com.dbboys.model;
 
 import javafx.beans.property.BooleanProperty;
 import javafx.beans.property.IntegerProperty;
+import javafx.beans.property.LongProperty;
 import javafx.beans.property.ObjectProperty;
 import javafx.beans.property.SimpleBooleanProperty;
 import javafx.beans.property.SimpleIntegerProperty;
@@ -94,6 +95,29 @@ public class MigrationTask extends TreeData {
     /** 保存任务时写入迁移明细的对象；仅在当前保存调用链中传递，不额外持久化快照。 */
     /** 保存后供详情页立即刷新的内存预览；不写入 SQLite。 */
     private transient List<MigrationObjectRef> savePreviewObjects;
+    // ---- 后置校验进度与计时（瞬时运行态，不持久化） ----
+    private final BooleanProperty verifyRunning = new SimpleBooleanProperty(false);
+    private final javafx.beans.property.IntegerProperty verifyDone = new javafx.beans.property.SimpleIntegerProperty(0);
+    private final javafx.beans.property.IntegerProperty verifyTotal = new javafx.beans.property.SimpleIntegerProperty(0);
+    private final LongProperty verifyStartMillis = new javafx.beans.property.SimpleLongProperty(0);
+    private final LongProperty verifyElapsedMillis = new javafx.beans.property.SimpleLongProperty(0);
+
+    public boolean isVerifyRunning() { return verifyRunning.get(); }
+    public BooleanProperty verifyRunningProperty() { return verifyRunning; }
+    public void setVerifyRunning(boolean value) { verifyRunning.set(value); }
+    public int getVerifyDone() { return verifyDone.get(); }
+    public javafx.beans.property.IntegerProperty verifyDoneProperty() { return verifyDone; }
+    public void setVerifyDone(int value) { verifyDone.set(Math.max(0, value)); }
+    public int getVerifyTotal() { return verifyTotal.get(); }
+    public javafx.beans.property.IntegerProperty verifyTotalProperty() { return verifyTotal; }
+    public void setVerifyTotal(int value) { verifyTotal.set(Math.max(0, value)); }
+    public long getVerifyStartMillis() { return verifyStartMillis.get(); }
+    public LongProperty verifyStartMillisProperty() { return verifyStartMillis; }
+    public void setVerifyStartMillis(long value) { verifyStartMillis.set(value); }
+    public long getVerifyElapsedMillis() { return verifyElapsedMillis.get(); }
+    public LongProperty verifyElapsedMillisProperty() { return verifyElapsedMillis; }
+    public void setVerifyElapsedMillis(long value) { verifyElapsedMillis.set(Math.max(0L, value)); }
+
     /** 勾选默认脱敏的表名集合（持久化于 c_options JSON），默认空=不脱敏。 */
     private final java.util.Set<String> maskTables = new java.util.HashSet<>();
 
