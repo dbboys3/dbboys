@@ -127,22 +127,70 @@ public final class TypeMappingResolver {
                                         String sourceProductDbType,
                                         String targetProductDbType,
                                         ColumnsInfo column, List<String> warnings) {
-        String mapped = mapDefaultTypeInternal(sourceDbType, targetDbType,
-                sourceProductDbType, targetProductDbType, column, warnings);
-        // GBase 8C RAW 列为 hex 文本语义（setBytes 报 raw/bytea 类型错误），默认映射统一收敛为 BYTEA
-        if (mapped != null && "GBASE 8C".equalsIgnoreCase(targetProductDbType)
-                && "RAW".equalsIgnoreCase(ColumnType.baseName(mapped))) {
-            mapped = "BYTEA";
-        }
+        return mapDefaultType(sourceDbType, TargetSemantics.of(targetProductDbType, targetDbType),
+                sourceProductDbType, column, warnings);
+    }
+
+    public static String mapDefaultType(String sourceDbType, TargetSemantics target,
+                                        String sourceProductDbType,
+                                        ColumnsInfo column, List<String> warnings) {
+        String mapped = mapDefaultTypeInternal(sourceDbType, target, sourceProductDbType, column, warnings);
+        mapped = normalizeMappedBinaryType(mapped, target, sourceDbType, sourceProductDbType,
+                ColumnType.baseName(column == null ? null : column.getColType()));
         return applyMysqlUnsignedTargetType(mapped, sourceDbType, sourceProductDbType,
-                targetDbType, targetProductDbType, column);
+                target.mappingType(), target.physicalProduct(), column,
+                target.isPhysicalProduct("GBASE 8C") && target.isModeId(CompatibilityModes.MYSQL));
+    }
+
+    /**
+     * 二进制目标类型统一收敛规则：GBase 8C 的 RAW/LONG RAW 及映射为 RAW 的列用 BYTEA；金仓（Oracle 语义）
+     * 的 RAW 映射列用 BYTEA；GBase 8S Oracle 模式下非 Oracle 来源的 RAW 用 VARBINARY（RAW 为 hex 文本语义）。
+     */
+    public static String normalizeMappedBinaryType(String typeSql, TargetSemantics target,
+                                                   String sourceDbType, String sourceProductDbType,
+                                                   String sourceBaseType) {
+        if (typeSql == null || typeSql.isBlank() || target == null) {
+            return typeSql;
+        }
+        String trimmed = typeSql.trim();
+        String upper = trimmed.toUpperCase(Locale.ROOT);
+        if (target.isPhysicalProduct("GBASE 8C") && target.isModeId(CompatibilityModes.MYSQL)) {
+            // GBase 8C B 模式下 LONGBLOB/VARBINARY 等为 jdbcType=1111(OTHER) 域类型，驱动 setBytes 会存成 hex 文本；
+            // BYTEA 参数为 jdbcType=-2，原生收发 byte[]。用户保留源类型/自定义类型映射不走这里。
+            switch (ColumnType.baseName(trimmed)) {
+                case "BINARY", "VARBINARY", "TINYBLOB", "BLOB", "MEDIUMBLOB", "LONGBLOB", "BYTEA", "RAW", "LONG RAW" -> {
+                    return "BYTEA";
+                }
+                default -> { return typeSql; }
+            }
+        }
+        if (target.isPhysicalProduct("GBASE 8C")
+                && ("RAW".equalsIgnoreCase(sourceBaseType) || "LONG RAW".equalsIgnoreCase(sourceBaseType)
+                || "RAW".equalsIgnoreCase(ColumnType.baseName(trimmed)))) {
+            return "BYTEA";
+        }
+        if (target.isMappingType("ORACLE") && target.isPhysicalProduct("KINGBASE")
+                && upper.startsWith("RAW")) {
+            return "BYTEA";
+        }
+        if (target.isPhysicalProduct("GBASE 8S") && target.isMappingType("ORACLE")
+                && !"ORACLE".equalsIgnoreCase(sourceProductDbType) && !"ORACLE".equalsIgnoreCase(sourceDbType)
+                && upper.startsWith("RAW")) {
+            String rest = trimmed.length() > 3 ? trimmed.substring(3).trim() : "";
+            return rest.startsWith("(") ? "VARBINARY" + rest : "VARBINARY(16)";
+        }
+        return typeSql;
     }
 
     private static String applyMysqlUnsignedTargetType(String mapped, String sourceDbType,
                                                        String sourceProductDbType,
                                                        String targetDbType, String targetProductDbType,
-                                                       ColumnsInfo column) {
+                                                       ColumnsInfo column, boolean gbase8cMysqlMode) {
         if (mapped == null || column == null || !ColumnType.of(column).unsigned()) {
+            return mapped;
+        }
+        // GBase 8C B 模式原生支持整型 UNSIGNED，不做 PG 族数值加宽，避免拼出 NUMERIC UNSIGNED 非法语法
+        if (gbase8cMysqlMode) {
             return mapped;
         }
         boolean mysqlSource = TypeFamily.of(sourceDbType) == TypeFamily.MYSQL
@@ -184,10 +232,11 @@ public final class TypeMappingResolver {
         return mapped;
     }
 
-    private static String mapDefaultTypeInternal(String sourceDbType, String targetDbType,
+    private static String mapDefaultTypeInternal(String sourceDbType, TargetSemantics target,
                                         String sourceProductDbType,
-                                        String targetProductDbType,
                                         ColumnsInfo column, List<String> warnings) {
+        String targetDbType = target.mappingType();
+        String targetProductDbType = target.physicalProduct();
         ColumnType sourceColumn = ColumnType.of(column);
         List<String> effectiveWarnings = warnings == null ? new ArrayList<>() : warnings;
 
@@ -216,13 +265,11 @@ public final class TypeMappingResolver {
             // 达梦/金仓（Oracle 模式）支持原生 Oracle 风格 INTERVAL；GBase 8C 按文本存源间隔字符串避免 PG interval 格式变形
             boolean oracleIntervalSource = TypeFamily.of(sourceDbType) == TypeFamily.ORACLE
                     || TypeFamily.of(sourceProductDbType) == TypeFamily.ORACLE;
-            if (oracleIntervalSource
-                    && ("DAMENG".equalsIgnoreCase(targetDbType) || "DAMENG".equalsIgnoreCase(targetProductDbType)
-                    || "KINGBASE".equalsIgnoreCase(targetDbType) || "KINGBASE".equalsIgnoreCase(targetProductDbType))) {
+            if (oracleIntervalSource && (target.isProductTarget("DAMENG") || target.isProductTarget("KINGBASE"))) {
                 return isYearMonthInterval(sourceColumn)
                         ? "INTERVAL YEAR TO MONTH" : "INTERVAL DAY TO SECOND";
             }
-            if ("GBASE 8C".equalsIgnoreCase(targetDbType) || "GBASE 8C".equalsIgnoreCase(targetProductDbType)) {
+            if (target.isProductTarget("GBASE 8C")) {
                 return "TEXT";
             }
             String rawIv = sourceColumn.raw() == null ? "" : sourceColumn.raw().toUpperCase(Locale.ROOT);
@@ -257,7 +304,7 @@ public final class TypeMappingResolver {
             }
         }
 
-        TypeProfile profile = TypeProfileRegistry.resolve(targetProductDbType, targetDbType);
+        TypeProfile profile = TypeProfileRegistry.resolve(targetProductDbType, targetDbType, target.modeId());
         String exact = profile.exactTypeMappings().get(sourceColumn.base());
         if (exact != null) {
             return exact;

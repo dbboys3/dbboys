@@ -163,10 +163,11 @@ final class TablePostVerifier {
                             TablePlan plan;
                             while (!cancelled.getAsBoolean() && (plan = dataQueue.poll()) != null) {
                                 try {
+                                    TablePairComparator.FieldHints hints = sharedFieldHints(conns, plan);
                                     Digest src = conns.source(plan.table())
-                                            .digest(plan.sourceTableSql(), plan.columnNames(), plan.types());
+                                            .digest(plan.sourceTableSql(), plan.columnNames(), plan.types(), hints);
                                     Digest tgt = conns.target()
-                                            .digest(plan.targetTableSql(), plan.columnNames(), plan.types());
+                                            .digest(plan.targetTableSql(), plan.columnNames(), plan.types(), hints);
                                     boolean matched = src.sameAs(tgt);
                                     notifyResult(listener, plan.table(), matched
                                                     ? I18n.t("migration.verify.pass", "通过")
@@ -264,6 +265,24 @@ final class TablePostVerifier {
         }
     }
 
+    /**
+     * 计算源/目标共享的 FieldHints（mergeFieldHints 统一工厂），两侧按各自 types 取值但共享
+     * 时间精度上限与 INTERVAL 归一标志，与手动比对服务 TableCompareService 共用同一 hints 口径。
+     */
+    private static TablePairComparator.FieldHints sharedFieldHints(WorkerConns conns, TablePlan plan) {
+        try {
+            TablePairComparator.SideColumnProfile src = conns.source(plan.table())
+                    .columnProfile(plan.sourceTableSql(), plan.columnNames());
+            TablePairComparator.SideColumnProfile tgt = conns.target()
+                    .columnProfile(plan.targetTableSql(), plan.columnNames());
+            return TablePairComparator.mergeFieldHints(src, tgt);
+        } catch (Exception e) {
+            log.debug("Shared field hints lookup failed for {}, fallback to per-side hints: {}",
+                    plan.table() == null ? "-" : plan.table().displayName(), e.getMessage());
+            return null;
+        }
+    }
+
     private static String formatDataDetail(Digest src, Digest tgt, TablePlan plan, RowOutcome rc) {
         StringBuilder detail = new StringBuilder();
         detail.append("源摘要 count/sum/xor=").append(src.count()).append('/')
@@ -289,6 +308,11 @@ final class TablePostVerifier {
 
     static Digest digestResultSet(ResultSet rs, int[] colIndexes, TypeMapper.GenericType[] types) throws Exception {
         return TablePairComparator.digestResultSet(rs, colIndexes, types);
+    }
+
+    static Digest digestResultSet(ResultSet rs, int[] colIndexes, TypeMapper.GenericType[] types,
+                                  TablePairComparator.FieldHints hints) throws Exception {
+        return TablePairComparator.digestResultSet(rs, colIndexes, types, hints);
     }
 
     private static void notifyResult(TableMigrationService.ProgressListener listener,

@@ -188,6 +188,13 @@ public final class MigrationConnectInfo {
         return resolveDbTypeFromSqlMode(effectiveMode, fallbackDbType);
     }
 
+    /** 原生 DDL 透传前的模式一致性门控：任一侧 modeId 未知时放行给原有效类型判断，已知时必须一致。 */
+    public static boolean isSameCompatibilityMode(String sourceModeId, String targetModeId) {
+        return sourceModeId == null || sourceModeId.isBlank()
+                || targetModeId == null || targetModeId.isBlank()
+                || sourceModeId.trim().equalsIgnoreCase(targetModeId.trim());
+    }
+
     /** 源端类型与目标端类型不同（库类型与 sqlmode 未完全一致）才需要 TypeMapper 数据类型映射。 */
     public static boolean requiresTypeMapping(String sourceType, String targetType) {
         String source = sourceType == null ? "" : sourceType.trim();

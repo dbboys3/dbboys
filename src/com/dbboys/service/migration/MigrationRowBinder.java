@@ -24,48 +24,74 @@ public final class MigrationRowBinder {
     private static final java.time.format.DateTimeFormatter HH_MM_SS =
             java.time.format.DateTimeFormatter.ofPattern("HH:mm:ss");
 
-    /** 单列绑定配置：源类型用于时间/值来源判定，targetType 优先决定目标列类型族。intervalStyle：0 非间隔列，1 DM 字面量，2 裸文本；blobParam 标记目标参数元数据为 Types.BLOB（如 GBase 8C A 模式 blob 需 setBlob 而非 setBytes）。 */
+    /**
+     * 单列绑定配置：源类型用于时间/值来源判定，targetType 优先决定目标列类型族。intervalStyle：0 非间隔列，1 DM 字面量，2 裸文本；
+     * paramJdbcType/paramTypeName 来自目标 PreparedStatement 参数元数据（paramJdbcType=0 表示未知，此时回退 postgresTarget 布尔口径）；
+     * blobParam 标记目标参数元数据为 Types.BLOB（blob 需 setBlob 而非 setBytes）。
+     */
     public record ColumnBinding(TypeMapper.GenericType sourceType,
                                 TypeMapper.GenericType targetType,
                                 boolean rawHex,
                                 int intervalStyle,
                                 int intervalScale,
-                                boolean blobParam) {
+                                boolean blobParam,
+                                int paramJdbcType,
+                                String paramTypeName) {
+        public ColumnBinding(TypeMapper.GenericType sourceType,
+                             TypeMapper.GenericType targetType,
+                             boolean rawHex, int intervalStyle, int intervalScale, boolean blobParam) {
+            this(sourceType, targetType, rawHex, intervalStyle, intervalScale, blobParam, 0, null);
+        }
+
         public ColumnBinding(TypeMapper.GenericType sourceType,
                              TypeMapper.GenericType targetType,
                              boolean rawHex,
                              int intervalStyle,
                              int intervalScale) {
-            this(sourceType, targetType, rawHex, intervalStyle, intervalScale, false);
+            this(sourceType, targetType, rawHex, intervalStyle, intervalScale, false, 0, null);
         }
 
         public ColumnBinding(TypeMapper.GenericType sourceType,
                              TypeMapper.GenericType targetType,
                              boolean rawHex) {
-            this(sourceType, targetType, rawHex, 0, -1, false);
+            this(sourceType, targetType, rawHex, 0, -1, false, 0, null);
         }
 
         public ColumnBinding(TypeMapper.GenericType sourceType,
                              TypeMapper.GenericType targetType,
                              boolean rawHex,
                              int intervalStyle) {
-            this(sourceType, targetType, rawHex, intervalStyle, -1, false);
+            this(sourceType, targetType, rawHex, intervalStyle, -1, false, 0, null);
         }
 
         public ColumnBinding withRawHex(boolean value) {
-            return new ColumnBinding(sourceType, targetType, value, intervalStyle, intervalScale, blobParam);
+            return new ColumnBinding(sourceType, targetType, value, intervalStyle, intervalScale, blobParam, paramJdbcType, paramTypeName);
         }
 
         public ColumnBinding withIntervalStyle(int value) {
-            return new ColumnBinding(sourceType, targetType, rawHex, value, intervalScale, blobParam);
+            return new ColumnBinding(sourceType, targetType, rawHex, value, intervalScale, blobParam, paramJdbcType, paramTypeName);
         }
 
         public ColumnBinding withIntervalScale(int value) {
-            return new ColumnBinding(sourceType, targetType, rawHex, intervalStyle, value, blobParam);
+            return new ColumnBinding(sourceType, targetType, rawHex, intervalStyle, value, blobParam, paramJdbcType, paramTypeName);
         }
 
         public ColumnBinding withBlobParam(boolean value) {
-            return new ColumnBinding(sourceType, targetType, rawHex, intervalStyle, intervalScale, value);
+            return new ColumnBinding(sourceType, targetType, rawHex, intervalStyle, intervalScale, value, paramJdbcType, paramTypeName);
+        }
+
+        public ColumnBinding withParamMeta(int jdbcType, String typeName) {
+            return new ColumnBinding(sourceType, targetType, rawHex, intervalStyle, intervalScale,
+                    jdbcType == Types.BLOB, jdbcType, typeName);
+        }
+
+        /** 目标参数是否按 json/jsonb 处理：有参数元数据以参数类型名或 jdbcType=OTHER 为准，否则返回 null 交由调用方兜底。 */
+        public Boolean jsonParameterOrNull() {
+            if (paramTypeName != null && !paramTypeName.isBlank()) {
+                String tn = paramTypeName.toLowerCase(Locale.ROOT);
+                return tn.contains("json") || paramJdbcType == Types.OTHER;
+            }
+            return null;
         }
     }
 
@@ -119,7 +145,7 @@ public final class MigrationRowBinder {
             int intervalStyle = intervalStyleForParameter(typeNames[i], jdbcTypes[i]);
             int intervalScale = intervalStyle == 1 && scales[i] >= 0 && scales[i] <= 9 ? scales[i] : -1;
             result[i] = base[i].withRawHex(raw).withIntervalStyle(intervalStyle).withIntervalScale(intervalScale)
-                    .withBlobParam(jdbcTypes[i] == Types.BLOB);
+                    .withParamMeta(jdbcTypes[i], typeNames[i]);
         }
         return result;
     }
@@ -209,7 +235,10 @@ public final class MigrationRowBinder {
         TypeMapper.GenericType effective = column.targetType() != null ? column.targetType() : sourceType;
         boolean rawHex = column.rawHex();
         if (value == null) {
-            ps.setNull(index, column.blobParam() ? Types.BLOB : sqlTypeForNull(effective, postgresTarget));
+            int nullType = column.blobParam() ? Types.BLOB
+                    : (isStandardNullJdbcType(column.paramJdbcType()) ? column.paramJdbcType()
+                    : sqlTypeForNull(effective, postgresTarget));
+            ps.setNull(index, nullType);
             return;
         }
         if (column.intervalStyle() != 0) {
@@ -251,8 +280,8 @@ public final class MigrationRowBinder {
                 ps.setBigDecimal(index, new java.math.BigDecimal(numberVal.toString()));
             }
         } else if (value instanceof byte[] bytes) {
-            if (postgresTarget && column.blobParam()) {
-                // GBase 8C A 模式 blob 列只接受 setBlob，setBytes 会被驱动标为 bytea 而报 42804
+            if (column.blobParam()) {
+                // 参数元数据为 Types.BLOB 的目标列只接受 setBlob（如 GBase 8C A 模式 blob，setBytes 报 42804）
                 ps.setBlob(index, new javax.sql.rowset.serial.SerialBlob(bytes));
             } else if (rawHex) {
                 ps.setString(index, toHex(bytes));
@@ -289,7 +318,9 @@ public final class MigrationRowBinder {
             else ps.setDate(index, dateVal);
         } else {
             String s = String.valueOf(value);
-            if (postgresTarget && effective == TypeMapper.GenericType.JSON) {
+            Boolean jsonParam = effective == TypeMapper.GenericType.JSON ? column.jsonParameterOrNull() : null;
+            if (effective == TypeMapper.GenericType.JSON
+                    && (jsonParam != null ? jsonParam : postgresTarget)) {
                 ps.setObject(index, s, Types.OTHER);
             } else if (isIntegerFamily(effective)) {
                 try {
@@ -371,6 +402,21 @@ public final class MigrationRowBinder {
             return true;
         } catch (Exception e) {
             return false;
+        }
+    }
+
+    /** setNull 只直接采用参数元数据里的标准正 JDBC 类型码；OTHER/NULL/厂商私有负值码回退 sqlTypeForNull 保守类型。 */
+    private static boolean isStandardNullJdbcType(int jdbcType) {
+        switch (jdbcType) {
+            case Types.TINYINT, Types.SMALLINT, Types.INTEGER, Types.BIGINT,
+                 Types.DECIMAL, Types.NUMERIC, Types.FLOAT, Types.DOUBLE, Types.REAL,
+                 Types.CHAR, Types.VARCHAR, Types.NCHAR, Types.NVARCHAR,
+                 Types.DATE, Types.TIME, Types.TIMESTAMP,
+                 Types.BINARY, Types.VARBINARY, Types.LONGVARBINARY,
+                 Types.BLOB, Types.CLOB, Types.BOOLEAN:
+                return true;
+            default:
+                return false;
         }
     }
 

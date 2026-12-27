@@ -349,6 +349,8 @@ public class TableMigrationService {
                                    boolean finalResult, boolean passed, int doneCount, int totalCount) {}
         /** 校验阶段结束（正常结束或取消都会触发）：elapsedMillis 为校验耗时。 */
         default void onVerifyFinish(long elapsedMillis, boolean cancelled) {}
+        /** 目标兼容模式解析完成回调：参数为规范化 modeId（用于任务持久化记录与展示）。 */
+        default void onTargetModeResolved(String modeId) {}
     }
 
     /**
@@ -423,21 +425,40 @@ public class TableMigrationService {
         BackgroundSqlService.updateBackSqlUIOnStart();
 
         try {
-            // 迁移任务保存了目标 SQLMODE 时直接使用；仅旧任务或未保存调用做一次临时探测。
+            // 目标模式只按库级/实例级实时探测获取（不读连接属性里的 SQLMODE），探测失败回退任务或连接缓存兜底
             Connect targetSessionConnect = buildTargetSessionConnect(request, ctx.resolver);
             ctx.targetPlatform = ctx.resolver.requirePlatform(targetSessionConnect);
-            ctx.targetMappingType = resolveSavedTargetMappingType(targetSessionConnect);
-            if (ctx.targetMappingType == null) {
-                Connection targetConn = openTargetConnection(targetSessionConnect);
-                try {
-                    ctx.targetMappingType = resolveTargetMappingType(targetSessionConnect, targetConn, ctx.resolver);
-                } finally {
-                    SessionHolder.closeQuietly(targetConn);
+            String targetModeDbName = request.targetDatabase() != null && !request.targetDatabase().isBlank()
+                    ? request.targetDatabase() : targetSessionConnect.getCatalog();
+            String chosenSqlMode = probeLiveTargetSqlMode(targetSessionConnect, ctx.resolver, targetModeDbName);
+            if (chosenSqlMode != null) {
+                ctx.targetMappingType = MigrationConnectInfo.resolveDbTypeFromSqlMode(
+                        chosenSqlMode, targetSessionConnect.getDbtype());
+                ctx.targetModeId = com.dbboys.service.migration.type.CompatibilityModes
+                        .fromSqlMode(chosenSqlMode, targetSessionConnect.getDbtype());
+            } else {
+                ctx.targetMappingType = resolveSavedTargetMappingType(targetSessionConnect);
+                if (ctx.targetMappingType == null) {
+                    Connection targetConn = openTargetConnection(targetSessionConnect);
+                    try {
+                        ctx.targetMappingType = resolveTargetMappingType(targetSessionConnect, targetConn, ctx.resolver);
+                    } finally {
+                        SessionHolder.closeQuietly(targetConn);
+                    }
                 }
+                ctx.targetModeId = com.dbboys.service.migration.type.CompatibilityModes
+                        .fromSqlMode(targetSessionConnect.getSqlmode(), targetSessionConnect.getDbtype());
+            }
+            if (ctx.targetModeId == null) {
+                ctx.targetModeId = com.dbboys.service.migration.type.CompatibilityModes
+                        .inferModeId(ctx.targetMappingType, targetSessionConnect.getDbtype());
             }
             ctx.targetParser = resolveTargetParser(targetSessionConnect, ctx.targetMappingType);
-            ctx.dialect = MigrationDialectContext.create(request, ctx.targetMappingType);
-            logFile("Resolved target mapping type=" + ctx.targetMappingType);
+            ctx.dialect = MigrationDialectContext.create(request, ctx.targetMappingType, ctx.targetModeId);
+            ctx.targetSemantics = ctx.dialect.targetSemantics;
+            logFile("Resolved target mapping type=" + ctx.targetMappingType
+                    + ", modeId=" + ctx.targetModeId);
+            if (ctx.listener != null) ctx.listener.onTargetModeResolved(ctx.targetModeId);
             Map<GroupKey, List<MigrationObjectRef>> groups = groupObjects(request.objects());
             GroupKey sourceGroup = groups.isEmpty() ? null : groups.keySet().iterator().next();
             ctx.sourceEffectiveType = resolveSourceEffectiveType(ctx, sourceGroup);
@@ -1949,7 +1970,12 @@ public class TableMigrationService {
 
     /** PG 系 SERIAL/IDENTITY 列按源显式值装载后推进目标序列，避免后续默认取值撞主键。 */
     private static boolean needsSerialSequenceSync(MigrationContext ctx, TablePipe pipe) {
+        boolean gbase8cMysqlAuto = ctx.dialect.targetSemantics != null
+                && ctx.dialect.targetSemantics.isPhysicalProduct("GBASE 8C")
+                && ctx.dialect.targetSemantics.isModeId(
+                        com.dbboys.service.migration.type.CompatibilityModes.MYSQL);
         return ctx.request.migrateData() && pipe.failure == null && ctx.dialect.postgresTarget
+                && !gbase8cMysqlAuto
                 && pipe.autoSerialColArgs != null && !pipe.autoSerialColArgs.isEmpty()
                 && pipe.targetTableSql != null && pipe.serialTableArg != null;
     }
@@ -2155,6 +2181,43 @@ public class TableMigrationService {
                 targetSessionConnect, targetConn);
     }
 
+    /**
+     * 在单条临时目标连接内完成一次实时模式探测：库级模式平台按目标库名直读库属性，
+     * 实例级模式平台读实例当前模式。GBase 8S 会话 SQLMODE 沿用原有专门解析分支，此处返回 null。
+     * 探测失败返回 null 由调用方回退缓存/保存口径。
+     */
+    private static String probeLiveTargetSqlMode(Connect targetSessionConnect,
+                                                 DatabasePlatformResolver resolver,
+                                                 String targetDatabase) {
+        if (targetSessionConnect == null || resolver == null
+                || targetSessionConnect.getDbtype() == null
+                || "GBASE 8S".equalsIgnoreCase(targetSessionConnect.getDbtype().trim())) {
+            return null;
+        }
+        try {
+            if (!(resolver.sqlexe(targetSessionConnect) instanceof com.dbboys.core.SqlModeCapability capability)) {
+                return null;
+            }
+            boolean dbLevel = capability.isDatabaseLevelSqlMode();
+            if (dbLevel && (targetDatabase == null || targetDatabase.isBlank()
+                    || "N/A".equalsIgnoreCase(targetDatabase.trim()))) {
+                return null;
+            }
+            Connection conn = openTargetConnection(targetSessionConnect);
+            try {
+                String live = dbLevel
+                        ? capability.sqlModeOfDatabase(conn, targetDatabase.trim())
+                        : capability.currentSqlMode(conn);
+                return live == null || live.isBlank() || "sqlmode=none".equalsIgnoreCase(live.trim()) ? null : live;
+            } finally {
+                SessionHolder.closeQuietly(conn);
+            }
+        } catch (Exception e) {
+            log.debug("Live target sqlmode probe failed, fallback to saved/cached mode: {}", e.getMessage());
+            return null;
+        }
+    }
+
     /** 迁移任务保存的目标 SQLMODE；未保存时返回 null，由旧任务探测兜底。 */
     private static String resolveSavedTargetMappingType(Connect target) {
         if (target == null || target.getSqlmode() == null || target.getSqlmode().isBlank()
@@ -2242,8 +2305,8 @@ public class TableMigrationService {
         boolean selectAllSourceColumns = columns.size() == sourceColumnCount;
         int columnCount = columns.size();
         TypeMapper.GenericType[] types = new TypeMapper.GenericType[columnCount];
-        // 字段类型转换以源端 sqlmode 有效类型为准
-        String sourceType = sourceMappingType(ctx);
+        // 字段类型转换与源标识符引用以源表所属库/模式的 sqlmode 有效类型为准
+        String sourceType = MigrationDdlPlanner.resolveTableSourceMappingType(ctx, ws, table);
         String sourceTableName = quoteSourceTable(ctx.request.source(), sourceType, sourceObjectArg);
         String targetType = targetTypeForDdl(ctx);
         boolean mysqlQuoteTarget = "MYSQL".equalsIgnoreCase(targetType);
@@ -3356,6 +3419,8 @@ public class TableMigrationService {
         SqlParser targetParser;
         /** 目标端类型映射基准：支持 sqlmode 的平台以探测到的 sqlmode 为准，否则=目标连接 dbtype。 */
         String targetMappingType;
+        String targetModeId;
+        com.dbboys.service.migration.type.TargetSemantics targetSemantics;
         /** 源端语义基准：当前源库 SQLMODE；字段类型映射仍使用 source dbtype。 */
         String sourceEffectiveType;
         int total;
@@ -3373,6 +3438,7 @@ public class TableMigrationService {
         final ConcurrentHashMap<String, Object> tableDdlLocks = new ConcurrentHashMap<>();
         /** GBase 8s 各表自身 SQLMODE 对应的源类型映射字面量缓存。 */
         final ConcurrentHashMap<String, String> tableSourceMappingTypes = new ConcurrentHashMap<>();
+        final ConcurrentHashMap<String, String> sourceModeIds = new ConcurrentHashMap<>();
     }
 
     /** 数据装载后延迟执行的表级 DDL（约束），失败时归因到所属表。 */

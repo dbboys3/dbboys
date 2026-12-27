@@ -67,7 +67,7 @@ public final class TypeMapper {
     // 平台字面量判断（与各方言 DB_TYPE 常量一致，忽略大小写）
     // ------------------------------------------------------------------
 
-    private static boolean is(String dbType, String expected) {
+    static boolean is(String dbType, String expected) {
         return dbType != null && dbType.equalsIgnoreCase(expected);
     }
 
@@ -82,7 +82,7 @@ public final class TypeMapper {
     }
 
     /** Informix 系：GBASE 8S / INFORMIX（LVARCHAR、DATETIME 限定词、BYTE/TEXT 一致）。 */
-    private static boolean isInformixFamily(String dbType) {
+    static boolean isInformixFamily(String dbType) {
         return TypeFamily.of(dbType) == TypeFamily.INFORMIX;
     }
 
@@ -124,6 +124,12 @@ public final class TypeMapper {
                                         List<String> warnings) {
         return TypeMappingResolver.mapDefaultType(sourceDbType, targetDbType,
                 sourceProductDbType, targetProductDbType, column, warnings);
+    }
+
+    public static String mapDefaultType(String sourceDbType, TargetSemantics target,
+                                        String sourceProductDbType,
+                                        ColumnsInfo column, List<String> warnings) {
+        return TypeMappingResolver.mapDefaultType(sourceDbType, target, sourceProductDbType, column, warnings);
     }
 
     /**
@@ -180,7 +186,7 @@ public final class TypeMapper {
      * 先全串匹配（如 Informix 的 DATETIME YEAR TO SECOND），不匹配再退到第一个词。
      * 命中返回 trim 后的目标类型文本，未命中或覆盖值为空白返回 null。
      */
-    private static String globalOverrideFor(Map<String, String> globalTypeOverrides, String colType) {
+    static String globalOverrideFor(Map<String, String> globalTypeOverrides, String colType) {
         if (globalTypeOverrides == null || globalTypeOverrides.isEmpty()) {
             return null;
         }
@@ -597,7 +603,7 @@ public final class TypeMapper {
         return whole + "." + sb;
     }
 
-    private static boolean isConstrainedColumn(String colName, List<String> pkCols,
+    static boolean isConstrainedColumn(String colName, List<String> pkCols,
                                                List<TableConstraint> constraints) {
         if (colName == null) return false;
         String clean = colName.replace("\"", "").replace("`", "").trim();
@@ -623,7 +629,7 @@ public final class TypeMapper {
         return false;
     }
 
-    private static boolean customTypeSqlGuard(boolean preserve, boolean excluded, boolean whitelist,
+    static boolean customTypeSqlGuard(boolean preserve, boolean excluded, boolean whitelist,
                                               String lengthOverride, String globalOverride, boolean autoByType) {
         return preserve || excluded || whitelist || autoByType
                 || (lengthOverride != null && !lengthOverride.isBlank()) || globalOverride != null;
@@ -1047,7 +1053,26 @@ public final class TypeMapper {
                 mysqlQuoteIdentifiers, oracleQuoteIdentifiers,
                 true, new ArrayList<>(), tableConstraints,
                 sourceProductDbType, targetProductDbType, preserveSourceTypes,
-                excludedSourceTypes, columnTargetTypeOverrides)) + ";";
+                excludedSourceTypes, columnTargetTypeOverrides, null)) + ";";
+    }
+
+    /** 直接传入迁移初始化时解析好的 TargetSemantics，保留精确 modeId，不重新按字面量推断。 */
+    public static String buildCreateTableScript(String sourceDbType, TargetSemantics target,
+            String sourceProductDbType, String tableName, List<ColumnsInfo> columns,
+            List<String> primaryKeyColumns, String tableComment, List<String> warnings,
+            Map<String, String> globalTypeOverrides, boolean mysqlQuoteIdentifiers,
+            boolean oracleQuoteIdentifiers, List<TableConstraint> tableConstraints,
+            boolean preserveSourceTypes, Set<String> excludedSourceTypes,
+            Map<String, String> columnTargetTypeOverrides) {
+        if (target == null) {
+            throw new IllegalArgumentException("target semantics is required");
+        }
+        return String.join(";\n", buildStatements(sourceDbType, target.mappingType(), tableName, columns,
+                primaryKeyColumns, tableComment, warnings, globalTypeOverrides,
+                mysqlQuoteIdentifiers, oracleQuoteIdentifiers,
+                true, new ArrayList<>(), tableConstraints,
+                sourceProductDbType, target.physicalProduct(), preserveSourceTypes,
+                excludedSourceTypes, columnTargetTypeOverrides, target)) + ";";
     }
 
     /**
@@ -1084,7 +1109,7 @@ public final class TypeMapper {
         List<String> statements = buildStatements(sourceDbType, targetDbType, tableName, columns,
                 primaryKeyColumns, tableComment, warnings, globalTypeOverrides,
                 false, is(targetDbType, "ORACLE"), false, pkStatements, List.of(),
-                sourceProductDbType, targetProductDbType, false, Set.of(), Map.of());
+                sourceProductDbType, targetProductDbType, false, Set.of(), Map.of(), null);
         String createTable = statements.get(0) + ";";
         List<String> constraintStatements = new ArrayList<>();
         for (String pk : pkStatements) {
@@ -1110,7 +1135,9 @@ public final class TypeMapper {
             List<TableConstraint> tableConstraints,
             String sourceProductDbType, String targetProductDbType,
             boolean preserveSourceTypes, Set<String> excludedSourceTypes,
-            Map<String, String> columnTargetTypeOverrides) {
+            Map<String, String> columnTargetTypeOverrides, TargetSemantics targetOverride) {
+        TargetSemantics target = targetOverride != null ? targetOverride
+                : TargetSemantics.of(targetProductDbType, targetDbType);
         boolean mysql = is(targetDbType, "MYSQL");
         boolean pg = isPostgresFamily(targetDbType);
         boolean postgresProduct = isPostgresFamily(targetProductDbType);
@@ -1167,6 +1194,11 @@ public final class TypeMapper {
 
         List<String> lines = new ArrayList<>();
         List<ColumnsInfo> commentedColumns = new ArrayList<>();
+        AutoIncrementPolicy autoPolicy = new AutoIncrementPolicy(
+                target, mysql, pg, informixFamily, oracleFamily, sqlite);
+        ColumnPlan columnPlan = new ColumnPlan(sourceDbType, target, sourceProductDbType,
+                preserveSourceTypes, excludedSourceTypes, globalTypeOverrides,
+                columnTargetTypeOverrides, autoPolicy, mysql, oracleFamily);
         for (ColumnsInfo column : columns) {
             String col = colName(column);
             String outputCol = oracleTarget
@@ -1175,86 +1207,6 @@ public final class TypeMapper {
                     : sqlserverTarget ? quoteSqlServerName(col) : col;
             GenericType gt = normalize(sourceDbType, column);
             boolean auto = column.isIsAutoincrement();
-            String globalOverride =
-                    globalOverrideFor(globalTypeOverrides, column.getColType());
-
-            // 自增列的类型替换（PG / Informix 系用 SERIAL 系列类型；GBase 8S MySQL 模式用 INT/BIGINT AUTO_INCREMENT，
-            // 因为该模式的 SERIAL 关键字对应 BIGINT 自增而非 INT 自增）
-            String typeSql;
-            boolean autoHandledByType = false;
-            boolean unmappedInWhitelist = !preserveSourceTypes
-                    && globalTypeOverrides != null
-                    && !globalTypeOverrides.isEmpty()
-                    && globalOverride == null;
-            boolean excludedSourceType = excludedSourceTypes != null
-                    && excludedSourceTypes.contains(
-                    ColumnType.baseName(column.getColType()));
-            String lengthOverride = columnTargetTypeOverrides == null
-                    ? null : columnTargetTypeOverrides.get(column.getColName());
-            if (preserveSourceTypes || excludedSourceType || unmappedInWhitelist) {
-                typeSql = sourceTypeDeclaration(column);
-            } else if (lengthOverride != null && !lengthOverride.isBlank()) {
-                typeSql = lengthOverride;
-                warnings.add("列 " + col + " 超出最大长度，按界面规则使用目标类型 " + typeSql);
-            } else if (globalOverride != null) {
-                // 全局自定义目标类型：原样使用，跳过归一化/类型映射（含 SERIAL 替换）
-                typeSql = globalOverride;
-                warnings.add("列 " + col + " 使用全局自定义目标类型 " + typeSql);
-            } else if (auto && is(targetProductDbType, "GBASE 8S") && mysql) {
-                if (gt == GenericType.BIGINT) {
-                    typeSql = "BIGINT AUTO_INCREMENT";
-                    autoHandledByType = true;
-                } else if (gt == GenericType.INTEGER || gt == GenericType.TINYINT
-                        || gt == GenericType.SMALLINT) {
-                    typeSql = "INT AUTO_INCREMENT";
-                    autoHandledByType = true;
-                } else {
-                    warnings.add("列 " + col + " 标记为自增但不是整型，已按普通列处理");
-                    typeSql = mapDefaultType(sourceDbType, targetDbType,
-                            sourceProductDbType, targetProductDbType, column, warnings);
-                }
-            } else if (auto && is(targetProductDbType, "GBASE 8C")) {
-                // GBase 8C A 模式不支持 IDENTITY 子句与 AUTO_INCREMENT，用 SERIAL/BIGSERIAL（允许显式值装载）
-                if (gt == GenericType.BIGINT) {
-                    typeSql = "BIGSERIAL";
-                    autoHandledByType = true;
-                } else if (gt == GenericType.INTEGER || gt == GenericType.TINYINT
-                        || gt == GenericType.SMALLINT) {
-                    typeSql = "SERIAL";
-                    autoHandledByType = true;
-                } else {
-                    warnings.add("列 " + col + " 标记为自增但不是整型，已按普通列处理");
-                    typeSql = mapDefaultType(sourceDbType, targetDbType,
-                            sourceProductDbType, targetProductDbType, column, warnings);
-                }
-            } else if (auto && (pg || informixFamily || is(targetProductDbType, "GBASE 8S")
-                    || is(targetProductDbType, "INFORMIX"))) {
-                if (gt == GenericType.INTEGER) {
-                    typeSql = "SERIAL";
-                    autoHandledByType = true;
-                } else if (gt == GenericType.BIGINT) {
-                    typeSql = "BIGSERIAL";
-                    autoHandledByType = true;
-                } else {
-                    warnings.add("列 " + col + " 标记为自增但不是整型，"
-                            + targetDbType.toUpperCase(Locale.ROOT)
-                            + " 仅整型支持 SERIAL，已按普通列处理");
-                    typeSql = toTargetType(targetDbType, gt, column, warnings);
-                }
-            } else {
-                typeSql = mapDefaultType(sourceDbType, targetDbType,
-                        sourceProductDbType, targetProductDbType, column, warnings);
-            }
-            if (!customTypeSqlGuard(preserveSourceTypes, excludedSourceType, unmappedInWhitelist,
-                    lengthOverride, globalOverride, autoHandledByType)
-                    && is(targetDbType, "DB2") && gt == GenericType.BOOLEAN) {
-                typeSql = "SMALLINT";
-            }
-            if (mysql && typeSql != null
-                    && !typeSql.toUpperCase(Locale.ROOT).contains("UNSIGNED")
-                    && sourceColumnIsUnsigned(column)) {
-                typeSql = typeSql + " UNSIGNED";
-            }
 
             String generationExpression = column.getGenerationExpression();
             if ((generationExpression == null || generationExpression.isBlank())
@@ -1263,6 +1215,10 @@ public final class TypeMapper {
             }
             boolean generated = generationExpression != null
                     && !generationExpression.isBlank();
+            ColumnPlan.ResolvedType resolvedType = columnPlan.resolve(
+                    column, gt, generated, col, primaryKeyColumns, effectiveConstraints, warnings);
+            String typeSql = resolvedType.typeSql();
+            boolean autoHandledByType = resolvedType.autoHandledByType();
             String renderedExpression = null;
             if (generated) {
                 renderedExpression = rewriteGenerationExpressionForTarget(
@@ -1271,73 +1227,6 @@ public final class TypeMapper {
                         sourceProductDbType);
                 if (oracleTarget) {
                     typeSql = widenOracleGeneratedType(typeSql, renderedExpression, col, warnings);
-                }
-            }
-            boolean damengTarget = is(targetDbType, "DAMENG") || is(targetProductDbType, "DAMENG");
-            boolean kingbaseTarget = is(targetDbType, "ORACLE") && is(targetProductDbType, "KINGBASE");
-            boolean customTypeSql = preserveSourceTypes || excludedSourceType || unmappedInWhitelist
-                    || (lengthOverride != null && !lengthOverride.isBlank())
-                    || globalOverride != null || autoHandledByType;
-            boolean mysqlIntSource = TypeFamily.of(sourceDbType) == TypeFamily.MYSQL
-                    || TypeFamily.of(sourceProductDbType) == TypeFamily.MYSQL;
-            if (!generated && !customTypeSql && typeSql != null
-                    && isConstrainedColumn(column.getColName(), primaryKeyColumns, effectiveConstraints)) {
-                String tType = typeSql.trim().toUpperCase(Locale.ROOT);
-                if (oracleFamily && tType.startsWith("CLOB")) {
-                    typeSql = "VARCHAR2(255)";
-                } else if (is(targetDbType, "DB2") && tType.startsWith("CLOB")) {
-                    typeSql = "VARCHAR(255)";
-                } else if ((isInformixFamily(targetDbType) || is(targetProductDbType, "GBASE 8S"))
-                        && !mysql && (tType.startsWith("CLOB") || tType.startsWith("TEXT"))) {
-                    typeSql = "VARCHAR(255)";
-                }
-            }
-            if (!generated && !customTypeSql && kingbaseTarget && typeSql != null
-                    && typeSql.trim().toUpperCase(Locale.ROOT).startsWith("RAW")) {
-                typeSql = "BYTEA";
-            }
-            if (!generated && !customTypeSql && typeSql != null
-                    && is(targetProductDbType, "GBASE 8S") && is(targetDbType, "ORACLE")
-                    && !is(sourceProductDbType, "ORACLE") && !is(sourceDbType, "ORACLE")
-                    && typeSql.trim().toUpperCase(Locale.ROOT).startsWith("RAW")) {
-                String trimmed = typeSql.trim();
-                String rest = trimmed.length() > 3 ? trimmed.substring(3).trim() : "";
-                typeSql = rest.startsWith("(") ? "VARBINARY" + rest : "VARBINARY(16)";
-            }
-            if (!generated && typeSql != null) {
-                String tt = typeSql.trim().toUpperCase(Locale.ROOT);
-                if (damengTarget && (tt.equals("JSON") || tt.equals("JSONB"))) {
-                    typeSql = "CLOB";
-                } else if ((isInformixFamily(targetDbType) || is(targetProductDbType, "GBASE 8S"))
-                        && !is(targetDbType, "MYSQL") && tt.contains("WITH TIME ZONE")) {
-                    typeSql = "DATETIME YEAR TO FRACTION(3)";
-                }
-            }
-            boolean nativeIntTarget = damengTarget || kingbaseTarget
-                    || is(targetProductDbType, "GBASE 8S");
-            String sourceBaseName = ColumnType.baseName(column.getColType());
-            boolean integerSourceBase = switch (sourceBaseName) {
-                case "TINYINT", "SMALLINT", "MEDIUMINT", "INT", "INTEGER", "BIGINT" -> true;
-                default -> false;
-            };
-            if (!generated && !customTypeSql && !autoHandledByType && nativeIntTarget
-                    && (auto || integerSourceBase)) {
-                String baseInt = sourceBaseName;
-                boolean unsign = mysqlIntSource && sourceColumnIsUnsigned(column);
-                switch (gt) {
-                    case BIGINT -> typeSql = "BIGINT";
-                    case INTEGER -> typeSql = unsign && ("INT".equals(baseInt) || "INTEGER".equals(baseInt))
-                            ? "BIGINT" : "INT";
-                    case TINYINT, SMALLINT -> typeSql = unsign && "SMALLINT".equals(baseInt)
-                            ? "INT" : "SMALLINT";
-                    default -> { }
-                }
-                if (unsign && "BIGINT".equals(baseInt)) {
-                    typeSql = is(targetProductDbType, "GBASE 8S") ? "DECIMAL(20,0)" : "NUMBER(20)";
-                }
-                if (!autoHandledByType && auto && gt != GenericType.BIGINT
-                        && gt != GenericType.INTEGER && gt != GenericType.TINYINT && gt != GenericType.SMALLINT) {
-                    typeSql = "INT";
                 }
             }
             boolean sqlserverGenerated = generated && is(targetDbType, "SQLSERVER");
@@ -1427,35 +1316,12 @@ public final class TypeMapper {
                 }
             }
 
-            // 自增子句（类型替换已处理的除外）。Oracle 系的 IDENTITY 是列定义子句，
-            // 语法上必须位于 NOT NULL 约束之前（NOT NULL 在前会报 ORA-00922），故提前拼接
-            boolean kingbaseIdentity = !generated && auto && !autoHandledByType && kingbaseTarget;
-            boolean oracleIdentity = !generated && auto && !autoHandledByType && oracleFamily
-                    && !damengTarget && !kingbaseTarget;
-            boolean damengIdentity = !generated && auto && !autoHandledByType && damengTarget;
-            if (kingbaseIdentity) {
-                line.append(" GENERATED BY DEFAULT AS IDENTITY");
-            } else if (damengIdentity) {
-                line.append(" IDENTITY(1,1)");
-            } else if (oracleIdentity) {
-                line.append(" GENERATED BY DEFAULT ON NULL AS IDENTITY");
-            }
+            // 自增子句：Oracle 系 IDENTITY 在 NOT NULL 前，MySQL AUTO_INCREMENT 在其后；类型替换已处理的跳过
+            line.append(autoPolicy.identityClauseBeforeNotNull(auto, generated, autoHandledByType));
             if (!column.isIsNullable() || isPrimaryKeyColumn(column.getColName(), primaryKeyColumns)) {
                 line.append(" NOT NULL");
             }
-            if (!generated && auto && !autoHandledByType && !oracleIdentity
-                    && !damengIdentity && !kingbaseIdentity) {
-                if (mysql) {
-                    line.append(" AUTO_INCREMENT");
-                } else if (sqlite) {
-                    warnings.add("列 " + col + " 标记为自增，但 SQLITE 仅 INTEGER PRIMARY KEY 列"
-                            + " 支持自增，已跳过自增设置");
-                } else {
-                    warnings.add("列 " + col + " 标记为自增，目标平台 "
-                            + (targetDbType == null ? "?" : targetDbType.toUpperCase(Locale.ROOT))
-                            + " 不支持/不适用自增子句，已跳过");
-                }
-            }
+            line.append(autoPolicy.trailingAutoIncrementClause(auto, generated, autoHandledByType, col, warnings));
 
             // MySQL 列注释内联
             if (mysql && column.getColComm() != null && !column.getColComm().isEmpty()) {
@@ -1558,7 +1424,7 @@ public final class TypeMapper {
         return statements;
     }
 
-    private static boolean sourceColumnIsUnsigned(ColumnsInfo column) {
+    static boolean sourceColumnIsUnsigned(ColumnsInfo column) {
         String type = column == null ? null : column.getColType();
         return type != null
                 && type.toUpperCase(Locale.ROOT).replaceAll("\\s+", " ")
@@ -1570,7 +1436,7 @@ public final class TypeMapper {
      * mapping list. Type names stay unchanged; only metadata length/precision
      * parameters are restored.
      */
-    private static String sourceTypeDeclaration(ColumnsInfo column) {
+    static String sourceTypeDeclaration(ColumnsInfo column) {
         if (column == null || column.getColType() == null
                 || column.getColType().isBlank()) {
             return "";

@@ -183,6 +183,41 @@ public class TablePairComparatorTest {
         Assert.assertTrue(digest.sameAs(expected), "digest hash field order unchanged after stream-first read");
     }
 
+    @Test
+    public void sharedFieldHintsMergeScalesAndIntervalFlags() throws Exception {
+        var src = new TablePairComparator.SideColumnProfile(
+                new int[]{-1, 9, 6}, new boolean[]{false, false, true});
+        var tgt = new TablePairComparator.SideColumnProfile(
+                new int[]{5, 6, -1}, new boolean[]{false, false, false});
+
+        TablePairComparator.FieldHints hints = TablePairComparator.mergeFieldHints(src, tgt);
+        Assert.assertEquals(5, hints.timestampScales()[0], "unknown source scale uses known target scale");
+        Assert.assertEquals(6, hints.timestampScales()[1], "common timestamp scale takes min");
+        Assert.assertTrue(hints.intervalFlags()[2], "interval flag merged from source to shared hints");
+
+        var srcIv = new TablePairComparator.SideColumnProfile(new int[]{-1}, new boolean[]{true});
+        var tgtIv = new TablePairComparator.SideColumnProfile(new int[]{-1}, new boolean[]{false});
+        TablePairComparator.FieldHints ivHints = TablePairComparator.mergeFieldHints(srcIv, tgtIv);
+        int[] idx = {0};
+        GenericType[] types = {GenericType.OTHER};
+        Assert.assertTrue(TablePairComparator.digestResultSet(textRs("+02-06"), idx, types, ivHints)
+                        .sameAs(TablePairComparator.digestResultSet(textRs("2-6"), idx, types, ivHints)),
+                "unified interval flag canonicalizes both INTERVAL source and VARCHAR target");
+    }
+
+    private static java.sql.ResultSet textRs(String value) {
+        int[] cursor = {-1};
+        return (java.sql.ResultSet) Proxy.newProxyInstance(
+                TablePairComparatorTest.class.getClassLoader(), new Class<?>[]{java.sql.ResultSet.class},
+                (p, m, a) -> {
+                    if ("next".equals(m.getName())) return ++cursor[0] < 1;
+                    if ("close".equals(m.getName())) return null;
+                    if ("wasNull".equals(m.getName())) return false;
+                    if (m.getName().startsWith("getString")) return value;
+                    return defaultValue(m.getReturnType());
+                });
+    }
+
     private static Object defaultValue(Class<?> type) {
         if (!type.isPrimitive()) return null;
         if (type == boolean.class) return false;

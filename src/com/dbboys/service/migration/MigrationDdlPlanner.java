@@ -20,6 +20,7 @@ import com.dbboys.service.ddl.DdlTextSupport;
 import com.dbboys.service.ddl.ForeignKeyDdlBuilder;
 import com.dbboys.service.ddl.ObjectDdlService;
 import com.dbboys.service.migration.type.CharacterLengthDefaults;
+import com.dbboys.service.migration.type.TargetSemantics;
 import com.dbboys.service.migration.type.TypeMapper;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
@@ -78,9 +79,14 @@ final class MigrationDdlPlanner {
         boolean preserveSourceTypes = isTable && !useDefaultTableMapping
                 && ctx.request.skipTypeMapping();
         // GBase 8s 表自身 SQLMODE 有效时忽略连接 SQLMODE：源有效类型直接取表映射类型
+        String sourceModeId = isTable ? resolveSourceModeId(ctx, ws, object)
+                : resolveSourceModeId(ctx, ws, null);
+        boolean sameModeForNative = MigrationConnectInfo.isSameCompatibilityMode(
+                sourceModeId, targetSemantics(ctx).modeId());
         boolean useNativeTableDdl = isTable && !applyGlobal && !applyCharacterLengthChange
+                && sameModeForNative
                 && MigrationConnectInfo.canReplayNativeTableDdl(
-                        ctx.request.source(), ctx.request.target(), ctx.targetMappingType,
+                        ctx.request.source(), ctx.request.target(), targetSemantics(ctx).mappingType(),
                         sourceMappingType);
         if (object.kind() != MigrationObjectRef.Kind.TABLE || useNativeTableDdl) {
             // 无自定义映射且源库类型等于目标 SQLMODE/库类型时回放原生建表 DDL；否则走 TypeMapper 转换
@@ -92,7 +98,7 @@ final class MigrationDdlPlanner {
             if (plainKind != null) {
                 script = ObjectDdlService.printDdl(ws.sourceConn, ddl, plainKind, objectName);
                 logDdlFile(object, "SOURCE DDL", script);
-                if (!MigrationConnectInfo.canReplayNativeObjectDdl(
+                if (!sameModeForNative || !MigrationConnectInfo.canReplayNativeObjectDdl(
                         ctx.request.source(), ctx.request.target(), targetTypeForDdl(ctx),
                         ctx.sourceEffectiveType)) {
                     if (object.kind() == MigrationObjectRef.Kind.VIEW) {
@@ -167,8 +173,8 @@ final class MigrationDdlPlanner {
             Connect targetConnect = ctx.request.target();
             String targetSqlMode = targetConnect == null ? null : targetConnect.getSqlmode();
             boolean targetHasSqlMode = CharacterLengthDefaults.hasSqlModeValue(targetSqlMode)
-                    || "ORACLE".equalsIgnoreCase(ctx.targetMappingType)
-                    || "MYSQL".equalsIgnoreCase(ctx.targetMappingType);
+                    || targetSemantics(ctx).isMappingType("ORACLE")
+                    || targetSemantics(ctx).isMappingType("MYSQL");
             CharacterLengthDefaults.Values charDefaults = CharacterLengthDefaults.forTarget(
                     targetConnect == null ? null : targetConnect.getDbtype(), targetHasSqlMode);
             columnTargetTypeOverrides = TypeMapper.applyCharacterLengthChange(
@@ -202,12 +208,11 @@ final class MigrationDdlPlanner {
         }
         String script = TypeMapper.buildCreateTableScript(
                 sourceMappingType,
-                ctx.targetMappingType == null ? ctx.request.target().getDbtype() : ctx.targetMappingType,
+                targetSemantics(ctx),
+                ctx.request.source() == null ? null : ctx.request.source().getDbtype(),
                 objectName, columns, primaryKeyColumns, tableComment, warnings,
                 globalTypes, "MYSQL".equalsIgnoreCase(targetTypeForDdl(ctx)),
                 oracleTargetUsesQuotes(ctx), tableConstraints,
-                ctx.request.source() == null ? null : ctx.request.source().getDbtype(),
-                ctx.request.target() == null ? null : ctx.request.target().getDbtype(),
                 preserveSourceTypes, excludedSourceTypes,
                 columnTargetTypeOverrides);
         for (String warning : warnings) {
@@ -225,15 +230,16 @@ final class MigrationDdlPlanner {
         logDdlFile(new MigrationObjectRef(
                 null, null, MigrationObjectRef.Kind.SEQUENCE, objectName), "SOURCE DDL", sourceDdl);
         String targetSemanticType = targetTypeForDdl(ctx);
-        if (MigrationConnectInfo.canReplayNativeObjectDdl(
-                ctx.request.source(), ctx.request.target(), targetSemanticType,
-                ctx.sourceEffectiveType)) {
+        if (MigrationConnectInfo.isSameCompatibilityMode(
+                resolveSourceModeId(ctx, ws, null), targetSemantics(ctx).modeId())
+                && MigrationConnectInfo.canReplayNativeObjectDdl(
+                        ctx.request.source(), ctx.request.target(), targetSemanticType,
+                        ctx.sourceEffectiveType)) {
             return sourceDdl;
         }
         if (MigrationConnectInfo.isOracleCompatibilityMode(
                 ctx.request.target(), targetSemanticType)) {
-            boolean gbase8c = ctx.request.target() != null
-                    && "GBASE 8C".equalsIgnoreCase(ctx.request.target().getDbtype());
+            boolean gbase8c = targetSemantics(ctx).isPhysicalProduct("GBASE 8C");
             return SequenceDdlConverter.convertForOracleCompatibility(
                     sourceDdl, objectName, ctx.request.targetSchema(), gbase8c);
         }
@@ -537,7 +543,7 @@ final class MigrationDdlPlanner {
         String fallbackTableName = object.parent() == null || object.parent().isBlank()
                 ? null : ctx.request.targetTableName(object.parent());
         try {
-            Index index = ctx.sourceMeta.getIndex(ws.sourceConn, dbName, object.name());
+            Index index = ctx.sourceMeta.getIndexForMigration(ws.sourceConn, dbName, object.name());
             if (index != null && index.getName() != null) {
                 String tableName = index.getTableName() != null && !index.getTableName().isBlank()
                         ? index.getTableName() : object.parent();
@@ -555,7 +561,9 @@ final class MigrationDdlPlanner {
                         meta, ctx.migratedIndexColumnSets);
             }
         } catch (Exception e) {
-            logger.debug("build index ddl failed for {}, fallback to native", object.name(), e);
+            logger.warn("build index ddl failed for {}, fallback to native printIndex", object.name(), e);
+            TableMigrationService.log(ctx.listener, "索引 " + object.displayName()
+                    + " 映射建索引失败，回退原生索引 DDL：" + e.getMessage());
         }
         String sourceDdl = ctx.resolver.ddl(ws.sourceSessionConnect)
                 .printIndex(ws.sourceConn, object.name());
@@ -565,6 +573,12 @@ final class MigrationDdlPlanner {
     }
 
     /** 表级索引规划元数据缓存：每张表只查一次列/主键/约束，供全部索引共用。 */
+
+    static TargetSemantics targetSemantics(MigrationContext ctx) {
+        if (ctx.targetSemantics != null) return ctx.targetSemantics;
+        if (ctx.dialect != null && ctx.dialect.targetSemantics != null) return ctx.dialect.targetSemantics;
+        return TargetSemantics.from(ctx.request.target(), ctx.targetMappingType);
+    }
 
     static String normalizeDdlForTarget(MigrationContext ctx, String ddl) {
         return DdlNormalizer.normalizeForTarget(ddl,
@@ -581,7 +595,30 @@ final class MigrationDdlPlanner {
                                                  MigrationObjectRef object) {
         String fallback = sourceMappingType(ctx);
         String sourceDbType = ctx.request.source() == null ? null : ctx.request.source().getDbtype();
-        if (sourceDbType == null || !"GBASE 8S".equalsIgnoreCase(sourceDbType.trim())) {
+        if (sourceDbType == null) {
+            return fallback;
+        }
+        if (!"GBASE 8S".equalsIgnoreCase(sourceDbType.trim())) {
+            // 库级兼容模式平台（GBase 8C/openGauss）按源表所属库直读 datcompatibility 对应的模式类型
+            try {
+                if (ws != null && ws.sourceConn != null
+                        && ctx.resolver.sqlexe(ctx.request.source()) instanceof com.dbboys.core.SqlModeCapability cap
+                        && cap.isDatabaseLevelSqlMode()) {
+                    String srcDb = resolveSourceDatabaseName(ws, object);
+                    if (srcDb != null) {
+                        String cacheKey = "db:" + srcDb;
+                        String cached = ctx.tableSourceMappingTypes.get(cacheKey);
+                        if (cached != null) return cached;
+                        String dbMode = cap.sqlModeOfDatabase(ws.sourceConn, srcDb.trim());
+                        String resolved = dbMode != null
+                                ? MigrationConnectInfo.resolveDbTypeFromSqlMode(dbMode, sourceDbType) : fallback;
+                        String prev = ctx.tableSourceMappingTypes.putIfAbsent(cacheKey, resolved);
+                        return prev != null ? prev : resolved;
+                    }
+                }
+            } catch (Exception e) {
+                logger.debug("Database-level source sqlmode lookup failed, fallback to connection type: {}", e.getMessage());
+            }
             return fallback;
         }
         String cacheKey = TableMigrationService.tableOwnerKey(object, object.name());
@@ -601,6 +638,60 @@ final class MigrationDdlPlanner {
                     + "; use default table sqlmode mapping without user overrides");
         }
         return resolved;
+    }
+
+    /** 源端规范化 modeId：库级平台按源库 datcompatibility，GBase 8S 按表 sqlmode，实例级按源会话实时 sqlmode。 */
+    static String resolveSourceModeId(MigrationContext ctx, WorkerSession ws, MigrationObjectRef object) {
+        String sourceDbType = ctx.request.source() == null ? null : ctx.request.source().getDbtype();
+        String fallback = com.dbboys.service.migration.type.CompatibilityModes
+                .inferModeId(sourceMappingType(ctx), sourceDbType);
+        try {
+            if (sourceDbType != null && !"GBASE 8S".equalsIgnoreCase(sourceDbType.trim())) {
+                if (ctx.resolver.sqlexe(ctx.request.source()) instanceof com.dbboys.core.SqlModeCapability cap
+                        && cap.isDatabaseLevelSqlMode() && ws != null && ws.sourceConn != null) {
+                    String srcDb = resolveSourceDatabaseName(ws, object);
+                    if (srcDb != null) {
+                        String key = "db:" + srcDb;
+                        String cached = ctx.sourceModeIds.get(key);
+                        if (cached != null) return cached;
+                        String dbMode = cap.sqlModeOfDatabase(ws.sourceConn, srcDb.trim());
+                        String modeId = com.dbboys.service.migration.type.CompatibilityModes
+                                .fromSqlMode(dbMode, sourceDbType);
+                        if (modeId == null) modeId = com.dbboys.service.migration.type.CompatibilityModes
+                                .inferModeId(resolveTableSourceMappingType(ctx, ws, object), sourceDbType);
+                        String prev = ctx.sourceModeIds.putIfAbsent(key, modeId);
+                        return prev != null ? prev : modeId;
+                    }
+                    return fallback;
+                }
+                if (ws != null && ws.sourceSessionConnect != null) {
+                    String sessionSqlMode = ws.sourceSessionConnect.getSqlmode();
+                    String key = "inst:" + String.valueOf(ws.sourceSessionConnect.getCatalog());
+                    String cached = ctx.sourceModeIds.get(key);
+                    if (cached != null) return cached;
+                    String modeId = com.dbboys.service.migration.type.CompatibilityModes
+                            .fromSqlMode(sessionSqlMode, sourceDbType);
+                    if (modeId == null) modeId = fallback;
+                    String prev = ctx.sourceModeIds.putIfAbsent(key, modeId);
+                    return prev != null ? prev : modeId;
+                }
+                return fallback;
+            }
+            String tableMappingType = resolveTableSourceMappingType(ctx, ws, object);
+            return com.dbboys.service.migration.type.CompatibilityModes
+                    .inferModeId(tableMappingType, sourceDbType);
+        } catch (Exception e) {
+            logger.debug("resolveSourceModeId failed, use inferred fallback: {}", e.getMessage());
+            return fallback;
+        }
+    }
+
+    private static String resolveSourceDatabaseName(WorkerSession ws, MigrationObjectRef object) {
+        String db = object != null ? object.catalog() : null;
+        if (db == null || db.isBlank() || "N/A".equalsIgnoreCase(db.trim())) {
+            db = ws.sourceSessionConnect != null ? ws.sourceSessionConnect.getCatalog() : null;
+        }
+        return db == null || db.isBlank() || "N/A".equalsIgnoreCase(db.trim()) ? null : db;
     }
 
     static boolean shouldUseDefaultTableMapping(String sourceProductDbType,

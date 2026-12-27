@@ -41,12 +41,15 @@ public final class TableCompareService {
     private static final class SharedPlan {
         volatile boolean dataOk;
         volatile String error;
+        volatile String failureMessage;
         volatile TypeMapper.GenericType[] sharedTypes;
+        volatile TablePairComparator.FieldHints hints;
     }
 
     private static final class Sync {
         final long[] counts = new long[2];
         final ColumnMeta[] metas = new ColumnMeta[2];
+        final TablePairComparator.SideColumnProfile[] profiles = new TablePairComparator.SideColumnProfile[2];
         final SharedPlan plan = new SharedPlan();
         final CyclicBarrier countBarrier = new CyclicBarrier(2,
                 () -> plan.dataOk = (counts[0] == counts[1]));
@@ -59,6 +62,8 @@ public final class TableCompareService {
                 return;
             }
             plan.sharedTypes = unifyTypes(metas[0].types(), metas[1].types());
+            plan.hints = profiles[0] != null && profiles[1] != null
+                    ? TablePairComparator.mergeFieldHints(profiles[0], profiles[1]) : null;
         });
     }
 
@@ -147,7 +152,7 @@ public final class TableCompareService {
             long rows = side.count(srcTableSql);
             sync.counts[slot] = rows;
 
-            awaitBarrier(sync.countBarrier, monitor);
+            awaitBarrier(sync.countBarrier, sync.plan, monitor);
             checkCancelled(monitor);
             if (!sync.plan.dataOk) {
                 // 行数不等立即终止：不再查询列元数据，也不执行摘要查询
@@ -156,16 +161,22 @@ public final class TableCompareService {
 
             String mappingType = MigrationConnectInfo.sourceMappingType(ref.connect());
             sync.metas[slot] = side.loadMeta(ref.connect(), ref.tableName(), mappingType, true);
-            awaitBarrier(sync.metaBarrier, monitor);
+            sync.profiles[slot] = side.columnProfile(srcTableSql, sync.metas[slot].columnNames());
+            awaitBarrier(sync.metaBarrier, sync.plan, monitor);
             checkCancelled(monitor);
             if (sync.plan.error != null) {
                 return new SideOutcome(rows, null);
             }
 
-            Digest digest = side.digest(srcTableSql, sync.metas[slot].columnNames(), sync.plan.sharedTypes);
+            Digest digest = side.digest(srcTableSql, sync.metas[slot].columnNames(),
+                    sync.plan.sharedTypes, sync.plan.hints);
             checkCancelled(monitor);
             return new SideOutcome(rows, digest);
         } catch (Exception e) {
+            // 先记录失败原因再 reset：晚到的对侧线程会在进入 awaitBarrier 前看到 failureMessage 直接退出
+            if (sync.plan.failureMessage == null) {
+                sync.plan.failureMessage = e.getMessage() == null ? e.toString() : e.getMessage();
+            }
             sync.countBarrier.reset();
             sync.metaBarrier.reset();
             throw e;
@@ -180,14 +191,23 @@ public final class TableCompareService {
         return null;
     }
 
-    private static void awaitBarrier(CyclicBarrier barrier, BackgroundSqlTask monitor)
+    private static void awaitBarrier(CyclicBarrier barrier, SharedPlan plan, BackgroundSqlTask monitor)
             throws Exception {
+        // 对侧在进 barrier 前失败并已 reset 时，检查 failureMessage 避免在 reset 后的新代次上永久 park
+        if (plan.failureMessage != null) {
+            throw new java.sql.SQLException("peer compare side failed: " + plan.failureMessage);
+        }
         try {
-            barrier.await();
+            barrier.await(120, TimeUnit.SECONDS);
+        } catch (java.util.concurrent.TimeoutException e) {
+            throw new java.sql.SQLException("table compare barrier timed out waiting for peer side", e);
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
             throw new CancellationException("table compare interrupted at barrier");
         } catch (BrokenBarrierException e) {
+            if (plan.failureMessage != null) {
+                throw new java.sql.SQLException("peer compare side failed: " + plan.failureMessage);
+            }
             throw new CancellationException("table compare barrier broken");
         }
     }

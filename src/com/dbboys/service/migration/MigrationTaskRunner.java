@@ -762,6 +762,19 @@ public final class MigrationTaskRunner {
             }
 
             @Override
+            public void onTargetModeResolved(String modeId) {
+                if (modeId == null || modeId.isBlank()) return;
+                Platform.runLater(() -> task.setTargetModeId(modeId));
+                if (task.getId() > 0) {
+                    try {
+                        LocalDbRepository.updateMigrationTaskTargetModeId(task.getId(), modeId);
+                    } catch (Exception e) {
+                        log.warn("Persist target modeId failed for task {}: {}", task.getId(), e.getMessage());
+                    }
+                }
+            }
+
+            @Override
             public void onVerifyStart(int totalTables, long startMillis) {
                 Platform.runLater(() -> {
                     task.setVerifyRunning(true);
@@ -832,14 +845,21 @@ public final class MigrationTaskRunner {
                     "Migration did not return a result for this object"));
             long success = countRunItems(task, MigrationRunItem.Status.SUCCESS);
             long failed = countRunItems(task, MigrationRunItem.Status.FAILED);
+            long verifyPassed = countVerifyItems(task, MigrationRunItem.VerifyState.PASSED);
+            long verifyFailed = countVerifyItems(task, MigrationRunItem.VerifyState.FAILED);
             task.setRunState(MigrationTask.RunState.IDLE);
-            task.setLastRunResult(failed > 0
-                    ? MigrationTask.RunResult.FAILED
-                    : MigrationTask.RunResult.SUCCESS);
-            NotificationUtil.showMainNotification(String.format(
-                    I18n.t("migration.notify.done",
-                            "Migration task %s finished: %d succeeded, %d failed"),
-                    task.getName(), success, failed));
+            task.setLastRunResult(computeRunResult(failed, verifyFailed));
+            if (verifyFailed > 0) {
+                NotificationUtil.showMainNotification(String.format(
+                        I18n.t("migration.notify.done_verify_fail",
+                                "Migration task \"%s\" finished: %d succeeded, %d failed; data verification: %d passed, %d failed"),
+                        task.getName(), success, failed, verifyPassed, verifyFailed));
+            } else {
+                NotificationUtil.showMainNotification(String.format(
+                        I18n.t("migration.notify.done",
+                                "Migration task %s finished: %d succeeded, %d failed"),
+                        task.getName(), success, failed));
+            }
             persistRun(task, startTimeHolder[0]);
         });
         migrationTask.setOnCancelled(event -> {
@@ -950,6 +970,16 @@ public final class MigrationTaskRunner {
 
     private static long countRunItems(MigrationTask task, MigrationRunItem.Status status) {
         return task.getRunItems().stream().filter(item -> item.getStatus() == status).count();
+    }
+
+    private static long countVerifyItems(MigrationTask task, MigrationRunItem.VerifyState state) {
+        return task.getRunItems().stream().filter(item -> item.getVerifyState() == state).count();
+    }
+
+    /** 迁移失败数或数据校验失败数任一非零则任务整体结果记 FAILED。 */
+    static MigrationTask.RunResult computeRunResult(long migrationFailed, long verifyFailed) {
+        return migrationFailed > 0 || verifyFailed > 0
+                ? MigrationTask.RunResult.FAILED : MigrationTask.RunResult.SUCCESS;
     }
 
     private static void failUnfinishedItems(MigrationTask task, String message) {

@@ -1221,6 +1221,39 @@ public  class LocalDbRepository {
         return withSqliteLock(() -> updateMigrationTaskLocked(task));
     }
 
+    /**
+     * 窄更新任务的 targetModeId：在 SQLite 共享锁内只改 c_options JSON 的 targetModeId 键，
+     * 避免迁移工作线程用内存 task 整行覆盖并发修改的其他列/选项。
+     */
+    public static boolean updateMigrationTaskTargetModeId(int taskId, String modeId) {
+        if (taskId <= 0) return false;
+        return withSqliteLock(() -> {
+            try {
+                String currentOptions = null;
+                try (PreparedStatement ps = conn.prepareStatement(
+                        "SELECT c_options FROM t_migration_task WHERE c_id=?")) {
+                    ps.setInt(1, taskId);
+                    try (ResultSet rs = ps.executeQuery()) {
+                        if (rs.next()) currentOptions = rs.getString(1);
+                    }
+                }
+                org.json.JSONObject obj = currentOptions == null || currentOptions.isBlank()
+                        ? new org.json.JSONObject() : new org.json.JSONObject(currentOptions);
+                obj.put("targetModeId", modeId == null ? "" : modeId);
+                try (PreparedStatement ps = conn.prepareStatement(
+                        "UPDATE t_migration_task SET c_options=? WHERE c_id=?")) {
+                    ps.setString(1, obj.toString());
+                    ps.setInt(2, taskId);
+                    ps.executeUpdate();
+                    return true;
+                }
+            } catch (Exception e) {
+                log.error("Failed to update targetModeId for migration task {}", taskId, e);
+                return false;
+            }
+        });
+    }
+
     private static boolean updateMigrationTaskLocked(MigrationTask task) {
         String sql = "UPDATE t_migration_task SET c_parentid=?, c_name=?, c_source_id=?, c_target_id=?, "
                 + "c_target_database=?, c_target_schema=?, c_options=?, c_objects=?, c_mappings=?, c_info=? WHERE c_id=?";

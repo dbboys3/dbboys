@@ -205,6 +205,11 @@ public interface MetadataRepository {
 
     Index getIndex(Connection conn, String databaseName, String indexName) throws SQLException;
 
+    /** 迁移索引 DDL 生成专用的轻量元数据：只取名称、宿主表、列清单和唯一性，默认复用 getIndex。 */
+    default Index getIndexForMigration(Connection conn, String databaseName, String indexName) throws SQLException {
+        return getIndex(conn, databaseName, indexName);
+    }
+
     int getSequenceCount(Connection conn) throws SQLException;
 
     /** 带目录（模式）上下文的计数；默认退回无上下文版本。 */

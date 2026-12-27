@@ -2,6 +2,7 @@ package com.dbboys.service.migration;
 
 import com.dbboys.model.Connect;
 import com.dbboys.service.migration.TableMigrationService.MigrationRequest;
+import com.dbboys.service.migration.type.TargetSemantics;
 
 /**
  * 一次迁移任务的源/目标方言与标识符策略快照：任务初始化时解析一次，之后各 DDL
@@ -9,6 +10,7 @@ import com.dbboys.service.migration.TableMigrationService.MigrationRequest;
  */
 final class MigrationDialectContext {
     final String sourceMappingType;
+    final TargetSemantics targetSemantics;
     final String ddlTargetType;
     final boolean oracleQuoteIdentifiers;
     final boolean unquotedTargetIdentifiers;
@@ -20,11 +22,15 @@ final class MigrationDialectContext {
     final String fkDialectTag;
 
     private MigrationDialectContext(Connect source, Connect target, String targetMappingType) {
+        this(source, target, targetMappingType, null);
+    }
+
+    private MigrationDialectContext(Connect source, Connect target, String targetMappingType, String modeId) {
         String srcProd = source == null ? null : source.getDbtype();
         String tgtProd = target == null ? null : target.getDbtype();
         this.sourceMappingType = MigrationConnectInfo.sourceMappingType(source);
-        this.ddlTargetType = targetMappingType == null || targetMappingType.isBlank()
-                ? tgtProd : targetMappingType;
+        this.targetSemantics = TargetSemantics.from(target, targetMappingType, modeId);
+        this.ddlTargetType = this.targetSemantics.ddlDialect();
         this.oracleQuoteIdentifiers = MigrationConnectInfo.usesOracleQuotedIdentifiers(target, ddlTargetType);
         String trimmedProd = tgtProd == null ? null : tgtProd.trim();
         this.unquotedTargetIdentifiers = trimmedProd != null
@@ -43,8 +49,12 @@ final class MigrationDialectContext {
     }
 
     static MigrationDialectContext create(MigrationRequest request, String targetMappingType) {
+        return create(request, targetMappingType, null);
+    }
+
+    static MigrationDialectContext create(MigrationRequest request, String targetMappingType, String modeId) {
         return new MigrationDialectContext(
                 request == null ? null : request.source(),
-                request == null ? null : request.target(), targetMappingType);
+                request == null ? null : request.target(), targetMappingType, modeId);
     }
 }

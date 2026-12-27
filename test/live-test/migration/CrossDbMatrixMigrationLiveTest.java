@@ -34,7 +34,8 @@ import java.util.regex.Pattern;
  *   --tables-only       migrate TABLE (+ INDEX/FK) without sequences/views
  */
 public final class CrossDbMatrixMigrationLiveTest {
-    private static final String PG_MATRIX_SCHEMA = "dbboys_mig_matrix";
+    private static String PG_MATRIX_SCHEMA = "dbboys_mig_matrix";
+    private record PairRun(boolean clean, String detail) {}
     private static boolean NO_CLEANUP = false;
     private static final Pattern CREATE_TABLE_RE = Pattern.compile(
             "(?is)^\\s*CREATE\\s+TABLE\\s+(?:IF\\s+NOT\\s+EXISTS\\s+)?(\"?[A-Za-z0-9_$#]+\"?)\\s*\\(");
@@ -53,9 +54,34 @@ public final class CrossDbMatrixMigrationLiveTest {
     private static final List<Profile> PROFILES = new ArrayList<>();
     private static final Map<String, String> ROW_COUNTS = new LinkedHashMap<>();
     private static String GBASE8C_CATALOG = "testpostgre";
+    private static boolean PROD_VERIFY = false;
+    private static final Map<String, Boolean> PROD_VERIFY_RESULTS = new java.util.concurrent.ConcurrentHashMap<>();
+    private static final Map<String, String> PROD_VERIFY_DETAILS = new java.util.concurrent.ConcurrentHashMap<>();
+    private static volatile boolean prodVerifyFinished = false;
+    private static volatile boolean prodVerifyCancelled = false;
+
+    private static final TableMigrationService.ProgressListener PROD_VERIFY_LISTENER =
+            new TableMigrationService.ProgressListener() {
+                @Override public void onLog(String line) {}
+                @Override public void onItemStart(int index, int total, String tableName) {}
+                @Override public void onItemDone(int index, int total, TableMigrationService.ItemResult result) {}
+                @Override public void onTableVerify(MigrationObjectRef table, String summary, String detail,
+                                                   boolean finalResult, boolean passed, int doneCount, int totalCount) {
+                    if (!finalResult || table == null) return;
+                    String key = table.displayName();
+                    PROD_VERIFY_RESULTS.put(key, passed);
+                    PROD_VERIFY_DETAILS.put(key, summary + ": " + (detail == null ? "" : detail.replace('\n', ' ')));
+                }
+                @Override public void onVerifyFinish(long elapsedMillis, boolean cancelled) {
+                    prodVerifyCancelled = cancelled;
+                    prodVerifyFinished = true;
+                }
+            };
 
     public static void main(String[] args) throws Exception {
         NO_CLEANUP = hasFlag(args, "--no-cleanup");
+        PROD_VERIFY = hasFlag(args, "--verify");
+        PG_MATRIX_SCHEMA = "mig_" + Long.toString(System.currentTimeMillis(), 36).toLowerCase(Locale.ROOT);
         for (int i = 0; i < args.length - 1; i++) {
             if ("--gbase8c-catalog".equals(args[i])) GBASE8C_CATALOG = args[i + 1];
         }
@@ -114,7 +140,7 @@ public final class CrossDbMatrixMigrationLiveTest {
 
         Path summaryFile = reportDir.resolve("results.log");
         StringBuilder summary = new StringBuilder();
-        int pass = 0, fail = 0;
+        int passClean = 0, passTol = 0, fail = 0;
         System.out.println("[MATRIX] total pairs to run = " + pairs.size());
 
         for (String[] pair : pairs) {
@@ -127,10 +153,11 @@ public final class CrossDbMatrixMigrationLiveTest {
             Path failFile = reportDir.resolve(label.replaceAll("[^A-Za-z0-9_.-]", "_") + ".log");
             Files.deleteIfExists(failFile);
             try {
-                String detail = runOnePair(sp, tp, sqliteDir, tablesOnly, failFile);
+                PairRun run = runOnePair(sp, tp, sqliteDir, tablesOnly, failFile);
                 long ms = System.currentTimeMillis() - start;
-                pass++;
-                resultLine = "PASS\t" + label + "\t" + ms + "ms\t" + detail;
+                String status = run.clean() ? "PASS-CLEAN" : "PASS-WITH-TOLERANCE";
+                if (run.clean()) passClean++; else passTol++;
+                resultLine = status + "\t" + label + "\t" + ms + "ms\t" + run.detail();
             } catch (Throwable e) {
                 long ms = System.currentTimeMillis() - start;
                 fail++;
@@ -157,9 +184,12 @@ public final class CrossDbMatrixMigrationLiveTest {
             Files.writeString(summaryFile, summary.toString(), StandardCharsets.UTF_8);
         }
 
-        String finalLine = "SUMMARY total=" + pairs.size() + " PASS=" + pass + " FAIL=" + fail;
+        int pass = passClean + passTol;
+        String finalLine = "SUMMARY total=" + pairs.size() + " PASS=" + pass
+                + " CLEAN=" + passClean + " TOLERANCE=" + passTol + " FAIL=" + fail;
         System.out.println("[MATRIX] " + finalLine);
         Files.writeString(reportDir.resolve("summary.txt"), summary.toString() + finalLine + "\n", StandardCharsets.UTF_8);
+        cleanupRunSchemas();
         if (fail > 0) System.exit(2);
     }
 
@@ -293,7 +323,7 @@ public final class CrossDbMatrixMigrationLiveTest {
         }
     }
 
-    private static String runOnePair(Profile sp, Profile tp, Path sqliteDir, boolean tablesOnly, Path failFile) throws Exception {
+    private static PairRun runOnePair(Profile sp, Profile tp, Path sqliteDir, boolean tablesOnly, Path failFile) throws Exception {
         long t0 = System.currentTimeMillis();
         Connect source = new Connect(sp.base());
         Connect target = new Connect(tp.base());
@@ -396,6 +426,10 @@ public final class CrossDbMatrixMigrationLiveTest {
             // Pre-clean target fixture objects (table/sequence/view/trigger names matching fixture)
             cleanupTargetBefore(target, fixture.objectNames(), targetDb, targetSchema, source);
 
+            PROD_VERIFY_RESULTS.clear();
+            PROD_VERIFY_DETAILS.clear();
+            prodVerifyFinished = false;
+            prodVerifyCancelled = false;
             TableMigrationService.MigrationSummary summary = invokeExecuteMigration(
                     new TableMigrationService(), mw.request());
             List<String> failures = new ArrayList<>();
@@ -464,8 +498,34 @@ public final class CrossDbMatrixMigrationLiveTest {
 
             verifyTarget(source, target, fixture, targetDb, targetSchema, sourceDb, verifyLog, tol);
 
+            if (PROD_VERIFY) {
+                if (!prodVerifyFinished || prodVerifyCancelled) {
+                    throw new AssertionError("Production TablePostVerifier did not finish cleanly: finished="
+                            + prodVerifyFinished + " cancelled=" + prodVerifyCancelled);
+                }
+                List<String> bad = new ArrayList<>();
+                for (Map.Entry<String, Boolean> e : PROD_VERIFY_RESULTS.entrySet()) {
+                    if (!Boolean.TRUE.equals(e.getValue())) {
+                        bad.add(e.getKey() + " -> " + abbrev(PROD_VERIFY_DETAILS.get(e.getKey()), 220));
+                    }
+                }
+                if (!bad.isEmpty()) {
+                    throw new AssertionError("Production TablePostVerifier failed (" + bad.size() + "/"
+                            + PROD_VERIFY_RESULTS.size() + "): " + String.join(" | ", bad.stream().limit(5).toList()));
+                }
+                int expectedNonIgnored = Math.max(0, fixture.tables().size() - tol.ignoredFailedTables.size());
+                if (expectedNonIgnored > 0 && PROD_VERIFY_RESULTS.size() < expectedNonIgnored) {
+                    throw new AssertionError("Production TablePostVerifier covered " + PROD_VERIFY_RESULTS.size()
+                            + " tables, expected >= " + expectedNonIgnored);
+                }
+                verifyLog.append(" prodVerify=").append(PROD_VERIFY_RESULTS.size());
+            }
+
             long ms = System.currentTimeMillis() - t0;
-            return "tables=" + fixture.tables().size() + " objects=" + objects.size() + " totalMs=" + ms + " checks=" + abbrev(verifyLog.toString(), 160);
+            boolean clean = tol.ignoredFkFailures == 0 && tol.ignoredTypeFailures == 0
+                    && tol.preservedColKeys.isEmpty() && tol.ignoredFailedTables.isEmpty();
+            return new PairRun(clean, "tables=" + fixture.tables().size() + " objects=" + objects.size()
+                    + " totalMs=" + ms + " checks=" + abbrev(verifyLog.toString(), 240));
         } finally {
             if (!NO_CLEANUP) {
             try { cleanupTargetBefore(source, sourceCreatedObjects, sourceDb, sourceSchema, source); } catch (Exception ignored) {}
@@ -499,7 +559,8 @@ public final class CrossDbMatrixMigrationLiveTest {
                     Map.of(), Map.of(), 200, "N/A",
                     d.charMaxLength(), d.charOverflowType(), d.charIncludeLength(),
                     d.varcharMaxLength(), d.varcharOverflowType(), d.varcharIncludeLength(),
-                    false, excludedMappingTypes == null ? Set.of() : excludedMappingTypes, Set.of()));
+                    false, excludedMappingTypes == null ? Set.of() : excludedMappingTypes, Set.of(),
+                    PROD_VERIFY, PROD_VERIFY));
         }
     }
 
@@ -829,7 +890,98 @@ public final class CrossDbMatrixMigrationLiveTest {
         } catch (Exception e) {
             throw new RuntimeException("Failed to walk fixture script", e);
         }
-        return out;
+        return splitResidualSimpleMultiCommands(out);
+    }
+
+    /**
+     * 对 walkDialectScript 偶发把多条简单 DDL 合并成一条的情况（如 CREATE TYPE ...; -- 注释\\nCREATE DOMAIN ...）
+     * 在顶层分号处二次切分；PL/SQL 块（过程/函数/包/触发器/BEGIN）不进入此切分，避免拆坏过程体。
+     */
+    private static List<String> splitResidualSimpleMultiCommands(List<String> stmts) {
+        List<String> result = new ArrayList<>();
+        for (String st : stmts) {
+            if (st == null || st.isBlank()) continue;
+            String cleanLead = stripLeadingComments(st).trim();
+            if (!cleanLead.matches("(?is)^(?:(?:CREATE\\s+(?:OR\\s+REPLACE\\s+)?(?:PROCEDURE|FUNCTION|PACKAGE|TRIGGER|TYPE\\s+BODY)\\b)|BEGIN\\b|DECLARE\\b).*$")
+                    && st.indexOf(';') >= 0) {
+                List<String> parts = splitTopLevelSemicolons(st);
+                if (parts.size() > 1) {
+                    for (String p : parts) {
+                        String ps = p.trim();
+                        if (!ps.isEmpty() && com.dbboys.infra.util.SqlParserUtil.isExecutableStatement(ps)) result.add(ps);
+                    }
+                    continue;
+                }
+            }
+            result.add(st);
+        }
+        return result;
+    }
+
+    private static List<String> splitTopLevelSemicolons(String s) {
+        List<String> parts = new ArrayList<>();
+        int start = 0;
+        String dollarTag = null;
+        int blockDepth = 0;
+        for (int i = 0; i < s.length(); i++) {
+            char ch = s.charAt(i);
+            if (dollarTag != null) {
+                if (s.startsWith(dollarTag, i)) { i += dollarTag.length() - 1; dollarTag = null; }
+                continue;
+            }
+            if (blockDepth > 0) {
+                if (ch == '/' && i + 1 < s.length() && s.charAt(i + 1) == '*') { blockDepth++; i++; }
+                else if (ch == '*' && i + 1 < s.length() && s.charAt(i + 1) == '/') { blockDepth--; i++; }
+                continue;
+            }
+            if (ch == '-' && i + 1 < s.length() && s.charAt(i + 1) == '-') {
+                int nl = s.indexOf('\n', i + 2);
+                i = nl < 0 ? s.length() - 1 : nl;
+                continue;
+            }
+            if (ch == '/' && i + 1 < s.length() && s.charAt(i + 1) == '*') { blockDepth = 1; i++; continue; }
+            if (ch == '\'' || ch == '"' || ch == '`') {
+                char q = ch;
+                i++;
+                while (i < s.length()) {
+                    if (s.charAt(i) == q) {
+                        if (i + 1 < s.length() && s.charAt(i + 1) == q) i += 2;
+                        else break;
+                    } else if (q != '"' && s.charAt(i) == '\\' && i + 1 < s.length()) i += 2;
+                    else i++;
+                }
+                continue;
+            }
+            if (ch == '$') {
+                int j = i + 1;
+                while (j < s.length() && (Character.isLetterOrDigit(s.charAt(j)) || s.charAt(j) == '_')) j++;
+                if (j < s.length() && s.charAt(j) == '$') { dollarTag = s.substring(i, j + 1); i = j; }
+                continue;
+            }
+            if (ch == ';') { parts.add(s.substring(start, i)); start = i + 1; }
+        }
+        parts.add(s.substring(start));
+        return parts;
+    }
+
+    private static void cleanupRunSchemas() {
+        Set<String> done = new TreeSet<>();
+        ConnectionServiceImpl cs = new ConnectionServiceImpl();
+        for (Profile p : PROFILES) {
+            try {
+                DatabasePlatform platform = PlatformResolvers.get().requirePlatform(p.base());
+                if (platform.catalogModel() != DatabasePlatform.CatalogModel.DATABASE_SCHEMA) continue;
+                String key = String.valueOf(p.base().getIp()) + "|" + p.base().getPort() + "|" + p.base().getCatalog();
+                if (!done.add(key)) continue;
+                Connect c = new Connect(p.base());
+                c.setSessionCatalog("public");
+                try (Connection conn = cs.getConnectionWithSessionInit(c); Statement st = conn.createStatement()) {
+                    st.execute("DROP SCHEMA IF EXISTS \"" + PG_MATRIX_SCHEMA + "\" CASCADE");
+                }
+            } catch (Exception e) {
+                System.out.println("[SCHEMA-CLEANUP-SKIP] " + p.id() + ": " + e.getMessage());
+            }
+        }
     }
 
     private static final class SqlWalkerState {
@@ -970,10 +1122,34 @@ public final class CrossDbMatrixMigrationLiveTest {
         try (Connection tconn = new ConnectionServiceImpl().getConnectionWithSessionInit(ts)) {
             tconn.setAutoCommit(true);
             if (target.getDbtype().equalsIgnoreCase("GBASE 8S")) setGbaseMode(tconn, target.getSqlmode() != null && target.getSqlmode().contains("mysql") ? "mysql" : target.getSqlmode() != null && target.getSqlmode().contains("oracle") ? "oracle" : "gbase");
+            boolean gbase8cMysqlMode = false;
+            if ("GBASE 8C".equalsIgnoreCase(target.getDbtype()) && targetDb != null) {
+                try {
+                    if (PlatformResolvers.get().sqlexe(ts) instanceof com.dbboys.core.SqlModeCapability cap) {
+                        String m = cap.sqlModeOfDatabase(tconn, targetDb);
+                        gbase8cMysqlMode = m != null && m.toLowerCase(Locale.ROOT).contains("mysql");
+                    }
+                } catch (Exception ignored) {}
+            }
+            Set<String> bModeNotNullCols = new HashSet<>();
+            if (gbase8cMysqlMode && targetSchema != null) {
+                // B 模式 NOT NULL 存为 *_not_null CHECK 约束，JDBC getColumns 的 IS_NULLABLE 恒报 YES；information_schema 准确
+                try (PreparedStatement ps = tconn.prepareStatement(
+                        "SELECT column_name FROM information_schema.columns WHERE lower(table_schema)=lower(?) AND is_nullable='NO'")) {
+                    ps.setString(1, targetSchema);
+                    try (ResultSet rs = ps.executeQuery()) {
+                        while (rs.next()) bModeNotNullCols.add(rs.getString(1).toLowerCase(Locale.ROOT));
+                    }
+                } catch (Exception e) {
+                    System.out.println("[verify] B mode information_schema not-null probe skipped: " + e.getMessage());
+                }
+            }
 
+            int checkedTables = 0, skippedTables = 0;
             for (TableSnap srcTable : fixture.tables()) {
                 String srcName = srcTable.name();
                 if (tol.isIgnoredTable(srcName)) {
+                    skippedTables++;
                     verifyLog.append("[skipTbl:").append(srcName).append(']');
                     continue;
                 }
@@ -987,6 +1163,7 @@ public final class CrossDbMatrixMigrationLiveTest {
                 List<ColumnsInfo> tCols = loadTargetColumns(tRepo, tconn, srcName);
                 if (tCols == null || tCols.isEmpty()) {
                     if (tol.hasPreservedForTable(srcName)) {
+                        skippedTables++;
                         verifyLog.append("[skipNoColsTbl:").append(srcName).append(']');
                         continue;
                     }
@@ -998,7 +1175,10 @@ public final class CrossDbMatrixMigrationLiveTest {
                     if (tc == null) {
                         throw new AssertionError("Missing target column " + sc.name() + " in " + srcName + " (target cols=" + namesOf(tCols) + ")");
                     }
-                    if (!sc.nullable() && tc.isIsNullable() && !tc.isIsPK()) {
+                    boolean targetNullable = gbase8cMysqlMode
+                            ? !bModeNotNullCols.contains(sc.name().toLowerCase(Locale.ROOT))
+                            : tc.isIsNullable();
+                    if (!sc.nullable() && targetNullable && !tc.isIsPK()) {
                         throw new AssertionError("NOT NULL lost on " + srcName + "." + sc.name());
                     }
                     if (sc.def() != null && !sc.def().isBlank() && !sc.auto()
@@ -1009,15 +1189,20 @@ public final class CrossDbMatrixMigrationLiveTest {
                 }
 
                 compareData(source, tconn, target, srcTable, tCols, sourceDb, fixture.schemaName(), targetDb, targetSchema, tol);
+                checkedTables++;
             }
 
             TableSnap main = fixture.tables().stream()
                     .filter(t -> t.name().equalsIgnoreCase("test_all_type") && !tol.isIgnoredTable(t.name())).findFirst()
                     .orElse(fixture.tables().stream().filter(t -> !tol.isIgnoredTable(t.name())).findFirst().orElse(null));
             if (main != null) {
-                checkTargetDefaultsAndNotNull(tconn, target, main, loadTargetColumns(tRepo, tconn, main.name()), tol);
+                checkTargetDefaultsAndNotNull(tconn, target, main, loadTargetColumns(tRepo, tconn, main.name()), tol, gbase8cMysqlMode);
             }
-            verifyLog.append("all-ok");
+            if (checkedTables + skippedTables != fixture.tables().size()) {
+                throw new AssertionError("Verified table accounting mismatch: checked=" + checkedTables
+                        + " skipped=" + skippedTables + " fixtureTables=" + fixture.tables().size());
+            }
+            verifyLog.append("checkedTables=").append(checkedTables).append(' ').append("all-ok");
         }
     }
 
@@ -1109,7 +1294,7 @@ public final class CrossDbMatrixMigrationLiveTest {
         for (ColSnap sc : srcTable.cols()) {
             if (sc.generated() || tol.isPreserved(srcTable.name(), sc.name())) continue;
             ColumnsInfo tc = findCol(tCols, sc.name());
-            if (tc != null && !tc.isIsAutoincrement() && !sc.auto()) {
+            if (tc != null) {
                 cols.add(sc);
                 tActualNames.add(tc.getColName());
             }
@@ -1135,22 +1320,28 @@ public final class CrossDbMatrixMigrationLiveTest {
         sc.setCatalog(sourceDb); sc.setSessionCatalog(sourceSchema != null ? sourceSchema : sourceDb);
         if ("GBASE 8S".equalsIgnoreCase(source.getDbtype())) { sc.setCatalog("gbasedb"); sc.setSessionCatalog("gbasedb"); }
         if ("SQLITE".equalsIgnoreCase(source.getDbtype())) { sc.setCatalog(null); sc.setSessionCatalog(null); }
+        StringBuilder tsql = new StringBuilder("SELECT ");
+        for (int i = 0; i < tActualNames.size(); i++) { if (i > 0) tsql.append(","); tsql.append(SqlIdentifierUtil.quoteIdentifier(target, tActualNames.get(i))); }
+        tsql.append(" FROM ").append(resolveTableRef(tconn, target, srcTable.name()));
+        String tgtSql = tsql.toString();
+        int[] tgtScales = selectScales(tconn, tgtSql, tActualNames.size());
+
         List<List<String>> srcRows = new ArrayList<>();
+        List<List<String>> tgtRows = new ArrayList<>();
+        int[] tsCaps;
         try (Connection sconn = new ConnectionServiceImpl().getConnectionWithSessionInit(sc)) {
             if ("GBASE 8S".equalsIgnoreCase(source.getDbtype())) setGbaseMode(sconn, source.getSqlmode() != null && source.getSqlmode().contains("mysql") ? "mysql" : source.getSqlmode() != null && source.getSqlmode().contains("oracle") ? "oracle" : "gbase");
             StringBuilder sql = new StringBuilder("SELECT ");
             for (int i = 0; i < cols.size(); i++) { if (i > 0) sql.append(","); sql.append(SqlIdentifierUtil.quoteIdentifier(sc, cols.get(i).name())); }
             sql.append(" FROM ").append(resolveTableRef(sconn, sc, srcTable.name()));
-            try (Statement st = sconn.createStatement(); ResultSet rs = st.executeQuery(sql.toString())) {
-                while (rs.next()) srcRows.add(rowValues(rs, cols));
+            String srcSql = sql.toString();
+            tsCaps = minScales(selectScales(sconn, srcSql, cols.size()), tgtScales);
+            try (Statement st = sconn.createStatement(); ResultSet rs = st.executeQuery(srcSql)) {
+                while (rs.next()) srcRows.add(rowValues(rs, cols, tsCaps));
             }
         }
-        List<List<String>> tgtRows = new ArrayList<>();
-        StringBuilder sql = new StringBuilder("SELECT ");
-        for (int i = 0; i < tActualNames.size(); i++) { if (i > 0) sql.append(","); sql.append(SqlIdentifierUtil.quoteIdentifier(target, tActualNames.get(i))); }
-        sql.append(" FROM ").append(resolveTableRef(tconn, target, srcTable.name()));
-        try (Statement st = tconn.createStatement(); ResultSet rs = st.executeQuery(sql.toString())) {
-            while (rs.next()) tgtRows.add(rowValues(rs, cols));
+        try (Statement st = tconn.createStatement(); ResultSet rs = st.executeQuery(tgtSql)) {
+            while (rs.next()) tgtRows.add(rowValues(rs, cols, tsCaps));
         }
         if (!rowsMatch(srcRows, tgtRows)) {
             String diff = firstDiff(bagOf(srcRows), bagOf(tgtRows));
@@ -1218,18 +1409,24 @@ public final class CrossDbMatrixMigrationLiveTest {
         return true;
     }
 
-    private static List<String> rowValues(ResultSet rs, List<ColSnap> cols) throws SQLException {
+    private static List<String> rowValues(ResultSet rs, List<ColSnap> cols, int[] tsCaps) throws SQLException {
         List<String> out = new ArrayList<>(cols.size());
         for (int i = 0; i < cols.size(); i++) {
             String t = cols.get(i).typeName() == null ? "" : cols.get(i).typeName().toUpperCase(Locale.ROOT);
             Object raw = rs.getObject(i + 1);
-            if (raw == null) {
+            if (raw == null || rs.wasNull()) {
                 out.add("<NULL>");
                 continue;
             }
             if (t.equals("YEAR") || t.startsWith("YEAR(")) {
                 int y = rs.getInt(i + 1);
                 out.add(rs.wasNull() ? "<NULL>" : String.valueOf(y));
+                continue;
+            }
+            if (t.contains("TIMESTAMP") || t.contains("DATETIME")) {
+                Timestamp ts = rs.getTimestamp(i + 1);
+                int cap = tsCaps != null && i < tsCaps.length ? tsCaps[i] : 5;
+                out.add(ts == null ? "<NULL>" : formatTsNanoTag(ts, cap));
                 continue;
             }
             if (t.contains("TIMESTAMP") || t.contains("DATETIME") || t.equals("DATE") || t.startsWith("DATE")) {
@@ -1267,6 +1464,43 @@ public final class CrossDbMatrixMigrationLiveTest {
             return t.length() >= 8 ? t.substring(0, 8) : t + ":00".substring(0, 8 - t.length());
         }
         return null;
+    }
+
+    private static int[] selectScales(Connection conn, String selectSql, int expected) {
+        int[] out = new int[expected];
+        java.util.Arrays.fill(out, -1);
+        try (Statement st = conn.createStatement(); ResultSet rs = st.executeQuery(selectSql + " WHERE 1=0")) {
+            ResultSetMetaData md = rs.getMetaData();
+            for (int i = 0; i < expected && i < md.getColumnCount(); i++) {
+                int s = md.getScale(i + 1);
+                out[i] = s >= 0 && s <= 9 ? s : -1;
+            }
+        } catch (Exception ignored) {}
+        return out;
+    }
+
+    private static int[] minScales(int[] a, int[] b) {
+        int n = Math.max(a.length, b.length);
+        int[] out = new int[n];
+        for (int i = 0; i < n; i++) {
+            int sa = i < a.length ? a[i] : -1;
+            int sb = i < b.length ? b[i] : -1;
+            out[i] = (sa < 0 || sb < 0) ? Math.max(sa, sb) : Math.min(sa, sb);
+        }
+        return out;
+    }
+
+    /** 时间小数秒取 min(共同精度, 5) 位并直接截断（超过五位取前五位，不四舍五入），输出统一纳秒时间戳标签。 */
+    private static String formatTsNanoTag(Timestamp ts, int scale) {
+        java.time.LocalDateTime ldt = ts.toLocalDateTime();
+        int sc = scale >= 0 && scale <= 5 ? scale : 5;
+        if (sc < 9) {
+            long factor = 1L;
+            for (int i = 0; i < 9 - sc; i++) factor *= 10L;
+            ldt = ldt.withNano((int) ((ldt.getNano() / factor) * factor));
+        }
+        long totalNanos = ldt.toEpochSecond(java.time.ZoneOffset.UTC) * 1_000_000_000L + ldt.getNano();
+        return "@ts:" + totalNanos;
     }
 
     private static Long temporalMillis(ResultSet rs, int idx, Object raw) throws SQLException {
@@ -1409,10 +1643,13 @@ public final class CrossDbMatrixMigrationLiveTest {
             String ns = v.toString().trim();
             if (v instanceof Number || ns.matches("-?\\d+(\\.\\d+)?")) {
                 BigDecimal bd = v instanceof BigDecimal b ? b : new BigDecimal(ns);
-                if (bd.abs().compareTo(new BigDecimal("1E15")) > 0) {
-                    return String.format(Locale.ROOT, "%.4f", bd.doubleValue());
+                // 二进制浮点按有效位舍入消除跨驱动文本展开差异；定点小数精确比对不截 4 位小数
+                if (type.contains("FLOAT") || type.contains("DOUBLE") || type.contains("REAL")) {
+                    int digits = (type.contains("DOUBLE") || type.contains("BINARY_DOUBLE")) ? 12 : 7;
+                    bd = new BigDecimal(bd.doubleValue(), new java.math.MathContext(digits, java.math.RoundingMode.HALF_UP));
                 }
-                return bd.setScale(4, java.math.RoundingMode.HALF_UP).stripTrailingZeros().toPlainString();
+                bd = bd.stripTrailingZeros();
+                return bd.signum() == 0 ? "0" : bd.toPlainString();
             }
         }
         String s = v.toString().trim();
@@ -1426,6 +1663,9 @@ public final class CrossDbMatrixMigrationLiveTest {
         }
         if (type.startsWith("CHAR") || type.contains("NCHAR") || type.startsWith("CHAR(") || type.contains("CHAR ")) {
             s = s.stripTrailing();
+        }
+        if (s.startsWith("\\x") && s.length() > 2 && s.substring(2).matches("[0-9a-fA-F]+")) {
+            return "hex:" + s.substring(2).toLowerCase(Locale.ROOT);
         }
         return s;
     }
@@ -1449,7 +1689,8 @@ public final class CrossDbMatrixMigrationLiveTest {
     }
 
     private static void checkTargetDefaultsAndNotNull(Connection tconn, Connect target, TableSnap main,
-                                                     List<ColumnsInfo> tCols, TolerancePlan tol) throws Exception {
+                                                     List<ColumnsInfo> tCols, TolerancePlan tol,
+                                                     boolean gbase8cMysqlMode) throws Exception {
         // Pick a non-PK NOT NULL column for negative NULL insert
         ColSnap notNullCol = null, requiredCol = null;
         List<ColSnap> defaultCols = new ArrayList<>();
@@ -1483,10 +1724,10 @@ public final class CrossDbMatrixMigrationLiveTest {
             if (tc == null || GeneratedColumnPolicy.isGeneratedColumn(tc)) continue;
             boolean targetHasDefault = tc.getColDef() != null && !tc.getColDef().isBlank();
             if (tol.isPreserved(main.name(), sc.name())) {
-                if (!tc.isIsNullable() && !targetHasDefault && !tc.isIsAutoincrement()) return;
+                if (!(gbase8cMysqlMode ? sc.nullable() : tc.isIsNullable()) && !targetHasDefault && !tc.isIsAutoincrement()) return;
                 continue;
             }
-            boolean targetAuto = tc.isIsAutoincrement();
+            boolean targetAuto = gbase8cMysqlMode ? (sc.auto() || tc.isIsAutoincrement()) : tc.isIsAutoincrement();
             if ((sc.pk() || tc.isIsPK()) && targetAuto) {
                 long nextPk = 1;
                 try (Statement st = tconn.createStatement(); ResultSet rs = st.executeQuery(
@@ -1502,7 +1743,7 @@ public final class CrossDbMatrixMigrationLiveTest {
             int jt = guessJdbcType(tc.getColType());
             String colType = (tc.getColType() == null ? "" : tc.getColType()).toUpperCase(Locale.ROOT);
             insCols.add(SqlIdentifierUtil.quoteIdentifier(target, tc.getColName()));
-            if (tc.isIsNullable()) { insVals.add("NULL"); continue; }
+            if (gbase8cMysqlMode ? sc.nullable() : tc.isIsNullable()) { insVals.add("NULL"); continue; }
             if (colType.contains("CHAR") || colType.contains("TEXT") || jt == Types.VARCHAR || jt == Types.CHAR) insVals.add("'" + marker + "'");
             else if (jt == Types.INTEGER || jt == Types.BIGINT || jt == Types.SMALLINT || jt == Types.TINYINT) insVals.add("1");
             else if (jt == Types.DECIMAL || jt == Types.NUMERIC) insVals.add("1.5");
@@ -1774,7 +2015,7 @@ public final class CrossDbMatrixMigrationLiveTest {
                 com.dbboys.model.BackgroundSqlTask.class, sessionHolderClass);
         method.setAccessible(true);
         try {
-            return (TableMigrationService.MigrationSummary) method.invoke(service, request, null,
+            return (TableMigrationService.MigrationSummary) method.invoke(service, request, PROD_VERIFY_LISTENER,
                     new com.dbboys.model.BackgroundSqlTask(), sessionHolder);
         } catch (java.lang.reflect.InvocationTargetException e) {
             Throwable cause = e.getCause();

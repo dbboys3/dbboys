@@ -50,6 +50,7 @@ public class MigrationTask extends TreeData {
     private final IntegerProperty targetId = new SimpleIntegerProperty();
     private final StringProperty sourceSqlmode = new SimpleStringProperty("");
     private final StringProperty targetSqlmode = new SimpleStringProperty("");
+    private final StringProperty targetModeId = new SimpleStringProperty("");
     private final StringProperty sourceDatabase = new SimpleStringProperty("");
     private final StringProperty sourceSchema = new SimpleStringProperty("");
     /** 源库保存的 DB_LOCALE；迁移源连接建立前必须应用。 */
@@ -136,6 +137,7 @@ public class MigrationTask extends TreeData {
         copy.setTargetId(getTargetId());
         copy.setSourceSqlmode(getSourceSqlmode());
         copy.setTargetSqlmode(getTargetSqlmode());
+        copy.setTargetModeId(getTargetModeId());
         copy.setSourceDatabase(getSourceDatabase());
         copy.setSourceSchema(getSourceSchema());
         copy.setSourceDbLocale(getSourceDbLocale());
@@ -202,6 +204,10 @@ public class MigrationTask extends TreeData {
     public void setTargetSqlmode(String targetSqlmode) {
         this.targetSqlmode.set(targetSqlmode == null ? "" : targetSqlmode);
     }
+
+    public String getTargetModeId() { return targetModeId.get(); }
+    public StringProperty targetModeIdProperty() { return targetModeId; }
+    public void setTargetModeId(String value) { this.targetModeId.set(value == null ? "" : value); }
 
     public String getSourceDatabase() { return sourceDatabase.get(); }
     public StringProperty sourceDatabaseProperty() { return sourceDatabase; }
@@ -335,6 +341,7 @@ public class MigrationTask extends TreeData {
         obj.put("sourceSqlmode", getSourceSqlmode());
         obj.put("sourceDbLocale", getSourceDbLocale());
         obj.put("targetSqlmode", getTargetSqlmode());
+        obj.put("targetModeId", getTargetModeId());
         obj.put("targetDbLocale", getTargetDbLocale());
         MigrationObjectRef first = firstObjectRef();
         obj.put("sourceDatabase", !getSourceDatabase().isBlank()
@@ -396,6 +403,7 @@ public class MigrationTask extends TreeData {
             setSourceSqlmode(obj.optString("sourceSqlmode", ""));
             setSourceDbLocale(obj.optString("sourceDbLocale", ""));
             setTargetSqlmode(obj.optString("targetSqlmode", ""));
+            setTargetModeId(obj.optString("targetModeId", ""));
             setTargetDbLocale(obj.optString("targetDbLocale", ""));
             setSourceDatabase(obj.optString("sourceDatabase", ""));
             setSourceSchema(obj.optString("sourceSchema", ""));

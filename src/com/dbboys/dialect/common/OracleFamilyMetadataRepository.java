@@ -1040,6 +1040,22 @@ public abstract class OracleFamilyMetadataRepository implements MetadataReposito
               and i.generated = 'N'
             """;
 
+    private static final String SQL_INDEX_BASIC_FOR_MIGRATION = """
+            select owner, index_name, table_name, index_type, uniqueness, nvl(status, 'VALID') as status
+            from all_indexes
+            where owner = ?
+              and index_name = ?
+              and generated = 'N'
+            """;
+
+    private static final String SQL_INDEX_COLUMNS_FOR_MIGRATION = """
+            select column_name
+            from all_ind_columns
+            where index_owner = ?
+              and index_name = ?
+            order by column_position
+            """;
+
     private static final String SQL_OBJECT_COUNT_BY_OWNER = """
             select count(*)
             from all_objects
@@ -2069,6 +2085,40 @@ public abstract class OracleFamilyMetadataRepository implements MetadataReposito
             }
             return runner.queryOne(SQL_INDEX_DETAIL_WITHOUT_SEGMENT_BYTES, List.of(owner, idx, owner, idx), rs -> mapIndex(rs, owner, false));
         }
+    }
+
+    @Override
+    public Index getIndexForMigration(Connection conn, String databaseName, String indexName) throws SQLException {
+        QualifiedObjectName objectName = parseObjectName(indexName);
+        SqlRunner runner = runner(conn);
+        String owner = resolveOwner(conn, objectName.owner());
+        String idx = objectName.objectName();
+        Index index = runner.queryOne(SQL_INDEX_BASIC_FOR_MIGRATION, List.of(owner, idx), rs -> {
+            Index mapped = new Index(rs.getString("index_name"));
+            mapped.setDatabase(owner);
+            mapped.setIndexOwner(rs.getString("owner"));
+            mapped.setTableOwner(rs.getString("owner"));
+            mapped.setTabname(rs.getString("table_name"));
+            mapped.setIdxtype(blankToEmpty(rs.getString("index_type")));
+            mapped.setUnique("UNIQUE".equalsIgnoreCase(rs.getString("uniqueness")));
+            mapped.setIsdisabled(!"VALID".equalsIgnoreCase(rs.getString("status")));
+            return mapped;
+        });
+        if (index == null) {
+            return null;
+        }
+        List<String> columns = runner.query(SQL_INDEX_COLUMNS_FOR_MIGRATION, List.of(owner, idx), rs -> {
+            String col = rs.getString("column_name");
+            return col == null ? "" : col.trim();
+        });
+        StringBuilder joined = new StringBuilder();
+        for (String col : columns) {
+            if (col.isEmpty()) continue;
+            if (joined.length() > 0) joined.append(',');
+            joined.append(col);
+        }
+        index.setCols(joined.toString());
+        return index;
     }
 
     @Override

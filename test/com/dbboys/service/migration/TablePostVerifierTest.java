@@ -118,13 +118,17 @@ public class TablePostVerifierTest {
     }
 
     @Test
-    public void digestDoesNotTruncateTemporalDifferences() throws Exception {
+    public void digestTruncatesTemporalBeyondFiveDecimalsButDetectsEarlierDiff() throws Exception {
         GenericType[] types = {GenericType.TIMESTAMP};
         List<Object[]> srcRows = List.<Object[]>of(new Object[]{Timestamp.valueOf("2024-05-20 10:20:30.123456")});
         List<Object[]> tgtRows = List.<Object[]>of(new Object[]{Timestamp.valueOf("2024-05-20 10:20:30.12345")});
-        Assert.assertFalse(TablePairComparator.digestResultSet(rs(srcRows), types).sameAs(
+        Assert.assertTrue(TablePairComparator.digestResultSet(rs(srcRows), types).sameAs(
                         TablePairComparator.digestResultSet(rs(tgtRows), types)),
-                "temporal values are not truncated or tolerance-aligned; unequal values report mismatch");
+                "6th and later fractional digits are truncated (.123456 vs .12345 align)");
+        List<Object[]> diffWithin5 = List.<Object[]>of(new Object[]{Timestamp.valueOf("2024-05-20 10:20:30.12346")});
+        Assert.assertFalse(TablePairComparator.digestResultSet(rs(diffWithin5), types).sameAs(
+                        TablePairComparator.digestResultSet(rs(tgtRows), types)),
+                "difference within first 5 fractional digits still reports mismatch");
     }
 
     @Test
@@ -204,6 +208,78 @@ public class TablePostVerifierTest {
                 case "getBytes" -> v instanceof byte[] b ? b : null;
                 default -> v;
             };
+        };
+        return (ResultSet) Proxy.newProxyInstance(
+                TablePostVerifierTest.class.getClassLoader(), new Class<?>[]{ResultSet.class}, handler);
+    }
+
+    @Test
+    public void nullBinaryMatchesAcrossDriversReturningNullOrEmptyArray() throws Exception {
+        GenericType[] types = {GenericType.BINARY, GenericType.BLOB};
+        ResultSet driverEmptyOnNull = nullBinaryRs(true);
+        ResultSet driverNullOnNull = nullBinaryRs(false);
+        Assert.assertTrue(TablePostVerifier.digestResultSet(driverEmptyOnNull, types)
+                        .sameAs(TablePostVerifier.digestResultSet(driverNullOnNull, types)),
+                "SQL NULL binary hashes identically whether getBytes returns empty array or null");
+
+        ResultSet nonNullEmpty = rs(List.<Object[]>of(new Object[]{new byte[0], new byte[0]}));
+        Assert.assertFalse(TablePostVerifier.digestResultSet(nonNullEmpty, types)
+                        .sameAs(TablePostVerifier.digestResultSet(nullBinaryRs(false), types)),
+                "real empty bytea value remains distinct from SQL NULL");
+    }
+
+    @Test
+    public void timestampCommonScaleAlignsHigherSourcePrecisionWithLowerTarget() throws Exception {
+        GenericType[] types = {GenericType.TIMESTAMP};
+        Timestamp srcTs = Timestamp.valueOf("2024-02-29 12:34:56.123456789");
+        Timestamp tgtTs = Timestamp.valueOf("2024-02-29 12:34:56.12345");
+        ResultSet a = rs(List.<Object[]>of(new Object[]{srcTs}));
+        ResultSet b = rs(List.<Object[]>of(new Object[]{tgtTs}));
+        int[] idx = {0};
+        var cap6 = new TablePairComparator.FieldHints(new int[]{6}, null);
+        Assert.assertTrue(TablePostVerifier.digestResultSet(a, idx, types, cap6)
+                        .sameAs(TablePostVerifier.digestResultSet(b, idx, types, cap6)),
+                "fractional seconds truncate to first 5 digits (.123456789 -> .12345)");
+        Assert.assertTrue(TablePostVerifier.digestResultSet(rs(List.<Object[]>of(new Object[]{srcTs})), idx, types)
+                        .sameAs(TablePostVerifier.digestResultSet(rs(List.<Object[]>of(new Object[]{tgtTs})), idx, types)),
+                "without metadata hints values are still truncated to first 5 digits");
+        Timestamp wouldRound = Timestamp.valueOf("2024-02-29 12:34:56.123459");
+        Assert.assertTrue(TablePostVerifier.digestResultSet(rs(List.<Object[]>of(new Object[]{wouldRound})), idx, types)
+                        .sameAs(TablePostVerifier.digestResultSet(rs(List.<Object[]>of(new Object[]{tgtTs})), idx, types)),
+                ".123459 takes first 5 digits (.12345) by truncation, not rounding to .12346");
+        Timestamp differAt5th = Timestamp.valueOf("2024-02-29 12:34:56.12346");
+        Assert.assertFalse(TablePostVerifier.digestResultSet(rs(List.<Object[]>of(new Object[]{differAt5th})), idx, types)
+                        .sameAs(TablePostVerifier.digestResultSet(rs(List.<Object[]>of(new Object[]{tgtTs})), idx, types)),
+                "difference within first 5 digits is still detected");
+    }
+
+    @Test
+    public void sharedIntervalFlagCanonicalizesTextStoredTarget() throws Exception {
+        GenericType[] types = {GenericType.OTHER};
+        var hints = new TablePairComparator.FieldHints(null, new boolean[]{true});
+        int[] idx = {0};
+        ResultSet src = rs(List.<Object[]>of(new Object[]{"+02-06"}));
+        ResultSet tgt = rs(List.<Object[]>of(new Object[]{"2-6"}));
+        Assert.assertTrue(TablePostVerifier.digestResultSet(src, idx, types, hints)
+                        .sameAs(TablePostVerifier.digestResultSet(tgt, idx, types, hints)),
+                "TEXT target interval text canonicalizes identically when shared interval flag is set");
+    }
+
+    private static ResultSet nullBinaryRs(boolean emptyArrayOnNull) {
+        int[] idx = {-1};
+        boolean[] lastNull = {true};
+        Object[][] rows = {{null, null}};
+        InvocationHandler handler = (proxy, method, args) -> {
+            switch (method.getName()) {
+                case "next" -> { idx[0]++; return idx[0] < rows.length; }
+                case "close" -> { return null; }
+                case "wasNull" -> { return lastNull[0]; }
+                case "getBytes" -> {
+                    lastNull[0] = true;
+                    return emptyArrayOnNull ? new byte[0] : null;
+                }
+                default -> { return defaultValueFor(method.getReturnType()); }
+            }
         };
         return (ResultSet) Proxy.newProxyInstance(
                 TablePostVerifierTest.class.getClassLoader(), new Class<?>[]{ResultSet.class}, handler);

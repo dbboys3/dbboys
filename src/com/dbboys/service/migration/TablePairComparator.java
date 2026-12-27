@@ -32,6 +32,12 @@ final class TablePairComparator {
 
     record ColumnMeta(String[] columnNames, TypeMapper.GenericType[] types) {}
 
+    /** 源/目标两侧共享的字段规范化参数：共同时间小数秒精度上限（-1 不截断）与统一的 INTERVAL 列标志。 */
+    record FieldHints(int[] timestampScales, boolean[] intervalFlags) {}
+
+    /** 单侧空结果集元数据画像：scale 与 INTERVAL 标记，供两侧共享 FieldHints 计算。 */
+    record SideColumnProfile(int[] scales, boolean[] intervals) {}
+
     record Digest(long count, long sum, long xor) {
         boolean sameAs(Digest o) {
             return o != null && count == o.count && sum == o.sum && xor == o.xor;
@@ -76,10 +82,16 @@ final class TablePairComparator {
     /** 在调用方提供的 Statement 上执行 SELECT * 并按非生成列映射取值算摘要，不关闭该 Statement。 */
     static Digest digestOnStatement(Statement stmt, String sql,
                                     String[] columnNames, TypeMapper.GenericType[] types) throws Exception {
+        return digestOnStatement(stmt, sql, columnNames, types, null);
+    }
+
+    static Digest digestOnStatement(Statement stmt, String sql,
+                                    String[] columnNames, TypeMapper.GenericType[] types,
+                                    FieldHints hints) throws Exception {
         try { stmt.setFetchSize(FETCH_SIZE); } catch (Exception ignored) {}
         try (ResultSet rs = stmt.executeQuery(sql)) {
             int[] indexes = resolveColumnIndexes(rs.getMetaData(), columnNames);
-            return digestResultSet(rs, indexes, types);
+            return digestResultSet(rs, indexes, types, hints);
         }
     }
 
@@ -102,26 +114,37 @@ final class TablePairComparator {
     static Digest digestResultSet(ResultSet rs, TypeMapper.GenericType[] types) throws Exception {
         int[] identity = new int[types.length];
         for (int i = 0; i < identity.length; i++) identity[i] = i;
-        return digestResultSet(rs, identity, types);
+        return digestResultSet(rs, identity, types, null);
     }
 
     static Digest digestResultSet(ResultSet rs, int[] colIndexes, TypeMapper.GenericType[] types) throws Exception {
+        return digestResultSet(rs, colIndexes, types, null);
+    }
+
+    /** hints 为两侧共享的时间精度上限与 INTERVAL 列标志（传 null 时退化为按本侧元数据推断）。 */
+    static Digest digestResultSet(ResultSet rs, int[] colIndexes, TypeMapper.GenericType[] types,
+                                  FieldHints hints) throws Exception {
         long count = 0, sum = 0, xor = 0;
         MessageDigest md = MessageDigest.getInstance("MD5");
         int[] readOrder = streamFirstReadOrder(rs, colIndexes, types);
-        boolean[] intervalCols = intervalColumns(rs, colIndexes, types);
+        int[] tsScales = hints != null ? hints.timestampScales() : null;
+        boolean[] intervalCols = hints != null && hints.intervalFlags() != null
+                && hints.intervalFlags().length >= types.length
+                ? hints.intervalFlags() : intervalColumns(rs, colIndexes, types);
         while (rs.next()) {
             if (readOrder == null) {
                 for (int i = 0; i < types.length; i++) {
                     updateField(md, fieldBytes(rs, colIndexes[i] + 1,
-                            types[i] == null ? TypeMapper.GenericType.OTHER : types[i], intervalCols[i]));
+                            types[i] == null ? TypeMapper.GenericType.OTHER : types[i], intervalCols[i],
+                            tsScales != null && i < tsScales.length ? tsScales[i] : -1));
                 }
             } else {
                 // 流式 LONG/LONG RAW 先物化到内存槽位，摘要仍按原逻辑列顺序写入，保证源/目标哈希一致
                 byte[][] fields = new byte[types.length][];
                 for (int idx : readOrder) {
                     fields[idx] = fieldBytes(rs, colIndexes[idx] + 1,
-                            types[idx] == null ? TypeMapper.GenericType.OTHER : types[idx], intervalCols[idx]);
+                            types[idx] == null ? TypeMapper.GenericType.OTHER : types[idx], intervalCols[idx],
+                            tsScales != null && idx < tsScales.length ? tsScales[idx] : -1);
                 }
                 for (int i = 0; i < types.length; i++) {
                     updateField(md, fields[i]);
@@ -141,11 +164,18 @@ final class TablePairComparator {
 
     private static boolean[] intervalColumns(ResultSet rs, int[] colIndexes,
                                              TypeMapper.GenericType[] types) {
+        try {
+            return intervalColumns(rs.getMetaData(), colIndexes, types);
+        } catch (Throwable ignored) {
+            return new boolean[types.length];
+        }
+    }
+
+    private static boolean[] intervalColumns(ResultSetMetaData meta, int[] colIndexes,
+                                             TypeMapper.GenericType[] types) {
         boolean[] result = new boolean[types.length];
         try {
-            ResultSetMetaData meta = rs.getMetaData();
             for (int i = 0; i < types.length; i++) {
-                if (types[i] != TypeMapper.GenericType.OTHER) continue;
                 String tn = meta.getColumnTypeName(colIndexes[i] + 1);
                 if (tn != null && tn.toUpperCase(Locale.ROOT).contains("INTERVAL")) {
                     result[i] = true;
@@ -155,6 +185,26 @@ final class TablePairComparator {
             // 元数据不可用时保持 false（兼容轻量 mock）
         }
         return result;
+    }
+
+    /**
+     * 两侧共享的 FieldHints 统一工厂：共同时间小数秒精度取 min（fieldBytes 内统一截断到前 5 位），
+     * INTERVAL 标志取并集后两侧共享（目标落 TEXT/VARCHAR 存间隔文本时也做统一归一）。
+     * 注意只共享 hints、不强改各侧 types 分支：迁移校验按源类型 getter 做跨类型读取兼容，
+     * 强行把 TIME 等列并成 VARCHAR 分支会改变 getTime/getString 取值方式而产生误报。
+     */
+    static FieldHints mergeFieldHints(SideColumnProfile src, SideColumnProfile tgt) {
+        int n = Math.max(src.scales().length, tgt.scales().length);
+        int[] scales = new int[n];
+        boolean[] intervals = new boolean[n];
+        for (int i = 0; i < n; i++) {
+            int s0 = i < src.scales().length ? src.scales()[i] : -1;
+            int s1 = i < tgt.scales().length ? tgt.scales()[i] : -1;
+            scales[i] = (s0 < 0 || s1 < 0) ? Math.max(s0, s1) : Math.min(s0, s1);
+            intervals[i] = (i < src.intervals().length && src.intervals()[i])
+                    || (i < tgt.intervals().length && tgt.intervals()[i]);
+        }
+        return new FieldHints(scales, intervals);
     }
 
     /**
@@ -192,6 +242,11 @@ final class TablePairComparator {
 
     private static byte[] fieldBytes(ResultSet rs, int col, TypeMapper.GenericType gt,
                                      boolean intervalCol) throws SQLException {
+        return fieldBytes(rs, col, gt, intervalCol, -1);
+    }
+
+    private static byte[] fieldBytes(ResultSet rs, int col, TypeMapper.GenericType gt,
+                                     boolean intervalCol, int timestampScale) throws SQLException {
         switch (gt) {
             case TINYINT, SMALLINT, INTEGER, BIGINT, DECIMAL -> {
                 BigDecimal bd;
@@ -235,8 +290,12 @@ final class TablePairComparator {
             }
             case DATE, DATETIME, TIMESTAMP -> {
                 Timestamp ts = rs.getTimestamp(col);
-                String v = ts == null ? null : formatTimestamp(ts);
-                return v == null ? null : v.getBytes(StandardCharsets.UTF_8);
+                if (ts == null || rs.wasNull()) return null;
+                // 时间字段校验规则：小数秒超过 5 位一律取前 5 位（直接截断，不四舍五入），不依赖元数据是否可用
+                int effScale = timestampScale >= 0 ? Math.min(timestampScale, 5) : 5;
+                ts = truncateTimestampToScale(ts, effScale);
+                String v = formatTimestamp(ts);
+                return v.getBytes(StandardCharsets.UTF_8);
             }
             case TIME -> {
                 Time t = rs.getTime(col);
@@ -250,10 +309,13 @@ final class TablePairComparator {
             }
             case BLOB, BINARY -> {
                 byte[] b = rs.getBytes(col);
+                // 部分驱动（如金仓）SQL NULL 的 getBytes 返回空数组而非 null，须以 wasNull 判空
+                if (rs.wasNull()) return null;
                 if (b == null) {
                     try {
                         Blob blob = rs.getBlob(col);
-                        if (blob != null) b = blob.getBytes(1, (int) blob.length());
+                        if (rs.wasNull() || blob == null) return null;
+                        b = blob.getBytes(1, (int) blob.length());
                     } catch (Exception ignored) {}
                 }
                 return b;
@@ -336,6 +398,15 @@ final class TablePairComparator {
         } catch (Exception e) {
             return "raw:" + s;
         }
+    }
+
+    private static Timestamp truncateTimestampToScale(Timestamp ts, int scale) {
+        if (scale < 0 || scale >= 9) return ts;
+        java.time.LocalDateTime ldt = ts.toLocalDateTime();
+        long factor = 1L;
+        for (int i = 0; i < 9 - scale; i++) factor *= 10L;
+        long truncatedNanos = (ldt.getNano() / factor) * factor;
+        return Timestamp.valueOf(ldt.withNano((int) truncatedNanos));
     }
 
     private static String formatTimestamp(Timestamp ts) {
@@ -433,12 +504,37 @@ final class TablePairComparator {
         }
 
         Digest digest(String tableSql, String[] columnNames, TypeMapper.GenericType[] types) throws Exception {
+            return digest(tableSql, columnNames, types, null);
+        }
+
+        Digest digest(String tableSql, String[] columnNames, TypeMapper.GenericType[] types,
+                      FieldHints hints) throws Exception {
             checkCancelled();
             try {
                 String sql = "SELECT * FROM " + tableSql;
-                Digest d = digestOnStatement(stmt(), sql, columnNames, types);
+                Digest d = digestOnStatement(stmt(), sql, columnNames, types, hints);
                 checkCancelled();
                 return d;
+            } catch (Exception e) {
+                resetStatement();
+                throw e;
+            }
+        }
+
+        /** 通过空结果集元数据一次读取各列 scale 与 INTERVAL 标记（不拉数据行）。 */
+        SideColumnProfile columnProfile(String tableSql, String[] columnNames) throws Exception {
+            checkCancelled();
+            try (ResultSet rs = stmt().executeQuery("SELECT * FROM " + tableSql + " WHERE 1=0")) {
+                ResultSetMetaData md = rs.getMetaData();
+                int[] indexes = resolveColumnIndexes(md, columnNames);
+                int[] scales = new int[columnNames.length];
+                for (int i = 0; i < scales.length; i++) {
+                    int s = -1;
+                    try { s = md.getScale(indexes[i] + 1); } catch (Exception ignored) {}
+                    scales[i] = s >= 0 && s <= 9 ? s : -1;
+                }
+                boolean[] intervals = intervalColumns(md, indexes, new TypeMapper.GenericType[columnNames.length]);
+                return new SideColumnProfile(scales, intervals);
             } catch (Exception e) {
                 resetStatement();
                 throw e;

@@ -18,6 +18,7 @@ public final class TypeProfileRegistry {
 
     private static final String ANY = "*";
     private static final Map<String, TypeProfile> PROFILES = new ConcurrentHashMap<>();
+    private static final Map<String, TypeProfile> MODE_PROFILES = new ConcurrentHashMap<>();
     private static final Map<String, String> TYPE_OVERRIDES = new ConcurrentHashMap<>();
 
     static {
@@ -57,6 +58,19 @@ public final class TypeProfileRegistry {
                 : profile;
     }
 
+    /** 优先按 (product, modeId) 精确选 profile；该模式未单独注册 profile 时回退既有 mappingType 查找规则。 */
+    public static TypeProfile resolve(String targetProductDbType, String targetMappingType, String modeId) {
+        if (modeId != null && !modeId.isBlank()) {
+            String targetProduct = normalize(targetProductDbType, targetMappingType);
+            String modeKey = normalize(modeId, ANY);
+            TypeProfile byMode = lookup(ANY, ANY, targetProduct, modeKey);
+            if (byMode != null) {
+                return byMode;
+            }
+        }
+        return resolve(targetProductDbType, targetMappingType);
+    }
+
     /**
      * Resolves source-dialect cross-product override for an exact target
      * product and mode. Task-level mappings remain a higher-priority layer.
@@ -78,6 +92,10 @@ public final class TypeProfileRegistry {
         for (TypeProfile profile : dialect.typeProfiles()) {
             String mode = normalize(profile.sqlMode(), ANY);
             register(key(ANY, ANY, product, mode), profile);
+            String modeId = CompatibilityModes.fromProfileSqlMode(profile.sqlMode(), dialect.dbType());
+            if (modeId != null && !modeId.isBlank()) {
+                MODE_PROFILES.put(key(ANY, ANY, product, normalize(modeId, ANY)), profile);
+            }
         }
         for (PairOverride override : dialect.outgoingOverrides()) {
             TYPE_OVERRIDES.put(overrideKey(
