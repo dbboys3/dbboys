@@ -873,7 +873,7 @@ public abstract class PostgreSqlFamilyMetadataRepository implements MetadataRepo
     private static String generationColumnsFragment(Connection conn) {
         String genPart = hasPgAttributeColumn(conn, "attgenerated")
                 ? "a.attgenerated AS gen_flag, "
-                    + "CASE WHEN a.attgenerated <> '' THEN pg_catalog.pg_get_expr(d.adbin, d.adrelid) ELSE NULL END AS gen_expr"
+                    + "CASE WHEN a.attgenerated IS NOT NULL AND length(a.attgenerated) > 0 THEN pg_catalog.pg_get_expr(d.adbin, d.adrelid) ELSE NULL END AS gen_expr"
                 : "NULL AS gen_flag, NULL AS gen_expr";
         String identityPart = hasPgAttributeColumn(conn, "attidentity")
                 ? "a.attidentity AS identity_flag"
@@ -894,6 +894,12 @@ public abstract class PostgreSqlFamilyMetadataRepository implements MetadataRepo
             }
         } else if (genFlag != null && !genFlag.isBlank()) {
             col.setGeneratedColumn(true);
+            if (col.getColDef() != null && !col.getColDef().isBlank()) {
+                col.setGenerationExpression(col.getColDef());
+            }
+            if (col.getGenerationStorage() == null || col.getGenerationStorage().isBlank()) {
+                col.setGenerationStorage("STORED");
+            }
         }
     }
 

@@ -969,7 +969,8 @@ public class TypeMapperTest {
         Assert.assertContains(sql, "NATIONAL_NAME NCHAR(10)", "NCHAR must be preserved");
         Assert.assertContains(sql, "NATIONAL_VARIABLE_NAME NVARCHAR2(20)",
                 "NVARCHAR2 must be preserved");
-        Assert.assertContains(sql, "RAW_VALUE RAW(32)", "RAW must be preserved");
+        Assert.assertContains(sql, "RAW_VALUE VARBINARY(32)",
+                "RAW maps to VARBINARY on GBase 8s (GBase RAW uses hex text semantics)");
         Assert.assertContains(sql, "FLOAT_VALUE FLOAT(126)", "FLOAT precision must be preserved");
         Assert.assertContains(sql, "BINARY_FLOAT_VALUE FLOAT", "BINARY_FLOAT -> FLOAT");
         Assert.assertContains(sql, "BINARY_DOUBLE_VALUE DOUBLE PRECISION",
@@ -1059,7 +1060,7 @@ public class TypeMapperTest {
                 "BINARY_FLOAT", "BINARY_DOUBLE", "CHAR", "VARCHAR2",
                 "NCHAR", "NVARCHAR2", "DATE", "TIMESTAMP",
                 "TIMESTAMP WITH TIME ZONE", "INTERVAL DAY TO SECOND",
-                "RAW", "LONG", "LONG RAW", "CLOB", "NCLOB", "BLOB", "JSON");
+                "RAW", "LONG", "CLOB", "NCLOB", "BLOB", "JSON");
         for (String type : types) {
             Assert.assertEquals(type,
                     TypeMapper.mapDefaultTypeForMappingTable(
@@ -1067,6 +1068,15 @@ public class TypeMapperTest {
                             col("c", type, 0, 0, 0), new ArrayList<>()),
                     "Oracle -> Dameng Oracle must not change " + type);
         }
+        Assert.assertEquals("BLOB",
+                TypeMapper.mapDefaultTypeForMappingTable(
+                        "ORACLE", "ORACLE", "ORACLE", "DAMENG",
+                        col("c", "LONG RAW", 0, 0, 0), new ArrayList<>()),
+                "Dameng rejects LONG RAW keyword on live DM8; map to lossless BLOB");
+        Assert.assertEquals("TIMESTAMP(6)",
+                TypeMapper.mapDefaultType("ORACLE", "ORACLE", "ORACLE", "DAMENG",
+                        col("c", "TIMESTAMP", 0, 0, 9), new ArrayList<>()),
+                "Dameng max TIMESTAMP fractional scale is 6; clamp TIMESTAMP(9)");
     }
 
     @Test
@@ -1275,8 +1285,8 @@ public class TypeMapperTest {
                 "GBASE 8S", "GBASE 8S", false);
 
         Assert.assertContains(sql,
-                "`col1` DATETIME DEFAULT CURRENT_TIMESTAMP",
-                "GBase 8s MySQL mode must use CURRENT_TIMESTAMP for a current datetime");
+                "`col1` DATETIME(5) DEFAULT CURRENT_TIMESTAMP(5)",
+                "GBase 8s MySQL mode keeps FRACTION(5) precision and uses CURRENT_TIMESTAMP for a current datetime");
         Assert.assertNotContains(sql, "YEAR TO SECOND DEFAULT",
                 "GBase 8s MySQL mode must not retain the GBase datetime qualifier in the default");
         Assert.assertTrue(warnings.isEmpty(),

@@ -97,8 +97,17 @@ Oracle 目录采用相同结构：`OracleFullTypeCreateLiveTest` 验证
 会话默认 SQLMODE 迁移（不强切目标会话模式）。可选参数：
 `--sources a,b`、`--targets a,b`、`--pairs a:b,c:d`、`--tables-only`、
 `--self`（允许同名库自迁）、`--no-cleanup`（失败保留现场，排查用）。
+指定 `--sources/--targets/--pairs` 时只初始化本次需要的 profile，避免不可达库连接重试拖慢启动。
 结果逐对写入 `test/build/matrix-report/results.log` 和 `<源>_<目标>.log`。
 矩阵 classpath 需将新编译的生产类目录放在 `bin` 之前，避免加载旧字节码。
+
+`migration/MysqlOracleGbase8sTypeMigrationLiveTest` 专门做 MySQL、Oracle 与 GBase 8S
+（gbase/mysql/oracle 三种 SQLMODE）的全字段类型非空样本与数据互迁严格校验：每个源端预置独立的
+`mig_ft_*` / `MIG_FT_*` 表（所有类型列均写非空值，另含一行全 NULL 行），不做任何表/列排除或容错跳过，
+通过 `TableMigrationService` 迁移 TABLE/INDEX/FK 后逐行按主键匹配、逐列比对值，并核对行数、列存在性、
+NOT NULL、PK 集合及目标列类型。跨模式 GBase 8S 互迁时源在 `gbasedb`、目标落到同实例 `testdb` 库，
+默认跑满 5 个端点两两组合共 20 对；`--pairs a:b` 可只跑指定配对。结果写入
+`test/build/field-type-migration/summary.txt`、`column-mappings.csv` 和每对日志。
 
 ```powershell
 $cp = @("test\build\live-test\classes", "resources", "lib\lib_modular\*",

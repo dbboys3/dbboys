@@ -408,6 +408,13 @@ public final class TypeMapper {
                 .replaceAll("(?i)^_(?:utf8mb4|utf8mb3|utf8|binary)(?=\\s*')", "")
                 .replaceFirst("(?i)^(?:RMB|USD|EUR|JPY|HKD|GBP)\\s+(?=-?\\d)", "")
                 .trim();
+        int fnOpen = d.indexOf('(');
+        if (fnOpen > 2 && d.charAt(0) == '"' && d.charAt(fnOpen - 1) == '"') {
+            String fnName = d.substring(1, fnOpen - 1).trim().toLowerCase(Locale.ROOT);
+            if (Set.of("sysdate", "systimestamp", "getdate", "now", "curdate", "curtime").contains(fnName)) {
+                d = fnName + d.substring(fnOpen);
+            }
+        }
         if (d.isEmpty()) {
             return null;
         }
@@ -447,6 +454,9 @@ public final class TypeMapper {
             } else {
                 d = stripOuterDefaultParens(d);
             }
+        }
+        if (d.matches("(?i)^b'[01]'$")) {
+            return d.endsWith("1'") ? "1" : "0";
         }
         // 纯数字（含负数、小数）
         if (d.matches("-?\\d+(\\.\\d+)?")) {
@@ -530,6 +540,61 @@ public final class TypeMapper {
                 warnings.add("列 " + col + " 的默认值 '" + def + "' 不是简单字面量，已丢弃");
                 return null;
         }
+    }
+
+    private static String adjustGbase8sDefault(String def, String typeSql, boolean mysqlMode,
+                                              String targetMappingType, String col, List<String> warnings) {
+        if (def == null || typeSql == null) return def;
+        String t = def.trim();
+        if (!mysqlMode) {
+            // GBase 8S 非 MySQL 模式不接受括号包裹的 DEFAULT 表达式
+            t = stripOuterDefaultParens(t);
+        }
+        java.util.regex.Matcher hexM = java.util.regex.Pattern
+                .compile("(?i)^'?0x([0-9a-f]+)'?$").matcher(t);
+        if (hexM.matches()) {
+            if (mysqlMode) return "X'" + hexM.group(1) + "'";
+            warnings.add("列 " + col + " 的二进制默认值 '" + def + "' 在 GBase 8S 非 MySQL 模式不支持，已省略默认值");
+            return null;
+        }
+        if (t.matches("(?i)^X'[0-9a-f]+'$")) {
+            if (mysqlMode) return t;
+            warnings.add("列 " + col + " 的二进制默认值 '" + def + "' 在 GBase 8S 非 MySQL 模式不支持，已省略默认值");
+            return null;
+        }
+        String bt = typeSql.trim().toUpperCase(Locale.ROOT);
+        if (!mysqlMode && bt.startsWith("DATETIME") && t.startsWith("'") && t.endsWith("'")) {
+            String inner = t.substring(1, t.length() - 1).trim();
+            boolean fullDateTime = inner.matches("\\d{4}-\\d{2}-\\d{2}\\s+\\d{2}:\\d{2}:\\d{2}(\\.\\d+)?");
+            boolean timeOnly = inner.matches("\\d{1,2}:\\d{2}:\\d{2}(\\.\\d+)?");
+            if (fullDateTime || timeOnly) {
+                int fracN = 0;
+                java.util.regex.Matcher fm = java.util.regex.Pattern
+                        .compile("FRACTION\\s*\\(\\s*(\\d+)\\s*\\)").matcher(bt);
+                if (fm.find()) fracN = Integer.parseInt(fm.group(1));
+                String body = normalizeFractionDigits(inner, fracN);
+                String qualifier = bt.substring("DATETIME".length()).trim();
+                if ("ORACLE".equalsIgnoreCase(targetMappingType)) {
+                    if (fullDateTime) return "TIMESTAMP '" + body + "'";
+                    warnings.add("列 " + col + " 的纯时间字面量默认值 '" + def + "' 在 GBase 8S Oracle 模式 DATETIME 列不支持，已省略默认值");
+                    return null;
+                }
+                return "DATETIME (" + body + ") " + qualifier;
+            }
+        }
+        return t;
+    }
+
+    private static String normalizeFractionDigits(String timeText, int fracN) {
+        int dot = timeText.indexOf('.');
+        if (fracN <= 0) {
+            return dot >= 0 ? timeText.substring(0, dot) : timeText;
+        }
+        String whole = dot >= 0 ? timeText.substring(0, dot) : timeText;
+        String digits = dot >= 0 ? timeText.substring(dot + 1) : "";
+        StringBuilder sb = new StringBuilder(fracN);
+        for (int i = 0; i < fracN; i++) sb.append(i < digits.length() ? digits.charAt(i) : '0');
+        return whole + "." + sb;
     }
 
     private static boolean isConstrainedColumn(String colName, List<String> pkCols,
@@ -1178,6 +1243,10 @@ public final class TypeMapper {
             }
 
             String generationExpression = column.getGenerationExpression();
+            if ((generationExpression == null || generationExpression.isBlank())
+                    && com.dbboys.service.GeneratedColumnPolicy.isGeneratedColumn(column)) {
+                generationExpression = column.getColDef();
+            }
             boolean generated = generationExpression != null
                     && !generationExpression.isBlank();
             String renderedExpression = null;
@@ -1286,7 +1355,8 @@ public final class TypeMapper {
                         targetProductDbType, sourceProductDbType, col, gt, warnings);
                 if (def != null && typeSql != null) {
                     String bt = typeSql.trim().toUpperCase(Locale.ROOT);
-                    boolean informixTarget = isInformixFamily(targetDbType) || is(targetProductDbType, "GBASE 8S");
+                    boolean informixTarget = isInformixFamily(targetDbType)
+                            || (is(targetProductDbType, "GBASE 8S") && !mysql);
                     if ((informixTarget && (bt.startsWith("BYTE") || bt.startsWith("BLOB") || bt.startsWith("TEXT")))
                             || (is(targetDbType, "DB2") && bt.startsWith("BLOB"))) {
                         warnings.add("列 " + col + " 的 BLOB/TEXT 默认值 '" + def + "' 在目标不支持非空默认值，已丢弃");
@@ -1315,12 +1385,28 @@ public final class TypeMapper {
                     warnings.add("列 " + col + " 的 CLOB 默认值 '" + def + "' 在目标非字符串默认中不支持，已丢弃");
                     def = null;
                 }
-                if (isInformixFamily(targetDbType) && def != null && typeSql != null
+                if ((isInformixFamily(targetDbType)
+                        || (is(targetProductDbType, "GBASE 8S") && !mysql))
+                        && def != null && typeSql != null
                         && def.matches("(?i)CURRENT YEAR TO SECOND")) {
                     java.util.regex.Matcher fm = java.util.regex.Pattern
                             .compile("FRACTION\\s*\\(\\s*(\\d+)\\s*\\)", java.util.regex.Pattern.CASE_INSENSITIVE)
                             .matcher(typeSql);
                     if (fm.find()) def = "CURRENT YEAR TO FRACTION(" + fm.group(1) + ")";
+                }
+                if (is(targetProductDbType, "GBASE 8S")) {
+                    def = adjustGbase8sDefault(def, typeSql, mysql, targetDbType, col, warnings);
+                }
+                boolean physicalOracle = is(targetProductDbType, "ORACLE")
+                        || ((targetProductDbType == null || targetProductDbType.isBlank())
+                        && is(targetDbType, "ORACLE"));
+                if (physicalOracle && def != null) {
+                    String unwrapped = stripOuterDefaultParens(def.trim());
+                    String btu = typeSql.trim().toUpperCase(Locale.ROOT);
+                    if ((btu.startsWith("DATE") || btu.startsWith("TIMESTAMP"))
+                            && unwrapped.matches("'\\d{4}-\\d{2}-\\d{2} \\d{2}:\\d{2}:\\d{2}(\\.\\d+)?'")) {
+                        def = "TIMESTAMP " + unwrapped;
+                    }
                 }
                 if (def != null) {
                     line.append(" DEFAULT ").append(def);
@@ -1393,6 +1479,11 @@ public final class TypeMapper {
             String definition = rewriteConstraintDefinitionForTarget(
                     constraint.definition(), sourceDbType, targetDbType,
                     quoteMysqlIdentifiers, quoteOracleIdentifiers);
+            if (is(targetDbType, "GBASE 8S") && definition != null) {
+                // GBase 8S GBase 模式表级约束不接受前导 CONSTRAINT name，名称在定义后（此处直接省略非 PK 约束名）
+                definition = definition.replaceFirst(
+                        "(?i)^\\s*CONSTRAINT\\s+(?:\"[^\"]+\"|`[^`]+`|\\S+)\\s+", "");
+            }
             if (mysql) definition = applyMysqlUniquePrefixLengths(definition, sourceDbType, columns);
             if (db2Target && isNullableUniqueDefinition(definition, columns)) {
                 // DB2 唯一约束要求列 NOT NULL（否则 SQLCODE=-542）；可空列改用唯一索引表达

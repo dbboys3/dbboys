@@ -10,7 +10,7 @@ final class OracleTypeRenderer implements TargetTypeRenderer {
                          String targetName, List<String> warnings) {
         int length = column.length();
         int precision = column.precision();
-        int scale = column.scale();
+        int scale = TypeMappingResolver.fractionScale(column);
         String name = column.name();
         String target = targetName == null ? "" : targetName.toUpperCase(Locale.ROOT);
 
@@ -52,7 +52,7 @@ final class OracleTypeRenderer implements TargetTypeRenderer {
                         + " 已改为 VARCHAR2(32)（HH24:MI:SS 文本）");
                 yield "VARCHAR2(32)";
             }
-            case DATETIME -> "DATE";
+            case DATETIME -> scale > 0 ? "TIMESTAMP(" + Math.min(scale, 9) + ")" : "DATE";
             case TIMESTAMP -> "TIMESTAMP";
             case BINARY -> {
                 if (length > 0 && length <= 2000) {

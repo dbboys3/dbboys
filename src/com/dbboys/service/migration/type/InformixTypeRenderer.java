@@ -10,7 +10,7 @@ final class InformixTypeRenderer implements TargetTypeRenderer {
                          String targetName, List<String> warnings) {
         int length = column.length();
         int precision = column.precision();
-        int scale = column.scale();
+        int scale = TypeMappingResolver.fractionScale(column);
         String name = column.name();
         String target = targetName == null ? "" : targetName.toUpperCase(Locale.ROOT);
 
@@ -46,12 +46,17 @@ final class InformixTypeRenderer implements TargetTypeRenderer {
             case TEXT, CLOB -> "TEXT";
             case DATE -> "DATE";
             case TIME -> {
+                if (scale > 0) {
+                    yield "DATETIME HOUR TO FRACTION(" + Math.min(scale, 5) + ")";
+                }
                 warnings.add("目标平台 " + target + " 无独立 TIME 类型，列 " + name
                         + " 已改为 DATETIME HOUR TO SECOND");
                 yield "DATETIME HOUR TO SECOND";
             }
-            case DATETIME -> "DATETIME YEAR TO SECOND";
-            case TIMESTAMP -> "DATETIME YEAR TO FRACTION(3)";
+            case DATETIME -> scale > 0
+                    ? "DATETIME YEAR TO FRACTION(" + Math.min(scale, 5) + ")"
+                    : "DATETIME YEAR TO SECOND";
+            case TIMESTAMP -> "DATETIME YEAR TO FRACTION(" + (scale > 0 ? Math.min(scale, 5) : 3) + ")";
             case BINARY, BLOB -> "BYTE";
             case BOOLEAN -> "BOOLEAN";
             case JSON -> {

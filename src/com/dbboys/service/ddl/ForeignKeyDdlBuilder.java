@@ -19,7 +19,7 @@ public final class ForeignKeyDdlBuilder {
         return buildAddForeignKeySql(fk, targetType, oracleQuoteIdentifiers, null);
     }
 
-    /** dialectTag 仅用于 GBase 8S 的约束名摆放等语法形式；ON DELETE / ON UPDATE 规则一律按源端原样输出直接执行。 */
+    /** dialectTag 用于 GBase 8S 的约束名摆放与引用动作差异；规则按目标方言能力裁剪（如 Oracle 不支持 ON UPDATE、GBase 各模式差异）。 */
     public static String buildAddForeignKeySql(ForeignKey fk, String targetType,
                                                boolean oracleQuoteIdentifiers, String dialectTag) {
         boolean gbaseGbase = isGbaseGbaseDialect(targetType, dialectTag);
@@ -49,7 +49,7 @@ public final class ForeignKeyDdlBuilder {
         if (gbaseGbase || "INFORMIX".equalsIgnoreCase(targetType)) {
             sb.append("CONSTRAINT FOREIGN KEY (").append(columns).append(")")
                     .append(" REFERENCES ").append(refTableName).append(" (").append(refColumns).append(")");
-            appendReferentialActions(sb, fk);
+            appendReferentialActions(sb, fk, targetType, dialectTag);
             if (gbaseGbase) {
                 String name = cleanIdentifier(fk.getName(), false);
                 if (name != null && !name.isBlank()) sb.append(" CONSTRAINT ").append(name);
@@ -62,7 +62,7 @@ public final class ForeignKeyDdlBuilder {
             sb.append("FOREIGN KEY (").append(cleanColumnList(columns, targetType, quoteOracle)).append(")")
                     .append(" REFERENCES ").append(cleanSimpleIdentifier(refTableName, targetType))
                     .append(" (").append(cleanColumnList(refColumns, targetType, quoteOracle)).append(")");
-            appendReferentialActions(sb, fk);
+            appendReferentialActions(sb, fk, targetType, dialectTag);
         }
         return sb.toString();
     }
@@ -82,7 +82,7 @@ public final class ForeignKeyDdlBuilder {
                 : cleanSimpleIdentifier(fk.getRefTableName(), targetType);
         StringBuilder sb = new StringBuilder("FOREIGN KEY (").append(columns).append(")")
                 .append(" REFERENCES ").append(tableRef).append(" (").append(refColumns).append(")");
-        appendReferentialActions(sb, fk);
+        appendReferentialActions(sb, fk, targetType, dialectTag);
         return sb.toString();
     }
 
@@ -96,13 +96,32 @@ public final class ForeignKeyDdlBuilder {
         return "ORACLE".equalsIgnoreCase(targetType) || "DAMENG".equalsIgnoreCase(targetType);
     }
 
-    private static void appendReferentialActions(StringBuilder sb, ForeignKey fk) {
+    private static void appendReferentialActions(StringBuilder sb, ForeignKey fk,
+                                                 String targetType, String dialectTag) {
+        boolean gbaseGbase = isGbaseGbaseDialect(targetType, dialectTag);
+        boolean gbaseOracle = "GBASE8S_ORACLE".equalsIgnoreCase(dialectTag);
         String deleteRule = normalizeRule(fk.getDeleteRule());
-        if (!deleteRule.isEmpty() && !"NO ACTION".equals(deleteRule)) {
+        boolean keepDelete;
+        if (gbaseGbase || gbaseOracle) {
+            keepDelete = "CASCADE".equals(deleteRule);
+        } else if (isOracleTarget(targetType)) {
+            keepDelete = "CASCADE".equals(deleteRule) || "SET NULL".equals(deleteRule);
+        } else {
+            keepDelete = !deleteRule.isEmpty() && !"NO ACTION".equals(deleteRule);
+        }
+        if (keepDelete) {
             sb.append(" ON DELETE ").append(deleteRule);
         }
         String updateRule = normalizeRule(fk.getUpdateRule());
-        if (!updateRule.isEmpty() && !"NO ACTION".equals(updateRule)) {
+        boolean keepUpdate;
+        if (gbaseOracle) {
+            keepUpdate = "CASCADE".equals(updateRule);
+        } else if (gbaseGbase || isOracleTarget(targetType)) {
+            keepUpdate = false;
+        } else {
+            keepUpdate = !updateRule.isEmpty() && !"NO ACTION".equals(updateRule);
+        }
+        if (keepUpdate) {
             sb.append(" ON UPDATE ").append(updateRule);
         }
     }

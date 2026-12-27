@@ -21,13 +21,38 @@ import java.util.Set;
  */
 public final class MigrationRowBinder {
     private static final Logger log = LogManager.getLogger(MigrationRowBinder.class);
+    private static final java.time.format.DateTimeFormatter HH_MM_SS =
+            java.time.format.DateTimeFormatter.ofPattern("HH:mm:ss");
 
-    /** 单列绑定配置：源类型用于时间/值来源判定，targetType 优先决定目标列类型族。 */
+    /** 单列绑定配置：源类型用于时间/值来源判定，targetType 优先决定目标列类型族。intervalStyle：0 非间隔列，1 DM 字面量，2 裸文本。 */
     public record ColumnBinding(TypeMapper.GenericType sourceType,
                                 TypeMapper.GenericType targetType,
-                                boolean rawHex) {
+                                boolean rawHex,
+                                int intervalStyle,
+                                int intervalScale) {
+        public ColumnBinding(TypeMapper.GenericType sourceType,
+                             TypeMapper.GenericType targetType,
+                             boolean rawHex) {
+            this(sourceType, targetType, rawHex, 0, -1);
+        }
+
+        public ColumnBinding(TypeMapper.GenericType sourceType,
+                             TypeMapper.GenericType targetType,
+                             boolean rawHex,
+                             int intervalStyle) {
+            this(sourceType, targetType, rawHex, intervalStyle, -1);
+        }
+
         public ColumnBinding withRawHex(boolean value) {
-            return new ColumnBinding(sourceType, targetType, value);
+            return new ColumnBinding(sourceType, targetType, value, intervalStyle, intervalScale);
+        }
+
+        public ColumnBinding withIntervalStyle(int value) {
+            return new ColumnBinding(sourceType, targetType, rawHex, value, intervalScale);
+        }
+
+        public ColumnBinding withIntervalScale(int value) {
+            return new ColumnBinding(sourceType, targetType, rawHex, intervalStyle, value);
         }
     }
 
@@ -39,30 +64,129 @@ public final class MigrationRowBinder {
         ColumnBinding[] result = new ColumnBinding[sourceTypes.length];
         for (int i = 0; i < sourceTypes.length; i++) {
             result[i] = new ColumnBinding(sourceTypes[i],
-                    targetTypes != null && i < targetTypes.length ? targetTypes[i] : null, false);
+                    targetTypes != null && i < targetTypes.length ? targetTypes[i] : null, false, 0);
         }
         return result;
     }
 
-    /** 首次写入前根据目标 PreparedStatement 参数元数据解析 RAW 列（Oracle RAW 需要 hex 字符串绑定）。 */
-    public static ColumnBinding[] resolveRawHexBindings(ColumnBinding[] base, PreparedStatement ps,
-                                                        boolean rawHexTarget) {
-        if (!rawHexTarget || base == null || base.length == 0) return base;
-        boolean[] raw = new boolean[base.length];
+    /** 首次写入前根据目标 PreparedStatement 参数元数据解析 RAW hex 列与 INTERVAL 间隔列的绑定方式。 */
+    public static ColumnBinding[] resolveParameterBindings(ColumnBinding[] base, PreparedStatement ps,
+                                                           boolean rawHexTarget) {
+        if (base == null || base.length == 0) return base;
+        String[] typeNames = new String[base.length];
+        int[] jdbcTypes = new int[base.length];
+        int[] scales = new int[base.length];
+        java.util.Arrays.fill(scales, -1);
         try {
             ParameterMetaData meta = ps.getParameterMetaData();
             for (int i = 0; i < base.length; i++) {
-                raw[i] = isRawParameterType(meta.getParameterTypeName(i + 1));
+                try {
+                    typeNames[i] = meta.getParameterTypeName(i + 1);
+                } catch (Exception ignored) {
+                    typeNames[i] = null;
+                }
+                try {
+                    jdbcTypes[i] = meta.getParameterType(i + 1);
+                } catch (Exception ignored) {
+                    jdbcTypes[i] = Types.NULL;
+                }
+                try {
+                    scales[i] = meta.getScale(i + 1);
+                } catch (Exception ignored) {
+                    scales[i] = -1;
+                }
             }
         } catch (Exception e) {
-            log.debug("Parameter metadata unavailable, keep default byte binding");
+            log.debug("Parameter metadata unavailable, keep default bindings");
             return base;
         }
         ColumnBinding[] result = new ColumnBinding[base.length];
         for (int i = 0; i < base.length; i++) {
-            result[i] = base[i].withRawHex(raw[i]);
+            boolean raw = rawHexTarget && isRawParameterType(typeNames[i]);
+            int intervalStyle = intervalStyleForParameter(typeNames[i], jdbcTypes[i]);
+            int intervalScale = intervalStyle == 1 && scales[i] >= 0 && scales[i] <= 9 ? scales[i] : -1;
+            result[i] = base[i].withRawHex(raw).withIntervalStyle(intervalStyle).withIntervalScale(intervalScale);
         }
         return result;
+    }
+
+    static int intervalStyleForParameter(String typeName, int jdbcType) {
+        if (jdbcType == -103 || jdbcType == -104) return 2;
+        if (typeName == null || typeName.isBlank()) return 0;
+        String t = typeName.trim().toUpperCase(Locale.ROOT);
+        if (t.startsWith("INTERVALYM") || t.startsWith("INTERVALDS")) return 2;
+        // GBase 驱动返回小写 interval year(4) to month 等，直接绑裸文本即可；DM 大写限定名使用 INTERVAL '..' 字面量
+        if (t.startsWith("INTERVAL ")) return typeName.trim().startsWith("INTERVAL ") ? 1 : 2;
+        if (t.equals("INTERVAL") || t.equals("YMINTERVAL") || t.equals("DSINTERVAL")) return 2;
+        return 0;
+    }
+
+    /** 将源端 INTERVAL 文本（DM 的 INTERVAL '..' YEAR TO MONTH 或 Oracle/GBase 裸文本）转成目标驱动接受的格式。 */
+    static String convertIntervalText(String raw, boolean dmLiteral) {
+        return convertIntervalText(raw, dmLiteral, -1);
+    }
+
+    static String convertIntervalText(String raw, boolean dmLiteral, int dmSecondScale) {
+        if (raw == null) return null;
+        String s = raw.trim();
+        if (s.isEmpty()) return raw;
+        String rest = s;
+        if (rest.regionMatches(true, 0, "INTERVAL", 0, 8)) {
+            rest = rest.substring(8).trim();
+        }
+        char leadingSign = 0;
+        if (rest.length() > 1 && (rest.charAt(0) == '-' || rest.charAt(0) == '+')
+                && (rest.charAt(1) == '\'' || Character.isWhitespace(rest.charAt(1)))) {
+            leadingSign = rest.charAt(0);
+            rest = rest.substring(1).trim();
+        }
+        String body;
+        String qual = "";
+        if (rest.startsWith("'")) {
+            int close = rest.indexOf('\'', 1);
+            if (close > 1) {
+                body = rest.substring(1, close);
+                qual = rest.substring(close + 1).trim();
+            } else {
+                body = rest.substring(1);
+            }
+        } else {
+            body = rest;
+        }
+        if (leadingSign == '-' && !body.startsWith("-")) body = "-" + body;
+        body = padIntervalTime(body.trim());
+        if (!dmLiteral) return body;
+        String cleanQual = qual.toUpperCase(Locale.ROOT).replaceAll("\\(\\d+\\)", " ")
+                .replaceAll("\\s+", " ").trim();
+        if (cleanQual.isEmpty()) {
+            cleanQual = body.indexOf(':') >= 0 || body.indexOf(' ') >= 0 ? "DAY TO SECOND" : "YEAR TO MONTH";
+        }
+        if (cleanQual.endsWith("SECOND")) {
+            int secScale = dmSecondScale >= 0 && dmSecondScale <= 9 ? dmSecondScale : 6;
+            cleanQual = cleanQual + "(" + secScale + ")";
+        }
+        return "INTERVAL '" + body + "' " + cleanQual;
+    }
+
+    private static String padIntervalTime(String body) {
+        int sp = body.indexOf(' ');
+        String dayPart = sp >= 0 ? body.substring(0, sp + 1) : "";
+        String timePart = sp >= 0 ? body.substring(sp + 1).trim() : body;
+        if (!timePart.contains(":")) return body;
+        String[] hms = timePart.split(":", 3);
+        if (hms.length < 3) return body;
+        try {
+            int h = Integer.parseInt(hms[0].trim());
+            int m = Integer.parseInt(hms[1].trim());
+            String sec = hms[2].trim();
+            String secWhole = sec.split("\\.")[0];
+            int s = Integer.parseInt(secWhole);
+            String frac = sec.length() > secWhole.length() ? sec.substring(secWhole.length()) : "";
+            String sign = h < 0 && dayPart.isEmpty() ? "-" : "";
+            return String.format(Locale.ROOT, "%s%s%02d:%02d:%02d%s", dayPart, sign, Math.abs(h), m, s, frac);
+        } catch (NumberFormatException e) {
+            return body;
+        }
     }
 
     public static void bind(PreparedStatement ps, int index, Object value, ColumnBinding column,
@@ -72,6 +196,11 @@ public final class MigrationRowBinder {
         boolean rawHex = column.rawHex();
         if (value == null) {
             ps.setNull(index, sqlTypeForNull(effective, postgresTarget));
+            return;
+        }
+        if (column.intervalStyle() != 0) {
+            ps.setString(index, convertIntervalText(String.valueOf(value),
+                    column.intervalStyle() == 1, column.intervalScale()));
             return;
         }
         if (effective == TypeMapper.GenericType.BOOLEAN) {
@@ -118,17 +247,26 @@ public final class MigrationRowBinder {
                 ps.setString(index, timestamp.toLocalDateTime().toString().replace('T', ' '));
             } else if (isCharLike(effective)) {
                 String text = sourceType == TypeMapper.GenericType.TIME
-                        ? timestamp.toLocalDateTime().toLocalTime().toString()
+                        ? timestamp.toLocalDateTime().toLocalTime().format(HH_MM_SS)
                         : timestamp.toLocalDateTime().toString().replace('T', ' ');
                 ps.setString(index, text);
             } else if (effective == TypeMapper.GenericType.TIME) {
                 ps.setTime(index, new Time(timestamp.getTime()));
+            } else if (sourceType == TypeMapper.GenericType.TIME
+                    && (effective == TypeMapper.GenericType.DATETIME
+                    || effective == TypeMapper.GenericType.TIMESTAMP)) {
+                ps.setString(index, timestamp.toLocalDateTime().toLocalTime().format(HH_MM_SS));
             } else {
                 ps.setTimestamp(index, timestamp);
             }
         } else if (value instanceof Time timeVal) {
-            if (sqliteTarget || isCharLike(effective)) ps.setString(index, timeVal.toLocalTime().toString());
-            else ps.setTime(index, timeVal);
+            if (sqliteTarget || isCharLike(effective)
+                    || effective == TypeMapper.GenericType.DATETIME
+                    || effective == TypeMapper.GenericType.TIMESTAMP) {
+                ps.setString(index, timeVal.toLocalTime().format(HH_MM_SS));
+            } else {
+                ps.setTime(index, timeVal);
+            }
         } else if (value instanceof java.sql.Date dateVal) {
             if (sqliteTarget || isCharLike(effective)) ps.setString(index, dateVal.toLocalDate().toString());
             else ps.setDate(index, dateVal);

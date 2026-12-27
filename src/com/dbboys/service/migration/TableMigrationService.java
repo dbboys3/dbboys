@@ -1777,7 +1777,7 @@ public class TableMigrationService {
                             if (!pipe.bindingsResolved) {
                                 synchronized (pipe) {
                                     if (!pipe.bindingsResolved) {
-                                        pipe.bindings = MigrationRowBinder.resolveRawHexBindings(
+                                        pipe.bindings = MigrationRowBinder.resolveParameterBindings(
                                                 pipe.bindings, ps, ctx.dialect.rawHexTarget);
                                         pipe.bindingsResolved = true;
                                     }
@@ -2373,6 +2373,7 @@ public class TableMigrationService {
             ctx.sessions.track(selectStmt);
             ctx.backSqlTask.setStmt(selectStmt);
             try (ResultSet rs = selectStmt.executeQuery()) {
+                final int[] readOrder = longFirstReadOrder(rs.getMetaData(), pipe.types.length);
                 DataMasker.PreparedMask[] preparedMasks = null;
                 List<Object[]> initialBuffer = new ArrayList<>();
                 if (maskEnabled) {
@@ -2383,7 +2384,7 @@ public class TableMigrationService {
                             checkCancelled(ctx.backSqlTask);
                             if (pipe.failure != null) return;
                             if (!rs.next()) break;
-                            initialBuffer.add(readRowValues(rs, pipe.types));
+                            initialBuffer.add(readRowValues(rs, pipe.types, readOrder));
                         }
                     }
                     DataMaskConfig maskConfig = com.dbboys.service.export.DefaultMaskConfigBuilder.fromSamples(
@@ -2408,7 +2409,7 @@ public class TableMigrationService {
                         checkCancelled(ctx.backSqlTask);
                         if (pipe.failure != null) return;
                         if (!rs.next()) break;
-                        row = readRowValues(rs, pipe.types);
+                        row = readRowValues(rs, pipe.types, readOrder);
                     }
                     if (preparedMasks != null) applyPreparedMasks(row, pipe.types, preparedMasks);
                     batchBytes += estimateRowBytes(row);
@@ -2554,9 +2555,30 @@ public class TableMigrationService {
         return s.replace("`", "").replace(Character.toString((char) 34), "").replace("[", "").replace("]", "").trim();
     }
 
-    private static Object[] readRowValues(ResultSet rs, TypeMapper.GenericType[] types) throws SQLException {
+    private static int[] longFirstReadOrder(ResultSetMetaData meta, int count) throws SQLException {
+        List<Integer> longCols = new ArrayList<>();
+        List<Integer> restCols = new ArrayList<>();
+        for (int i = 0; i < count; i++) {
+            int jdbcType = meta.getColumnType(i + 1);
+            if (jdbcType == java.sql.Types.LONGVARCHAR || jdbcType == java.sql.Types.LONGNVARCHAR
+                    || jdbcType == java.sql.Types.LONGVARBINARY) longCols.add(i);
+            else restCols.add(i);
+        }
+        if (longCols.isEmpty()) return null;
+        int[] order = new int[count];
+        int p = 0;
+        for (int i : longCols) order[p++] = i;
+        for (int i : restCols) order[p++] = i;
+        return order;
+    }
+
+    private static Object[] readRowValues(ResultSet rs, TypeMapper.GenericType[] types, int[] readOrder) throws SQLException {
         Object[] row = new Object[types.length];
-        for (int i = 0; i < row.length; i++) row[i] = readValue(rs, i + 1, types[i]);
+        if (readOrder == null) {
+            for (int i = 0; i < row.length; i++) row[i] = readValue(rs, i + 1, types[i]);
+        } else {
+            for (int idx : readOrder) row[idx] = readValue(rs, idx + 1, types[idx]);
+        }
         return row;
     }
 
@@ -2726,8 +2748,21 @@ public class TableMigrationService {
     private static Object readValue(ResultSet rs, int index, TypeMapper.GenericType type) throws SQLException {
         switch (type == null ? TypeMapper.GenericType.OTHER : type) {
             case TINYINT, SMALLINT, INTEGER, BIGINT, DECIMAL -> {
-                java.math.BigDecimal value = rs.getBigDecimal(index);
-                return rs.wasNull() ? null : value;
+                try {
+                    java.math.BigDecimal value = rs.getBigDecimal(index);
+                    return rs.wasNull() ? null : value;
+                } catch (SQLException e) {
+                    // MySQL/GBase YEAR 列 getObject 为日期类型不支持 getBigDecimal，getString 返回年份文本
+                    String text = rs.getString(index);
+                    if (text != null) {
+                        String s = text.trim();
+                        if (s.matches("-?\\d+")) return new java.math.BigDecimal(s);
+                        if (s.matches("\\d{4}-.*")) return java.math.BigDecimal.valueOf(Integer.parseInt(s.substring(0, 4)));
+                    }
+                    Object obj = rs.getObject(index);
+                    if (obj instanceof Number n) return new java.math.BigDecimal(n.toString());
+                    throw e;
+                }
             }
             case FLOAT, DOUBLE -> {
                 double value = rs.getDouble(index);

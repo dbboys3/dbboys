@@ -167,18 +167,34 @@ public class MigrationTypeAndDefaultRegressionTest {
                 "Oracle FK uses CONSTRAINT name syntax");
         Assert.assertFalse(oracleSql.contains("fk_c_p") && oracleSql.contains("\"fk_c_p\""),
                 "Oracle unquoted constraint identifier clean");
-        Assert.assertContains(oracleSql, "ON DELETE RESTRICT ON UPDATE CASCADE",
-                "FK ON DELETE/ON UPDATE rules passed through unfiltered to target");
+        Assert.assertNotContains(oracleSql, "ON DELETE", "Oracle rejects ON DELETE RESTRICT");
+        Assert.assertNotContains(oracleSql, "ON UPDATE", "Oracle rejects ON UPDATE rules");
         String inlineOracle = ForeignKeyDdlBuilder.buildInlineForeignKeySql(fk, "ORACLE");
-        Assert.assertContains(inlineOracle, "ON DELETE RESTRICT ON UPDATE CASCADE",
-                "Inline FK rules also passed through unfiltered");
+        Assert.assertNotContains(inlineOracle, "ON DELETE", "Inline Oracle FK rejects ON DELETE RESTRICT");
+        Assert.assertNotContains(inlineOracle, "ON UPDATE", "Inline Oracle FK rejects ON UPDATE rules");
 
         fk.setDeleteRule("CASCADE");
         String oracleCascade = ForeignKeyDdlBuilder.buildAddForeignKeySql(fk, "ORACLE", false);
         Assert.assertContains(oracleCascade, "ON DELETE CASCADE", "Oracle keeps CASCADE delete rule");
+        Assert.assertNotContains(oracleCascade, "ON UPDATE", "Oracle still drops ON UPDATE CASCADE");
 
         String mysqlSql = ForeignKeyDdlBuilder.buildAddForeignKeySql(fk, "MYSQL", false);
         Assert.assertContains(mysqlSql, "ON UPDATE CASCADE", "MySQL keeps ON UPDATE CASCADE");
+
+        String gbaseGbaseSql = ForeignKeyDdlBuilder.buildAddForeignKeySql(fk, "GBASE 8S", false, "GBASE8S_GBASE");
+        Assert.assertContains(gbaseGbaseSql,
+                "ADD CONSTRAINT FOREIGN KEY (parent_id) REFERENCES parent_t (id) ON DELETE CASCADE CONSTRAINT fk_c_p",
+                "GBase 8S GBase mode uses Informix FK syntax with CASCADE delete only");
+        Assert.assertNotContains(gbaseGbaseSql, "ON UPDATE", "GBase 8S GBase mode drops ON UPDATE");
+
+        String gbaseOracleSql = ForeignKeyDdlBuilder.buildAddForeignKeySql(fk, "ORACLE", false, "GBASE8S_ORACLE");
+        Assert.assertContains(gbaseOracleSql, "ON DELETE CASCADE", "GBase 8S Oracle mode keeps ON DELETE CASCADE");
+        Assert.assertNotContains(gbaseOracleSql, "SET NULL", "GBase 8S Oracle mode drops ON DELETE SET NULL");
+
+        fk.setDeleteRule("SET NULL");
+        fk.setUpdateRule("CASCADE");
+        Assert.assertContains(ForeignKeyDdlBuilder.buildAddForeignKeySql(fk, "ORACLE", false, "GBASE8S_ORACLE"),
+                "ON UPDATE CASCADE", "GBase 8S Oracle mode supports ON UPDATE CASCADE");
     }
 
     @Test
@@ -304,7 +320,7 @@ public class MigrationTypeAndDefaultRegressionTest {
     }
 
     @Test
-    public void gbaseFkDialectTagsKeepSyntaxFormAndPassRulesThrough() {
+    public void gbaseFkDialectTagsKeepSyntaxFormAndFilterUnsupportedRules() {
         ForeignKey fk = new ForeignKey("fk_g1");
         fk.setTableName("t_c");
         fk.setRefTableName("t_p");
@@ -314,14 +330,18 @@ public class MigrationTypeAndDefaultRegressionTest {
         fk.setUpdateRule("CASCADE");
         String gbaseSql = ForeignKeyDdlBuilder.buildAddForeignKeySql(fk, "GBASE 8S", false, "GBASE8S_GBASE");
         Assert.assertContains(gbaseSql, "ADD CONSTRAINT FOREIGN KEY", "GBase 8s gbase mode unnamed ADD CONSTRAINT FOREIGN KEY syntax");
-        Assert.assertContains(gbaseSql, "ON DELETE SET NULL ON UPDATE CASCADE",
-                "GBase 8s gbase mode keeps source FK rules without filtering");
+        Assert.assertNotContains(gbaseSql, "ON DELETE SET NULL",
+                "GBase 8s gbase mode rejects ON DELETE SET NULL (live verified)");
+        Assert.assertNotContains(gbaseSql, "ON UPDATE",
+                "GBase 8s gbase mode rejects ON UPDATE rules (live verified)");
         Assert.assertContains(gbaseSql, "CONSTRAINT fk_g1", "GBase 8s gbase mode trailing CONSTRAINT name syntax kept");
 
         String gOraSql = ForeignKeyDdlBuilder.buildAddForeignKeySql(fk, "ORACLE", false, "GBASE8S_ORACLE");
         Assert.assertContains(gOraSql, "ADD CONSTRAINT fk_g1 FOREIGN KEY", "GBase 8s oracle mode named CONSTRAINT FK syntax");
-        Assert.assertContains(gOraSql, "ON DELETE SET NULL ON UPDATE CASCADE",
-                "GBase 8s oracle mode keeps source FK rules without filtering");
+        Assert.assertNotContains(gOraSql, "ON DELETE SET NULL",
+                "GBase 8s oracle mode rejects ON DELETE SET NULL (live verified)");
+        Assert.assertContains(gOraSql, "ON UPDATE CASCADE",
+                "GBase 8s oracle mode supports ON UPDATE CASCADE (live verified)");
 
         ForeignKey noAction = new ForeignKey("fk_na");
         noAction.setTableName("c"); noAction.setRefTableName("p");
@@ -433,5 +453,48 @@ public class MigrationTypeAndDefaultRegressionTest {
         String sql = createSql("MYSQL", "ORACLE", "GBASE 8S", bin);
         Assert.assertContains(sql, "VARBINARY(16)", "GBase 8S oracle-mode RAW columns reject setBytes; use VARBINARY");
         Assert.assertNotContains(sql, "RAW(16)", "GBase 8S oracle-mode RAW keyword must not be used for binary columns");
+    }
+
+    @Test
+    public void gbaseFractionAndIntervalTypesMapWithExactPrecisionAndNativeQualifiers() {
+        ColumnsInfo f5 = col("f5", "DATETIME YEAR TO FRACTION(5)", null);
+        Assert.assertEquals("DATETIME(5)",
+                TypeMapper.mapDefaultType("GBASE 8S", "MYSQL", "GBASE 8S", "GBASE 8S", f5, new ArrayList<>()),
+                "GBase DATETIME FRACTION(5) keeps fraction scale on MySQL DATETIME(5)");
+
+        ColumnsInfo dt5 = col("dt5", "DATETIME(5)", null);
+        Assert.assertEquals("DATETIME YEAR TO FRACTION(5)",
+                TypeMapper.mapDefaultType("MYSQL", "ORACLE", "GBASE 8S", "GBASE 8S", dt5, new ArrayList<>()),
+                "GBase physical DATETIME(5) keeps fraction on GBase Oracle DATETIME FRACTION(5)");
+
+        ColumnsInfo ids = col("ids", "INTERVAL DAY TO FRACTION(3)", null);
+        String oraIv = TypeMapper.mapDefaultType("ORACLE", "ORACLE", "GBASE 8S", "ORACLE", ids, new ArrayList<>());
+        Assert.assertEquals("INTERVAL DAY(4) TO SECOND(3)", oraIv,
+                "GBase INTERVAL FRACTION qualifier maps to Oracle SECOND(n)");
+        Assert.assertEquals("INTERVAL YEAR(4) TO MONTH",
+                TypeMapper.mapDefaultType("GBASE 8S", "GBASE 8S", "GBASE 8S", "GBASE 8S",
+                        col("iy", "INTERVAL YEAR TO MONTH", null), new ArrayList<>()),
+                "GBase INTERVAL YEAR TO MONTH stays native on GBase target");
+    }
+
+    @Test
+    public void mysqlTemporalDefinitionParenthesisSetsFractionScale() throws Exception {
+        java.lang.reflect.Method m = com.dbboys.dialect.mysql.MysqlMetadataRepository.class
+                .getDeclaredMethod("applyMysqlColumnTypeFromDefinition", ColumnsInfo.class, String.class);
+        m.setAccessible(true);
+        ColumnsInfo dt6 = new ColumnsInfo();
+        m.invoke(null, dt6, "datetime(6)");
+        Assert.assertEquals(6, dt6.getTypeS(), "DATETIME(6) scale stored in typeS");
+        Assert.assertEquals(0, dt6.getTypeP(), "DATETIME(6) fraction is not decimal precision typeP");
+        Assert.assertEquals("TIMESTAMP(6)",
+                TypeMapper.mapDefaultType("MYSQL", "ORACLE", "MYSQL", "ORACLE", dt6, new ArrayList<>()),
+                "MySQL DATETIME(6) maps to Oracle TIMESTAMP(6)");
+        Assert.assertEquals("DATETIME(6)",
+                TypeMapper.mapDefaultType("MYSQL", "MYSQL", "MYSQL", "MYSQL", dt6, new ArrayList<>()),
+                "MySQL DATETIME(6) maps to DATETIME(6) on MySQL-family target");
+
+        ColumnsInfo time3 = new ColumnsInfo();
+        m.invoke(null, time3, "time(3)");
+        Assert.assertEquals(3, time3.getTypeS(), "TIME(3) scale stored in typeS");
     }
 }

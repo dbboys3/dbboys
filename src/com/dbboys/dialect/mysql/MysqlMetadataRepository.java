@@ -1060,6 +1060,14 @@ public final class MysqlMetadataRepository implements MetadataRepository {
         }
         String[] parts = inside.split(",");
         int precision = parseUnsignedInt(parts[0].trim());
+        boolean temporalFraction = switch (baseWord.toLowerCase(Locale.ROOT)) {
+            case "datetime", "time", "timestamp" -> true;
+            default -> false;
+        };
+        if (temporalFraction) {
+            column.setTypeS(Math.max(precision, 0));
+            return;
+        }
         if (precision > 0) {
             column.setTypeP(precision);
             column.setColLength(precision);

@@ -7,6 +7,8 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Optional;
 import java.util.Set;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 /**
  * Single entry point for source type normalization and target type selection.
@@ -51,6 +53,9 @@ public final class TypeMappingResolver {
             return TypeMapper.GenericType.OTHER;
         }
         String type = column.base();
+        if (type.equals("DATETIME WITH TIME ZONE")) {
+            return TypeMapper.GenericType.TIMESTAMP;
+        }
         if (type.startsWith("DATETIME")) {
             return TypeMapper.GenericType.DATETIME;
         }
@@ -104,7 +109,7 @@ public final class TypeMappingResolver {
                     TypeMapper.GenericType.VARCHAR;
             case "TEXT", "TINYTEXT", "MEDIUMTEXT", "LONGTEXT" ->
                     TypeMapper.GenericType.TEXT;
-            case "CLOB", "NCLOB", "LONG" -> TypeMapper.GenericType.CLOB;
+            case "CLOB", "CLOB2", "NCLOB", "LONG" -> TypeMapper.GenericType.CLOB;
             case "DATE" -> sourceFamily == TypeFamily.ORACLE
                     ? TypeMapper.GenericType.DATETIME : TypeMapper.GenericType.DATE;
             case "BINARY", "VARBINARY", "RAW" -> TypeMapper.GenericType.BINARY;
@@ -188,6 +193,53 @@ public final class TypeMappingResolver {
             return pairOverride.get();
         }
 
+        boolean gbase8sProduct = targetProductDbType != null
+                && "GBASE 8S".equalsIgnoreCase(targetProductDbType.trim());
+        String sourceBaseUpper = sourceColumn.base().toUpperCase(Locale.ROOT);
+        if (("ENUM".equals(sourceBaseUpper) || "SET".equals(sourceBaseUpper))
+                && !"MYSQL".equalsIgnoreCase(targetProductDbType)) {
+            return "VARCHAR(255)";
+        }
+        if (isIntervalColumn(sourceColumn)) {
+            if (TypeFamily.of(targetDbType) == TypeFamily.MYSQL) {
+                return "VARCHAR(128)";
+            }
+            if (gbase8sProduct) {
+                return isYearMonthInterval(sourceColumn)
+                        ? "INTERVAL YEAR(4) TO MONTH" : "INTERVAL DAY(4) TO FRACTION(5)";
+            }
+            String rawIv = sourceColumn.raw() == null ? "" : sourceColumn.raw().toUpperCase(Locale.ROOT);
+            boolean oracleNativeTarget = "ORACLE".equalsIgnoreCase(targetDbType)
+                    && (targetProductDbType == null || targetProductDbType.isBlank()
+                    || "ORACLE".equalsIgnoreCase(targetProductDbType));
+            if (oracleNativeTarget && (TypeFamily.of(sourceProductDbType) == TypeFamily.INFORMIX
+                    || rawIv.contains("FRACTION") || TypeFamily.of(sourceDbType) != TypeFamily.ORACLE)) {
+                return isYearMonthInterval(sourceColumn)
+                        ? "INTERVAL YEAR(4) TO MONTH"
+                        : "INTERVAL DAY(4) TO SECOND(" + intervalSecondScale(rawIv) + ")";
+            }
+        }
+        if ("BSON".equals(sourceBaseUpper) && (gbase8sProduct
+                || TypeFamily.of(targetDbType) == TypeFamily.MYSQL)) {
+            return "TEXT";
+        } else if ("BSON".equals(sourceBaseUpper)
+                && TypeFamily.of(targetDbType) == TypeFamily.ORACLE) {
+            return "CLOB";
+        }
+        if (gbase8sProduct) {
+            TypeMapper.GenericType ggt = genericGt(sourceDbType, sourceColumn);
+            // GBase RAW 列走 hex 文本语义（setBytes 报 -937 invalid hex number），二进制统一用 VARBINARY
+            if (TypeFamily.of(targetDbType) != TypeFamily.MYSQL
+                    && ggt == TypeMapper.GenericType.BINARY) {
+                return sourceColumn.length() > 0 ? "VARBINARY(" + sourceColumn.length() + ")" : "BYTE";
+            }
+            String gbase8sType = mapGbase8sTargetType(targetDbType,
+                    sourceColumn, ggt, effectiveWarnings);
+            if (gbase8sType != null) {
+                return gbase8sType;
+            }
+        }
+
         TypeProfile profile = TypeProfileRegistry.resolve(targetProductDbType, targetDbType);
         String exact = profile.exactTypeMappings().get(sourceColumn.base());
         if (exact != null) {
@@ -212,6 +264,12 @@ public final class TypeMappingResolver {
             return postgresOracleFloat;
         }
 
+        String plainDatetimeFraction = plainDatetimeFractionType(
+                sourceColumn, targetDbType, targetProductDbType);
+        if (plainDatetimeFraction != null) {
+            return plainDatetimeFraction;
+        }
+
         TypeMapper.GenericType genericType =
                 normalize(TypeFamily.of(sourceDbType), sourceColumn);
         String gbaseDecimal = gbase8sDecimal(
@@ -220,6 +278,7 @@ public final class TypeMappingResolver {
             return gbaseDecimal;
         }
         if (TypeFamily.of(sourceDbType) == TypeFamily.ORACLE
+                && !("JSON".equals(sourceColumn.base()) && "ORACLE".equalsIgnoreCase(targetProductDbType))
                 && profile.passthroughTypes().contains(sourceColumn.base())) {
             String sameType = oracleSameType(sourceColumn);
             if (sameType != null) {
@@ -322,8 +381,8 @@ public final class TypeMappingResolver {
         }
         String targetProduct = targetProductDbType == null || targetProductDbType.isBlank()
                 ? targetMappingType : targetProductDbType;
-        if (TypeFamily.of(targetProduct) != TypeFamily.ORACLE
-                || TypeFamily.of(targetMappingType) != TypeFamily.ORACLE) {
+        if (TypeFamily.of(targetMappingType) != TypeFamily.ORACLE
+                || TypeFamily.of(targetProduct) == TypeFamily.INFORMIX) {
             return null;
         }
         int precision = 3;
@@ -335,8 +394,28 @@ public final class TypeMappingResolver {
                 precision = 3;
             }
         }
-        precision = Math.max(0, Math.min(9, precision));
+        if (TypeFamily.of(targetProduct) == TypeFamily.POSTGRESQL) {
+            return "TIMESTAMP";
+        }
+        int maxScale = "ORACLE".equalsIgnoreCase(targetProduct) ? 9 : 6;
+        precision = Math.max(0, Math.min(maxScale, precision));
         return "TIMESTAMP(" + precision + ")";
+    }
+
+    /** Plain DM DATETIME(n) keeps fractional seconds on Oracle-family targets instead of degrading to DATE. */
+    private static String plainDatetimeFractionType(ColumnType column, String targetMappingType,
+                                                    String targetProductDbType) {
+        if (column == null || !"DATETIME".equals(column.base()) || column.scale() <= 0) {
+            return null;
+        }
+        if (TypeFamily.of(targetMappingType) != TypeFamily.ORACLE) {
+            return null;
+        }
+        String targetProduct = targetProductDbType == null || targetProductDbType.isBlank()
+                ? targetMappingType : targetProductDbType;
+        int maxScale = "DAMENG".equalsIgnoreCase(targetProduct) ? 6 : 9;
+        int scale = Math.min(maxScale, column.scale());
+        return "TIMESTAMP(" + scale + ")";
     }
 
     /**
@@ -396,6 +475,72 @@ public final class TypeMappingResolver {
         return renderTarget(targetDbType, type, ColumnType.of(column), effectiveWarnings);
     }
 
+    /** 小数秒精度：优先元数据 scale，再解析类型文本中的 FRACTION(n) 或 DATETIME/TIMESTAMP/TIME(n)。 */
+    static int fractionScale(ColumnType column) {
+        if (column == null) return 0;
+        if (column.scale() > 0) return column.scale();
+        String raw = column.raw();
+        if (raw == null) return 0;
+        Matcher m = Pattern.compile("FRACTION\\s*\\(\\s*(\\d+)\\s*\\)", Pattern.CASE_INSENSITIVE).matcher(raw);
+        if (m.find()) return Integer.parseInt(m.group(1));
+        Matcher m2 = Pattern.compile("^(?:DATETIME|TIMESTAMP|TIME)\\s*\\(\\s*(\\d+)\\s*\\)",
+                Pattern.CASE_INSENSITIVE).matcher(raw.trim());
+        if (m2.find()) return Integer.parseInt(m2.group(1));
+        return 0;
+    }
+
+    private static int intervalSecondScale(String rawUpper) {
+        Matcher m = Pattern.compile("FRACTION\\s*\\(\\s*(\\d+)\\s*\\)").matcher(rawUpper);
+        if (!m.find()) m = Pattern.compile("SECOND\\s*\\(\\s*(\\d+)\\s*\\)").matcher(rawUpper);
+        int n = 3;
+        if (m.find()) n = Integer.parseInt(m.group(1));
+        return Math.max(0, Math.min(9, n));
+    }
+
+    private static TypeMapper.GenericType genericGt(String sourceDbType, ColumnType column) {
+        return normalize(TypeFamily.of(sourceDbType), column);
+    }
+
+    private static boolean isIntervalColumn(ColumnType column) {
+        return column != null && column.base() != null
+                && column.base().toUpperCase(Locale.ROOT).startsWith("INTERVAL");
+    }
+
+    private static boolean isYearMonthInterval(ColumnType column) {
+        String raw = column.raw() == null ? "" : column.raw().toUpperCase(Locale.ROOT);
+        if (!raw.contains("YEAR") && !raw.contains("MONTH")) return false;
+        return !raw.startsWith("INTERVAL DAY") && !raw.startsWith("INTERVAL HOUR")
+                && !raw.startsWith("INTERVAL MINUTE");
+    }
+
+    /**
+     * GBase 8s Oracle 模式下现有 profile 会透传的少数 Oracle 声明在 GBase 8s 实测不支持，
+     * 这里只拦截这些例外；其余列交给既有 GBase 8s profile（NUMBER/VARCHAR2/RAW/TIMESTAMP(6) 等可透传）。
+     */
+    private static String mapGbase8sTargetType(String targetMappingType,
+                                              ColumnType column, TypeMapper.GenericType gt,
+                                              List<String> warnings) {
+        if (!"ORACLE".equalsIgnoreCase(targetMappingType)) {
+            return null;
+        }
+        String rawUpper = column.raw() == null ? "" : column.raw().toUpperCase(Locale.ROOT);
+        if (rawUpper.contains("WITH LOCAL TIME ZONE")) {
+            return "DATETIME YEAR TO FRACTION(5)";
+        }
+        if (rawUpper.startsWith("TIMESTAMP") && column.scale() > 6) {
+            return "TIMESTAMP(6)" + (rawUpper.contains("WITH TIME ZONE") ? " WITH TIME ZONE" : "");
+        }
+        if (gt == TypeMapper.GenericType.DATETIME && fractionScale(column) > 0) {
+            return "DATETIME YEAR TO FRACTION(" + Math.min(fractionScale(column), 5) + ")";
+        }
+        if ((gt == TypeMapper.GenericType.DECIMAL || "NUMBER".equals(column.base()))
+                && column.scale() > 30) {
+            int effP = Math.min(column.precision() > 0 ? column.precision() : 38, 126);
+            return "DECIMAL(" + effP + ",30)";
+        }
+        return null;
+    }
+
     private static String renderTarget(String targetType, TypeMapper.GenericType type,
                                        ColumnType column, List<String> warnings) {
         return TargetTypeRenderers.forType(targetType)
@@ -428,6 +573,20 @@ public final class TypeMappingResolver {
                 || "ORACLE".equalsIgnoreCase(targetDbType);
         String type = column.raw().toUpperCase(Locale.ROOT);
         String base = column.base();
+        boolean damengTarget = "DAMENG".equalsIgnoreCase(targetProductDbType)
+                || "DAMENG".equalsIgnoreCase(targetDbType);
+        if (damengTarget && "LONG RAW".equals(base)) {
+            return "BLOB";
+        }
+        if (damengTarget && type.startsWith("TIMESTAMP")) {
+            int dmScale = Math.min(Math.max(column.scale(), 0), 6);
+            String suffix = "";
+            int closeParen = type.indexOf(')');
+            if (type.startsWith("TIMESTAMP(") && closeParen > 0) suffix = type.substring(closeParen + 1).trim();
+            else if (type.length() > 9) suffix = type.substring(9).trim();
+            String suffixPart = suffix.isEmpty() ? "" : " " + suffix;
+            return dmScale > 0 ? "TIMESTAMP(" + dmScale + ")" + suffixPart : "TIMESTAMP" + suffixPart;
+        }
         boolean physicalOracle = sourceProductDbType == null || sourceProductDbType.isBlank()
                 || "ORACLE".equalsIgnoreCase(sourceProductDbType);
         boolean oracleSafeBase = physicalOracle || switch (base) {

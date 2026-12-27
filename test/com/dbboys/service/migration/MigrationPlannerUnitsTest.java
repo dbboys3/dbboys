@@ -109,6 +109,52 @@ public class MigrationPlannerUnitsTest {
     }
 
     @Test
+    public void rowBinderConvertsIntervalFormatsAndPadsTimeStrings() throws Exception {
+        Assert.assertEquals(1, MigrationRowBinder.intervalStyleForParameter("INTERVAL YEAR TO MONTH", 1111),
+                "DM interval parameter uses literal style");
+        Assert.assertEquals(2, MigrationRowBinder.intervalStyleForParameter("INTERVALYM", -103),
+                "Oracle interval parameter uses bare style");
+        Assert.assertEquals(2, MigrationRowBinder.intervalStyleForParameter("yminterval", 1111),
+                "Kingbase interval parameter uses bare style");
+        Assert.assertEquals(0, MigrationRowBinder.intervalStyleForParameter("VARCHAR2", 12),
+                "non-interval parameter keeps default binding");
+
+        Assert.assertEquals("INTERVAL '2-6' YEAR TO MONTH",
+                MigrationRowBinder.convertIntervalText("2-6", true), "Oracle YM text to DM literal");
+        Assert.assertEquals("INTERVAL '-3 04:05:06.789' DAY TO SECOND(3)",
+                MigrationRowBinder.convertIntervalText("-3 4:5:6.789", true, 3),
+                "Oracle DS text padded to DM literal with target SECOND scale");
+        Assert.assertEquals("02-06",
+                MigrationRowBinder.convertIntervalText("INTERVAL '02-06' YEAR(2) TO MONTH", false),
+                "DM YM literal to bare interval text");
+        Assert.assertEquals("-01-11",
+                MigrationRowBinder.convertIntervalText("INTERVAL -'01-11' YEAR(2) TO MONTH", false),
+                "DM negative sign outside quote converted to bare signed body");
+        Assert.assertEquals("01 02:03:04.500000",
+                MigrationRowBinder.convertIntervalText("INTERVAL '01 02:03:04.500000' DAY(2) TO SECOND(6)", false),
+                "DM DS literal to bare interval text");
+
+        List<String> calls = new ArrayList<>();
+        InvocationHandler handler = (proxy, method, args) -> {
+            if (method.getName().startsWith("set")) {
+                calls.add(method.getName() + ":" + (args.length > 1 ? args[1] : ""));
+            }
+            if (method.getReturnType() == boolean.class) return false;
+            return null;
+        };
+        PreparedStatement ps = (PreparedStatement) Proxy.newProxyInstance(
+                getClass().getClassLoader(), new Class[]{PreparedStatement.class}, handler);
+        MigrationRowBinder.bind(ps, 1, "INTERVAL '2-06' YEAR(2) TO MONTH",
+                new MigrationRowBinder.ColumnBinding(TypeMapper.GenericType.OTHER, TypeMapper.GenericType.OTHER, false, 2),
+                false, false);
+        MigrationRowBinder.bind(ps, 2, java.sql.Time.valueOf("08:30:00"),
+                new MigrationRowBinder.ColumnBinding(TypeMapper.GenericType.TIME, TypeMapper.GenericType.VARCHAR, false),
+                false, false);
+        Assert.assertTrue(calls.contains("setString:2-06"), "bare interval bound via setString: " + calls);
+        Assert.assertTrue(calls.contains("setString:08:30:00"), "TIME to varchar keeps HH:mm:ss seconds: " + calls);
+    }
+
+    @Test
     public void dialectContextAndObjectPlannerComputeOnceAndSharePhaseOrder() {
         Connect target = new Connect();
         target.setDbtype("GBASE 8S");

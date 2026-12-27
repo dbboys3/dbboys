@@ -9,7 +9,7 @@ final class MysqlTypeRenderer implements TargetTypeRenderer {
                          String targetName, List<String> warnings) {
         int length = column.length();
         int precision = column.precision();
-        int scale = column.scale();
+        int scale = TypeMappingResolver.fractionScale(column);
         String name = column.name();
 
         return switch (type) {
@@ -19,7 +19,7 @@ final class MysqlTypeRenderer implements TargetTypeRenderer {
             case BIGINT -> "BIGINT";
             case DECIMAL -> {
                 if (precision <= 0) {
-                    yield "DECIMAL";
+                    yield "DECIMAL(65,30)";
                 }
                 int effectivePrecision = Math.min(precision, 65);
                 int effectiveScale = Math.min(Math.max(scale, 0),
@@ -43,7 +43,7 @@ final class MysqlTypeRenderer implements TargetTypeRenderer {
             case TEXT -> "TEXT";
             case CLOB -> "LONGTEXT";
             case DATE -> "DATE";
-            case TIME -> "TIME";
+            case TIME -> scale > 0 ? "TIME(" + Math.min(scale, 6) + ")" : "TIME";
             case DATETIME, TIMESTAMP -> {
                 int fracScale = Math.min(Math.max(scale, 0), 6);
                 yield fracScale > 0 ? "DATETIME(" + fracScale + ")" : "DATETIME";

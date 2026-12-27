@@ -1416,12 +1416,16 @@ public abstract class OracleFamilyMetadataRepository implements MetadataReposito
                 columnsInfo.setGenerationExpression(defNorm);
                 columnsInfo.setGenerationStorage("VIRTUAL");
             }
+            String dataType = rs.getString("data_type");
+            if ("DATETIME WITH TIME ZONE".equalsIgnoreCase(dataType)) {
+                dataType = "TIMESTAMP WITH TIME ZONE";
+            }
             columnsInfo.setColNo(rs.getInt("column_id"));
             columnsInfo.setColName(rs.getString("column_name"));
-            columnsInfo.setColType(rs.getString("data_type"));
+            columnsInfo.setColType(dataType);
             columnsInfo.setColLength(rs.getInt("column_length"));
             columnsInfo.setTypeP(rs.getInt("precision_value"));
-            columnsInfo.setTypeS(rs.getInt("scale_value"));
+            columnsInfo.setTypeS(scaleForColumn(dataType, rs.getInt("scale_value")));
             columnsInfo.setIsNullable("Y".equalsIgnoreCase(rs.getString("nullable")));
             columnsInfo.setIsPK(rs.getInt("is_pk") == 1);
             columnsInfo.setColComm(blankToEmpty(rs.getString("comments")));
@@ -1429,6 +1433,23 @@ public abstract class OracleFamilyMetadataRepository implements MetadataReposito
             return columnsInfo;
         });
         return new ArrayList<>(rows);
+    }
+
+    static int scaleForColumn(String dataType, int scale) {
+        if (dataType == null) return scale;
+        String t = dataType.trim().toUpperCase(Locale.ROOT);
+        if (t.startsWith("TIMESTAMP WITH LOCAL TIME ZONE") && scale > 9) {
+            int s = scale % 256;
+            return s >= 0 && s <= 9 ? s : 6;
+        }
+        if (t.startsWith("TIMESTAMP") || t.startsWith("DATETIME")) {
+            return scale >= 0 && scale <= 9 ? scale : 6;
+        }
+        if (t.startsWith("NUMBER") || t.startsWith("NUMERIC") || t.startsWith("DECIMAL")
+                || t.startsWith("FLOAT") || t.startsWith("INTEGER")) {
+            return scale;
+        }
+        return 0;
     }
 
     private static final int LOB_CHECK_IN_CHUNK = 500;

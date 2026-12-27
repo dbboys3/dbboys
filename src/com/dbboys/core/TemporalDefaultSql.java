@@ -126,7 +126,8 @@ public final class TemporalDefaultSql {
     private static String render(Parsed parsed, Target target) {
         if (parsed.form() == Form.CURRENT_TIME) {
             return switch (target) {
-                case INFORMIX -> "CURRENT HOUR TO SECOND";
+                case INFORMIX, GBASE_ORACLE -> "CURRENT HOUR TO SECOND";
+                case ORACLE -> "TO_CHAR(SYSDATE,'HH24:MI:SS')";
                 case POSTGRESQL, MYSQL, SQLITE, ANSI -> "CURRENT_TIME";
                 default -> null;
             };
