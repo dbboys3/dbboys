@@ -123,8 +123,10 @@ public  class LocalDbRepository {
             }
         }
 
-        if (!SecretCipher.hasKeyFile()) {
+        try {
             migratePlaintextSecrets();
+        } catch (Exception e) {
+            log.error("Plaintext secret migration failed", e);
         }
     }
 
@@ -141,27 +143,32 @@ public  class LocalDbRepository {
         String select = "SELECT c_id, " + column + " FROM " + table
                 + " WHERE " + column + " IS NOT NULL AND " + column + " != ''";
         String update = "UPDATE " + table + " SET " + column + "=? WHERE c_id=?";
+        List<Object[]> pending = new ArrayList<>();
         try (Statement stmt = conn.createStatement();
-             java.sql.ResultSet rs = stmt.executeQuery(select);
-             PreparedStatement ps = conn.prepareStatement(update)) {
-            int migrated = 0;
+             java.sql.ResultSet rs = stmt.executeQuery(select)) {
             while (rs.next()) {
                 String stored = rs.getString(2);
-                String normalized = SecretCipher.encryptIfPlain(stored);
-                if (Objects.equals(stored, normalized)) {
-                    continue;
+                if (!SecretCipher.isEncrypted(stored)) {
+                    pending.add(new Object[]{rs.getInt(1), SecretCipher.encryptIfPlain(stored)});
                 }
-                ps.setString(1, normalized);
-                ps.setInt(2, rs.getInt(1));
-                ps.addBatch();
-                migrated++;
-            }
-            if (migrated > 0) {
-                ps.executeBatch();
-                log.info("Encrypted {} plaintext secret(s) in {}.{}", migrated, table, column);
             }
         } catch (Exception e) {
-            log.error("Plaintext secret migration failed for {}.{}", table, column, e);
+            log.error("Plaintext secret scan failed for {}.{}", table, column, e);
+            return;
+        }
+        if (pending.isEmpty()) {
+            return;
+        }
+        try (PreparedStatement ps = conn.prepareStatement(update)) {
+            for (Object[] row : pending) {
+                ps.setString(1, (String) row[1]);
+                ps.setInt(2, (Integer) row[0]);
+                ps.addBatch();
+            }
+            ps.executeBatch();
+            log.info("Encrypted {} plaintext secret(s) in {}.{}", pending.size(), table, column);
+        } catch (Exception e) {
+            log.error("Plaintext secret update failed for {}.{}", table, column, e);
         }
     }
 

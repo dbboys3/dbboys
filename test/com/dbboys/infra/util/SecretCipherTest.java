@@ -7,7 +7,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 
 /**
- * Tests for {@link SecretCipher}: encryption round-trip, plaintext rejection,
+ * Tests for {@link SecretCipher}: encryption round-trip, plaintext pass-through,
  * null/empty handling, and corrupted-ciphertext behavior.
  * Uses a temporary key file via the dbboys.keyfile system property.
  */
@@ -47,9 +47,12 @@ public class SecretCipherTest {
     }
 
     @Test
-    public void plaintextIsNotAcceptedAsCiphertext() {
-        Assert.assertEquals("", SecretCipher.decryptIfEncrypted("legacyPlain"),
-                "plaintext is not returned when a key file exists");
+    public void plaintextPassesThroughUntilMigrated() {
+        Assert.assertEquals("legacyPlain", SecretCipher.decryptIfEncrypted("legacyPlain"),
+                "legacy plaintext is preserved so upgraded connections still work");
+        Assert.assertEquals("pass!@#with:symbols/and+base64likechars1234567890123456789",
+                SecretCipher.decryptIfEncrypted("pass!@#with:symbols/and+base64likechars1234567890123456789"),
+                "long non-base64 plaintext passes through unchanged");
         Assert.assertFalse(SecretCipher.isEncrypted("legacyPlain"), "plaintext is not flagged as encrypted");
     }
 

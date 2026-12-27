@@ -20,7 +20,8 @@ import java.util.Base64;
  * <p>
  * 密钥为首次运行时生成的随机 256 位密钥，保存于当前用户专属目录的 {@code keys/dbboys.key}
  * （可用系统属性 {@code dbboys.keyfile} 覆盖；POSIX 下权限设为 600）。
- * 不使用明文兼容格式：密钥文件不存在时由启动迁移把已有值按明文加密。
+ * 启动迁移每次按值格式把非密文的存量值加密落库；读取时非密文格式原样按明文返回，
+ * 避免升级后未迁移或迁移漏掉的明文密码被清空。
  */
 public final class SecretCipher {
     private static final int IV_LENGTH = 12;
@@ -75,7 +76,8 @@ public final class SecretCipher {
     }
 
     /**
-     * 解密当前无前缀密文。解密失败时记录错误并返回空串，由用户重新输入密码。
+     * 解密当前无前缀密文。非密文格式（历史明文）原样返回，由启动迁移负责加密落库；
+     * 格式合法但 GCM 认证失败（密钥丢失或密文损坏）时返回空串，由用户重新输入密码。
      */
     public static String decryptIfEncrypted(String value) {
         if (value == null || value.isEmpty()) {
@@ -83,8 +85,8 @@ public final class SecretCipher {
         }
         byte[] packed = decodeEncryptedPayload(value);
         if (packed == null) {
-            log.error("Secret decryption failed (not a valid encrypted value); the stored secret is cleared");
-            return "";
+            log.warn("Stored secret is not in encrypted format; using it as plaintext");
+            return value;
         }
         try {
             byte[] iv = Arrays.copyOfRange(packed, 0, IV_LENGTH);
@@ -111,7 +113,6 @@ public final class SecretCipher {
             String canonical = Base64.getEncoder().encodeToString(packed);
             return canonical.equals(value) ? packed : null;
         } catch (IllegalArgumentException ex) {
-            log.error("Exception caught and handled by fallback (no rethrow)", ex);
             return null;
         }
     }
