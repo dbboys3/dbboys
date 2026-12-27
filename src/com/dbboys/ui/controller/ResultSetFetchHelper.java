@@ -226,14 +226,21 @@ public class ResultSetFetchHelper {
         final LobKind[] lobKinds;
         final boolean[] scalarBinary;
         final String[] columnTypes;
+        final boolean[] streamLong;
+        final boolean[] streamLongBin;
+        final int[] longCols;
 
         private RowTypePlan(int columnCount, String dbType, LobKind[] lobKinds,
-                            boolean[] scalarBinary, String[] columnTypes) {
+                            boolean[] scalarBinary, String[] columnTypes,
+                            boolean[] streamLong, boolean[] streamLongBin, int[] longCols) {
             this.columnCount = columnCount;
             this.dbType = dbType;
             this.lobKinds = lobKinds;
             this.scalarBinary = scalarBinary;
             this.columnTypes = columnTypes;
+            this.streamLong = streamLong;
+            this.streamLongBin = streamLongBin;
+            this.longCols = longCols;
         }
 
         static RowTypePlan create(ResultSetMetaData meta, ResultSet resultSet, int columnCount)
@@ -241,15 +248,21 @@ public class ResultSetFetchHelper {
             LobKind[] lobKinds = new LobKind[columnCount + 1];
             boolean[] scalarBinary = new boolean[columnCount + 1];
             String[] columnTypes = new String[columnCount + 1];
+            boolean[] streamLong = new boolean[columnCount + 1];
+            boolean[] streamLongBin = new boolean[columnCount + 1];
             String dbType = BinaryValueSupport.detectDbType(resultSet);
             for (int z = 1; z <= columnCount; z++) {
                 String typeName = meta.getColumnTypeName(z);
                 columnTypes[z] = typeName;
-                lobKinds[z] = lobKindOf(typeName);
+                streamLong[z] = com.dbboys.infra.db.LongStreamSupport.isStreamLongType(typeName);
+                streamLongBin[z] = com.dbboys.infra.db.LongStreamSupport.isBinaryLongType(typeName);
+                lobKinds[z] = streamLong[z] ? LobKind.NONE : lobKindOf(typeName);
                 scalarBinary[z] = lobKinds[z] == LobKind.NONE
                         && BinaryValueSupport.isScalarBinaryType(typeName);
             }
-            return new RowTypePlan(columnCount, dbType, lobKinds, scalarBinary, columnTypes);
+            int[] longCols = com.dbboys.infra.db.LongStreamSupport.streamLongColumns(meta, columnCount);
+            return new RowTypePlan(columnCount, dbType, lobKinds, scalarBinary, columnTypes,
+                    streamLong, streamLongBin, longCols);
         }
 
         ObservableList<String> readRow(ResultSet resultSet,
@@ -257,8 +270,32 @@ public class ResultSetFetchHelper {
                 throws SQLException {
             ResultSetRow row = new ResultSetRow(columnCount + 1);
             row.setValueDirect(0, null);
+            // LONG/LONG RAW 必须在普通 LOB 预览流之前一次性物化，避免半开流导致驱动关闭 LONG 流
+            Object[] longPre = longCols == null ? null : new Object[columnCount + 1];
+            if (longPre != null) {
+                for (int lc : longCols) {
+                    longPre[lc] = streamLongBin[lc]
+                            ? resultSet.getBytes(lc) : resultSet.getString(lc);
+                }
+            }
             for (int z = 1; z <= columnCount; z++) {
-                if (lobKinds[z] == LobKind.CHAR) {
+                if (streamLong[z]) {
+                    Object pv = longPre[z];
+                    if (pv == null) {
+                        row.setValueDirect(z, null);
+                    } else if (streamLongBin[z]) {
+                        byte[] raw = (byte[]) pv;
+                        boolean truncated = raw.length > LobValueReader.BINARY_PREVIEW_BYTES;
+                        byte[] bytes = LobValueReader.capBytes(raw, LobValueReader.BINARY_PREVIEW_BYTES);
+                        row.setValueDirect(z, binaryLobPreview(bytes, truncated));
+                        binaryCells.computeIfAbsent(row, k -> new HashMap<>()).put(z, bytes);
+                    } else {
+                        String s = String.valueOf(pv);
+                        int cap = LobValueReader.CHAR_PREVIEW_CHARS + 1;
+                        String preview = s.length() > cap ? s.substring(0, cap) : s;
+                        row.setValueDirect(z, characterLobPreview(preview));
+                    }
+                } else if (lobKinds[z] == LobKind.CHAR) {
                     row.setValueDirect(z, characterLobPreview(
                             LobValueReader.readCharPreview(
                                     resultSet, z, LobValueReader.CHAR_PREVIEW_CHARS)));

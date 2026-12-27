@@ -1,5 +1,6 @@
 package com.dbboys.ui.dialog;
 
+import com.dbboys.infra.db.LongStreamSupport;
 import com.dbboys.service.export.DataMaskConfig;
 import com.dbboys.service.export.DataMasker;
 import com.dbboys.service.export.ExportColumnFilter;
@@ -100,6 +101,8 @@ final class XlsxExportWriter {
                 sheet.setColumnWidth(k, widthChars * 256);
             }
 
+            int[] longCols = LongStreamSupport.streamLongColumns(meta, included);
+            int totalMetaCols = meta.getColumnCount();
             long dataRow = 0;
             long maxDataRows = (long) SpreadsheetVersion.EXCEL2007.getMaxRows() - 1L;
             while (true) {
@@ -108,10 +111,17 @@ final class XlsxExportWriter {
                     throw new SQLException("XLSX 单工作表最多支持 "
                             + SpreadsheetVersion.EXCEL2007.getMaxRows() + " 行（含表头）");
                 }
+                Object[] longPre = longCols == null ? null : new Object[totalMetaCols + 1];
+                if (longCols != null) {
+                    for (int lc : longCols) {
+                        longPre[lc] = BinaryValueSupport.isBinaryTransferType(meta.getColumnTypeName(lc))
+                                ? rs.getBytes(lc) : rs.getString(lc);
+                    }
+                }
                 Row row = sheet.createRow((int) dataRow + 1);
                 for (int k = 0; k < included.length; k++) {
                     int i = included[k];
-                    writeCell(row.createCell(k), rs, meta, i, masks[i]);
+                    writeCell(row.createCell(k), rs, meta, i, masks[i], longPre);
                 }
                 dataRow++;
                 if (progressUpdater != null) {
@@ -150,7 +160,21 @@ final class XlsxExportWriter {
     }
 
     private static void writeCell(Cell cell, ResultSet rs, ResultSetMetaData meta,
-                                  int columnIndex, DataMasker.PreparedMask mask) throws Exception {
+                                  int columnIndex, DataMasker.PreparedMask mask,
+                                  Object[] longPre) throws Exception {
+        if (mask == null && longPre != null
+                && LongStreamSupport.isStreamLongType(meta.getColumnTypeName(columnIndex))) {
+            Object pv = longPre[columnIndex];
+            if (pv == null) {
+                return;
+            }
+            if (pv instanceof byte[] b) {
+                cell.setCellValue(safeCellText(BinaryValueSupport.toBase64Prefixed(b)));
+            } else {
+                cell.setCellValue(safeCellText(String.valueOf(pv)));
+            }
+            return;
+        }
         if (mask != null) {
             Object masked = DataMasker.readPreparedValue(rs, columnIndex, mask);
             if (masked instanceof Number number) {
@@ -262,6 +286,7 @@ final class XlsxExportWriter {
     }
 
     private static boolean isNumericType(String type) {
+        if (type.startsWith("INTERVAL")) return false;
         return type.startsWith("NUMBER") || type.startsWith("NUMERIC") || type.startsWith("DECIMAL")
                 || type.startsWith("INT") || type.startsWith("INTEGER") || type.startsWith("BIGINT")
                 || type.startsWith("SMALLINT") || type.startsWith("TINYINT") || type.startsWith("MEDIUMINT")

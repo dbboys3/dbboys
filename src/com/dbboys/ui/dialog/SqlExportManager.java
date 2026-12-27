@@ -507,6 +507,7 @@ public class SqlExportManager {
             writer.write('\uFEFF');
             int columnCount = meta.getColumnCount();
             DataMasker.PreparedMask[] masks = DataMasker.compileColumnMasks(maskConfig, meta);
+            int[] longCols = com.dbboys.infra.db.LongStreamSupport.streamLongColumns(meta, columnCount);
             long row = 1;
             for (int i = 1; i <= columnCount; i++) {
                 if (i > 1) {
@@ -516,11 +517,11 @@ public class SqlExportManager {
             }
             writer.newLine();
             throwIfExportCancelled(cancelChecker);
-            writeCsvDataRow(writer, rs, meta, columnCount, masks);
+            writeCsvDataRow(writer, rs, meta, columnCount, masks, longCols);
             updateExportProgress(progressUpdater, row, totalRows);
             while (rs.next()) {
                 throwIfExportCancelled(cancelChecker);
-                writeCsvDataRow(writer, rs, meta, columnCount, masks);
+                writeCsvDataRow(writer, rs, meta, columnCount, masks, longCols);
                 row++;
                 updateExportProgress(progressUpdater, row, totalRows);
             }
@@ -529,13 +530,24 @@ public class SqlExportManager {
     }
 
     private static void writeCsvDataRow(BufferedWriter writer, ResultSet rs, ResultSetMetaData meta,
-                                        int columnCount, DataMasker.PreparedMask[] masks) throws Exception {
+                                        int columnCount, DataMasker.PreparedMask[] masks,
+                                        int[] longCols) throws Exception {
+        String[] vals = new String[columnCount + 1];
+        boolean[] done = new boolean[columnCount + 1];
+        if (longCols != null) {
+            for (int lc : longCols) {
+                vals[lc] = readCsvExportValue(rs, meta, lc, masks[lc]);
+                done[lc] = true;
+            }
+        }
+        for (int i = 1; i <= columnCount; i++) {
+            if (!done[i]) vals[i] = readCsvExportValue(rs, meta, i, masks[i]);
+        }
         for (int i = 1; i <= columnCount; i++) {
             if (i > 1) {
                 writer.write(",");
             }
-            String val = readCsvExportValue(rs, meta, i, masks[i]);
-            writer.write(val == null ? "" : escapeCsvValue(val));
+            writer.write(vals[i] == null ? "" : escapeCsvValue(vals[i]));
         }
         writer.newLine();
     }
@@ -584,6 +596,7 @@ public class SqlExportManager {
                                          DataMaskConfig maskConfig) throws Exception {
         int columnCount = meta.getColumnCount();
         DataMasker.PreparedMask[] masks = DataMasker.compileColumnMasks(maskConfig, meta);
+        int[] longCols = com.dbboys.infra.db.LongStreamSupport.streamLongColumns(meta, columnCount);
         throwIfExportCancelled(cancelChecker);
         if (!rs.next()) {
             return false;
@@ -597,12 +610,23 @@ public class SqlExportManager {
                     writer.write(",\n");
                 }
                 writer.write("{");
+                Object[] jsonVals = new Object[columnCount + 1];
+                boolean[] jsonDone = new boolean[columnCount + 1];
+                if (longCols != null) {
+                    for (int lc : longCols) {
+                        jsonVals[lc] = readJsonExportValue(rs, meta, lc, masks[lc]);
+                        jsonDone[lc] = true;
+                    }
+                }
+                for (int i = 1; i <= columnCount; i++) {
+                    if (!jsonDone[i]) jsonVals[i] = readJsonExportValue(rs, meta, i, masks[i]);
+                }
                 for (int i = 1; i <= columnCount; i++) {
                     if (i > 1) {
                         writer.write(",");
                     }
                     String key = meta.getColumnLabel(i);
-                    Object value = readJsonExportValue(rs, meta, i, masks[i]);
+                    Object value = jsonVals[i];
                     writer.write("\"");
                     writer.write(escapeJsonValue(key));
                     writer.write("\":");

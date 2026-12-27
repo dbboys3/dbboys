@@ -99,6 +99,90 @@ public class TablePairComparatorTest {
                 });
     }
 
+    @Test
+    public void streamLongColumnsAreMaterializedFirstWhileKeepingLogicalDigestOrder() throws Exception {
+        // 物理列序：1 NAME(VARCHAR), 2 LONG_C(LONGVARCHAR), 3 AMT(NUMERIC), 4 LONG_B(LONGVARCHAR)
+        // 逻辑顺序故意打乱为：AMT, NAME, LONG_B, LONG_C
+        java.sql.ResultSetMetaData md = (java.sql.ResultSetMetaData) Proxy.newProxyInstance(
+                getClass().getClassLoader(), new Class<?>[]{ResultSetMetaData.class},
+                (p, m, a) -> {
+                    switch (m.getName()) {
+                        case "getColumnCount": return 4;
+                        case "getColumnName": return new String[]{"NAME", "LONG_C", "AMT", "LONG_B"}[((Integer) a[0]) - 1];
+                        case "getColumnType":
+                            return new int[]{java.sql.Types.VARCHAR, java.sql.Types.LONGVARCHAR,
+                                    java.sql.Types.NUMERIC, java.sql.Types.LONGVARCHAR}[((Integer) a[0]) - 1];
+                        default: return defaultValue(m.getReturnType());
+                    }
+                });
+        boolean[] longCRead = {false};
+        boolean[] longBRead = {false};
+        int[] nextCount = {0};
+        ResultSet rs = (ResultSet) Proxy.newProxyInstance(
+                getClass().getClassLoader(), new Class<?>[]{ResultSet.class},
+                (proxy, method, a) -> {
+                    switch (method.getName()) {
+                        case "next": return ++nextCount[0] == 1;
+                        case "close": return null;
+                        case "getMetaData": return md;
+                        default: break;
+                    }
+                    int col = ((Number) a[0]).intValue();
+                    if (col == 2) { longCRead[0] = true; return "text-c"; }
+                    if (col == 4) {
+                        if (!longCRead[0]) throw new java.sql.SQLException("ORA-17027: wrong LONG order");
+                        longBRead[0] = true;
+                        return "text-b";
+                    }
+                    if (col == 1 || col == 3) {
+                        if (!longCRead[0] || !longBRead[0]) {
+                            throw new java.sql.SQLException("ORA-17027: 流已被关闭");
+                        }
+                        return col == 1 ? "v1" : BigDecimal.TEN;
+                    }
+                    return null;
+                });
+
+        int[] colIndexes = {2, 0, 3, 1}; // AMT->物理3, NAME->物理1, LONG_B->物理4, LONG_C->物理2
+        GenericType[] types = {GenericType.DECIMAL, GenericType.VARCHAR, GenericType.CLOB, GenericType.CLOB};
+        TablePairComparator.Digest digest = TablePairComparator.digestResultSet(rs, colIndexes, types);
+        Assert.assertEquals(1L, digest.count(), "row counted after materializing streams first");
+
+        // 参照摘要：同样四个字段值按逻辑顺序直接写入，应完全一致
+        int[] identity = {0, 1, 2, 3};
+        GenericType[] logicalTypes = {GenericType.DECIMAL, GenericType.VARCHAR, GenericType.CLOB, GenericType.CLOB};
+        // 用参照 ResultSet：物理列即逻辑顺序（AMT=1, NAME=2, LONG_B=3, LONG_C=4）
+        ResultSetMetaData refMd = (ResultSetMetaData) Proxy.newProxyInstance(
+                getClass().getClassLoader(), new Class<?>[]{ResultSetMetaData.class},
+                (p, mm, a) -> {
+                    if ("getColumnCount".equals(mm.getName())) return 4;
+                    if ("getColumnName".equals(mm.getName())) return new String[]{"AMT", "NAME", "LONG_B", "LONG_C"}[((Integer) a[0]) - 1];
+                    if ("getColumnType".equals(mm.getName())) return java.sql.Types.VARCHAR;
+                    return defaultValue(mm.getReturnType());
+                });
+        int[] refNext = {0};
+        ResultSet refRs = (ResultSet) Proxy.newProxyInstance(
+                getClass().getClassLoader(), new Class<?>[]{ResultSet.class},
+                (proxy, method, a) -> {
+                    switch (method.getName()) {
+                        case "next": return ++refNext[0] == 1;
+                        case "close": return null;
+                        case "getMetaData": return refMd;
+                        default: break;
+                    }
+                    int col = ((Number) a[0]).intValue();
+                    return switch (col) {
+                        case 1 -> BigDecimal.TEN;
+                        case 2 -> "v1";
+                        case 3 -> "text-b";
+                        case 4 -> "text-c";
+                        default -> null;
+                    };
+                });
+        TablePairComparator.Digest expected = TablePairComparator.digestResultSet(refRs, identity, logicalTypes);
+        Assert.assertTrue(digest.sameAs(expected), "digest hash field order unchanged after stream-first read");
+    }
+
     private static Object defaultValue(Class<?> type) {
         if (!type.isPrimitive()) return null;
         if (type == boolean.class) return false;

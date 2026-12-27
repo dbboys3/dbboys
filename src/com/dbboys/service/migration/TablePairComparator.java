@@ -108,70 +108,22 @@ final class TablePairComparator {
     static Digest digestResultSet(ResultSet rs, int[] colIndexes, TypeMapper.GenericType[] types) throws Exception {
         long count = 0, sum = 0, xor = 0;
         MessageDigest md = MessageDigest.getInstance("MD5");
+        int[] readOrder = streamFirstReadOrder(rs, colIndexes, types);
         while (rs.next()) {
-            for (int i = 0; i < types.length; i++) {
-                int col = colIndexes[i] + 1;
-                TypeMapper.GenericType gt = types[i] == null ? TypeMapper.GenericType.OTHER : types[i];
-                switch (gt) {
-                    case TINYINT, SMALLINT, INTEGER, BIGINT, DECIMAL, FLOAT, DOUBLE -> {
-                        BigDecimal bd;
-                        try {
-                            bd = rs.getBigDecimal(col);
-                        } catch (Exception e) {
-                            bd = null;
-                        }
-                        if (bd == null) {
-                            String s = rs.getString(col);
-                            if (s != null) {
-                                try { bd = new BigDecimal(s.trim()); } catch (Exception ignored) {}
-                            }
-                        }
-                        String v = bd == null ? null : normalizeDecimal(bd);
-                        updateField(md, v == null ? null : v.getBytes(StandardCharsets.UTF_8));
-                    }
-                    case BOOLEAN -> {
-                        Object o = rs.getObject(col);
-                        String v = null;
-                        if (o instanceof Boolean b) {
-                            v = b ? "1" : "0";
-                        } else if (o instanceof Number n) {
-                            v = n.longValue() == 0 ? "0" : "1";
-                        } else if (o != null) {
-                            String s = o.toString().trim();
-                            v = ("true".equalsIgnoreCase(s) || "t".equalsIgnoreCase(s)
-                                    || "1".equals(s) || "yes".equalsIgnoreCase(s)) ? "1" : "0";
-                        }
-                        updateField(md, v == null ? null : v.getBytes(StandardCharsets.UTF_8));
-                    }
-                    case DATE, DATETIME, TIMESTAMP -> {
-                        Timestamp ts = rs.getTimestamp(col);
-                        String v = ts == null ? null : formatTimestamp(ts);
-                        updateField(md, v == null ? null : v.getBytes(StandardCharsets.UTF_8));
-                    }
-                    case TIME -> {
-                        Time t = rs.getTime(col);
-                        String v = t == null ? null : t.toLocalTime().toString();
-                        updateField(md, v == null ? null : v.getBytes(StandardCharsets.UTF_8));
-                    }
-                    case CHAR -> {
-                        String s = rs.getString(col);
-                        String v = s == null ? null : s.replaceAll(" +$", "");
-                        updateField(md, v == null ? null : v.getBytes(StandardCharsets.UTF_8));
-                    }
-                    case BLOB, BINARY -> {
-                        byte[] b = rs.getBytes(col);
-                        if (b == null) {
-                            try {
-                                Blob blob = rs.getBlob(col);
-                                if (blob != null) b = blob.getBytes(1, (int) blob.length());
-                            } catch (Exception ignored) {}
-                        }
-                        updateField(md, b);
-                    }
-                    default -> {
-                        String s = rs.getString(col);
-                        updateField(md, s == null ? null : s.getBytes(StandardCharsets.UTF_8));
-                    }
+            if (readOrder == null) {
+                for (int i = 0; i < types.length; i++) {
+                    updateField(md, fieldBytes(rs, colIndexes[i] + 1,
+                            types[i] == null ? TypeMapper.GenericType.OTHER : types[i]));
+                }
+            } else {
+                // 流式 LONG/LONG RAW 先物化到内存槽位，摘要仍按原逻辑列顺序写入，保证源/目标哈希一致
+                byte[][] fields = new byte[types.length][];
+                for (int idx : readOrder) {
+                    fields[idx] = fieldBytes(rs, colIndexes[idx] + 1,
+                            types[idx] == null ? TypeMapper.GenericType.OTHER : types[idx]);
+                }
+                for (int i = 0; i < types.length; i++) {
+                    updateField(md, fields[i]);
                 }
             }
             byte[] rowHash = md.digest();
@@ -184,6 +136,103 @@ final class TablePairComparator {
             xor ^= Long.rotateLeft(h, 23);
         }
         return new Digest(count, sum, xor);
+    }
+
+    /**
+     * Oracle LONG / LONG RAW 为流式列：若存在则返回每行优先读取下标顺序（流列按物理列号升序排前，
+     * 其余列保持逻辑顺序）；无流列或元数据不可用时返回 null，沿用原顺序直读。
+     */
+    private static int[] streamFirstReadOrder(ResultSet rs, int[] colIndexes,
+                                              TypeMapper.GenericType[] types) {
+        try {
+            ResultSetMetaData meta = rs.getMetaData();
+            boolean[] isStream = new boolean[types.length];
+            List<Integer> streamIdx = new ArrayList<>();
+            List<Integer> normalIdx = new ArrayList<>();
+            for (int i = 0; i < types.length; i++) {
+                int jdbcType = meta.getColumnType(colIndexes[i] + 1);
+                boolean stream = jdbcType == java.sql.Types.LONGVARCHAR
+                        || jdbcType == java.sql.Types.LONGNVARCHAR
+                        || jdbcType == java.sql.Types.LONGVARBINARY;
+                isStream[i] = stream;
+                if (stream) streamIdx.add(i);
+                else normalIdx.add(i);
+            }
+            if (streamIdx.isEmpty()) return null;
+            streamIdx.sort((a, b) -> Integer.compare(colIndexes[a], colIndexes[b]));
+            List<Integer> order = new ArrayList<>(types.length);
+            order.addAll(streamIdx);
+            order.addAll(normalIdx);
+            int[] result = new int[types.length];
+            for (int i = 0; i < result.length; i++) result[i] = order.get(i);
+            return result;
+        } catch (Throwable ignored) {
+            return null;
+        }
+    }
+
+    private static byte[] fieldBytes(ResultSet rs, int col, TypeMapper.GenericType gt) throws SQLException {
+        switch (gt) {
+            case TINYINT, SMALLINT, INTEGER, BIGINT, DECIMAL, FLOAT, DOUBLE -> {
+                BigDecimal bd;
+                try {
+                    bd = rs.getBigDecimal(col);
+                } catch (Exception e) {
+                    bd = null;
+                }
+                if (bd == null) {
+                    String s = rs.getString(col);
+                    if (s != null) {
+                        try { bd = new BigDecimal(s.trim()); } catch (Exception ignored) {}
+                    }
+                }
+                String v = bd == null ? null : normalizeDecimal(bd);
+                return v == null ? null : v.getBytes(StandardCharsets.UTF_8);
+            }
+            case BOOLEAN -> {
+                Object o = rs.getObject(col);
+                String v = null;
+                if (o instanceof Boolean b) {
+                    v = b ? "1" : "0";
+                } else if (o instanceof Number n) {
+                    v = n.longValue() == 0 ? "0" : "1";
+                } else if (o != null) {
+                    String s = o.toString().trim();
+                    v = ("true".equalsIgnoreCase(s) || "t".equalsIgnoreCase(s)
+                            || "1".equals(s) || "yes".equalsIgnoreCase(s)) ? "1" : "0";
+                }
+                return v == null ? null : v.getBytes(StandardCharsets.UTF_8);
+            }
+            case DATE, DATETIME, TIMESTAMP -> {
+                Timestamp ts = rs.getTimestamp(col);
+                String v = ts == null ? null : formatTimestamp(ts);
+                return v == null ? null : v.getBytes(StandardCharsets.UTF_8);
+            }
+            case TIME -> {
+                Time t = rs.getTime(col);
+                String v = t == null ? null : t.toLocalTime().toString();
+                return v == null ? null : v.getBytes(StandardCharsets.UTF_8);
+            }
+            case CHAR -> {
+                String s = rs.getString(col);
+                String v = s == null ? null : s.replaceAll(" +$", "");
+                return v == null ? null : v.getBytes(StandardCharsets.UTF_8);
+            }
+            case BLOB, BINARY -> {
+                byte[] b = rs.getBytes(col);
+                if (b == null) {
+                    try {
+                        Blob blob = rs.getBlob(col);
+                        if (blob != null) b = blob.getBytes(1, (int) blob.length());
+                    } catch (Exception ignored) {}
+                }
+                return b;
+            }
+            default -> {
+                String s = rs.getString(col);
+                return s == null ? null : s.getBytes(StandardCharsets.UTF_8);
+            }
+        }
     }
 
     static TypeMapper.GenericType unifyType(TypeMapper.GenericType a, TypeMapper.GenericType b) {

@@ -173,9 +173,10 @@ public final class SqlInsertWriter {
         boolean[] nullColumns = nullValueColumnFlags(meta, lobNullColumnNames);
         DataMasker.PreparedMask[] masks = DataMasker.compileColumnMasks(maskConfig, meta);
         checkCancelled(cancelChecker);
+        int[] longCols = com.dbboys.infra.db.LongStreamSupport.streamLongColumns(meta, columnCount);
         long row = 0;
         if (rsPositionedOnFirstRow) {
-            writeCurrentRow(rs, meta, writer, prefix, columnCount, nullColumns, masks, dbType);
+            writeCurrentRow(rs, meta, writer, prefix, columnCount, nullColumns, masks, dbType, longCols);
             row++;
             if (progressUpdater != null) {
                 progressUpdater.accept(row, totalRows);
@@ -183,7 +184,7 @@ public final class SqlInsertWriter {
         }
         while (rs.next()) {
             checkCancelled(cancelChecker);
-            writeCurrentRow(rs, meta, writer, prefix, columnCount, nullColumns, masks, dbType);
+            writeCurrentRow(rs, meta, writer, prefix, columnCount, nullColumns, masks, dbType, longCols);
             row++;
             if (progressUpdater != null) {
                 progressUpdater.accept(row, totalRows);
@@ -199,14 +200,29 @@ public final class SqlInsertWriter {
                                         int columnCount,
                                         boolean[] nullColumns,
                                         DataMasker.PreparedMask[] masks,
-                                        String dbType) throws Exception {
+                                        String dbType,
+                                        int[] longCols) throws Exception {
+        // 流式 LONG/LONG RAW 列先算字面量并缓存，其余列再按原顺序计算，最后按列序写出
+        String[] literals = new String[columnCount + 1];
+        boolean[] done = new boolean[columnCount + 1];
+        if (longCols != null) {
+            for (int lc : longCols) {
+                literals[lc] = nullColumns[lc] ? "NULL" : literalAt(rs, meta, lc, masks[lc], dbType);
+                done[lc] = true;
+            }
+        }
+        for (int i = 1; i <= columnCount; i++) {
+            if (!done[i]) {
+                literals[i] = nullColumns[i] ? "NULL" : literalAt(rs, meta, i, masks[i], dbType);
+            }
+        }
         writer.write(prefix);
         writer.write("(");
         for (int i = 1; i <= columnCount; i++) {
             if (i > 1) {
                 writer.write(", ");
             }
-            writer.write(nullColumns[i] ? "NULL" : literalAt(rs, meta, i, masks[i], dbType));
+            writer.write(literals[i]);
         }
         writer.write(");\n");
     }
@@ -248,35 +264,31 @@ public final class SqlInsertWriter {
         if (mask != null) {
             return DataMasker.readPreparedSqlLiteral(rs, columnIndex, mask);
         }
-        Object rawValue = rs.getObject(columnIndex);
-        if (rawValue == null && rs.wasNull()) {
-            return "NULL";
-        }
-        if (rawValue instanceof Number) {
-            return rawValue.toString();
-        }
         String columnType = normalizeColumnType(meta.getColumnTypeName(columnIndex));
         if (BinaryValueSupport.isScalarBinaryType(columnType)) {
             byte[] bytes = BinaryValueSupport.readBinaryBytes(
                     rs, columnIndex, columnType, dbType);
-            if (bytes == null && rs.wasNull()) {
+            if (bytes == null) {
                 return "NULL";
             }
             return BinaryValueSupport.sqlHexLiteral(bytes, dbType);
         }
         if (isNumericTypeName(columnType)) {
-            return rawValue == null ? "NULL" : rawValue.toString();
+            Object numVal = rs.getObject(columnIndex);
+            return numVal == null || rs.wasNull() ? "NULL" : numVal.toString();
         }
         if (columnType.startsWith("BOOLEAN")) {
-            if (rawValue instanceof Boolean b) {
+            Object bv = rs.getObject(columnIndex);
+            if (bv instanceof Boolean b) {
                 return b ? "1" : "0";
             }
-            return rawValue == null ? "NULL" : rawValue.toString();
+            return bv == null || rs.wasNull() ? "NULL" : bv.toString();
         }
         String temporalLiteral = timestampLiteral(rs, columnIndex, columnType, dbType);
         if (temporalLiteral != null) {
             return temporalLiteral;
         }
+        // 其余类型每列只读一次，避免对 LONG 等流列先 getObject 再 getString 二次消费流
         String value = readTextOrBinaryValue(rs, meta, columnIndex);
         if (value == null) {
             return "NULL";

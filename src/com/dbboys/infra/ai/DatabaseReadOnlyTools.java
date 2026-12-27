@@ -333,9 +333,16 @@ public final class DatabaseReadOnlyTools {
                             break;
                         }
                         JSONArray row = new JSONArray();
-                        for (int c = 1; c <= colCount; c++) {
-                            row.put(readCellValue(rs, c));
+                        Object[] cells = new Object[colCount + 1];
+                        int[] longCols = com.dbboys.infra.db.LongStreamSupport.streamLongColumns(meta, colCount);
+                        boolean[] done = new boolean[colCount + 1];
+                        if (longCols != null) {
+                            for (int lc : longCols) { cells[lc] = readCellValue(rs, lc); done[lc] = true; }
                         }
+                        for (int c = 1; c <= colCount; c++) {
+                            if (!done[c]) cells[c] = readCellValue(rs, c);
+                        }
+                        for (int c = 1; c <= colCount; c++) row.put(cells[c]);
                         approxChars += row.toString().length();
                         rows.put(row);
                         rowCount++;
@@ -384,7 +391,14 @@ public final class DatabaseReadOnlyTools {
         } catch (SQLException ignored) {
         }
         try {
-            if (type == Types.CLOB || type == Types.NCLOB || type == Types.LONGVARCHAR) {
+            if (type == Types.LONGVARCHAR || type == Types.LONGNVARCHAR) {
+                // LONG 为流列：一次性 getString 物化后截断，避免 getCharacterStream 截断半开流被驱动关闭
+                String text = rs.getString(column);
+                if (text == null) return JSONObject.NULL;
+                return text.length() > MAX_CELL_CHARS
+                        ? abbreviate(text, MAX_CELL_CHARS) + "…" : text;
+            }
+            if (type == Types.CLOB || type == Types.NCLOB) {
                 try (Reader reader = rs.getCharacterStream(column)) {
                     if (reader == null) return JSONObject.NULL;
                     StringBuilder sb = new StringBuilder(MAX_CELL_CHARS + 1);
