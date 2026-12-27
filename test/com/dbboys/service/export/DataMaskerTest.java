@@ -39,6 +39,14 @@ public class DataMaskerTest {
         Assert.assertEquals("AA*****AA", DataMasker.applyMask("AA-123-AA", new DataMaskSpec(DataMaskRule.LICENSE_PLATE, "")), "French plate mask");
         Assert.assertEquals("京A***45", DataMasker.compile(new DataMaskSpec(DataMaskRule.LICENSE_PLATE, "")).apply("京A12345"),
                 "prepared plate mask matches direct mask");
+        Assert.assertEquals("******", DataMasker.applyMask("Test@12345", new DataMaskSpec(DataMaskRule.PASSWORD, "")),
+                "password mask returns fixed stars regardless of input length");
+        Assert.assertEquals("******", DataMasker.applyMask("ab", new DataMaskSpec(DataMaskRule.PASSWORD, "1,1")),
+                "password mask does not leak short input length or chars");
+        Assert.assertEquals("******", DataMasker.compile(new DataMaskSpec(DataMaskRule.PASSWORD, "")).apply("longer-secret-value"),
+                "prepared password mask returns fixed stars");
+        Assert.assertFalse(DataMasker.isRuleApplicable(DataMaskRule.PASSWORD, MaskColumnCategory.LOB),
+                "password mask unavailable for LOB columns");
         Assert.assertEquals("plain", DataMasker.applyMask("plain", DataMaskSpec.none()), "none keeps value unchanged");
 
         for (DataMaskRule rule : DataMaskRule.values()) {
@@ -48,7 +56,8 @@ public class DataMaskerTest {
             int inputLen = sample.codePointCount(0, sample.length());
             for (DataMaskRule rule : DataMaskRule.values()) {
                 if (rule == DataMaskRule.NONE || rule == DataMaskRule.RANDOM_NUMBER
-                        || rule == DataMaskRule.RANDOM_DATE || rule == DataMaskRule.NULL) continue;
+                        || rule == DataMaskRule.RANDOM_DATE || rule == DataMaskRule.NULL
+                        || rule == DataMaskRule.PASSWORD) continue;
                 String masked = DataMasker.applyMask(sample, new DataMaskSpec(rule, "1,1"));
                 int outLen = masked.codePointCount(0, masked.length());
                 Assert.assertEquals(inputLen, outLen, "one star per replaced char preserves length: " + rule + " on " + sample);
@@ -64,7 +73,7 @@ public class DataMaskerTest {
             Assert.assertTrue(rule != DataMaskRule.NONE || rule.paramKind() == DataMaskRule.ParamKind.NONE, "rule enum clean");
             Assert.assertNotEquals("******", rule.label(), "no rule labelled as fixed asterisks");
         }
-        Assert.assertEquals(12, DataMaskRule.values().length,
+        Assert.assertEquals(13, DataMaskRule.values().length,
                 "none, character masks, random number, random date, and NULL rules are offered");
     }
 

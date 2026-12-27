@@ -55,6 +55,28 @@ public class DataMaskRuleDetectorTest {
     }
 
     @Test
+    public void detectsPasswordRuleByColumnNameOnly() {
+        Assert.assertEquals(DataMaskRule.PASSWORD,
+                DataMaskRuleDetector.detect("password", List.of("Abc123!@", "Xyz987#pass", "short")),
+                "password column name hint selects password mask");
+        Assert.assertEquals(DataMaskRule.PASSWORD,
+                DataMaskRuleDetector.detect("login_pwd", List.of("Abc123!@", "Qwe456$", "whatever")),
+                "pwd suffix hint selects password mask");
+        Assert.assertEquals(DataMaskRule.PASSWORD,
+                DataMaskRuleDetector.detect("passwd", List.of("not-a-pattern", "xyz")),
+                "passwd hint selects password mask without value format matching");
+        Assert.assertEquals(DataMaskRule.PASSWORD,
+                DataMaskRuleDetector.detect("用户密码", List.of("Ab#12345", "Qw#67890")),
+                "Chinese password column name selects password mask");
+        Assert.assertEquals(DataMaskRule.NONE,
+                DataMaskRuleDetector.detect(List.of("Abc123!@", "Xyz987#pass", "Qwe456$")),
+                "random password-like values alone are not value-detected as password");
+        Assert.assertEquals(DataMaskRule.NONE,
+                DataMaskRuleDetector.detect("password", List.of("", "   ")),
+                "blank password samples are not masked by auto rule");
+    }
+
+    @Test
     public void fallsBackToNoneForUnrecognizedBlankOrInsufficientMatches() {
         Assert.assertEquals(DataMaskRule.NONE, DataMaskRuleDetector.detect(null), "null list -> NONE");
         Assert.assertEquals(DataMaskRule.NONE, DataMaskRuleDetector.detect(List.of()), "empty list -> NONE");

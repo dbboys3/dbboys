@@ -228,7 +228,8 @@ public class DataMaskSettingsDialog {
                 specs.put(row.columnName, new DataMaskSpec(rule, row.paramField.getText(), rowReplacements));
                 if (pkColumnNames != null && pkColumnNames.contains(row.columnName)
                         && (rule == DataMaskRule.NAME || rule == DataMaskRule.PARTIAL
-                        || rule == DataMaskRule.ADDRESS || rule == DataMaskRule.CARD)) {
+                        || rule == DataMaskRule.ADDRESS || rule == DataMaskRule.CARD
+                        || rule == DataMaskRule.PASSWORD)) {
                     riskyPkColumns.add(row.columnName);
                 }
             }

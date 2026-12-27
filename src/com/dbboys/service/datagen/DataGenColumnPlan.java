@@ -67,6 +67,11 @@ public final class DataGenColumnPlan {
                         RandomDataGenerator.defaultLen(column, 10), RandomDataGenerator.MAX_STRING_LENGTH_PARAM);
                 estBytes = length + 64L;
             }
+            case PASSWORD -> {
+                length = RandomDataGenerator.stringLengthParam(param,
+                        RandomDataGenerator.defaultLen(column, 12), RandomDataGenerator.MAX_STRING_LENGTH_PARAM);
+                estBytes = length + 64L;
+            }
             case DIGIT_STRING -> {
                 length = RandomDataGenerator.stringLengthParam(param,
                         RandomDataGenerator.defaultLen(column, 8), RandomDataGenerator.MAX_STRING_LENGTH_PARAM);
@@ -187,6 +192,7 @@ public final class DataGenColumnPlan {
             case UUID -> new java.util.UUID(r.nextLong(), r.nextLong()).toString();
             case RANDOM_STRING -> RandomDataGenerator.randomChars(
                     RandomDataGenerator.ALNUM, lengthParam, r);
+            case PASSWORD -> RandomDataGenerator.password(lengthParam, r);
             case DIGIT_STRING -> RandomDataGenerator.digitString(lengthParam, r);
             case RANDOM_TEXT -> RandomDataGenerator.chineseText(lengthParam, r);
             case RANDOM_INT, RANDOM_DECIMAL -> randomDecimal(r);

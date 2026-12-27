@@ -15,6 +15,7 @@ public enum DataGenRule {
     USERNAME("metadata.datagen.rule.username", "随机用户名", ParamKind.NONE),
     UUID("metadata.datagen.rule.uuid", "UUID", ParamKind.NONE),
     RANDOM_STRING("metadata.datagen.rule.random_string", "随机字符串", ParamKind.LENGTH),
+    PASSWORD("metadata.datagen.rule.password", "随机密码", ParamKind.LENGTH),
     DIGIT_STRING("metadata.datagen.rule.digit_string", "随机数字串", ParamKind.LENGTH),
     RANDOM_TEXT("metadata.datagen.rule.random_text", "随机中文文本", ParamKind.LENGTH),
     RANDOM_INT("metadata.datagen.rule.random_int", "随机整数", ParamKind.INT_RANGE),

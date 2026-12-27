@@ -29,6 +29,7 @@ public class RandomDataGeneratorTest {
                 DataGenRule.NAME, DataGenRule.ID_CARD, DataGenRule.BANK_CARD, DataGenRule.LICENSE_PLATE,
                 DataGenRule.ADDRESS, DataGenRule.PHONE,
                 DataGenRule.EMAIL, DataGenRule.USERNAME, DataGenRule.UUID, DataGenRule.RANDOM_STRING,
+                DataGenRule.PASSWORD,
                 DataGenRule.FIXED, DataGenRule.SKIP, DataGenRule.NULL}) {
             Assert.assertTrue(rules.contains(expected), "character rule list contains " + expected);
         }
@@ -179,6 +180,54 @@ public class RandomDataGeneratorTest {
                 com.dbboys.service.export.DataMaskRuleDetector.detect(samples),
                 "generated mixed plate batch auto-detects as LICENSE_PLATE");
         Assert.assertTrue(prefixes.size() > 40, "plates cover many regions/countries: " + prefixes.size());
+    }
+
+    @Test
+    public void passwordRuleSuggestsAndGeneratesComplexAsciiPasswords() {
+        Assert.assertEquals(DataGenRule.PASSWORD,
+                RandomDataGenerator.suggestRule(column("password", "VARCHAR", 32)), "password");
+        Assert.assertEquals(DataGenRule.PASSWORD,
+                RandomDataGenerator.suggestRule(column("passwd", "VARCHAR", 32)), "passwd");
+        Assert.assertEquals(DataGenRule.PASSWORD,
+                RandomDataGenerator.suggestRule(column("login_pwd", "VARCHAR", 32)), "login_pwd");
+        Assert.assertEquals(DataGenRule.PASSWORD,
+                RandomDataGenerator.suggestRule(column("用户密码", "VARCHAR", 32)), "用户密码");
+
+        String defParam = RandomDataGenerator.defaultParameter(DataGenRule.PASSWORD, column("password", "VARCHAR", 32), new Random(1));
+        Assert.assertEquals("12", defParam, "default password length is 12");
+        String narrowParam = RandomDataGenerator.defaultParameter(DataGenRule.PASSWORD, column("password", "VARCHAR", 8), new Random(1));
+        Assert.assertEquals("8", narrowParam, "default password length capped by narrow column length");
+
+        Random random = new Random(20261227L);
+        ColumnsInfo col = column("password", "VARCHAR", 64);
+        DataGenColumnPlan plan = new DataGenColumnPlan(col,
+                new ColumnGenerationSpec("password", DataGenRule.PASSWORD, "16"));
+        Set<String> generated = new HashSet<>();
+        for (int i = 0; i < 1000; i++) {
+            String p = (String) RandomDataGenerator.generate(DataGenRule.PASSWORD, col, i + 1, "16", random);
+            assertComplexPassword(p, 16);
+            String planned = (String) plan.generate(random, i + 1);
+            assertComplexPassword(planned, 16);
+            generated.add(p);
+        }
+        Assert.assertTrue(generated.size() > 900, "passwords are well varied: " + generated.size());
+
+        for (int len = 1; len <= 4; len++) {
+            String p = (String) RandomDataGenerator.generate(DataGenRule.PASSWORD, col, 1, String.valueOf(len), random);
+            Assert.assertEquals(len, p.length(), "short password exact requested length");
+        }
+        ColumnsInfo utf8Budget = column("pwd", "VARCHAR", 10);
+        String fitted = (String) RandomDataGenerator.generate(DataGenRule.PASSWORD, utf8Budget, 1, "20", random);
+        Assert.assertTrue(fitted.length() <= 10, "password fits narrow column byte budget: " + fitted);
+    }
+
+    private static void assertComplexPassword(String p, int len) {
+        Assert.assertEquals(len, p.length(), "password length matches parameter");
+        Assert.assertTrue(p.chars().anyMatch(ch -> ch >= 'A' && ch <= 'Z'), "has uppercase: " + p);
+        Assert.assertTrue(p.chars().anyMatch(ch -> ch >= 'a' && ch <= 'z'), "has lowercase: " + p);
+        Assert.assertTrue(p.chars().anyMatch(ch -> ch >= '0' && ch <= '9'), "has digit: " + p);
+        Assert.assertTrue(p.chars().anyMatch(ch -> ch < 128 && !Character.isLetterOrDigit(ch)), "has special char: " + p);
+        Assert.assertTrue(p.chars().allMatch(ch -> ch < 128), "password is pure ASCII: " + p);
     }
 
     @Test

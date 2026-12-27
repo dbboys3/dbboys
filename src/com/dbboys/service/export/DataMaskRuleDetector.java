@@ -114,6 +114,7 @@ public final class DataMaskRuleDetector {
         if (samples.isEmpty()) return DataMaskRule.NONE;
         DataMaskRule hint = hintRuleForColumn(columnName);
         if (hint == null) return DataMaskRule.NONE;
+        if (hint == DataMaskRule.PASSWORD) return hint;
         int matches = 0;
         for (String sample : samples) if (matchesRule(hint, sample)) matches++;
         return (double) matches / samples.size() >= 0.4 ? hint : DataMaskRule.NONE;
@@ -122,6 +123,8 @@ public final class DataMaskRuleDetector {
     private static DataMaskRule hintRuleForColumn(String columnName) {
         String n = columnName.toLowerCase(Locale.ROOT).replace("_", "").replace("-", "");
         if (n.contains("idcard") || n.contains("identitycard") || n.contains("certno")) return DataMaskRule.ID_CARD;
+        if (n.contains("password") || n.contains("passwd") || n.equals("pwd") || n.endsWith("pwd")
+                || columnName.contains("密码")) return DataMaskRule.PASSWORD;
         if (n.contains("phone") || n.contains("mobile") || n.endsWith("tel")) return DataMaskRule.PHONE;
         if (n.contains("email") || n.contains("mail")) return DataMaskRule.EMAIL;
         if (n.contains("bankcard") || n.contains("cardno") || n.contains("acctno")) return DataMaskRule.CARD;
@@ -187,6 +190,7 @@ public final class DataMaskRuleDetector {
             case ADDRESS -> isAddress(value);
             case CARD -> isBankCard(value);
             case LICENSE_PLATE -> isLicensePlate(value);
+            case PASSWORD -> false;
             case NAME -> isChineseName(value) || isEnglishName(value);
             default -> false;
         };

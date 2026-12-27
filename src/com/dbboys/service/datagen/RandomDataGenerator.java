@@ -135,6 +135,12 @@ public final class RandomDataGenerator {
 
     static final char[] ALNUM =
             "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789".toCharArray();
+    private static final char[] PWD_UPPER = "ABCDEFGHIJKLMNOPQRSTUVWXYZ".toCharArray();
+    private static final char[] PWD_LOWER = "abcdefghijklmnopqrstuvwxyz".toCharArray();
+    private static final char[] PWD_DIGITS = "0123456789".toCharArray();
+    private static final char[] PWD_SPECIAL = "!@#$%^&*()-_=+".toCharArray();
+    private static final char[] PWD_ALL =
+            "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789!@#$%^&*()-_=+".toCharArray();
 
     private static final String PLATE_PROVINCES = "京津沪渝冀豫云辽黑湘皖鲁新苏浙赣鄂桂甘晋蒙陕吉闽贵粤青藏川宁琼";
     private static final String PLATE_LETTERS = "ABCDEFGHJKLMNPQRSTUVWXYZ";
@@ -192,6 +198,7 @@ public final class RandomDataGenerator {
             rules.add(DataGenRule.USERNAME);
             rules.add(DataGenRule.UUID);
             rules.add(DataGenRule.RANDOM_STRING);
+            rules.add(DataGenRule.PASSWORD);
             rules.add(DataGenRule.DIGIT_STRING);
             rules.add(DataGenRule.RANDOM_TEXT);
             rules.add(DataGenRule.JSON_OBJECT);
@@ -226,6 +233,7 @@ public final class RandomDataGenerator {
             rules.add(DataGenRule.PHONE);
             rules.add(DataGenRule.EMAIL);
             rules.add(DataGenRule.RANDOM_STRING);
+            rules.add(DataGenRule.PASSWORD);
         }
         if (rules.stream().noneMatch(r -> r == DataGenRule.FIXED)) {
             rules.add(DataGenRule.FIXED);
@@ -265,6 +273,9 @@ public final class RandomDataGenerator {
                 }
                 if (looksLikeLicensePlateColumn(rawName, compact)) {
                     return DataGenRule.LICENSE_PLATE;
+                }
+                if (looksLikePasswordColumn(rawName, compact)) {
+                    return DataGenRule.PASSWORD;
                 }
                 if (compact.equals("mobile") || compact.equals("mobilephone") || compact.equals("phoneno")
                         || compact.equals("telephone") || compact.equals("telno") || compact.equals("phone")
@@ -316,6 +327,10 @@ public final class RandomDataGenerator {
             case DIGIT_STRING -> {
                 int max = maxStringLength(column);
                 yield String.valueOf(Math.max(1, max > 0 ? Math.min(8, max) : 8));
+            }
+            case PASSWORD -> {
+                int max = maxStringLength(column);
+                yield String.valueOf(Math.max(1, max > 0 ? Math.min(12, max) : 12));
             }
             case RANDOM_TEXT -> {
                 int max = maxStringLength(column);
@@ -521,6 +536,7 @@ public final class RandomDataGenerator {
             case USERNAME -> username(r);
             case UUID -> new java.util.UUID(r.nextLong(), r.nextLong()).toString();
             case RANDOM_STRING -> randomChars(ALNUM, stringLengthParam(parameter, defaultLen(column, 10), MAX_STRING_LENGTH_PARAM), r);
+            case PASSWORD -> password(stringLengthParam(parameter, defaultLen(column, 12), MAX_STRING_LENGTH_PARAM), r);
             case DIGIT_STRING -> digitString(stringLengthParam(parameter, defaultLen(column, 8), MAX_STRING_LENGTH_PARAM), r);
             case RANDOM_TEXT -> chineseText(stringLengthParam(parameter, defaultLen(column, 30), MAX_STRING_LENGTH_PARAM), r);
             case RANDOM_INT -> randomIntValue(column, parameter, r);
@@ -783,6 +799,12 @@ public final class RandomDataGenerator {
                 || rawName.contains("银行卡");
     }
 
+    private static boolean looksLikePasswordColumn(String rawName, String compact) {
+        return compact.contains("password") || compact.contains("passwd")
+                || compact.equals("pwd") || compact.endsWith("pwd")
+                || rawName.contains("密码");
+    }
+
     private static boolean looksLikeLicensePlateColumn(String rawName, String compact) {
         return compact.equals("licenseplate") || compact.equals("licenseplatenumber")
                 || compact.equals("platenumber") || compact.equals("plateno") || compact.equals("plate")
@@ -942,6 +964,27 @@ public final class RandomDataGenerator {
         StringBuilder sb = new StringBuilder(length);
         for (int i = 0; i < length; i++) sb.append(pool[r.nextInt(pool.length)]);
         return sb.toString();
+    }
+
+    static String password(int length, Random r) {
+        int n = Math.max(1, Math.min(length, MAX_STRING_LENGTH_PARAM));
+        char[] out = new char[n];
+        char[][] classes = {PWD_UPPER, PWD_LOWER, PWD_DIGITS, PWD_SPECIAL};
+        int required = Math.min(n, classes.length);
+        for (int i = 0; i < required; i++) {
+            char[] pool = classes[i];
+            out[i] = pool[r.nextInt(pool.length)];
+        }
+        for (int i = required; i < n; i++) {
+            out[i] = PWD_ALL[r.nextInt(PWD_ALL.length)];
+        }
+        for (int i = n - 1; i > 0; i--) {
+            int j = r.nextInt(i + 1);
+            char tmp = out[i];
+            out[i] = out[j];
+            out[j] = tmp;
+        }
+        return new String(out);
     }
 
     static String digitString(int length, Random r) {
