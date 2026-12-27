@@ -232,8 +232,10 @@ final class MigrationDdlPlanner {
         }
         if (MigrationConnectInfo.isOracleCompatibilityMode(
                 ctx.request.target(), targetSemanticType)) {
+            boolean gbase8c = ctx.request.target() != null
+                    && "GBASE 8C".equalsIgnoreCase(ctx.request.target().getDbtype());
             return SequenceDdlConverter.convertForOracleCompatibility(
-                    sourceDdl, objectName, ctx.request.targetSchema());
+                    sourceDdl, objectName, ctx.request.targetSchema(), gbase8c);
         }
         String targetDbType = ctx.request.target() == null
                 || ctx.request.target().getDbtype() == null

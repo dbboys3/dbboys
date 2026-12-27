@@ -39,6 +39,12 @@ public final class SequenceDdlConverter {
 
     public static String convertForOracleCompatibility(String sourceDdl, String fallbackName,
                                                        String targetSchema) {
+        return convertForOracleCompatibility(sourceDdl, fallbackName, targetSchema, false);
+    }
+
+    /** capToBigInt 为 true 时按底层 bigint 范围收敛 MINVALUE/MAXVALUE/START（用于 GBase 8C 等物理序列上限为 bigint 的兼容目标）。 */
+    public static String convertForOracleCompatibility(String sourceDdl, String fallbackName,
+                                                       String targetSchema, boolean capToBigInt) {
         if (sourceDdl == null || sourceDdl.isBlank()) {
             return sourceDdl;
         }
@@ -46,7 +52,27 @@ public final class SequenceDdlConverter {
         if (spec.name().isBlank()) {
             return sourceDdl;
         }
+        if (capToBigInt) spec = capSequenceSpecToBigInt(spec);
         return buildOracleCompatibility(spec, targetSchema);
+    }
+
+    private static SequenceSpec capSequenceSpecToBigInt(SequenceSpec spec) {
+        java.math.BigInteger cap = java.math.BigInteger.valueOf(Long.MAX_VALUE);
+        java.math.BigInteger negCap = cap.negate();
+        String min = spec.minValue();
+        String max = spec.maxValue();
+        String start = spec.start();
+        try {
+            if (min != null && new java.math.BigInteger(min).compareTo(negCap) < 0) min = negCap.toString();
+            if (max != null && new java.math.BigInteger(max).compareTo(cap) > 0) max = cap.toString();
+            if (start != null) {
+                java.math.BigInteger sv = new java.math.BigInteger(start);
+                if (sv.compareTo(cap) > 0) start = cap.toString();
+                else if (sv.compareTo(negCap) < 0) start = negCap.toString();
+            }
+        } catch (NumberFormatException ignored) {}
+        return new SequenceSpec(spec.name(), start, spec.increment(), min, max, spec.cache(),
+                spec.minSpecified(), spec.maxSpecified(), spec.cacheSpecified(), spec.cycle(), spec.order());
     }
 
     public static String convert(String sourceDdl, String fallbackName, String targetDbType) {

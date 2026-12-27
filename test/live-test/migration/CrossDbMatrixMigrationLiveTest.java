@@ -52,9 +52,13 @@ public final class CrossDbMatrixMigrationLiveTest {
 
     private static final List<Profile> PROFILES = new ArrayList<>();
     private static final Map<String, String> ROW_COUNTS = new LinkedHashMap<>();
+    private static String GBASE8C_CATALOG = "testpostgre";
 
     public static void main(String[] args) throws Exception {
         NO_CLEANUP = hasFlag(args, "--no-cleanup");
+        for (int i = 0; i < args.length - 1; i++) {
+            if ("--gbase8c-catalog".equals(args[i])) GBASE8C_CATALOG = args[i + 1];
+        }
         if (hasFlag(args, "--verbose-log")) {
             try {
                 org.apache.logging.log4j.core.config.Configurator.setRootLevel(org.apache.logging.log4j.Level.INFO);
@@ -199,7 +203,7 @@ public final class CrossDbMatrixMigrationLiveTest {
                 base.setCatalog("test_pg");
                 base.setSessionCatalog(PG_MATRIX_SCHEMA);
             } else if ("gbase8c".equals(d[0])) {
-                base.setCatalog("testpostgre");
+                base.setCatalog(GBASE8C_CATALOG);
                 base.setSessionCatalog(PG_MATRIX_SCHEMA);
             } else if ("postgresql".equals(d[0]) || "kingbase".equals(d[0])) {
                 DatabasePlatform platform = PlatformResolvers.get().requirePlatform(base);

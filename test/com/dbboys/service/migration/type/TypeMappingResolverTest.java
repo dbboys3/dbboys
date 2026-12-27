@@ -10,6 +10,27 @@ import java.util.Map;
 
 public class TypeMappingResolverTest {
 
+    @Test
+    public void intervalAndRawMappingsForDmKingbaseGbase8c() {
+        ColumnsInfo ym = column("INTERVAL YEAR(2) TO MONTH", 0, 0, 0);
+        ColumnsInfo ds = column("INTERVAL DAY(2) TO SECOND(3)", 0, 0, 0);
+        Assert.assertEquals("INTERVAL YEAR TO MONTH",
+                TypeMappingResolver.mapDefaultType("ORACLE", "DAMENG", "ORACLE", "DAMENG", ym, new java.util.ArrayList<>()),
+                "Oracle INTERVAL maps to native DM INTERVAL YEAR TO MONTH");
+        Assert.assertEquals("INTERVAL DAY TO SECOND",
+                TypeMappingResolver.mapDefaultType("ORACLE", "KINGBASE", "ORACLE", "KINGBASE", ds, new java.util.ArrayList<>()),
+                "Oracle INTERVAL maps to native Kingbase INTERVAL DAY TO SECOND");
+        Assert.assertEquals("TEXT",
+                TypeMappingResolver.mapDefaultType("ORACLE", "ORACLE", "ORACLE", "GBASE 8C", ym, new java.util.ArrayList<>()),
+                "Oracle INTERVAL maps to explicit TEXT on GBase 8C without fallback warning");
+        Assert.assertEquals("BYTEA",
+                TypeMappingResolver.mapDefaultType("ORACLE", "ORACLE", "ORACLE", "GBASE 8C", column("RAW", 32, 0, 0), new java.util.ArrayList<>()),
+                "GBase 8C Oracle profile maps RAW to BYTEA so bytea binding works");
+        Assert.assertEquals("BYTEA",
+                TypeMappingResolver.mapDefaultType("ORACLE", "ORACLE", "ORACLE", "GBASE 8C", column("LONG RAW", 0, 0, 0), new java.util.ArrayList<>()),
+                "GBase 8C Oracle profile maps LONG RAW to BYTEA");
+    }
+
     private static ColumnsInfo column(String type, int length, int precision, int scale) {
         ColumnsInfo column = new ColumnsInfo();
         column.setColName("c");

@@ -208,6 +208,18 @@ public final class TypeMappingResolver {
                 return isYearMonthInterval(sourceColumn)
                         ? "INTERVAL YEAR(4) TO MONTH" : "INTERVAL DAY(4) TO FRACTION(5)";
             }
+            // 达梦/金仓（Oracle 模式）支持原生 Oracle 风格 INTERVAL；GBase 8C 按文本存源间隔字符串避免 PG interval 格式变形
+            boolean oracleIntervalSource = TypeFamily.of(sourceDbType) == TypeFamily.ORACLE
+                    || TypeFamily.of(sourceProductDbType) == TypeFamily.ORACLE;
+            if (oracleIntervalSource
+                    && ("DAMENG".equalsIgnoreCase(targetDbType) || "DAMENG".equalsIgnoreCase(targetProductDbType)
+                    || "KINGBASE".equalsIgnoreCase(targetDbType) || "KINGBASE".equalsIgnoreCase(targetProductDbType))) {
+                return isYearMonthInterval(sourceColumn)
+                        ? "INTERVAL YEAR TO MONTH" : "INTERVAL DAY TO SECOND";
+            }
+            if ("GBASE 8C".equalsIgnoreCase(targetDbType) || "GBASE 8C".equalsIgnoreCase(targetProductDbType)) {
+                return "TEXT";
+            }
             String rawIv = sourceColumn.raw() == null ? "" : sourceColumn.raw().toUpperCase(Locale.ROOT);
             boolean oracleNativeTarget = "ORACLE".equalsIgnoreCase(targetDbType)
                     && (targetProductDbType == null || targetProductDbType.isBlank()

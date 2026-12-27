@@ -24,35 +24,48 @@ public final class MigrationRowBinder {
     private static final java.time.format.DateTimeFormatter HH_MM_SS =
             java.time.format.DateTimeFormatter.ofPattern("HH:mm:ss");
 
-    /** 单列绑定配置：源类型用于时间/值来源判定，targetType 优先决定目标列类型族。intervalStyle：0 非间隔列，1 DM 字面量，2 裸文本。 */
+    /** 单列绑定配置：源类型用于时间/值来源判定，targetType 优先决定目标列类型族。intervalStyle：0 非间隔列，1 DM 字面量，2 裸文本；blobParam 标记目标参数元数据为 Types.BLOB（如 GBase 8C A 模式 blob 需 setBlob 而非 setBytes）。 */
     public record ColumnBinding(TypeMapper.GenericType sourceType,
                                 TypeMapper.GenericType targetType,
                                 boolean rawHex,
                                 int intervalStyle,
-                                int intervalScale) {
+                                int intervalScale,
+                                boolean blobParam) {
+        public ColumnBinding(TypeMapper.GenericType sourceType,
+                             TypeMapper.GenericType targetType,
+                             boolean rawHex,
+                             int intervalStyle,
+                             int intervalScale) {
+            this(sourceType, targetType, rawHex, intervalStyle, intervalScale, false);
+        }
+
         public ColumnBinding(TypeMapper.GenericType sourceType,
                              TypeMapper.GenericType targetType,
                              boolean rawHex) {
-            this(sourceType, targetType, rawHex, 0, -1);
+            this(sourceType, targetType, rawHex, 0, -1, false);
         }
 
         public ColumnBinding(TypeMapper.GenericType sourceType,
                              TypeMapper.GenericType targetType,
                              boolean rawHex,
                              int intervalStyle) {
-            this(sourceType, targetType, rawHex, intervalStyle, -1);
+            this(sourceType, targetType, rawHex, intervalStyle, -1, false);
         }
 
         public ColumnBinding withRawHex(boolean value) {
-            return new ColumnBinding(sourceType, targetType, value, intervalStyle, intervalScale);
+            return new ColumnBinding(sourceType, targetType, value, intervalStyle, intervalScale, blobParam);
         }
 
         public ColumnBinding withIntervalStyle(int value) {
-            return new ColumnBinding(sourceType, targetType, rawHex, value, intervalScale);
+            return new ColumnBinding(sourceType, targetType, rawHex, value, intervalScale, blobParam);
         }
 
         public ColumnBinding withIntervalScale(int value) {
-            return new ColumnBinding(sourceType, targetType, rawHex, intervalStyle, value);
+            return new ColumnBinding(sourceType, targetType, rawHex, intervalStyle, value, blobParam);
+        }
+
+        public ColumnBinding withBlobParam(boolean value) {
+            return new ColumnBinding(sourceType, targetType, rawHex, intervalStyle, intervalScale, value);
         }
     }
 
@@ -105,7 +118,8 @@ public final class MigrationRowBinder {
             boolean raw = rawHexTarget && isRawParameterType(typeNames[i]);
             int intervalStyle = intervalStyleForParameter(typeNames[i], jdbcTypes[i]);
             int intervalScale = intervalStyle == 1 && scales[i] >= 0 && scales[i] <= 9 ? scales[i] : -1;
-            result[i] = base[i].withRawHex(raw).withIntervalStyle(intervalStyle).withIntervalScale(intervalScale);
+            result[i] = base[i].withRawHex(raw).withIntervalStyle(intervalStyle).withIntervalScale(intervalScale)
+                    .withBlobParam(jdbcTypes[i] == Types.BLOB);
         }
         return result;
     }
@@ -195,7 +209,7 @@ public final class MigrationRowBinder {
         TypeMapper.GenericType effective = column.targetType() != null ? column.targetType() : sourceType;
         boolean rawHex = column.rawHex();
         if (value == null) {
-            ps.setNull(index, sqlTypeForNull(effective, postgresTarget));
+            ps.setNull(index, column.blobParam() ? Types.BLOB : sqlTypeForNull(effective, postgresTarget));
             return;
         }
         if (column.intervalStyle() != 0) {
@@ -237,7 +251,10 @@ public final class MigrationRowBinder {
                 ps.setBigDecimal(index, new java.math.BigDecimal(numberVal.toString()));
             }
         } else if (value instanceof byte[] bytes) {
-            if (rawHex) {
+            if (postgresTarget && column.blobParam()) {
+                // GBase 8C A 模式 blob 列只接受 setBlob，setBytes 会被驱动标为 bytea 而报 42804
+                ps.setBlob(index, new javax.sql.rowset.serial.SerialBlob(bytes));
+            } else if (rawHex) {
                 ps.setString(index, toHex(bytes));
             } else {
                 ps.setBytes(index, bytes);
