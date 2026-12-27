@@ -109,18 +109,19 @@ final class TablePairComparator {
         long count = 0, sum = 0, xor = 0;
         MessageDigest md = MessageDigest.getInstance("MD5");
         int[] readOrder = streamFirstReadOrder(rs, colIndexes, types);
+        boolean[] intervalCols = intervalColumns(rs, colIndexes, types);
         while (rs.next()) {
             if (readOrder == null) {
                 for (int i = 0; i < types.length; i++) {
                     updateField(md, fieldBytes(rs, colIndexes[i] + 1,
-                            types[i] == null ? TypeMapper.GenericType.OTHER : types[i]));
+                            types[i] == null ? TypeMapper.GenericType.OTHER : types[i], intervalCols[i]));
                 }
             } else {
                 // 流式 LONG/LONG RAW 先物化到内存槽位，摘要仍按原逻辑列顺序写入，保证源/目标哈希一致
                 byte[][] fields = new byte[types.length][];
                 for (int idx : readOrder) {
                     fields[idx] = fieldBytes(rs, colIndexes[idx] + 1,
-                            types[idx] == null ? TypeMapper.GenericType.OTHER : types[idx]);
+                            types[idx] == null ? TypeMapper.GenericType.OTHER : types[idx], intervalCols[idx]);
                 }
                 for (int i = 0; i < types.length; i++) {
                     updateField(md, fields[i]);
@@ -136,6 +137,24 @@ final class TablePairComparator {
             xor ^= Long.rotateLeft(h, 23);
         }
         return new Digest(count, sum, xor);
+    }
+
+    private static boolean[] intervalColumns(ResultSet rs, int[] colIndexes,
+                                             TypeMapper.GenericType[] types) {
+        boolean[] result = new boolean[types.length];
+        try {
+            ResultSetMetaData meta = rs.getMetaData();
+            for (int i = 0; i < types.length; i++) {
+                if (types[i] != TypeMapper.GenericType.OTHER) continue;
+                String tn = meta.getColumnTypeName(colIndexes[i] + 1);
+                if (tn != null && tn.toUpperCase(Locale.ROOT).contains("INTERVAL")) {
+                    result[i] = true;
+                }
+            }
+        } catch (Throwable ignored) {
+            // 元数据不可用时保持 false（兼容轻量 mock）
+        }
+        return result;
     }
 
     /**
@@ -171,9 +190,10 @@ final class TablePairComparator {
         }
     }
 
-    private static byte[] fieldBytes(ResultSet rs, int col, TypeMapper.GenericType gt) throws SQLException {
+    private static byte[] fieldBytes(ResultSet rs, int col, TypeMapper.GenericType gt,
+                                     boolean intervalCol) throws SQLException {
         switch (gt) {
-            case TINYINT, SMALLINT, INTEGER, BIGINT, DECIMAL, FLOAT, DOUBLE -> {
+            case TINYINT, SMALLINT, INTEGER, BIGINT, DECIMAL -> {
                 BigDecimal bd;
                 try {
                     bd = rs.getBigDecimal(col);
@@ -188,6 +208,16 @@ final class TablePairComparator {
                 }
                 String v = bd == null ? null : normalizeDecimal(bd);
                 return v == null ? null : v.getBytes(StandardCharsets.UTF_8);
+            }
+            case FLOAT, DOUBLE -> {
+                // 二进制浮点跨驱动 getBigDecimal 文本表示不同（短格式 vs 精确展开），统一按 double 值保留有效位舍入
+                double d = rs.getDouble(col);
+                if (rs.wasNull()) return null;
+                if (!Double.isFinite(d)) return String.valueOf(d).getBytes(StandardCharsets.UTF_8);
+                int precisionDigits = gt == TypeMapper.GenericType.FLOAT ? 7 : 12;
+                BigDecimal rounded = new BigDecimal(d, new java.math.MathContext(precisionDigits,
+                        java.math.RoundingMode.HALF_UP));
+                return normalizeDecimal(rounded).getBytes(StandardCharsets.UTF_8);
             }
             case BOOLEAN -> {
                 Object o = rs.getObject(col);
@@ -230,6 +260,7 @@ final class TablePairComparator {
             }
             default -> {
                 String s = rs.getString(col);
+                if (intervalCol && s != null) s = canonInterval(s);
                 return s == null ? null : s.getBytes(StandardCharsets.UTF_8);
             }
         }
@@ -266,6 +297,45 @@ final class TablePairComparator {
     private static String normalizeDecimal(BigDecimal bd) {
         BigDecimal stripped = bd.stripTrailingZeros();
         return stripped.signum() == 0 ? "0" : stripped.toPlainString();
+    }
+
+
+
+    /** 将 INTERVAL 文本（源裸文本或目标文本）归一为带单位的数值字符串，消除补零与小数尾零差异。 */
+    static String canonInterval(String raw) {
+        if (raw == null) return null;
+        String s = raw.trim();
+        if (s.regionMatches(true, 0, "INTERVAL", 0, 8)) s = s.substring(8).trim();
+        s = s.replace("'", "").trim();
+        s = s.replaceAll("(?i)\\s+(YEAR|MONTH|DAY|HOUR|MINUTE|SECOND|FRACTION)\\s*(\\(\\d+\\))?(\\s+TO\\s+.*)?$", "").trim();
+        boolean neg = false;
+        while (s.startsWith("-") || s.startsWith("+")) {
+            if (s.startsWith("-")) neg = !neg;
+            s = s.substring(1).trim();
+        }
+        try {
+            BigDecimal total;
+            String prefix;
+            int sp = s.indexOf(' ');
+            if (sp > 0) {
+                prefix = "ds:";
+                BigDecimal days = new BigDecimal(s.substring(0, sp).replace("-", "")).abs();
+                String[] hms = s.substring(sp + 1).trim().split(":");
+                total = days.multiply(BigDecimal.valueOf(86400))
+                        .add(new BigDecimal(hms[0].trim()).abs().multiply(BigDecimal.valueOf(3600)))
+                        .add(new BigDecimal(hms[1].trim()).abs().multiply(BigDecimal.valueOf(60)))
+                        .add(new BigDecimal(hms[2].trim()).abs());
+            } else {
+                prefix = "ym:";
+                String[] ym = s.split("-", -1);
+                total = new BigDecimal(ym[0]).abs().multiply(BigDecimal.valueOf(12))
+                        .add(ym.length > 1 ? new BigDecimal(ym[1]).abs() : BigDecimal.ZERO);
+            }
+            if (neg) total = total.negate();
+            return prefix + (total.signum() == 0 ? "0" : total.stripTrailingZeros().toPlainString());
+        } catch (Exception e) {
+            return "raw:" + s;
+        }
     }
 
     private static String formatTimestamp(Timestamp ts) {

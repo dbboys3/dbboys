@@ -9,6 +9,7 @@ import java.lang.reflect.InvocationHandler;
 import java.lang.reflect.Proxy;
 import java.math.BigDecimal;
 import java.sql.ResultSet;
+import java.sql.ResultSetMetaData;
 import java.sql.Timestamp;
 import java.util.List;
 
@@ -102,6 +103,84 @@ public class TablePostVerifierTest {
                 "plain table is not skipped");
     }
 
+    @Test
+    public void digestAlignsFloatRepresentationWithoutHidingRealDifferences() throws Exception {
+        GenericType[] types = {GenericType.FLOAT, GenericType.DOUBLE};
+        List<Object[]> srcRows = List.<Object[]>of(new Object[]{3.14d, 2.71828d});
+        List<Object[]> tgtRows = List.<Object[]>of(new Object[]{(double) 3.14f, 2.718280000000000029d});
+        List<Object[]> wrongRows = List.<Object[]>of(new Object[]{3.16d, 2.71828d});
+        Assert.assertTrue(TablePairComparator.digestResultSet(rs(srcRows), types).sameAs(
+                        TablePairComparator.digestResultSet(rs(tgtRows), types)),
+                "float32/decimal text tail differences align for FLOAT/DOUBLE digest");
+        Assert.assertFalse(TablePairComparator.digestResultSet(rs(srcRows), types).sameAs(
+                        TablePairComparator.digestResultSet(rs(wrongRows), types)),
+                "real float value difference still detected");
+    }
+
+    @Test
+    public void digestDoesNotTruncateTemporalDifferences() throws Exception {
+        GenericType[] types = {GenericType.TIMESTAMP};
+        List<Object[]> srcRows = List.<Object[]>of(new Object[]{Timestamp.valueOf("2024-05-20 10:20:30.123456")});
+        List<Object[]> tgtRows = List.<Object[]>of(new Object[]{Timestamp.valueOf("2024-05-20 10:20:30.12345")});
+        Assert.assertFalse(TablePairComparator.digestResultSet(rs(srcRows), types).sameAs(
+                        TablePairComparator.digestResultSet(rs(tgtRows), types)),
+                "temporal values are not truncated or tolerance-aligned; unequal values report mismatch");
+    }
+
+    @Test
+    public void digestCanonicalizesIntervalTextFormats() throws Exception {
+        GenericType[] types = {GenericType.OTHER};
+        List<Object[]> ymA = List.<Object[]>of(new Object[]{"2-6"});
+        List<Object[]> ymB = List.<Object[]>of(new Object[]{"2-06"});
+        Assert.assertTrue(TablePairComparator.digestResultSet(
+                        rsWithTypeNames(ymA, new String[]{"INTERVAL YEAR TO MONTH"}), types)
+                .sameAs(TablePairComparator.digestResultSet(
+                        rsWithTypeNames(ymB, new String[]{"INTERVAL YEAR TO MONTH"}), types)),
+                "2-6 and 2-06 represent the same interval");
+        List<Object[]> dsA = List.<Object[]>of(new Object[]{"-3 4:5:6.5"});
+        List<Object[]> dsB = List.<Object[]>of(new Object[]{"-3 04:05:06.50000"});
+        Assert.assertTrue(TablePairComparator.digestResultSet(
+                        rsWithTypeNames(dsA, new String[]{"INTERVAL DAY(4) TO SECOND(5)"}), types)
+                .sameAs(TablePairComparator.digestResultSet(
+                        rsWithTypeNames(dsB, new String[]{"INTERVAL DAY(4) TO FRACTION(5)"}), types)),
+                "interval day-to-second zero padding and trailing zeros normalize equally");
+        Assert.assertFalse(TablePairComparator.canonInterval("2-6").equals(TablePairComparator.canonInterval("2-7")),
+                "different month interval canonical values differ");
+    }
+
+    private static ResultSet rsWithTypeNames(List<Object[]> rows, String[] typeNames) {
+        int[] idx = {-1};
+        ResultSetMetaData md = (ResultSetMetaData) Proxy.newProxyInstance(
+                TablePostVerifierTest.class.getClassLoader(), new Class<?>[]{ResultSetMetaData.class},
+                (p, m, a) -> {
+                    switch (m.getName()) {
+                        case "getColumnCount": return rows.isEmpty() ? 0 : rows.get(0).length;
+                        case "getColumnTypeName": return typeNames[(int) a[0] - 1];
+                        default: return defaultValueFor(m.getReturnType());
+                    }
+                });
+        return (ResultSet) Proxy.newProxyInstance(
+                TablePostVerifierTest.class.getClassLoader(), new Class<?>[]{ResultSet.class},
+                (proxy, method, args) -> {
+                    String n = method.getName();
+                    if ("next".equals(n)) return ++idx[0] < rows.size();
+                    if ("close".equals(n)) return null;
+                    if ("getMetaData".equals(n)) return md;
+                    if ("wasNull".equals(n)) return false;
+                    Object v = rows.get(idx[0])[(int) args[0] - 1];
+                    if ("getString".equals(n)) return v == null ? null : v.toString();
+                    return v;
+                });
+    }
+
+    private static Object defaultValueFor(Class<?> type) {
+        if (!type.isPrimitive()) return null;
+        if (type == boolean.class) return false;
+        if (type == int.class) return 0;
+        if (type == long.class) return 0L;
+        return 0;
+    }
+
     private static ResultSet rs(List<Object[]> rows) {
         int[] idx = {-1};
         InvocationHandler handler = (proxy, method, args) -> {
@@ -110,12 +189,15 @@ public class TablePostVerifierTest {
                     return ++idx[0] < rows.size();
                 case "close":
                     return null;
+                case "wasNull":
+                    return false;
                 default:
                     break;
             }
             int col = ((Number) args[0]).intValue() - 1;
             Object v = rows.get(idx[0])[col];
             return switch (method.getName()) {
+                case "getDouble" -> v == null ? 0d : v instanceof Number n ? n.doubleValue() : Double.parseDouble(v.toString());
                 case "getBigDecimal" -> v instanceof BigDecimal b ? b : v == null ? null : new BigDecimal(v.toString());
                 case "getTimestamp" -> v instanceof Timestamp t ? t : null;
                 case "getTime" -> v instanceof java.sql.Time t ? t : null;
