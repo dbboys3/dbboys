@@ -678,6 +678,10 @@ public final class CrossDbMatrixMigrationLiveTest {
             String schemaNow = pgSchemaIsolated ? PG_MATRIX_SCHEMA : currentSchemaOf(conn);
 
             String script = Files.readString(Path.of(profile.fixturePath()), StandardCharsets.UTF_8);
+            if ("gbase8c".equals(profile.id())) {
+                // GBase 8C 服务端不支持几何类型 LINE（建表报 type line is not yet supported），源 fixture 剔除该单列
+                script = script.replaceAll("(?m)^\\s*t_line\\s+LINE\\s*,\\s*\\r?\\n", "");
+            }
             Connect cleanupCfg = new Connect(fc);
             if (profile.sqlModeTag() != null) cleanupCfg.setSqlmode("sqlmode=" + profile.sqlModeTag());
             if (profile.sqlModeTag() != null) setGbaseMode(conn, "gbase");
@@ -787,7 +791,9 @@ public final class CrossDbMatrixMigrationLiveTest {
         }
         DatabasePlatform p = PlatformResolvers.get().requirePlatform(c);
         if (p.catalogModel() == DatabasePlatform.CatalogModel.SCHEMA) return fallback;
-        if (p.catalogModel() == DatabasePlatform.CatalogModel.DATABASE_SCHEMA) return "public";
+        if (p.catalogModel() == DatabasePlatform.CatalogModel.DATABASE_SCHEMA) {
+            return fallback != null && !fallback.isBlank() ? fallback : "public";
+        }
         return null;
     }
 

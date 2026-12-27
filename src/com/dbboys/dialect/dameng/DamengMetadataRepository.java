@@ -543,6 +543,11 @@ public final class DamengMetadataRepository extends OracleFamilyMetadataReposito
 
 
     @Override
+    protected boolean supportsSegmentSizeLookup() {
+        return false;
+    }
+
+    @Override
     protected void applyCurrentSchema(Connection conn, String databaseName) throws SQLException {
         if (conn == null || databaseName == null || databaseName.isBlank()) {
             return;

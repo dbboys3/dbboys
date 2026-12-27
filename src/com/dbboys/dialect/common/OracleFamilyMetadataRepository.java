@@ -1366,8 +1366,11 @@ public abstract class OracleFamilyMetadataRepository implements MetadataReposito
         QualifiedObjectName objectName = parseObjectName(tableName);
         SqlRunner runner = runner(conn);
         String owner = resolveTableOwner(conn, databaseName, objectName.owner());
-        boolean includeSize = canReadSchemaSegmentSize(owner);
+        boolean includeSize = canReadSchemaSegmentSize(owner) && supportsSegmentSizeLookup();
         String tab = objectName.objectName();
+        if (!includeSize) {
+            return runner.queryOne(SQL_TABLE_DETAIL_WITHOUT_SEGMENT_BYTES, List.of(owner, tab), rs -> mapTable(rs, owner, false));
+        }
         try {
             return runner.queryOne(SQL_TABLE_DETAIL, List.of(owner, owner, tab), rs -> mapTable(rs, owner, includeSize));
         } catch (SQLException e) {
@@ -2049,8 +2052,11 @@ public abstract class OracleFamilyMetadataRepository implements MetadataReposito
         QualifiedObjectName objectName = parseObjectName(indexName);
         SqlRunner runner = runner(conn);
         String owner = resolveOwner(conn, objectName.owner());
-        boolean includeSize = canReadSchemaSegmentSize(owner);
+        boolean includeSize = canReadSchemaSegmentSize(owner) && supportsSegmentSizeLookup();
         String idx = objectName.objectName();
+        if (!includeSize) {
+            return runner.queryOne(SQL_INDEX_DETAIL_WITHOUT_SEGMENT_BYTES, List.of(owner, idx, owner, idx), rs -> mapIndex(rs, owner, false));
+        }
         try {
             return runner.queryOne(SQL_INDEX_DETAIL, List.of(owner, idx, owner, owner, idx), rs -> mapIndex(rs, owner, includeSize));
         } catch (SQLException e) {
@@ -2559,6 +2565,11 @@ public abstract class OracleFamilyMetadataRepository implements MetadataReposito
      */
     private static boolean canReadSchemaSegmentSize(String schemaName) {
         return schemaName != null && !schemaName.isBlank();
+    }
+
+    /** 部分 Oracle 兼容库（如达梦）全量扫描 dba_segments/user_segments 会超时，子类覆写关闭段大小统计。 */
+    protected boolean supportsSegmentSizeLookup() {
+        return true;
     }
 
     private String queryOwnerTableSegmentsTotalSize(Connection conn, String owner) throws SQLException {
