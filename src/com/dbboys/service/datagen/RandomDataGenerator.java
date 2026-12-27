@@ -136,6 +136,22 @@ public final class RandomDataGenerator {
     static final char[] ALNUM =
             "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789".toCharArray();
 
+    private static final String PLATE_PROVINCES = "京津沪渝冀豫云辽黑湘皖鲁新苏浙赣鄂桂甘晋蒙陕吉闽贵粤青藏川宁琼";
+    private static final String PLATE_LETTERS = "ABCDEFGHJKLMNPQRSTUVWXYZ";
+    private static final char[] PLATE_ALNUM_CHARS =
+            "ABCDEFGHJKLMNPQRSTUVWXYZ0123456789".toCharArray();
+    private static final String[] PLATE_IN_STATES = {
+            "MH", "DL", "KA", "TN", "GJ", "RJ", "UP", "WB", "AP", "TS", "KL", "PB", "HR", "MP"
+    };
+    private static final String[] PLATE_JP_CITIES = {
+            "品川", "東京", "大阪", "名古屋", "横浜", "札幌", "福岡", "京都"
+    };
+    private static final String PLATE_JP_HIRAGANA = "あかさたなはまやらわ";
+    private static final String PLATE_KR_HANGUL = "가나다라바사아자차카타파하";
+    private static final String PLATE_RU_LETTERS = "АВЕКМНОРСТУХ";
+    private static final char[] PLATE_RU_CHARS =
+            "АВЕКМНОРСТУХ".toCharArray();
+
     private RandomDataGenerator() {
     }
 
@@ -168,6 +184,7 @@ public final class RandomDataGenerator {
             rules.add(DataGenRule.NAME);
             rules.add(DataGenRule.ID_CARD);
             rules.add(DataGenRule.BANK_CARD);
+            rules.add(DataGenRule.LICENSE_PLATE);
             rules.add(DataGenRule.ADDRESS);
             rules.add(DataGenRule.PHONE);
             rules.add(DataGenRule.EMAIL);
@@ -204,6 +221,7 @@ public final class RandomDataGenerator {
             rules.add(DataGenRule.NAME);
             rules.add(DataGenRule.ID_CARD);
             rules.add(DataGenRule.BANK_CARD);
+            rules.add(DataGenRule.LICENSE_PLATE);
             rules.add(DataGenRule.ADDRESS);
             rules.add(DataGenRule.PHONE);
             rules.add(DataGenRule.EMAIL);
@@ -244,6 +262,9 @@ public final class RandomDataGenerator {
                 }
                 if (looksLikeBankCardColumn(rawName, compact)) {
                     return DataGenRule.BANK_CARD;
+                }
+                if (looksLikeLicensePlateColumn(rawName, compact)) {
+                    return DataGenRule.LICENSE_PLATE;
                 }
                 if (compact.equals("mobile") || compact.equals("mobilephone") || compact.equals("phoneno")
                         || compact.equals("telephone") || compact.equals("telno") || compact.equals("phone")
@@ -493,6 +514,7 @@ public final class RandomDataGenerator {
             case ENGLISH_NAME -> englishName(r);
             case ID_CARD -> idCard(r);
             case BANK_CARD -> bankCardNumber(r);
+            case LICENSE_PLATE -> licensePlate(r);
             case ADDRESS -> address(r);
             case PHONE -> phone(r);
             case EMAIL -> email(r);
@@ -761,6 +783,16 @@ public final class RandomDataGenerator {
                 || rawName.contains("银行卡");
     }
 
+    private static boolean looksLikeLicensePlateColumn(String rawName, String compact) {
+        return compact.equals("licenseplate") || compact.equals("licenseplatenumber")
+                || compact.equals("platenumber") || compact.equals("plateno") || compact.equals("plate")
+                || compact.equals("numberplate") || compact.equals("carplatenumber")
+                || compact.contains("carplate") || compact.contains("vehicleplate")
+                || compact.equals("carnumber") || compact.equals("carno")
+                || compact.equals("chepai") || compact.equals("chepaihao")
+                || rawName.contains("车牌");
+    }
+
     static String chineseName(Random r) {
         String surname = SURNAMES[r.nextInt(SURNAMES.length)];
         String given1 = GIVEN_CHARS[r.nextInt(GIVEN_CHARS.length)];
@@ -833,6 +865,58 @@ public final class RandomDataGenerator {
             doubled = !doubled;
         }
         return sum % 10 == 0;
+    }
+
+    static String licensePlate(Random r) {
+        String letters2 = randomChars(PLATE_LETTERS.toCharArray(), 2, r);
+        String letters3 = randomChars(PLATE_LETTERS.toCharArray(), 3, r);
+        return switch (r.nextInt(28)) {
+            case 0, 1, 2 -> {
+                char prov = PLATE_PROVINCES.charAt(r.nextInt(PLATE_PROVINCES.length()));
+                char city = PLATE_LETTERS.charAt(r.nextInt(PLATE_LETTERS.length()));
+                String body = randomChars(PLATE_ALNUM_CHARS, 4, r)
+                        + (r.nextInt(5) == 0 ? String.valueOf("挂学警".charAt(r.nextInt(3)))
+                            : randomChars(PLATE_ALNUM_CHARS, 1, r));
+                yield String.valueOf(prov) + city + body;
+            }
+            case 3, 4 -> String.valueOf(PLATE_PROVINCES.charAt(r.nextInt(PLATE_PROVINCES.length())))
+                    + PLATE_LETTERS.charAt(r.nextInt(PLATE_LETTERS.length()))
+                    + (r.nextBoolean() ? 'D' : 'F') + randomChars(PLATE_ALNUM_CHARS, 5, r);
+            case 5 -> String.valueOf(PLATE_PROVINCES.charAt(r.nextInt(PLATE_PROVINCES.length())))
+                    + PLATE_LETTERS.charAt(r.nextInt(PLATE_LETTERS.length()))
+                    + randomChars(PLATE_ALNUM_CHARS, 5, r) + (r.nextBoolean() ? 'D' : 'F');
+            case 6 -> letters2 + (r.nextBoolean() ? " " : "") + digitString(3 + r.nextInt(2), r);
+            case 7 -> "M" + letters2.charAt(0) + "-" + digitString(2, r) + "-" + digitString(2, r);
+            case 8 -> (r.nextBoolean() ? letters3 : letters2) + "-" + digitString(4, r);
+            case 9 -> letters3 + (r.nextBoolean() ? "-" : "") + digitString(4, r);
+            case 10 -> r.nextInt(10) + letters3 + digitString(3, r);
+            case 11 -> randomChars(PLATE_LETTERS.toCharArray(), 4, r)
+                    + (r.nextBoolean() ? " " : "-") + digitString(3, r);
+            case 12 -> letters2 + digitString(2, r) + (r.nextBoolean() ? " " : "") + letters3;
+            case 13 -> letters2.charAt(0) + digitString(3, r) + letters3;
+            case 14 -> randomChars(PLATE_LETTERS.toCharArray(), 1 + r.nextInt(3), r) + "-"
+                    + randomChars(PLATE_LETTERS.toCharArray(), 1 + r.nextInt(2), r)
+                    + (r.nextBoolean() ? " " : "") + digitString(1 + r.nextInt(4), r);
+            case 15 -> letters2 + "-" + digitString(3, r) + "-" + randomChars(PLATE_LETTERS.toCharArray(), 2, r);
+            case 16 -> letters2 + digitString(3, r) + randomChars(PLATE_LETTERS.toCharArray(), 2, r);
+            case 17 -> digitString(4, r) + letters3;
+            case 18 -> PLATE_IN_STATES[r.nextInt(PLATE_IN_STATES.length)] + digitString(2, r)
+                    + (r.nextBoolean() ? letters2 : letters2.charAt(0)) + digitString(4, r);
+            case 19 -> PLATE_JP_CITIES[r.nextInt(PLATE_JP_CITIES.length)] + digitString(3, r)
+                    + PLATE_JP_HIRAGANA.charAt(r.nextInt(PLATE_JP_HIRAGANA.length())) + digitString(4, r);
+            case 20 -> digitString(2 + r.nextInt(2), r)
+                    + PLATE_KR_HANGUL.charAt(r.nextInt(PLATE_KR_HANGUL.length())) + digitString(4, r);
+            case 21 -> letters3 + r.nextInt(10) + letters2.charAt(0) + digitString(2, r);
+            case 22 -> r.nextBoolean() ? letters3 + digitString(3, r)
+                    : r.nextInt(10) + letters3 + digitString(2, r);
+            case 23 -> PLATE_RU_LETTERS.charAt(r.nextInt(PLATE_RU_LETTERS.length())) + digitString(3, r)
+                    + randomChars(PLATE_RU_CHARS, 2, r) + digitString(2, r);
+            case 24 -> "S" + letters2 + digitString(4, r)
+                    + PLATE_LETTERS.charAt(r.nextInt(PLATE_LETTERS.length()));
+            case 25 -> letters2 + "-" + digitString(3, r) + "-" + letters2.charAt(0);
+            case 26 -> digitString(2, r) + "-" + letters3 + "-" + r.nextInt(10);
+            default -> letters3 + "-" + digitString(3, r);
+        };
     }
 
     static String address(Random r) {

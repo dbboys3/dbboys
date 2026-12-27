@@ -179,6 +179,7 @@ public final class DataGenColumnPlan {
             case ENGLISH_NAME -> RandomDataGenerator.englishName(r);
             case ID_CARD -> RandomDataGenerator.idCard(r);
             case BANK_CARD -> RandomDataGenerator.bankCardNumber(r);
+            case LICENSE_PLATE -> RandomDataGenerator.licensePlate(r);
             case ADDRESS -> RandomDataGenerator.address(r);
             case PHONE -> RandomDataGenerator.phone(r);
             case EMAIL -> RandomDataGenerator.email(r);

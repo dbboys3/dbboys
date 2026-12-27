@@ -28,6 +28,36 @@ public final class DataMaskRuleDetector {
             "王李张刘陈杨黄赵吴周徐孙马朱胡郭何高林罗梁谢宋唐许邓韩冯曹曾彭萧蔡潘田董袁于余叶蒋杜苏魏程吕丁任卢沈钟姜崔谭陆范汪廖金石夏韦付方白邹孟熊秦邱江尹薛闫段雷侯龙史陶黎贺顾毛郝龚邵万严覃武戴莫孔向常汤赖康庞文施聂辛翁欧易洪芦季俞章鲁葛伍苗鲍华路樊柯骆管甘祝包傅涂阮古温单";
     private static final Pattern ENGLISH_NAME_WORD = Pattern.compile("^[A-Za-z]{2,20}$");
     private static final Pattern US_PHONE_PATTERN = Pattern.compile("^\\d{3}-\\d{3}-\\d{4}$");
+    private static final String CN_PLATE_PROVINCES = "京津沪渝冀豫云辽黑湘皖鲁新苏浙赣鄂桂甘晋蒙陕吉闽贵粤青藏川宁琼使领";
+    private static final Pattern CN_PLATE_STANDARD_PATTERN = Pattern.compile(
+            "^[" + CN_PLATE_PROVINCES + "][A-Z][A-Z0-9]{4}[A-Z0-9挂学警港澳]$");
+    private static final Pattern CN_PLATE_NEV_PATTERN = Pattern.compile(
+            "^[" + CN_PLATE_PROVINCES + "][A-Z](?:[DF][A-Z0-9]{5}|[A-Z0-9]{5}[DF])$");
+    private static final List<Pattern> INTL_PLATE_PATTERNS = List.of(
+            Pattern.compile("^[A-Z]{2} ?\\d{1,4}$"),
+            Pattern.compile("^M[A-Z]-\\d{2}-\\d{2}$"),
+            Pattern.compile("^[A-Z]{2,3}-\\d{3,4}$"),
+            Pattern.compile("^[A-Z]{3}-?\\d{4}$"),
+            Pattern.compile("^\\d[A-Z]{3}\\d{3}$"),
+            Pattern.compile("^[A-Z]{4}[ -]?\\d{3}$"),
+            Pattern.compile("^[A-Z]{2}\\d{2} ?[A-Z]{3}$"),
+            Pattern.compile("^[A-Z]\\d{3}[A-Z]{3}$"),
+            Pattern.compile("^[A-Z]{1,3}-[A-Z]{1,2} ?\\d{1,4}$"),
+            Pattern.compile("^[A-Z]{2}-\\d{3}-[A-Z]{2}$"),
+            Pattern.compile("^[A-Z]{2}\\d{3}[A-Z]{2}$"),
+            Pattern.compile("^\\d{4}[A-Z]{3}$"),
+            Pattern.compile("^[A-Z]{2}\\d{2}[A-Z]{1,2}\\d{4}$"),
+            Pattern.compile("^[\\u4e00-\\u9fa5]{2,4} ?\\d{3} ?[ぁ-ん] ?\\d{4}$"),
+            Pattern.compile("^\\d{2,3}[가-힣]\\d{4}$"),
+            Pattern.compile("^[A-Z]{3}\\d[A-Z]\\d{2}$"),
+            Pattern.compile("^[A-Z]{3}\\d{3}$"),
+            Pattern.compile("^\\d[A-Z]{3}\\d{2}$"),
+            Pattern.compile("^[АВЕКМНОРСТУХ]\\d{3}[АВЕКМНОРСТУХ]{2}\\d{2}$"),
+            Pattern.compile("^S[A-Z]{2}\\d{4}[A-Z]$"),
+            Pattern.compile("^[A-Z]{2}-\\d{3}-[A-Z]$"),
+            Pattern.compile("^\\d{2}-[A-Z]{3}-\\d$"),
+            Pattern.compile("^[A-Z]{3}-\\d{3}$")
+    );
     private static final Set<String> ENGLISH_FIRST_NAMES = Set.copyOf(new java.util.HashSet<>(java.util.Arrays.asList(
             "james", "john", "robert", "michael", "william", "david", "richard", "charles", "joseph", "thomas",
             "christopher", "daniel", "matthew", "anthony", "mark", "donald", "steven", "paul", "andrew", "joshua",
@@ -66,6 +96,7 @@ public final class DataMaskRuleDetector {
             DataMaskRule.EMAIL,
             DataMaskRule.ADDRESS,
             DataMaskRule.CARD,
+            DataMaskRule.LICENSE_PLATE,
             DataMaskRule.NAME
     };
 
@@ -94,6 +125,9 @@ public final class DataMaskRuleDetector {
         if (n.contains("phone") || n.contains("mobile") || n.endsWith("tel")) return DataMaskRule.PHONE;
         if (n.contains("email") || n.contains("mail")) return DataMaskRule.EMAIL;
         if (n.contains("bankcard") || n.contains("cardno") || n.contains("acctno")) return DataMaskRule.CARD;
+        if (n.contains("licenseplate") || (n.contains("plate") && !n.contains("template"))
+                || n.equals("carno") || n.equals("carnumber") || n.contains("chepai")
+                || columnName.contains("车牌")) return DataMaskRule.LICENSE_PLATE;
         if (n.contains("address") || n.contains("addr")) return DataMaskRule.ADDRESS;
         if (n.equals("name") || n.endsWith("username") == false && n.endsWith("name")) return DataMaskRule.NAME;
         return null;
@@ -152,9 +186,21 @@ public final class DataMaskRuleDetector {
             case EMAIL -> EMAIL_PATTERN.matcher(value).matches();
             case ADDRESS -> isAddress(value);
             case CARD -> isBankCard(value);
+            case LICENSE_PLATE -> isLicensePlate(value);
             case NAME -> isChineseName(value) || isEnglishName(value);
             default -> false;
         };
+    }
+
+    public static boolean isLicensePlate(String s) {
+        if (s == null) return false;
+        if (CN_PLATE_STANDARD_PATTERN.matcher(s).matches() || CN_PLATE_NEV_PATTERN.matcher(s).matches()) {
+            return true;
+        }
+        for (Pattern pattern : INTL_PLATE_PATTERNS) {
+            if (pattern.matcher(s).matches()) return true;
+        }
+        return false;
     }
 
     private static boolean isIdCard(String s) {

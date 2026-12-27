@@ -8,6 +8,7 @@ public enum DataGenRule {
     ENGLISH_NAME("metadata.datagen.rule.english_name", "英文姓名", ParamKind.NONE),
     ID_CARD("metadata.datagen.rule.id_card", "身份证号", ParamKind.NONE),
     BANK_CARD("metadata.datagen.rule.bank_card", "随机银行卡号", ParamKind.NONE),
+    LICENSE_PLATE("metadata.datagen.rule.license_plate", "车牌号", ParamKind.NONE),
     ADDRESS("metadata.datagen.rule.address", "随机地址", ParamKind.NONE),
     PHONE("metadata.datagen.rule.phone", "手机号", ParamKind.NONE),
     EMAIL("metadata.datagen.rule.email", "邮箱地址", ParamKind.NONE),

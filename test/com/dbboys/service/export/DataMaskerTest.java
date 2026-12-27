@@ -34,6 +34,11 @@ public class DataMaskerTest {
         Assert.assertEquals("浙江省杭州市" + "*".repeat(10), DataMasker.applyMask("浙江省杭州市西湖区文三路128号", new DataMaskSpec(DataMaskRule.ADDRESS, "")), "address replaces 10 detail chars with 10 stars");
         Assert.assertEquals("杭州市西**", DataMasker.applyMask("杭州市西湖区", new DataMaskSpec(DataMaskRule.ADDRESS, "")), "short address replaces 2 hidden chars with 2 stars");
         Assert.assertEquals("622202" + "*".repeat(9) + "0123", DataMasker.applyMask("6222021234567890123", new DataMaskSpec(DataMaskRule.CARD, "")), "bank card replaces 9 middle digits with 9 stars");
+        Assert.assertEquals("京A***45", DataMasker.applyMask("京A12345", new DataMaskSpec(DataMaskRule.LICENSE_PLATE, "")), "plate keeps head 2 and tail 2");
+        Assert.assertEquals("京A****45", DataMasker.applyMask("京AD12345", new DataMaskSpec(DataMaskRule.LICENSE_PLATE, "")), "NEV plate keeps head 2 and tail 2");
+        Assert.assertEquals("AA*****AA", DataMasker.applyMask("AA-123-AA", new DataMaskSpec(DataMaskRule.LICENSE_PLATE, "")), "French plate mask");
+        Assert.assertEquals("京A***45", DataMasker.compile(new DataMaskSpec(DataMaskRule.LICENSE_PLATE, "")).apply("京A12345"),
+                "prepared plate mask matches direct mask");
         Assert.assertEquals("plain", DataMasker.applyMask("plain", DataMaskSpec.none()), "none keeps value unchanged");
 
         for (DataMaskRule rule : DataMaskRule.values()) {
@@ -59,7 +64,7 @@ public class DataMaskerTest {
             Assert.assertTrue(rule != DataMaskRule.NONE || rule.paramKind() == DataMaskRule.ParamKind.NONE, "rule enum clean");
             Assert.assertNotEquals("******", rule.label(), "no rule labelled as fixed asterisks");
         }
-        Assert.assertEquals(11, DataMaskRule.values().length,
+        Assert.assertEquals(12, DataMaskRule.values().length,
                 "none, character masks, random number, random date, and NULL rules are offered");
     }
 

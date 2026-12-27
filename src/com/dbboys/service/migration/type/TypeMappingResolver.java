@@ -200,6 +200,12 @@ public final class TypeMappingResolver {
             return informixDecimal;
         }
 
+        String fractionDatetime = informixFractionDatetime(
+                sourceColumn, targetProductDbType, targetDbType);
+        if (fractionDatetime != null) {
+            return fractionDatetime;
+        }
+
         String postgresOracleFloat = postgresOracleFloat(
                 sourceColumn, sourceDbType, targetProductDbType, targetDbType);
         if (postgresOracleFloat != null) {
@@ -297,6 +303,40 @@ public final class TypeMappingResolver {
             return null;
         }
         return "DECIMAL(" + column.precision() + ",0)";
+    }
+
+    private static final java.util.regex.Pattern FRACTION_PRECISION_PATTERN =
+            java.util.regex.Pattern.compile("FRACTION\\s*\\(\\s*(\\d+)\\s*\\)",
+                    java.util.regex.Pattern.CASE_INSENSITIVE);
+
+    /** Informix/GBase 8s DATETIME ... TO FRACTION(n) 含小数秒，映射 Oracle 族目标需用 TIMESTAMP(n) 而非 DATE。 */
+    private static String informixFractionDatetime(ColumnType column,
+                                                   String targetProductDbType,
+                                                   String targetMappingType) {
+        if (column == null) {
+            return null;
+        }
+        String raw = column.raw().trim().toUpperCase(Locale.ROOT);
+        if (!raw.startsWith("DATETIME ") || !raw.contains("FRACTION")) {
+            return null;
+        }
+        String targetProduct = targetProductDbType == null || targetProductDbType.isBlank()
+                ? targetMappingType : targetProductDbType;
+        if (TypeFamily.of(targetProduct) != TypeFamily.ORACLE
+                || TypeFamily.of(targetMappingType) != TypeFamily.ORACLE) {
+            return null;
+        }
+        int precision = 3;
+        java.util.regex.Matcher m = FRACTION_PRECISION_PATTERN.matcher(raw);
+        if (m.find()) {
+            try {
+                precision = Integer.parseInt(m.group(1));
+            } catch (NumberFormatException ignored) {
+                precision = 3;
+            }
+        }
+        precision = Math.max(0, Math.min(9, precision));
+        return "TIMESTAMP(" + precision + ")";
     }
 
     /**

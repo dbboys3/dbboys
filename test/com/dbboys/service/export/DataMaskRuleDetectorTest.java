@@ -37,6 +37,24 @@ public class DataMaskRuleDetectorTest {
     }
 
     @Test
+    public void detectsLicensePlatesByValuesAndColumnNameHint() {
+        Assert.assertEquals(DataMaskRule.LICENSE_PLATE,
+                DataMaskRuleDetector.detect(List.of("京A12345", "沪AD12345", "粤B88888", "川A123警")),
+                "Chinese standard and NEV plates detected");
+        Assert.assertEquals(DataMaskRule.LICENSE_PLATE,
+                DataMaskRuleDetector.detect(List.of("ABC-1234", "AB12 CDE", "AA-123-AA", "MH12AB1234", "B-AB 1234")),
+                "international plates detected");
+        Assert.assertEquals(DataMaskRule.LICENSE_PLATE,
+                DataMaskRuleDetector.detect(List.of("品川500あ1234", "12가3456", "А123ВС77", "ABC1D23", "AB 1234")),
+                "Asian, Russian and Brazilian plates detected");
+        Assert.assertEquals(DataMaskRule.LICENSE_PLATE,
+                DataMaskRuleDetector.detect("plate_no", List.of("ABC-1234", "XX-123-XX", "misc-text")),
+                "column name hint relaxes match ratio for license plates");
+        Assert.assertFalse(DataMaskRuleDetector.isLicensePlate("template"), "template is not a plate");
+        Assert.assertFalse(DataMaskRuleDetector.isLicensePlate("普通文本"), "plain text is not a plate");
+    }
+
+    @Test
     public void fallsBackToNoneForUnrecognizedBlankOrInsufficientMatches() {
         Assert.assertEquals(DataMaskRule.NONE, DataMaskRuleDetector.detect(null), "null list -> NONE");
         Assert.assertEquals(DataMaskRule.NONE, DataMaskRuleDetector.detect(List.of()), "empty list -> NONE");

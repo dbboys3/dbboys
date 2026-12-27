@@ -49,6 +49,7 @@ public final class DataMasker {
             case EMAIL -> maskEmailLocal(clean);
             case ADDRESS -> maskAddressDetail(clean);
             case CARD -> maskKeepWindow(clean, 6, 4);
+            case LICENSE_PLATE -> maskKeepWindow(clean, 2, 2);
             case RANDOM_NUMBER -> randomNumber(spec.parameter());
             case RANDOM_DATE -> randomDate(spec.parameter()).format(DATE_FORMATTER);
             case NULL -> null;
@@ -125,7 +126,7 @@ public final class DataMasker {
         return switch (rule) {
             case NONE, NULL -> true;
             case PARTIAL -> effective == MaskColumnCategory.STRING;
-            case NAME, PHONE, ID_CARD, EMAIL, ADDRESS, CARD -> effective != MaskColumnCategory.LOB;
+            case NAME, PHONE, ID_CARD, EMAIL, ADDRESS, CARD, LICENSE_PLATE -> effective != MaskColumnCategory.LOB;
             case RANDOM_NUMBER -> effective == MaskColumnCategory.NUMERIC;
             case RANDOM_DATE -> effective == MaskColumnCategory.TEMPORAL;
         };
@@ -298,6 +299,7 @@ public final class DataMasker {
             case EMAIL -> "zhangsan@example.com";
             case ADDRESS -> "浙江省杭州市西湖区文三路128号";
             case CARD -> "6222021234567890123";
+            case LICENSE_PLATE -> "京A12345";
             case RANDOM_NUMBER -> "42";
             case RANDOM_DATE -> "2024-01-01";
             default -> "abcdef123456";
@@ -411,6 +413,7 @@ public final class DataMasker {
                 case EMAIL -> maskEmailLocal(clean);
                 case ADDRESS -> maskAddressDetail(clean);
                 case CARD -> maskKeepWindow(clean, 6, 4);
+                case LICENSE_PLATE -> maskKeepWindow(clean, 2, 2);
                 case RANDOM_NUMBER -> applyNumber(clean);
                 case RANDOM_DATE -> applyDate(clean);
                 case NULL -> null;

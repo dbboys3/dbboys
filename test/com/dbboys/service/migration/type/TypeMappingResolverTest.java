@@ -68,6 +68,48 @@ public class TypeMappingResolverTest {
     }
 
     @Test
+    public void informixDatetimeFractionMapsToOracleTimestampWithPrecision() {
+        List<String> warnings = new ArrayList<>();
+        Assert.assertEquals("TIMESTAMP(5)",
+                TypeMappingResolver.mapDefaultType("GBASE 8S", "ORACLE", "GBASE 8S", "ORACLE",
+                        column("DATETIME YEAR TO FRACTION(5)", 0, 0, 0), warnings),
+                "FRACTION(5) maps to Oracle TIMESTAMP(5)");
+        Assert.assertEquals("TIMESTAMP(3)",
+                TypeMappingResolver.mapDefaultType("INFORMIX", "ORACLE", "INFORMIX", "ORACLE",
+                        column("datetime year to fraction(3)", 0, 0, 0), warnings),
+                "FRACTION(3) maps to Oracle TIMESTAMP(3)");
+        Assert.assertEquals("TIMESTAMP(1)",
+                TypeMappingResolver.mapDefaultType("GBASE 8S", "ORACLE", "GBASE 8S", "ORACLE",
+                        column("DATETIME YEAR TO FRACTION(1)", 0, 0, 0), warnings),
+                "FRACTION(1) maps to Oracle TIMESTAMP(1)");
+        Assert.assertEquals("TIMESTAMP(3)",
+                TypeMappingResolver.mapDefaultType("GBASE 8S", "ORACLE", "GBASE 8S", "ORACLE",
+                        column("DATETIME YEAR TO FRACTION", 0, 0, 0), warnings),
+                "default FRACTION precision is 3");
+        Assert.assertEquals("DATE",
+                TypeMappingResolver.mapDefaultType("GBASE 8S", "ORACLE", "GBASE 8S", "ORACLE",
+                        column("DATETIME YEAR TO SECOND", 0, 0, 0), warnings),
+                "non-fraction DATETIME still maps to DATE");
+        Assert.assertEquals("TIMESTAMP(5)",
+                TypeMappingResolver.mapDefaultType("ORACLE", "ORACLE", "GBASE 8S", "ORACLE",
+                        column("datetime year to fraction(5)", 0, 0, 0), warnings),
+                "GBase Oracle SQLMODE physical DATETIME fraction also maps to TIMESTAMP(5)");
+
+        String g8sTarget = TypeMappingResolver.mapDefaultType(
+                "GBASE 8S", "ORACLE", "GBASE 8S", "GBASE 8S",
+                column("DATETIME YEAR TO FRACTION(5)", 0, 0, 0), new ArrayList<>());
+        Assert.assertFalse(g8sTarget.startsWith("TIMESTAMP"),
+                "GBase 8s Oracle-mode target must not map to Oracle TIMESTAMP: " + g8sTarget);
+
+        String ddl = TypeMapper.buildCreateTableScript(
+                "GBASE 8S", "ORACLE", "t_dt_frac",
+                List.of(column("DATETIME YEAR TO FRACTION(5)", 0, 0, 0)),
+                null, null, new ArrayList<>(), null, false, true, List.of(),
+                "GBASE 8S", "ORACLE");
+        Assert.assertContains(ddl, "TIMESTAMP(5)", "create table DDL uses TIMESTAMP(5): " + ddl);
+    }
+
+    @Test
     public void gbaseTableDefaultAndGeneratedExpressionRewritesAreKept() {
         ColumnsInfo k = column("VARCHAR2", 4, 4, 0);
         k.setColName("kjnd");

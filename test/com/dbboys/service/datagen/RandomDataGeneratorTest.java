@@ -26,7 +26,8 @@ public class RandomDataGeneratorTest {
         nullable.setIsNullable(true);
         List<DataGenRule> rules = RandomDataGenerator.rulesForColumn(nullable);
         for (DataGenRule expected : new DataGenRule[]{
-                DataGenRule.NAME, DataGenRule.ID_CARD, DataGenRule.BANK_CARD, DataGenRule.ADDRESS, DataGenRule.PHONE,
+                DataGenRule.NAME, DataGenRule.ID_CARD, DataGenRule.BANK_CARD, DataGenRule.LICENSE_PLATE,
+                DataGenRule.ADDRESS, DataGenRule.PHONE,
                 DataGenRule.EMAIL, DataGenRule.USERNAME, DataGenRule.UUID, DataGenRule.RANDOM_STRING,
                 DataGenRule.FIXED, DataGenRule.SKIP, DataGenRule.NULL}) {
             Assert.assertTrue(rules.contains(expected), "character rule list contains " + expected);
@@ -142,6 +143,42 @@ public class RandomDataGeneratorTest {
         Assert.assertFalse(RandomDataGenerator.isValidIdCard("110105194912310021"), "bad checksum rejected");
         Assert.assertFalse(RandomDataGenerator.isValidIdCard("11010519990231002X"), "impossible date rejected");
         Assert.assertFalse(RandomDataGenerator.isValidIdCard("123"), "short id rejected");
+    }
+
+    @Test
+    public void licensePlateRuleSuggestsAndGeneratesMultiCountryFormats() {
+        Assert.assertEquals(DataGenRule.LICENSE_PLATE,
+                RandomDataGenerator.suggestRule(column("license_plate", "VARCHAR", 20)), "license_plate");
+        Assert.assertEquals(DataGenRule.LICENSE_PLATE,
+                RandomDataGenerator.suggestRule(column("plate_no", "VARCHAR", 20)), "plate_no");
+        Assert.assertEquals(DataGenRule.LICENSE_PLATE,
+                RandomDataGenerator.suggestRule(column("carPlate", "VARCHAR", 20)), "carPlate");
+        Assert.assertEquals(DataGenRule.LICENSE_PLATE,
+                RandomDataGenerator.suggestRule(column("车牌号", "VARCHAR", 20)), "车牌号");
+        Assert.assertEquals(DataGenRule.NAME,
+                RandomDataGenerator.suggestRule(column("template_name", "VARCHAR", 30)), "template_name not plate");
+
+        Random random = new Random(20261227L);
+        ColumnsInfo col = column("plate_no", "VARCHAR", 32);
+        Set<String> prefixes = new HashSet<>();
+        List<String> samples = new java.util.ArrayList<>();
+        DataGenColumnPlan plan = new DataGenColumnPlan(col,
+                new ColumnGenerationSpec("plate_no", DataGenRule.LICENSE_PLATE, ""));
+        for (int i = 0; i < 3000; i++) {
+            String plate = (String) RandomDataGenerator.generate(DataGenRule.LICENSE_PLATE, col, i + 1, "", random);
+            String planned = (String) plan.generate(random, i + 1);
+            Assert.assertTrue(com.dbboys.service.export.DataMaskRuleDetector.isLicensePlate(plate),
+                    "generated plate recognized by mask detector: " + plate);
+            Assert.assertTrue(com.dbboys.service.export.DataMaskRuleDetector.isLicensePlate(planned),
+                    "planned plate recognized by mask detector: " + planned);
+            Assert.assertTrue(plate.length() >= 5 && plate.length() <= 15, "plate length reasonable: " + plate);
+            prefixes.add(plate.substring(0, Math.min(2, plate.length())));
+            samples.add(plate);
+        }
+        Assert.assertEquals(com.dbboys.service.export.DataMaskRule.LICENSE_PLATE,
+                com.dbboys.service.export.DataMaskRuleDetector.detect(samples),
+                "generated mixed plate batch auto-detects as LICENSE_PLATE");
+        Assert.assertTrue(prefixes.size() > 40, "plates cover many regions/countries: " + prefixes.size());
     }
 
     @Test

@@ -1234,8 +1234,8 @@ public class TypeMapperTest {
                 null, null, warnings, Map.of(), false, true, List.of(),
                 "GBASE 8S", "ORACLE", false);
 
-        Assert.assertContains(sql, "\"COL1\" DATE DEFAULT SYSDATE",
-                "GBase 8s qualified SYSDATE default must survive Oracle migration");
+        Assert.assertContains(sql, "\"COL1\" TIMESTAMP(5) DEFAULT SYSDATE",
+                "GBase 8s fraction DATETIME maps to TIMESTAMP(5) and qualified SYSDATE default survives Oracle migration");
         Assert.assertNotContains(sql, "DEFAULT SYSDATE YEAR TO",
                 "Oracle target must receive bare SYSDATE");
         Assert.assertTrue(warnings.isEmpty(),
