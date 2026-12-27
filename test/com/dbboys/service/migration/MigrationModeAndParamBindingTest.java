@@ -40,10 +40,17 @@ public class MigrationModeAndParamBindingTest {
         Assert.assertTrue(p1.calls.stream().anyMatch(c -> c.startsWith("setBlob:")),
                 "blobParam uses setBlob regardless of postgresTarget: " + p1.calls);
 
-        // 2. 参数类型名 jsonb：postgresTarget=false 时按 json 用 setObject(OTHER)
-        ColumnBindingProbe p2 = bindWithParamMeta(Types.OTHER, "jsonb", TypeMapper.GenericType.JSON, "{\"a\":1}", false);
+        // 2a. PG 协议目标且参数类型名 jsonb：用 setObject(Types.OTHER)
+        ColumnBindingProbe p2 = bindWithParamMeta(Types.OTHER, "jsonb", TypeMapper.GenericType.JSON, "{\"a\":1}", true);
         Assert.assertTrue(p2.calls.stream().anyMatch(c -> c.startsWith("setObject:") && c.endsWith(":1111")),
-                "json param bound via setObject OTHER: " + p2.calls);
+                "PG json param bound via setObject OTHER: " + p2.calls);
+
+        // 2b. GBase 8S MySQL 模式等非 PG 目标：即使参数名含 json / jdbcType=OTHER 也不得用 setObject(Types.OTHER)（-79728）
+        ColumnBindingProbe g8sJson = bindWithParamMeta(Types.OTHER, "json", TypeMapper.GenericType.JSON, "{\"a\":1}", false);
+        Assert.assertTrue(g8sJson.calls.stream().anyMatch(c -> c.startsWith("setString:")),
+                "GBase 8S JSON binds via setString to avoid -79728: " + g8sJson.calls);
+        Assert.assertTrue(g8sJson.calls.stream().noneMatch(c -> c.startsWith("setObject")),
+                "non-PG target must never call setObject(Types.OTHER) for JSON: " + g8sJson.calls);
 
         // 3. 参数类型名 text（目标列落为文本）：postgresTarget=true 也不用 Types.OTHER
         ColumnBindingProbe p3 = bindWithParamMeta(Types.VARCHAR, "varchar", TypeMapper.GenericType.JSON, "{\"a\":1}", true);

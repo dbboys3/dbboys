@@ -318,9 +318,10 @@ public final class MigrationRowBinder {
             else ps.setDate(index, dateVal);
         } else {
             String s = String.valueOf(value);
+            // Types.OTHER 的 setObject 只有 PG 协议驱动支持；GBase 8S Informix 驱动会抛 -79728 未知的对象类型，须走 setString
             Boolean jsonParam = effective == TypeMapper.GenericType.JSON ? column.jsonParameterOrNull() : null;
             if (effective == TypeMapper.GenericType.JSON
-                    && (jsonParam != null ? jsonParam : postgresTarget)) {
+                    && postgresTarget && (jsonParam == null || jsonParam)) {
                 ps.setObject(index, s, Types.OTHER);
             } else if (isIntegerFamily(effective)) {
                 try {
