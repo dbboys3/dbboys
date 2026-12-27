@@ -1,13 +1,15 @@
 -- ============================================================
 -- dbboys PostgreSQL 全对象 SQL 测试（单文件）
--- 覆盖：表（父表/全类型表/日志表）、注释、索引（普通+唯一）、序列、
--- 视图、枚举类型、域类型、复合类型、函数、存储过程、触发器（含触发器函数）。
--- 用法：IDENTITY/BIGSERIAL、SMALLINT/INTEGER/BIGINT、NUMERIC(p,s)、
--- REAL/DOUBLE PRECISION、BOOLEAN、CHAR/VARCHAR/TEXT、BYTEA、
--- DATE/TIME/TIMESTAMP/TIMESTAMPTZ、INTERVAL、UUID、JSON/JSONB、数组、
--- CURRENT 默认值、STORED 生成列、命名 PK/UQ/CHECK/FK 级联、COMMENT ON、
--- plpgsql 例程（DECLARE/SELECT INTO）、INOUT 参数过程、
--- AFTER INSERT 行级触发器 EXECUTE FUNCTION。
+-- 覆盖：表（父表/全类型表/日志表/额外表）、注释、索引（普通/唯一/复合）、
+-- 序列、视图（过滤/连接）、枚举类型、域类型、复合类型、函数、
+-- 存储过程（INOUT 参数）、触发器（行级 AFTER INSERT / BEFORE UPDATE /
+-- 语句级 AFTER INSERT、INSTEAD OF 视图触发器、触发器函数）。
+-- 数据类型：IDENTITY/BIGSERIAL、SMALLINT/INTEGER/BIGINT、NUMERIC(p,s)/NUMERIC(p)、
+-- MONEY、REAL/DOUBLE PRECISION、BOOLEAN、CHAR/CHARACTER VARYING/VARCHAR/TEXT、
+-- BYTEA、DATE/TIME/TIME WITH TIME ZONE/TIMESTAMP(3)/TIMESTAMPTZ、INTERVAL、
+-- UUID、JSON/JSONB、XML、CIDR/INET/MACADDR、POINT/LINE/LSEG/BOX/PATH/POLYGON/CIRCLE、
+-- INT4RANGE/INT8RANGE/NUMRANGE/TSRANGE/TSTZRANGE/DATERANGE、BIT VARYING、
+-- TSVECTOR/TSQUERY、数组、STORED 生成列、命名 PK/UQ/CHECK/FK 级联、COMMENT ON。
 -- PostgreSQL 不支持同义词/包；plpgsql 体以美元引用 $$...$$ 包含内部 ';'。
 -- ============================================================
 
@@ -24,22 +26,48 @@ CREATE TABLE test_all_type (
   t_integer INTEGER DEFAULT 1000,
   t_bigint BIGINT DEFAULT 9223372036854775807,
   t_decimal NUMERIC(18,4) DEFAULT 99999.9999,
+  t_numeric_p0 NUMERIC(20) DEFAULT 1234567890123,
+  t_money MONEY DEFAULT 12.34,
   t_real REAL DEFAULT 3.14,
   t_double DOUBLE PRECISION DEFAULT 2.71828,
   t_boolean BOOLEAN DEFAULT TRUE,
   t_char CHAR(10) DEFAULT 'abc',
+  t_char_var CHARACTER VARYING(100),
   t_varchar VARCHAR(64) NOT NULL DEFAULT 'def',
   t_text TEXT,
   t_bytea BYTEA,
   t_date DATE DEFAULT CURRENT_DATE,
   t_time TIME DEFAULT CURRENT_TIME,
+  t_time_tz TIME WITH TIME ZONE,
   t_timestamp TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+  t_timestamp3 TIMESTAMP(3),
   t_timestamptz TIMESTAMPTZ DEFAULT CURRENT_TIMESTAMP,
   t_interval INTERVAL DEFAULT '1 day',
   t_uuid UUID DEFAULT '00000000-0000-0000-0000-000000000001',
   t_json JSON DEFAULT '{"name":"test"}',
   t_jsonb JSONB DEFAULT '{"name":"testb"}',
+  t_xml XML,
+  t_cidr CIDR,
+  t_inet INET,
+  t_macaddr MACADDR,
+  t_point POINT,
+  t_line LINE,
+  t_lseg LSEG,
+  t_box BOX,
+  t_path PATH,
+  t_polygon POLYGON,
+  t_circle CIRCLE,
+  t_int4range INT4RANGE,
+  t_int8range INT8RANGE,
+  t_numrange NUMRANGE,
+  t_tsrangerange TSRANGE,
+  t_tstzrange TSTZRANGE,
+  t_daterange DATERANGE,
+  t_bit_varying BIT VARYING(16),
+  t_tsvector TSVECTOR,
+  t_tsquery TSQUERY,
   t_tags TEXT[] DEFAULT ARRAY['a','b'],
+  t_int_array INTEGER[],
   unique_code VARCHAR(32) NOT NULL,
   parent_id BIGINT,
   t_sum INTEGER GENERATED ALWAYS AS (1000 + 32767) STORED,
@@ -59,9 +87,10 @@ CREATE TABLE test_log (
   msg VARCHAR(128)
 );
 
--- 独立索引（普通 + 唯一）
+-- 独立索引（普通 + 唯一 + 复合）
 CREATE INDEX idx_test_all_type_parent ON test_all_type(parent_id);
 CREATE UNIQUE INDEX idx_test_all_type_code ON test_all_type(unique_code);
+CREATE INDEX idx_test_all_type_comp ON test_all_type(t_integer, t_decimal);
 
 -- 序列（完整选项）
 CREATE SEQUENCE test_seq START WITH 100 INCREMENT BY 5 MINVALUE 1 MAXVALUE 999999 CACHE 20 CYCLE;
@@ -140,9 +169,12 @@ CREATE TYPE test_composite_2 AS (
   amount NUMERIC(10,2)
 );
 
--- 追加视图
+-- 追加视图（过滤视图 + 连接视图）
 CREATE VIEW test_view_2 AS SELECT id, p_name FROM test_parent WHERE id > 1;
 CREATE VIEW test_view_3 AS SELECT id, note, amount FROM test_extra WHERE amount >= 10;
+CREATE VIEW test_view_join AS
+SELECT e.id, e.note, p.p_name FROM test_extra e
+JOIN test_parent p ON e.parent_id = p.id;
 
 -- 追加函数
 CREATE FUNCTION test_func_2(p_a integer, p_b integer) RETURNS integer AS $$
@@ -168,7 +200,7 @@ BEGIN
 END;
 $$ LANGUAGE plpgsql;
 
--- 追加触发器函数 + 触发器
+-- 追加触发器函数 + 触发器（行级、BEFORE UPDATE、语句级、INSTEAD OF 视图触发器）
 CREATE FUNCTION test_trg_fn_2() RETURNS trigger AS $$
 BEGIN
   INSERT INTO test_log(id, msg) VALUES (NEW.id, NEW.unique_code);
@@ -187,8 +219,55 @@ $$ LANGUAGE plpgsql;
 CREATE TRIGGER test_trg_3 AFTER INSERT ON test_extra
 FOR EACH ROW EXECUTE FUNCTION test_trg_fn_3();
 
+CREATE FUNCTION test_trg_bu_fn() RETURNS trigger AS $$
+BEGIN
+  NEW.p_name := UPPER(NEW.p_name);
+  RETURN NEW;
+END;
+$$ LANGUAGE plpgsql;
+CREATE TRIGGER test_trg_bu BEFORE UPDATE ON test_parent
+FOR EACH ROW EXECUTE FUNCTION test_trg_bu_fn();
+
+CREATE FUNCTION test_trg_stmt_fn() RETURNS trigger AS $$
+BEGIN
+  INSERT INTO test_log(id, msg) VALUES (999999, 'stmt-level-trigger');
+  RETURN NULL;
+END;
+$$ LANGUAGE plpgsql;
+CREATE TRIGGER test_trg_stmt AFTER INSERT ON test_extra
+FOR EACH STATEMENT EXECUTE FUNCTION test_trg_stmt_fn();
+
+CREATE FUNCTION test_trg_view_fn() RETURNS trigger AS $$
+BEGIN
+  INSERT INTO test_log(id, msg) VALUES (-1, NEW.unique_code);
+  RETURN NEW;
+END;
+$$ LANGUAGE plpgsql;
+CREATE TRIGGER test_trg_view INSTEAD OF INSERT ON test_view
+FOR EACH ROW EXECUTE FUNCTION test_trg_view_fn();
+
 -- 测试数据
 INSERT INTO test_parent(id, p_name) VALUES (1, 'parent-a'), (2, 'parent-b'), (3, 'parent-c');
 INSERT INTO test_all_type(unique_code, t_varchar, parent_id, t_decimal) VALUES
   ('code-a', 'hello', 1, 12.5), ('code-b', 'world', 2, 20.0), ('code-c', 'gbase', 3, 30.25);
 INSERT INTO test_extra(parent_id, note, amount) VALUES (1, 'extra-a', 10.5), (2, 'extra-b', 20.0);
+
+INSERT INTO test_all_type (unique_code, t_varchar, parent_id, t_decimal, t_char_var,
+  t_money, t_xml, t_cidr, t_inet, t_macaddr,
+  t_point, t_line, t_lseg, t_box, t_path, t_polygon, t_circle,
+  t_int4range, t_int8range, t_numrange, t_tsrangerange, t_tstzrange, t_daterange,
+  t_bit_varying, t_tsvector, t_tsquery, t_int_array, t_timestamp3) VALUES
+  ('type-01', 'pg-types-a', 1, 11.25, 'character varying sample',
+   88.50, '<root><v>1</v></root>', '192.168.1.0/24', '192.168.1.10', '08:00:2b:01:02:03',
+   '(1.5,2.5)', '{1,-2,3}', '((1,1),(3,4))', '((0,0),(2,3))', '((0,0),(1,2),(3,1))',
+   '((0,0),(4,0),(4,4),(0,4))', '<(1,2),5>',
+   '[1,10)', '[10,20)', '[1.5,10.5)', '["2024-01-01 00:00:00","2024-02-01 00:00:00")',
+   '["2024-01-01 00:00:00+08","2024-02-01 00:00:00+08")', '[2024-01-01,2024-02-01)',
+   '10101011', 'alpha:1 beta:2', 'alpha & beta', '{1,2,3}', '2024-05-20 10:20:30.123'),
+  ('type-02', 'pg-types-b', 2, 22.75, 'second char varying value',
+   99.25, '<root><v>2</v></root>', '10.0.0.0/8', '10.1.2.3', '00:11:22:33:44:55',
+   '(-2.5,4.0)', '{2,-1,5}', '((0,0),(5,5))', '((1,1),(4,4))', '((1,1),(2,3),(4,2))',
+   '((0,0),(2,0),(2,2),(0,2))', '<(0,0),3>',
+   '[2,20)', '[20,40)', '[2.5,20.5)', '["2024-03-01 00:00:00","2024-04-01 00:00:00")',
+   '["2024-03-01 00:00:00+08","2024-04-01 00:00:00+08")', '[2024-03-01,2024-04-01)',
+   '01010101', 'gamma:3 delta:4', 'gamma | delta', '{4,5,6}', '2024-06-21 12:00:00.5');

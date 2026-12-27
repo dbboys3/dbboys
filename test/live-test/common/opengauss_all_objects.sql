@@ -1,12 +1,15 @@
 -- ============================================================
 -- dbboys openGauss 全对象 SQL 测试（单文件）
--- 覆盖：表（父表/全类型表/日志表）、注释、索引、序列、视图、
--- 函数、存储过程、触发器（含触发器函数）。
--- 用法：IDENTITY/BIGSERIAL、SMALLINT/INTEGER/BIGINT、NUMERIC(p,s)、
--- REAL/DOUBLE PRECISION、BOOLEAN、CHAR/VARCHAR/TEXT、BYTEA、
--- DATE/TIME/TIMESTAMP/TIMESTAMPTZ、CURRENT 默认值、命名 PK/UQ/CHECK/FK 级联、
--- COMMENT ON、plpgsql 例程、INOUT 参数过程、行级触发器。
--- openGauss 不支持同义词/包；plpgsql 体以美元引用 $$...$$ 包含内部 ';'。
+-- 覆盖：表（父表/全类型表/日志表/额外表）、注释、索引（普通/唯一/复合）、
+-- 序列、枚举类型、复合类型、视图（过滤/连接）、函数、存储过程、
+-- 触发器（行级 AFTER INSERT / BEFORE UPDATE，含触发器函数）。
+-- 数据类型：IDENTITY/BIGSERIAL、SMALLINT/INTEGER/BIGINT、NUMERIC(p,s)/NUMERIC(p)、
+-- MONEY、REAL/DOUBLE PRECISION、BOOLEAN、CHAR/CHARACTER VARYING/VARCHAR/TEXT/
+-- NVARCHAR2、BYTEA、DATE/TIME/TIME WITH TIME ZONE/TIMESTAMP(3)/TIMESTAMPTZ、
+-- INTERVAL、JSON/JSONB、XML、UUID、CIDR/INET/MACADDR、
+-- POINT/LINE/LSEG/BOX/PATH/POLYGON/CIRCLE、BIT VARYING、TSVECTOR/TSQUERY、
+-- 命名 PK/UQ/CHECK/FK 级联、COMMENT ON。
+-- 包与同义词不在工具对象引用列表内；plpgsql 体以美元引用 $$...$$ 包含内部 ';'。
 -- ============================================================
 
 -- 外键父表
@@ -22,19 +25,44 @@ CREATE TABLE test_all_type (
   t_integer INTEGER DEFAULT 1000,
   t_bigint BIGINT DEFAULT 9223372036854775807,
   t_decimal NUMERIC(18,4) DEFAULT 99999.9999,
+  t_numeric_p0 NUMERIC(20) DEFAULT 1234567890123,
+  t_money MONEY DEFAULT 12.34,
   t_real REAL DEFAULT 3.14,
   t_double DOUBLE PRECISION DEFAULT 2.71828,
   t_boolean BOOLEAN DEFAULT TRUE,
   t_char CHAR(10) DEFAULT 'abc',
+  t_char_var CHARACTER VARYING(100),
   t_varchar VARCHAR(64) NOT NULL DEFAULT 'def',
+  t_nvarchar2 NVARCHAR2(64),
   t_text TEXT,
   t_bytea BYTEA,
   t_date DATE DEFAULT CURRENT_DATE,
   t_time TIME DEFAULT CURRENT_TIME,
+  t_time_tz TIME WITH TIME ZONE,
   t_timestamp TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+  t_timestamp3 TIMESTAMP(3),
   t_timestamptz TIMESTAMPTZ DEFAULT CURRENT_TIMESTAMP,
+  t_interval INTERVAL DEFAULT '1 day',
+  t_json JSON DEFAULT '{"name":"test"}',
+  t_jsonb JSONB DEFAULT '{"name":"testb"}',
+  t_xml XML,
+  t_uuid UUID DEFAULT '00000000-0000-0000-0000-000000000001',
+  t_cidr CIDR,
+  t_inet INET,
+  t_macaddr MACADDR,
+  t_point POINT,
+  t_line LINE,
+  t_lseg LSEG,
+  t_box BOX,
+  t_path PATH,
+  t_polygon POLYGON,
+  t_circle CIRCLE,
+  t_bit_varying BIT VARYING(16),
+  t_tsvector TSVECTOR,
+  t_tsquery TSQUERY,
   unique_code VARCHAR(32) NOT NULL,
   parent_id BIGINT,
+  t_sum INTEGER GENERATED ALWAYS AS (1000 + 32767) STORED,
   create_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
   CONSTRAINT uq_test_all_type_code UNIQUE (unique_code),
   CONSTRAINT ck_test_all_type_decimal CHECK (t_decimal >= 0),
@@ -51,11 +79,20 @@ CREATE TABLE test_log (
   msg VARCHAR(128)
 );
 
--- 独立索引
+-- 独立索引（普通 + 唯一 + 复合）
 CREATE INDEX idx_test_all_type_parent ON test_all_type(parent_id);
+CREATE UNIQUE INDEX idx_test_all_type_code ON test_all_type(unique_code);
+CREATE INDEX idx_test_all_type_comp ON test_all_type(t_integer, t_decimal);
 
 -- 序列
 CREATE SEQUENCE test_seq START WITH 100 INCREMENT BY 5 MINVALUE 1 MAXVALUE 999999 CACHE 20 CYCLE;
+
+-- 枚举类型与复合类型
+CREATE TYPE test_enum AS ENUM ('low', 'mid', 'high');
+CREATE TYPE test_composite AS (
+  code VARCHAR(32),
+  cnt INTEGER
+);
 
 -- 视图
 CREATE VIEW test_view AS
@@ -91,7 +128,7 @@ CREATE TRIGGER test_trg AFTER INSERT ON test_parent
 FOR EACH ROW EXECUTE FUNCTION test_trg_fn();
 
 -- ============================================================
--- 扩充对象：额外表、更多索引/序列/视图/函数/过程/触发器与测试数据
+-- 扩充对象：额外表、更多索引/序列/视图/函数/过程/类型/触发器与测试数据
 -- ============================================================
 
 -- 额外表（外键引用父表）
@@ -111,9 +148,19 @@ CREATE INDEX idx_test_extra_parent ON test_extra(parent_id);
 CREATE SEQUENCE test_seq_2 START WITH 1000 INCREMENT BY 2 NO CYCLE CACHE 10;
 CREATE SEQUENCE test_seq_3 START WITH 5000 INCREMENT BY 10 MAXVALUE 999999 NO CYCLE;
 
--- 追加视图
+-- 追加类型（枚举/复合）
+CREATE TYPE test_enum_2 AS ENUM ('alpha', 'beta');
+CREATE TYPE test_composite_2 AS (
+  name VARCHAR(64),
+  amount NUMERIC(10,2)
+);
+
+-- 追加视图（过滤视图 + 连接视图）
 CREATE VIEW test_view_2 AS SELECT id, p_name FROM test_parent WHERE id > 1;
 CREATE VIEW test_view_3 AS SELECT id, note, amount FROM test_extra WHERE amount >= 10;
+CREATE VIEW test_view_join AS
+SELECT e.id, e.note, p.p_name FROM test_extra e
+JOIN test_parent p ON e.parent_id = p.id;
 
 -- 追加函数
 CREATE FUNCTION test_func_2(p_a integer, p_b integer) RETURNS integer AS $$
@@ -158,8 +205,32 @@ $$ LANGUAGE plpgsql;
 CREATE TRIGGER test_trg_3 AFTER INSERT ON test_extra
 FOR EACH ROW EXECUTE FUNCTION test_trg_fn_3();
 
+CREATE FUNCTION test_trg_bu_fn() RETURNS trigger AS $$
+BEGIN
+  NEW.p_name := UPPER(NEW.p_name);
+  RETURN NEW;
+END;
+$$ LANGUAGE plpgsql;
+CREATE TRIGGER test_trg_bu BEFORE UPDATE ON test_parent
+FOR EACH ROW EXECUTE FUNCTION test_trg_bu_fn();
+
 -- 测试数据
 INSERT INTO test_parent(id, p_name) VALUES (1, 'parent-a'), (2, 'parent-b'), (3, 'parent-c');
 INSERT INTO test_all_type(unique_code, t_varchar, parent_id, t_decimal) VALUES
   ('code-a', 'hello', 1, 12.5), ('code-b', 'world', 2, 20.0), ('code-c', 'gbase', 3, 30.25);
 INSERT INTO test_extra(parent_id, note, amount) VALUES (1, 'extra-a', 10.5), (2, 'extra-b', 20.0);
+
+INSERT INTO test_all_type (unique_code, t_varchar, parent_id, t_decimal, t_char_var,
+  t_nvarchar2, t_money, t_xml, t_cidr, t_inet, t_macaddr,
+  t_point, t_line, t_lseg, t_box, t_path, t_polygon, t_circle,
+  t_bit_varying, t_tsvector, t_tsquery, t_timestamp3) VALUES
+  ('type-01', 'og-types-a', 1, 11.25, 'character varying sample',
+   'nvarchar2 value a', 88.50, '<root><v>1</v></root>', '192.168.1.0/24', '192.168.1.10', '08:00:2b:01:02:03',
+   '(1.5,2.5)', '{1,-2,3}', '((1,1),(3,4))', '((0,0),(2,3))', '((0,0),(1,2),(3,1))',
+   '((0,0),(4,0),(4,4),(0,4))', '<(1,2),5>',
+   '10101011', 'alpha:1 beta:2', 'alpha & beta', '2024-05-20 10:20:30.123'),
+  ('type-02', 'og-types-b', 2, 22.75, 'second char varying value',
+   'nvarchar2 value b', 99.25, '<root><v>2</v></root>', '10.0.0.0/8', '10.1.2.3', '00:11:22:33:44:55',
+   '(-2.5,4.0)', '{2,-1,5}', '((0,0),(5,5))', '((1,1),(4,4))', '((1,1),(2,3),(4,2))',
+   '((0,0),(2,0),(2,2),(0,2))', '<(0,0),3>',
+   '01010101', 'gamma:3 delta:4', 'gamma | delta', '2024-06-21 12:00:00.5');
