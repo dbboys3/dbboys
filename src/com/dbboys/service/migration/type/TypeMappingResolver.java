@@ -129,6 +129,11 @@ public final class TypeMappingResolver {
                                         ColumnsInfo column, List<String> warnings) {
         String mapped = mapDefaultTypeInternal(sourceDbType, targetDbType,
                 sourceProductDbType, targetProductDbType, column, warnings);
+        // GBase 8C RAW 列为 hex 文本语义（setBytes 报 raw/bytea 类型错误），默认映射统一收敛为 BYTEA
+        if (mapped != null && "GBASE 8C".equalsIgnoreCase(targetProductDbType)
+                && "RAW".equalsIgnoreCase(ColumnType.baseName(mapped))) {
+            mapped = "BYTEA";
+        }
         return applyMysqlUnsignedTargetType(mapped, sourceDbType, sourceProductDbType,
                 targetDbType, targetProductDbType, column);
     }

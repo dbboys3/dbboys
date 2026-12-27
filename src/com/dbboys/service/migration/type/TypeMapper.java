@@ -1213,6 +1213,20 @@ public final class TypeMapper {
                     typeSql = mapDefaultType(sourceDbType, targetDbType,
                             sourceProductDbType, targetProductDbType, column, warnings);
                 }
+            } else if (auto && is(targetProductDbType, "GBASE 8C")) {
+                // GBase 8C A 模式不支持 IDENTITY 子句与 AUTO_INCREMENT，用 SERIAL/BIGSERIAL（允许显式值装载）
+                if (gt == GenericType.BIGINT) {
+                    typeSql = "BIGSERIAL";
+                    autoHandledByType = true;
+                } else if (gt == GenericType.INTEGER || gt == GenericType.TINYINT
+                        || gt == GenericType.SMALLINT) {
+                    typeSql = "SERIAL";
+                    autoHandledByType = true;
+                } else {
+                    warnings.add("列 " + col + " 标记为自增但不是整型，已按普通列处理");
+                    typeSql = mapDefaultType(sourceDbType, targetDbType,
+                            sourceProductDbType, targetProductDbType, column, warnings);
+                }
             } else if (auto && (pg || informixFamily || is(targetProductDbType, "GBASE 8S")
                     || is(targetProductDbType, "INFORMIX"))) {
                 if (gt == GenericType.INTEGER) {

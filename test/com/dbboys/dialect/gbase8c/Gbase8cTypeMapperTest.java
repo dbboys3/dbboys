@@ -71,4 +71,22 @@ public class Gbase8cTypeMapperTest {
         Assert.assertContains(sql, "COMMENT ON COLUMN t_user.name IS '姓名'", "列注释语句");
         Assert.assertTrue(sql.endsWith(";"), "脚本以分号结尾");
     }
+
+    @Test
+    public void oracleModeAutoIncrementUsesSerialInsteadOfIdentity() {
+        ColumnsInfo id = col("id", "INT", 0, 0, 0);
+        id.setIsNullable(false);
+        id.setIsAutoincrement(true);
+        ColumnsInfo big = col("big_id", "BIGINT", 0, 0, 0);
+        big.setIsAutoincrement(true);
+
+        List<String> warnings = new ArrayList<>();
+        String sql = TypeMapper.buildCreateTableScript("MYSQL", "ORACLE", "t_auto",
+                Arrays.asList(id, big), Collections.singletonList("id"), null, warnings,
+                null, false, false, Collections.emptyList(), "MYSQL", "GBASE 8C", false);
+
+        Assert.assertContains(sql, "ID SERIAL NOT NULL", "GBase 8C A 模式 INT 自增改 SERIAL");
+        Assert.assertContains(sql, "BIG_ID BIGSERIAL", "GBase 8C A 模式 BIGINT 自增改 BIGSERIAL");
+        Assert.assertFalse(sql.contains("IDENTITY"), "GBase 8C A 模式不输出不支持的 IDENTITY 子句");
+    }
 }
