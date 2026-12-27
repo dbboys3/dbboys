@@ -44,8 +44,8 @@ import java.util.Locale;
 public class Main extends Application {
     private static final Logger log = LogManager.getLogger(Main.class);
 
-    private static final String VERSION_NAME = "dbboys V5.2.2.P20261217";
-    private static final int BUILD_NUMBER = 32;
+    private static final String VERSION_NAME = "dbboys V6.0.0.20261227";
+    private static final int BUILD_NUMBER = 33;
     private static final String VERSION_URL = "";
     private static final String CHANGELOG = "";
 
